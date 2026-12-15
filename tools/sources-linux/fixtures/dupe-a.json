@@ -1,0 +1,4 @@
+{"name": "Source A", "apps": [
+  {"name": "Shared App", "bundleIdentifier": "com.example.shared", "developerName": "Shared Co", "versions": [{"version": "1.2.0", "date": "2026-12-01", "downloadURL": "https://a.example/shared-1.2.0.ipa", "size": 1000}]},
+  {"name": "Only In A", "bundleIdentifier": "com.example.onlya", "versions": [{"version": "1.0", "downloadURL": "https://a.example/onlya.ipa"}]}
+]}

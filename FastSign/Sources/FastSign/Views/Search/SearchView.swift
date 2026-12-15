@@ -90,7 +90,8 @@ struct SearchView: View {
         // The build Get installs, named the same way as everywhere else (not a raw build count).
         return NavigationLink(value: AppRoute(groupKey: group.id, buildID: newest.id)) {
             AppRow(iconURL: group.iconURL ?? newest.iconURL, title: group.name,
-                   subtitle: group.variant(of: newest) ?? newest.version,
+                   // A build from one of the user's sources says which.
+                   subtitle: SourceText.subtitle(newest, in: model.catalogue, showSource: newest.sourceID != nil),
                    showsSeparator: !last) {
                 RowGetButton(build: newest)
             }

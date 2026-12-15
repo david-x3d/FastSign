@@ -214,6 +214,12 @@ final class InstallRun {
                 }
                 note("sha256 verified")
             }
+            // Source apps come with no hash: at least make sure the link gave an app, not a web page.
+            guard Self.looksLikeIPA(ipa) else {
+                fail("That link didn't give an app", "The download isn't an app file, so it wasn't signed.",
+                     "Try another build", detail: "not a zip: \(Self.size(ipa)) bytes from \(url.host ?? "")")
+                return
+            }
         }
         if Task.isCancelled || phase == .finished { return }
 
@@ -493,8 +499,15 @@ final class InstallRun {
 
     // MARK: Helpers
 
-    private static func size(_ url: URL) -> Int64 {
+    nonisolated private static func size(_ url: URL) -> Int64 {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// An IPA is a zip: at least 1 KB, starting with a local file header (PK\u{3}\u{4}).
+    nonisolated static func looksLikeIPA(_ url: URL) -> Bool {
+        guard size(url) >= 1024, let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 4)) == Data([0x50, 0x4B, 0x03, 0x04])
     }
 
     private static func selfCheck(_ url: URL) async -> Bool {

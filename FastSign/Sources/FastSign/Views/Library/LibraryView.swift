@@ -12,7 +12,7 @@ struct LibraryView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
+        NavigationStack(path: $model.libraryPath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     PageHeader(title: "Library") {
@@ -47,6 +47,7 @@ struct LibraryView: View {
             .navigationTitle("Library")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
+            .navigationDestination(for: SourceRoute.self) { SourceAppsView(sourceID: $0.id) }
             .navigationDestination(for: ListRoute.self) { list in
                 switch list {
                 case .sources: SourcesView()
@@ -167,46 +168,6 @@ struct LibraryView: View {
                 .padding(.top, 16)
             }
         }
-    }
-}
-
-struct SourcesView: View {
-    @Environment(AppModel.self) private var model
-    @State private var adding = false
-
-    var body: some View {
-        List {
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("FastSign")
-                        Text("fastsign.dev").font(Mono.font(.subheadline)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text("Built in").foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                ForEach(model.catalogue.sources) { s in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.name).lineLimit(1)
-                        Text(s.url.host() ?? s.url.absoluteString)
-                            .font(Mono.font(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .swipeActions {
-                        Button("Remove", role: .destructive) { model.catalogue.removeSource(s) }
-                    }
-                }
-                Button("Add Source") { adding = true }
-            } footer: {
-                Text("Any AltStore-format source.")
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Theme.canvas)
-        .navigationTitle("Sources")
-        .sheet(isPresented: $adding) { AddSourceSheet().padSheet() }
-        .refreshable { await model.catalogue.loadUserSources() }
     }
 }
 

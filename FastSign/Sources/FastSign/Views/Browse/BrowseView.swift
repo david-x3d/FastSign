@@ -36,6 +36,7 @@ struct BrowseView: View {
                 case .sources: SourcesView()
                 }
             }
+            .navigationDestination(for: SourceRoute.self) { SourceAppsView(sourceID: $0.id) }
             .onChange(of: model.pendingAppBundleID) { _, id in
                 guard let id else { return }
                 model.pendingAppBundleID = nil
@@ -94,6 +95,7 @@ struct BrowseView: View {
                     topThisWeek(margin: layout.margin)
                     latest(margin: layout.margin)
                 }
+                FromYourSources(margin: layout.margin)
                 if let notice = c.feedNotice {
                     Text(notice)
                         .font(.footnote)

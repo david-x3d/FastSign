@@ -9,13 +9,25 @@ struct SettingsSheet: View {
         NavigationStack {
             List {
                 Section {
-                    NavigationLink { SourcesView() } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Sources")
-                            Text(sourcesLine).font(.subheadline).foregroundStyle(.secondary)
+                    // Sources opens on Library's own stack, so its apps' Get and app pages work as anywhere else.
+                    Button {
+                        dismiss()
+                        model.libraryPath.append(ListRoute.sources)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Sources").foregroundStyle(.primary)
+                                Text(sourcesLine).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward")
+                                .font(.system(.footnote, weight: .semibold))
+                                .foregroundStyle(.tertiary)
                         }
                         .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
+                    .accessibilityHint("Opens your sources")
                 }
                 Section {
                     Picker("Appearance", selection: Binding(get: { model.prefs.appearance },

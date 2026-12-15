@@ -1,0 +1,1 @@
+../../../../FastSign/Sources/FastSign/Views/Model/Catalogue.swift

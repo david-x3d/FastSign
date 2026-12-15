@@ -26,16 +26,6 @@ struct TrendingItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A user-added AltStore-format source.
-struct SourceRecord: Codable, Hashable, Identifiable, Sendable {
-    var id: String { url.absoluteString }
-    var url: URL
-    var name: String
-    var iconURL: URL?
-    var appCount: Int
-    var addedAt: Date
-}
-
 /// The catalogue: FastSign's app feed (or, as a fallback, its public home feed and repo) plus every user source,
 /// grouped by bundle ID.
 @MainActor
@@ -56,7 +46,12 @@ final class CatalogueStore {
     /// `groups` are built from the complete catalogue. Grouping runs off the main actor, so this follows
     /// `fullyLoaded` by a moment; until then groups may hold only the index's builds.
     private(set) var groupsComplete = false
-    private(set) var sources: [SourceRecord] = []
+    /// User-added AltStore sources (CatalogueStore+Sources.swift), in the order they were added.
+    var sources: [SourceRecord] = []
+    /// Apps each source lists that FastSign left out, by SourceRecord.id.
+    var sourceSkipped: [String: [SkippedApp]] = [:]
+    /// Sources being fetched right now, by SourceRecord.id.
+    var refreshingSources: Set<String> = []
     /// The store is what's showing (false = the plain files).
     private(set) var usingFeed = false
     private(set) var feedIndex: FeedIndex?
@@ -67,7 +62,10 @@ final class CatalogueStore {
     var hasBrowse: Bool { home != nil || feedIndex != nil }
 
     @ObservationIgnored private var fastSignBuilds: [CatalogueBuild] = []
-    @ObservationIgnored private var sourceBuilds: [String: [CatalogueBuild]] = [:]
+    @ObservationIgnored var sourceBuilds: [String: [CatalogueBuild]] = [:]
+    @ObservationIgnored var sourcesRestored = false
+    /// A DEBUG lens's fake sources are showing: nothing is fetched or written to disk.
+    @ObservationIgnored var sourcesFixture = false
     @ObservationIgnored private var storeNames: [String: String] = Disk.load([String: String].self, "app-names.json", in: .caches) ?? [:]
     @ObservationIgnored private var lookedUp = Set<String>()
     @ObservationIgnored private let feed = FeedClient()
@@ -129,6 +127,7 @@ final class CatalogueStore {
         inFlight = true
         defer { inFlight = false }
         if !hasBrowse { phase = .loading }
+        await restoreSources()   // the last good copy of every user source paints before any request
 
         if let feed {
             // Cache first: the last good index and catalogue paint before any request.
@@ -157,6 +156,7 @@ final class CatalogueStore {
 
     /// Foreground check: cheap (If-None-Match, throttled in FeedClient), and only when the feed is in use.
     func revalidate() async {
+        Task { await refreshSources(olderThan: SourceRules.staleAfter) }
         guard usingFeed, !inFlight, let feed else { return }
         inFlight = true
         defer { inFlight = false }
@@ -261,7 +261,7 @@ final class CatalogueStore {
     /// Grouping ~20,000 builds (plus names, variants and the search index) runs off the main actor. One pass
     /// at a time: requests that arrive meanwhile collapse into one more pass with the newest inputs. Each pass
     /// lands on the main actor in a single update, never row by row.
-    private func regroup() {
+    func regroup() {
         if regrouping { regroupAgain = true; return }
         regrouping = true
         Task {
@@ -374,71 +374,7 @@ final class CatalogueStore {
         var results: [R]
     }
 
-    // MARK: Sources
-
-    func loadUserSources() async {
-        for s in sources {
-            if let data = try? await Net.get(s.url), let parsed = await Self.decodeSource(data, sourceURL: s.url) {
-                sourceBuilds[s.id] = parsed.builds
-            }
-        }
-        regroup()
-    }
-
-    enum SourceError: LocalizedError {
-        case invalidURL, notASource, duplicate
-        var errorDescription: String? {
-            switch self {
-            case .invalidURL: "That isn't a web address."
-            case .notASource: "That address doesn't serve an app source."
-            case .duplicate: "You already have this source."
-            }
-        }
-    }
-
-    @discardableResult
-    func addSource(_ text: String) async throws -> SourceRecord {
-        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.contains("://") { t = "https://" + t }
-        guard let url = URL(string: t), url.scheme == "https" || url.scheme == "http", url.host() != nil else {
-            throw SourceError.invalidURL
-        }
-        if url.host() == "fastsign.dev" || sources.contains(where: { $0.url == url }) { throw SourceError.duplicate }
-        let data = try await Net.get(url)
-        guard let parsed = await Self.decodeSource(data, sourceURL: url), parsed.appCount > 0 else {
-            throw SourceError.notASource
-        }
-        let record = SourceRecord(url: url, name: parsed.name ?? url.host() ?? url.absoluteString,
-                                  iconURL: parsed.iconURL, appCount: parsed.appCount, addedAt: .now)
-        sources.append(record)
-        sourceBuilds[record.id] = parsed.builds
-        Disk.save(sources, "sources.json")
-        regroup()
-        return record
-    }
-
-    private struct ParsedSource: Sendable {
-        var name: String?
-        var iconURL: URL?
-        var appCount: Int
-        var builds: [CatalogueBuild]
-    }
-
-    /// A user source's JSON can be megabytes: decode and parse it off the main actor.
-    nonisolated private static func decodeSource(_ data: Data, sourceURL: URL) async -> ParsedSource? {
-        await Task.detached(priority: .utility) {
-            guard let feed = try? JSONDecoder().decode(AltSource.self, from: data) else { return nil }
-            return ParsedSource(name: feed.name, iconURL: feed.iconURL.flatMap(URL.init(string:)), appCount: feed.apps?.count ?? 0,
-                                builds: FeedParse.builds(from: feed, sourceURL: sourceURL, fallbackSource: feed.name))
-        }.value
-    }
-
-    func removeSource(_ record: SourceRecord) {
-        sources.removeAll { $0.id == record.id }
-        sourceBuilds[record.id] = nil
-        Disk.save(sources, "sources.json")
-        regroup()
-    }
+    // MARK: Sources (CatalogueStore+Sources.swift)
 
     var fastSignAppCount: Int {
         Set(fastSignBuilds.map(\.groupKey)).count

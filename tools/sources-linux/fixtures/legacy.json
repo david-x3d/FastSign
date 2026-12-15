@@ -1,0 +1,23 @@
+{
+  "name": "Old School",
+  "apps": [
+    {
+      "name": "Delta-ish",
+      "bundleIdentifier": "com.example.legacy",
+      "developerName": "Example",
+      "version": "1.4.2",
+      "versionDate": "2021-03-04T12:00:00Z",
+      "versionDescription": "Old format",
+      "downloadURL": "https://example.com/legacy-1.4.2.ipa",
+      "size": 31457280,
+      "iconURL": "http://example.com/insecure-icon.png"
+    },
+    {
+      "name": "Empty Versions",
+      "bundleIdentifier": "com.example.emptyversions",
+      "version": "2.0",
+      "downloadURL": "https://example.com/ev-2.0.ipa",
+      "versions": []
+    }
+  ]
+}

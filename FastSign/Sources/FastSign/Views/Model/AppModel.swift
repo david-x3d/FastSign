@@ -103,6 +103,10 @@ final class AppModel {
     /// Browse's navigation, kept here so the iPad can hand a sidebar category's page to Browse when the window
     /// narrows to compact (RootView).
     var browsePath = NavigationPath()
+    /// Library's navigation (Settings opens Sources on it).
+    var libraryPath = NavigationPath()
+    /// A source link waiting for Add Source's confirmation.
+    var sourceLink: SourceLinkRequest?
     /// Each iPad sidebar category's own stack of app pages, by slug.
     var categoryPaths: [String: [AppRoute]] = [:]
     private(set) var certificates: [Certificate] = []
@@ -348,7 +352,7 @@ final class AppModel {
 
     func start(_ request: InstallRequest) {
         #if DEBUG
-        if lensFixture { return }   // a lens never installs anything
+        if lensFixture || catalogue.sourcesFixture { return }   // a lens never installs anything
         #endif
         if let s = session, s.isRunning {
             showInstallSheet = true      // one at a time: show the one in flight
@@ -463,6 +467,7 @@ final class AppModel {
         if name.hasPrefix("library-") { return await openLibraryLens(name) }
         if name.hasPrefix("cert-") { return await openCertificateLens(name) }
         if name.hasPrefix("customise") { return await openCustomiseLens(name) }
+        if name.hasPrefix("sources-") { return await openSourcesLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?
@@ -582,10 +587,9 @@ final class AppModel {
             // fastsign://source?url=..., altstore://source?url=..., feather://source/<url>
             if host == "import-certificate", CertificateLink.schemes.contains(scheme) {
                 openCertificateLink(url)
-            } else if host == "source" || host == "add-source" {
-                let target = query["url"] ?? String(url.path().dropFirst())
-                tab = .library
-                Task { try? await catalogue.addSource(target) }
+            } else if ["source", "add-source", "addsource", "addrepo"].contains(host) || host.hasPrefix("addrepo=") {
+                // Add Source checks the link and asks before adding anything (SourceLink reads every form).
+                sourceLink = SourceLinkRequest(text: url.absoluteString)
             } else if host == "app", let id = query["bundleID"] ?? query["id"] {
                 pendingAppBundleID = id
                 tab = .browse

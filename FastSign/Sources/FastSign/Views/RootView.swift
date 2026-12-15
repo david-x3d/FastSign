@@ -57,6 +57,9 @@ struct RootView: View {
                 NavigationStack { CertificateImportView(initialFiles: []) }
                     .padSheet()
             }
+            .sheet(item: $model.sourceLink) { request in
+                AddSourceSheet(request: request).padSheet()
+            }
             .sheet(item: $model.inbound) { inbound in
                 Group {
                     switch inbound {

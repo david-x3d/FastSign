@@ -29,7 +29,7 @@ fc53194; every change since is marked `FASTSIGN` in the source.
 | zsign_api.cpp | `zs_sign` refuses `bundle_id`, `display_name` and `bundle_version`: Info.plist edits happen in Swift (InfoPlistEditor) before signing; `zs_sha256_file` for verify()'s seal check | B28: zsign's plist writer turned emoji into CESU-8, shifted dates 8 h, overwrote CFBundleName; B34 |
 | bundle.cpp | CodeResources hashing (`GenerateCodeResources`) runs on up to 4 threads into per-file slots; the plist is still built serially in sorted order | B23 stage 1: signing time on big resource sets. Output is byte-identical to the serial build (tools/corpus-check/b23_determinism.sh) |
 | zsign_api.cpp | `zs_crc32_file` (zlib) | B20: the virtual zip needs each file's CRC-32 without writing a zip |
+| openssl.{h,cpp} | `ZSignAsset` owns its key, certificate and chain (refcounted copy, assignment and destructor, since bundle.cpp copies the asset per bundle); `Init` frees on every error path; `GenerateCMS` frees its certs, BIOs, CMS and attributes through one scratch struct; `GetCMSContent` frees its BIO and CMS | zsign #418 plus the CMS leaks it missed: about 125 KB per run, measured with ASan/LSan (tools/corpus-check/race/lsan.sh: before 124871 bytes zsign-owned, after 0) |
 
-Not ported yet: zsign #418 (leaks: ZSignAsset never frees its key/cert; one leak per signing run), #415
-(ExtensionKit points: upstream's plugin rename already walks Extensions/*.appex; the remaining part is unclear without
-the PR text).
+#415 (ExtensionKit points) is covered by B15 in Swift. #419 is tested end to end by the `ent_escape` synthetic case
+(`& < > " '` and a literal `&amp;` survive the entitlements round trip).

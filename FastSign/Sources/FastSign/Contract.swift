@@ -119,6 +119,8 @@ public enum InstallStage: Equatable, Sendable {
     case preparing                       // unzip + inspect
     case signing(fraction: Double?)
     case verifying
+    /// Signed and served on 127.0.0.1; FastSign is asking iOS to show Apple's prompt. Usually a second or less.
+    case openingPrompt
     case waitingForApproval              // Apple's "would like to install" alert is up
     case installing(fraction: Double?)   // iOS is pulling the IPA / installing
     /// `notes`: calm one-liners for the done screen (B26: "Removed the widget: ..."), usually none.

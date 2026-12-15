@@ -8,7 +8,9 @@ import UIKit
 ///   opened      -> no resign-active and no request in 20 s: the prompt never appeared (DNS, VPN, endpoint down)
 ///   prompt      -> back to active with no request within 5 s: the user tapped Cancel; 180 s with no answer: timed out
 ///   transfer    -> no bytes for 60 s: stalled
-///   installing  -> 60 s + 60 s per GB after the last byte: didn't finish; app lands: done
+///   installing  -> InstallWatch decides: the check scheme answering is done; progress that vanished or a
+///                  return from iOS's alert with nothing landing is a refusal, explained by InstallDiagnosis;
+///                  60 s + 60 s per GB after the last byte: didn't finish
 @MainActor
 final class InstallRun {
     enum Phase { case preparing, opened, prompt, transfer, installing, finished }
@@ -38,7 +40,9 @@ final class InstallRun {
     private var activeAgainAt: Date?
     private var transferFraction = 0.0
     private var installFraction: Double?
-    private var installLimit: TimeInterval = 60
+    private var watch = InstallWatch(hasScheme: false, proxyReliable: false, limit: 60)
+    private var diagnosing = false
+    private var enteredBackgroundFromPrompt = false
     private var itmsURL: URL?
     private var promptResigned = false   // the alert made us inactive (pre-27 behaviour)
 
@@ -48,8 +52,15 @@ final class InstallRun {
     private var checkScheme: String?
     private var signedProfile: ProvisioningProfile?
     private var before: Workspace.Installed?
-    private var sawProgress = false
+    /// The copy on the iPhone before this install, from the ledger and the proxy.
+    private var replacing = false
+    private var installedTeam: String?
     private var notes: [String] = []      // SignPipeline.Output.notes, said on the done screen
+    private var signedBytes: Int64 = 0
+    private var riskyEntitlements: [String] = []
+    private var certificate: Certificate?
+    private var certPaths: CertificateStore.Paths?
+    private var downloadSpaceChecked = false
 
     init(cont: AsyncStream<InstallStage>.Continuation) { self.cont = cont }
 
@@ -86,8 +97,20 @@ final class InstallRun {
         }
         downloader?.cancel()
         task?.cancel()
-        fail("Install stopped", "iOS stopped it in the background.", "Try Again")
+        fail("Install stopped", "iOS stopped the signing while FastSign was in the background.",
+             "Try Again and keep FastSign open until it's signed")
     }
+
+    /// The short grace period ran out with no continued task (iOS 17-25, or iOS refused it): iOS is about to
+    /// suspend FastSign. A download carries on by itself (background URLSession); unzipping and signing pause until
+    /// FastSign is opened again, so say that rather than leave the user guessing.
+    func gracePeriodEnded() {
+        guard phase == .preparing, downloader == nil, UIApplication.shared.applicationState == .background else { return }
+        note("Background time ran out; paused until FastSign is opened")
+        Notify.post("\(appTitle.isEmpty ? "The install" : appTitle) is paused", "Open FastSign to finish signing it.")
+        pausedInBackground = true
+    }
+    private var pausedInBackground = false
 
     private func note(_ s: String) {
         let t = String(format: "%6.1f", Date().timeIntervalSince(started))
@@ -127,6 +150,8 @@ final class InstallRun {
     func perform(source: AppSource, title: String, options: SignOptions, cert: Certificate,
                  paths: CertificateStore.Paths, password: String) async {
         appTitle = title
+        certificate = cert
+        certPaths = paths
         emit(.queued)
         // Before iOS 26 there's no continued processing task: keep FastSign alive from the tap, not just from
         // Apple's prompt, so a big download or sign survives leaving the app.
@@ -168,8 +193,9 @@ final class InstallRun {
             let cont = self.cont
             let throttle = Throttle(interval: 0.15)
             let bg = background
-            let d = Downloader(destination: work.appendingPathComponent("download.ipa"), title: title) { got, total in
+            let d = Downloader(destination: work.appendingPathComponent("download.ipa"), title: title) { [weak self] got, total in
                 guard throttle.ready() else { return }
+                if let total, total > 0 { Task { @MainActor in self?.checkDownloadSpace(total: total) } }
                 let s = InstallStage.downloading(received: got, total: total)
                 cont.yield(s)
                 bg?.update(s)
@@ -183,7 +209,8 @@ final class InstallRun {
                 if phase == .finished { return }
                 switch error {
                 case Downloader.DownloadError.http(let code):
-                    fail("Download failed", "The server answered with error \(code).", detail: "\(url.host ?? "") \(code)")
+                    let copy = DownloadCopy.http(code)
+                    fail("Download failed", copy.reason, copy.action, detail: "HTTP \(code) from \(url.host ?? "")")
                 case let e as URLError where e.code == .notConnectedToInternet:
                     fail("Download failed", "You're offline.", "Try Again when you're connected")
                 default:
@@ -267,8 +294,18 @@ final class InstallRun {
         bundleID = out.bundleID
         buildVersion = out.build
         notes = out.notes
+        signedBytes = out.sizeBytes
+        riskyEntitlements = out.riskyEntitlements
+        if !out.riskyEntitlements.isEmpty { note("Kept because the profile grants them: " + out.riskyEntitlements.joined(separator: ", ")) }
+        // A16: Apple's prompt with an empty title fails; the signed app's names back up the catalogue's.
+        appTitle = InstallTitle.pick([title, out.name], bundleID: out.bundleID)
         before = Workspace.installed(out.bundleID)
-        installLimit = 60 + 60 * Double(out.sizeBytes) / 1_000_000_000
+        let copy = Workspace.copy(out.bundleID)
+        replacing = copy.installed == true || (before != nil && before?.isPlaceholder == false)
+        installedTeam = copy.teamID ?? before?.teamID
+        note("Before: \(replacing ? "a copy is installed" : "no copy seen")\(installedTeam.map { ", team \($0)" } ?? ""); proxy \(Workspace.proxyReliable ? "works" : "unreliable on this iOS")")
+        watch = InstallWatch(hasScheme: checkScheme != nil, proxyReliable: Workspace.proxyReliable && Workspace.available,
+                             limit: InstallWatch.limit(bytes: out.sizeBytes))
 
         // Signed. The background work ends here: Apple's prompt only opens with FastSign in the foreground, so if
         // the user is away, a notification asks them back and the Get waits (suspended) until they come.
@@ -283,11 +320,14 @@ final class InstallRun {
                 if Task.isCancelled || phase == .finished { return }
             }
             note("Back in FastSign")
+            if pausedInBackground { pausedInBackground = false }
             // Let the scene settle before Apple's prompt.
             try? await Task.sleep(nanoseconds: 600_000_000)
             if Task.isCancelled || phase == .finished { return }
         }
         Notify.clear()
+        // H8: signed; from here until Apple's prompt is up the screen says so instead of sitting on "Checking".
+        emit(.openingPrompt)
 
         // 4. Serve on loopback and check it answers.
         do {
@@ -320,13 +360,18 @@ final class InstallRun {
         watchAppState()
         let nonce = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
         let (itms, host) = await ManifestEndpoint.reachableItmsURL(ipa: server.url, bundleID: out.bundleID,
-                                                                    version: out.version, title: title, nonce: nonce)
+                                                                    version: out.version, title: appTitle, nonce: nonce)
         note("Manifest host: \(host)")
         itmsURL = itms
         setPhase(.opened)
         let opened = await UIApplication.shared.open(itms)
         if !opened {
-            fail("Install didn't start", "iOS didn't open the install link.")
+            let v = InstallDiagnosis.verdict(.init(moment: .notFetched, iOS: UIDevice.current.systemVersion))
+            if v.cause == .unexplained {
+                fail("Install didn't start", "iOS didn't open the install link.", "Try Again; if it happens twice, restart this iPhone")
+            } else {
+                fail(v.title, v.reason, v.action, detail: InstallDiagnosis.logLines(v).joined(separator: "\n"))
+            }
             return
         }
         note("Opened the install link")
@@ -350,6 +395,7 @@ final class InstallRun {
         note("Showing Apple's prompt again")
         activeAgainAt = nil
         promptResigned = false
+        enteredBackgroundFromPrompt = false
         setPhase(.prompt)
         Task { _ = await UIApplication.shared.open(itmsURL) }
     }
@@ -374,6 +420,9 @@ final class InstallRun {
         observers.append(nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameActive() }
         })
+        observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.enteredBackground() }
+        })
     }
 
     private func resigned() {
@@ -389,6 +438,12 @@ final class InstallRun {
             resignedDuringInstall = true
         default: break
         }
+    }
+
+    /// Before iOS 27, tapping Install can send FastSign to the Home Screen before the first request arrives
+    /// (ForgeSign README). That's Install, not Cancel, so the cancel rule below must not fire.
+    private func enteredBackground() {
+        if phase == .prompt && promptResigned { enteredBackgroundFromPrompt = true; note("Left for the Home Screen from the prompt") }
     }
 
     private func becameActive() {
@@ -424,22 +479,39 @@ final class InstallRun {
 
     private func tick() {
         guard phase != .finished else { ticker?.cancel(); return }
+        guard !diagnosing else { return }
         let inPhase = Date().timeIntervalSince(phaseSince)
         switch phase {
         case .opened:
+            // open() hasn't returned. Since iOS 27 the alert doesn't resign FastSign, so the prompt phase starts as
+            // soon as open() succeeds; this only fires when iOS never answers the open call.
             if inPhase > 20 {
-                fail("Install didn't start", "iOS didn't show Apple's install prompt.", detail: "open() never returned")
+                fail("Install didn't start", "iOS didn't show Apple's install prompt.",
+                     "Check your connection, VPN or DNS filter, then Try Again", detail: "open() never returned")
             }
         case .prompt:
-            // Older iOS: the alert makes FastSign inactive, and coming back without a request means Cancel.
-            if promptResigned, let back = activeAgainAt, Date().timeIntervalSince(back) > 5, !requested {
+            // Before iOS 27 the alert makes FastSign inactive; back with no request and no trip to the Home Screen
+            // means Cancel. 15 s, not 5, so a slow first request after Install isn't taken for Cancel.
+            if promptResigned, !enteredBackgroundFromPrompt, let back = activeAgainAt, Date().timeIntervalSince(back) > 15, !requested {
                 fail("Install cancelled", "Cancelled in Apple's prompt.", nil, cancellation: true)
             } else if inPhase > 300 {
-                fail("Install didn't start", "Apple's prompt wasn't answered.")
+                let v = InstallDiagnosis.verdict(.init(moment: .notFetched, iOS: UIDevice.current.systemVersion))
+                if v.cause == .unexplained {
+                    fail("Install didn't start", "Apple's prompt wasn't answered.", "Try Again and tap Install")
+                } else {
+                    fail(v.title, v.reason, v.action, detail: InstallDiagnosis.logLines(v).joined(separator: "\n"))
+                }
             }
         case .transfer:
             if Date().timeIntervalSince(lastByte) > 60 {
-                fail("Install stalled", "iOS stopped fetching the app.", detail: "Sent \(Int(transferFraction * 200))%")
+                let free = LiveEngine.freeSpace()
+                if let free, Double(free) < Double(signedBytes) * 1.1 + 200_000_000 {
+                    let (title, reason, action) = InstallDiagnosis.copy(.storage, .init(moment: .refused, freeBytes: free, appBytes: signedBytes))
+                    fail(title, reason, action, detail: "Stalled at \(Int(transferFraction * 200))%, \(SpacePlan.format(free)) free")
+                } else {
+                    fail("Install stalled", "iOS stopped fetching the app.", "Keep FastSign open and Try Again",
+                         detail: "Sent \(Int(transferFraction * 200))%")
+                }
             }
         case .installing:
             checkInstalled(elapsed: inPhase)
@@ -450,44 +522,97 @@ final class InstallRun {
     /// D11: a confirmed install proves this iPhone is in the profile. Never called on the assumed path.
     private func learnDevice() {
         if let p = signedProfile { DeviceContext.recordInstall(with: p) }
+        // H4: remember this build's check scheme, so "is it installed, and whose" works where the proxy doesn't.
+        if let scheme = checkScheme, let p = signedProfile {
+            InstallLedger.record(bundleID: bundleID, scheme: scheme, teamID: p.teamID, appID: p.applicationIdentifier)
+        }
     }
 
     private func checkInstalled(elapsed: TimeInterval) {
-        if let scheme = checkScheme, UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!) {
-            note("Installed (\(scheme) answers)")
-            learnDevice()
-            return done()
-        }
-        if let p = Workspace.installProgress(bundleID) {
-            sawProgress = true
+        let schemeAnswers = checkScheme.map { UIApplication.shared.canOpenURL(URL(string: "\($0)://")!) } ?? false
+        let progress = Workspace.installProgress(bundleID)
+        if let p = progress {
             let f = 0.5 + 0.5 * min(max(p, 0), 1)
             if f > (installFraction ?? 0) + 0.005 { installFraction = f; emit(.installing(fraction: f)) }
         }
-        let now = Workspace.installed(bundleID)
-        if let now, !now.isPlaceholder {
+        var proxyNew = false
+        if watch.proxyReliable, let now = Workspace.installed(bundleID), !now.isPlaceholder {
             let changed = before == nil || before?.isPlaceholder == true || now.version != before?.version
-            if changed && now.version == buildVersion {
-                note("Installed (version \(now.version ?? "?"))")
+            proxyNew = changed && now.version == buildVersion
+        }
+        let back = resignedDuringInstall ? activeAgainAt.map { Date().timeIntervalSince($0) } : nil
+        switch watch.step(.init(elapsed: elapsed, schemeAnswers: schemeAnswers, proxyShowsNewBuild: proxyNew,
+                                progress: progress, sinceActiveAgain: back)) {
+        case .waiting:
+            break
+        case .installed(let why):
+            note("Installed (\(why))")
+            learnDevice()
+            done()
+        case .assumed:
+            note("Can't confirm the install on this iOS; assuming it worked")
+            done()
+        case .refused(let why):
+            note("Looks refused: \(why)")
+            diagnoseAndFail(.refused)
+        case .timedOut:
+            note("No sign of the app after \(Int(elapsed)) s")
+            diagnoseAndFail(.tooLong)
+        }
+    }
+
+    /// A11: work out the most likely reason, asking Apple about the certificate again first (revocations land
+    /// between pre-flight and install), then end on one plain sentence and what to do.
+    private func diagnoseAndFail(_ moment: InstallDiagnosis.Moment) {
+        guard !diagnosing, phase != .finished else { return }
+        diagnosing = true
+        Task { @MainActor in
+            var revoked = certificate?.revoked
+            if let paths = certPaths, let leaf = try? Data(contentsOf: paths.leaf) {
+                let r = await RevocationCheck.check(leaf: leaf, issuer: try? Data(contentsOf: paths.issuer), timeout: 5)
+                if let rv = r.revoked { revoked = rv; note("Revocation re-checked: \(rv ? "revoked" : "valid")") }
+            }
+            if phase == .finished { return }
+            // Late landing while we asked Apple: still a success.
+            if let scheme = checkScheme, UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!) {
+                note("Installed (check scheme answered late)")
                 learnDevice()
                 return done()
             }
+            let own = ProvisioningProfile.own
+            let facts = InstallDiagnosis.Facts(
+                moment: moment,
+                revoked: revoked,
+                expired: (certificate?.expires ?? .distantFuture) < Date() || (signedProfile?.expiration ?? .distantFuture) < Date(),
+                deviceIncluded: signedProfile?.includesThisDevice(),
+                signingTeam: signedProfile?.teamID ?? certificate?.teamID ?? "",
+                installedTeam: installedTeam,
+                replacing: replacing,
+                kind: certificate?.kind ?? .unknown,
+                developerModeOn: own.map { !$0.provisionsAllDevices && !$0.devices.isEmpty } ?? false,
+                freeBytes: LiveEngine.freeSpace(),
+                appBytes: signedBytes,
+                riskyEntitlements: riskyEntitlements,
+                iOS: UIDevice.current.systemVersion)
+            let v = InstallDiagnosis.verdict(facts)
+            diagnosing = false
+            fail(v.title, v.reason, v.action, detail: InstallDiagnosis.logLines(v).joined(separator: "\n"))
         }
-        // Nothing to confirm with: trust the finished transfer after a short grace.
-        if checkScheme == nil && !Workspace.available && elapsed > 5 {
-            note("Can't confirm the install on this iOS; assuming it worked")
-            return done()
-        }
-        if resignedDuringInstall, let back = activeAgainAt, Date().timeIntervalSince(back) > 8, now == nil || now?.isPlaceholder == true {
-            // We went inactive mid-install, came back, and the app isn't there: most likely iOS's "Unable to Install".
-            if !sawProgress || Workspace.installProgress(bundleID) == nil {
-                fail("iOS didn't install the app",
-                     "iOS refused it. The certificate may be revoked, this iPhone may not be in the profile, or a copy from another developer is installed.",
-                     "Check the certificate and Try Again")
-                return
-            }
-        }
-        if elapsed > installLimit {
-            fail("Install didn't finish", "iOS took too long to install the app.")
+    }
+
+    /// B18, B19: the download's size is known from its first bytes; stop early if the whole job can't fit, rather
+    /// than after minutes of downloading.
+    private func checkDownloadSpace(total: Int64) {
+        guard !downloadSpaceChecked, phase == .preparing else { return }
+        downloadSpaceChecked = true
+        guard let plan = SpacePlan.estimate(ipaBytes: total, unpackedBytes: nil, keepsIPA: false),
+              let free = LiveEngine.freeSpace() else { return }
+        let need = plan.needFree(onDisk: 0)
+        note("Space before download: need about \(SpacePlan.format(need)), \(SpacePlan.format(free)) free")
+        if free < need {
+            downloader?.cancel()
+            task?.cancel()
+            fail("Not enough space", plan.shortfallMessage(free: free), "Free up space")
         }
     }
 

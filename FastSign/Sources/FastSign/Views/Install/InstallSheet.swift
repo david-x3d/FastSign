@@ -327,6 +327,11 @@ private struct RingInstallView: View {
 
     // MARK: Buttons (same width, same height)
 
+    static var leaveHint: String {
+        if #available(iOS 26, *) { return "You can leave FastSign. iOS shows the progress until it's ready." }
+        return "You can leave FastSign. It keeps going and tells you when it's ready."
+    }
+
     @ViewBuilder private func buttons(phase: InstallPhase) -> some View {
         VStack(spacing: InstallMetrics.buttonGap) {
             Group {
@@ -349,7 +354,17 @@ private struct RingInstallView: View {
                     InstallButton(title: "Show Apple's Prompt Again", prominent: false) { model.engine.reopenPrompt() }
                 }
             case .running:
-                EmptyView()
+                if session.mayLeaveHint {
+                    // B10, B19: big jobs survive leaving FastSign, so say so rather than make people wait here.
+                    Text(Self.leaveHint)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.horizontal, 16)
+                } else {
+                    EmptyView()
+                }
             }
             }
             .transition(.offset(y: 16).combined(with: .opacity))

@@ -1,0 +1,203 @@
+import Foundation
+
+// Install-path decisions (InstallDiagnosis.swift, EntitlementPlanner's A14 list, InfoPlistEditor's A16 fix).
+// Called from runTests; one line per check.
+
+func runInstallTests(_ t: TestRun, work: URL) throws {
+    // MARK: A16: the install title is never empty.
+    t.check(InstallTitle.pick(["", "  ", nil, "Name"]) == "Name", "A16 empty and blank candidates are skipped")
+    t.check(InstallTitle.fromInfo(["CFBundleDisplayName": "", "CFBundleName": "", "CFBundleExecutable": "Exe"]) == "Exe",
+            "A16 DisplayName, Name, then Executable")
+    t.check(InstallTitle.fromInfo(["CFBundleDisplayName": " \n", "CFBundleName": "Syn"]) == "Syn", "A16 whitespace display name skipped")
+    t.check(InstallTitle.fromInfo(["CFBundleDisplayName": "Shown", "CFBundleName": "Syn"]) == "Shown", "A16 display name wins when set")
+    t.check(InstallTitle.fromInfo(["CFBundleIdentifier": "com.example.Foo"]) == "Foo", "A16 last resort: the bundle ID's last part")
+    t.check(InstallTitle.pick([nil, ""]) == "App", "A16 nothing at all: App")
+    t.check(InstallTitle.fromInfo(["CFBundleName": "Syn"], preferred: "  ") == "Syn", "A16 a blank catalogue title falls through")
+    t.check(InstallTitle.fromInfo(["CFBundleName": "Syn"], preferred: " Mine ") == "Mine", "A16 the caller's title wins, trimmed")
+
+    do {
+        let app = work.appendingPathComponent("a16/Syn.app")
+        try writePlist(["CFBundleIdentifier": "com.fastsign.syn", "CFBundleExecutable": "Syn", "CFBundleName": "Syn",
+                        "CFBundleDisplayName": "  "], app.appendingPathComponent("Info.plist"), .binary)
+        var plan = SigningPlan(finalBundleID: "com.fastsign.syn")
+        plan.bundles = [.init(relativePath: "/", originalID: "com.fastsign.syn", finalID: "com.fastsign.syn", entitlements: [:])]
+        let log = try InfoPlistEditor.apply(app: app, options: SignOptions(), plan: plan, checkScheme: nil)
+        let (got, _) = try readPlist(app.appendingPathComponent("Info.plist"))
+        t.check(got["CFBundleDisplayName"] == nil && got["CFBundleName"] as? String == "Syn",
+                "A16 a blank CFBundleDisplayName is removed from the signed app", "\(got)")
+        t.check(log.contains { $0.contains("empty CFBundleDisplayName") }, "A16 and logged", "\(log)")
+    }
+
+    // MARK: A14: entitlement install blocklist.
+    func profile(_ ents: [String: Any]) throws -> ProvisioningProfile {
+        var e = ents
+        e["application-identifier"] = "TEAM123456.*"
+        let plist: [String: Any] = ["Name": "t", "UUID": "u", "TeamIdentifier": ["TEAM123456"], "Entitlements": e]
+        return try ProvisioningProfile(data: PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0))
+    }
+    let media = "com.apple.developer.media-device-discovery-extension"
+    do {
+        let original: [String: Any] = [media: true, "com.apple.developer.siri": true]
+        var log: [String] = []
+        let bare = try profile([:])
+        let e = EntitlementPlanner.entitlements(for: "com.x.app", original: original, profile: bare, groupMap: [:], log: &log, label: "the app")
+        t.check(e[media] == nil, "A14 media device discovery stripped when the profile doesn't grant it")
+        t.check(log.contains { $0.contains("removed \(media)") && $0.contains("F#481") }, "A14 named in the log with its source", "\(log)")
+        t.check(log.contains { $0.contains("dropped com.apple.developer.siri") }, "A14 other ungranted keys keep the plain line")
+        var plan = SigningPlan(finalBundleID: "com.x.app")
+        plan.bundles = [.init(relativePath: "/", originalID: "com.x.app", finalID: "com.x.app", entitlements: e)]
+        t.check(EntitlementPlanner.riskyKept(plan).isEmpty, "A14 nothing risky left after stripping")
+
+        var log2: [String] = []
+        let granting = try profile([media: true])
+        let kept = EntitlementPlanner.entitlements(for: "com.x.app", original: original, profile: granting, groupMap: [:], log: &log2, label: "the app")
+        t.check(kept[media] as? Bool == true, "A14 kept when the profile grants it")
+        plan.bundles = [.init(relativePath: "/", originalID: "com.x.app", finalID: "com.x.app", entitlements: kept)]
+        t.check(EntitlementPlanner.riskyKept(plan) == [media], "A14 a granted blocklisted key is flagged for the diagnosis")
+        for (k, _) in EntitlementPlanner.installBlocklist {
+            t.check(!EntitlementPlanner.managed.contains(k), "A14 \(k) isn't one FastSign sets itself")
+        }
+    }
+
+    // MARK: H4, H6: InstallWatch.
+    do {
+        typealias Tick = InstallWatch.Tick
+        var w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        t.check(w.step(Tick(elapsed: 1, schemeAnswers: true)) == .installed("check scheme answers"), "H4 the check scheme answering is proof")
+
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        t.check(w.step(Tick(elapsed: 1, proxyShowsNewBuild: true)) == .waiting, "H4 an unreliable proxy isn't trusted")
+        w = InstallWatch(hasScheme: false, proxyReliable: true, limit: 120)
+        t.check(w.step(Tick(elapsed: 1, proxyShowsNewBuild: true)) == .installed("new build installed"), "H4 a working proxy is")
+
+        w = InstallWatch(hasScheme: false, proxyReliable: false, limit: 120)
+        t.check(w.step(Tick(elapsed: 3)) == .waiting && w.step(Tick(elapsed: 6)) == .assumed,
+                "H4 nothing to confirm with: assume after 5 s")
+
+        // Progress appears, vanishes, the app never answers: refused after the grace.
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        _ = w.step(Tick(elapsed: 1, progress: 0.3))
+        _ = w.step(Tick(elapsed: 2, progress: 0.66))
+        var v = w.step(Tick(elapsed: 3))
+        t.check(v == .waiting, "H6 progress just ended: wait", "\(v)")
+        v = w.step(Tick(elapsed: 14))
+        t.check(v == .waiting, "H6 11 s after: still waiting", "\(v)")
+        v = w.step(Tick(elapsed: 15))
+        if case .refused = v { t.check(true, "H6 12 s with no progress and no app: refused") } else { t.check(false, "H6 12 s with no progress and no app: refused", "\(v)") }
+
+        // iOS 27: progress stops at 62-72% and vanishes on success too; the scheme answering wins.
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        _ = w.step(Tick(elapsed: 1, progress: 0.62))
+        _ = w.step(Tick(elapsed: 2))
+        t.check(w.step(Tick(elapsed: 8, schemeAnswers: true)) == .installed("check scheme answers"), "H6 vanished progress then the app lands: installed")
+
+        // Progress comes back after a gap (iOS reports in bursts): not refused.
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        _ = w.step(Tick(elapsed: 1, progress: 0.2))
+        _ = w.step(Tick(elapsed: 2))
+        _ = w.step(Tick(elapsed: 10, progress: 0.4))
+        t.check(w.step(Tick(elapsed: 20)) == .waiting, "H6 a gap in progress resets the grace")
+
+        // The user looked away; no progress API on this iOS: never called refused, only timed out.
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        t.check(w.step(Tick(elapsed: 40, sinceActiveAgain: 30)) == .waiting, "H6 no progress API: leaving and coming back isn't a refusal")
+        t.check(w.step(Tick(elapsed: 121, sinceActiveAgain: 111)) == .timedOut, "H6 then the time limit")
+
+        // iOS's alert made FastSign inactive; back with nothing installing.
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        _ = w.step(Tick(elapsed: 1, progress: 0.5))
+        v = w.step(Tick(elapsed: 3, sinceActiveAgain: 8))
+        if case .refused = v { t.check(true, "H6 back from iOS's alert, nothing installing: refused") } else { t.check(false, "H6 back from iOS's alert, nothing installing: refused", "\(v)") }
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        _ = w.step(Tick(elapsed: 1, progress: 0.5))
+        t.check(w.step(Tick(elapsed: 3, progress: 0.6, sinceActiveAgain: 9)) == .waiting, "H6 back and still installing: wait")
+
+        t.check(InstallWatch.limit(bytes: 1_000_000_000) == 120 && InstallWatch.limit(bytes: 0) == 60, "H6 limit 60 s + 60 s per GB")
+    }
+
+    // MARK: A11, A13, A15: InstallDiagnosis.
+    do {
+        typealias F = InstallDiagnosis.Facts
+        func top(_ f: F) -> InstallDiagnosis.Cause { InstallDiagnosis.verdict(f).cause }
+        var f = F(moment: .refused, revoked: true, expired: true, deviceIncluded: false, signingTeam: "AAAAAAAAAA",
+                  installedTeam: "BBBBBBBBBB", replacing: true, kind: .adHoc)
+        t.check(top(f) == .revoked, "A11 revoked beats everything")
+        f.revoked = false
+        t.check(top(f) == .expired, "A11 then expired")
+        f.expired = false
+        t.check(top(f) == .deviceNotInProfile, "A11 then this iPhone missing from the profile")
+        f.deviceIncluded = nil
+        t.check(top(f) == .otherTeam, "A11 then another team's copy")
+        let team = InstallDiagnosis.verdict(f)
+        t.check(team.action == "Delete the old copy first; that clears its data", "A11 other team: delete the old copy, data warning", team.action)
+        f.installedTeam = "AAAAAAAAAA"
+        f.developerModeOn = true
+        t.check(top(f) == .unexplained, "A11 same team, nothing known: unexplained")
+        f.installedTeam = nil
+        t.check(top(f) == .maybeOtherTeam, "A11 a copy is there, its team unknown (iOS 27): say it may be in the way")
+        f.replacing = false
+        f.developerModeOn = false
+        t.check(top(f) == .developerMode, "C2 ad hoc without proof of Developer Mode: suggest it")
+        f.kind = .enterprise
+        t.check(top(f) == .unexplained, "C2 enterprise never needs Developer Mode")
+        f.freeBytes = 100_000_000
+        f.appBytes = 500_000_000
+        t.check(top(f) == .storage, "A11 short of space for installd")
+        let space = InstallDiagnosis.verdict(f)
+        t.check(space.action.hasPrefix("Free up ") && space.action.contains("MB"), "A11 storage names how much", space.action)
+        f.freeBytes = 10_000_000_000
+        f.riskyEntitlements = ["com.apple.developer.media-device-discovery-extension"]
+        let ent = InstallDiagnosis.verdict(f)
+        t.check(ent.cause == .entitlement && ent.reason.contains("media device discovery"), "A14 a granted risky entitlement is named", ent.reason)
+        f.riskyEntitlements = []
+        let unknown = InstallDiagnosis.verdict(f)
+        t.check(unknown.cause == .unexplained && unknown.action.contains("developer.apple.com") && unknown.action.contains("agreement"),
+                "A15 unexplained refusal lists accepting Apple's agreement", unknown.action)
+
+        var n = F(moment: .notFetched, iOS: "27.0.1")
+        t.check(top(n) == .iOS270, "A13 27.0, never fetched: the sandbox hand-off note")
+        n.iOS = "27.2"
+        t.check(top(n) == .iOS272, "A13 27.2, never fetched: try again note")
+        n.iOS = "27.3.1"
+        t.check(top(n) == .iOS272, "A13 later 27.x keeps the try again note")
+        n.iOS = "26.4"
+        t.check(top(n) == .unexplained, "A13 26.4: no version note")
+        n.revoked = true
+        t.check(top(n) == .unexplained, "A11 never fetched: revocation can't be why (iOS checks after fetching)")
+
+        // Copy rules: one sentence, never a code, no em dashes.
+        var all: [InstallDiagnosis.Verdict] = []
+        for c in InstallDiagnosis.Cause.allCases {
+            let (title, reason, action) = InstallDiagnosis.copy(c, F(moment: .refused, freeBytes: 0, appBytes: 1_000_000,
+                                                                       riskyEntitlements: ["x.y.z"]))
+            all.append(.init(cause: c, title: title, reason: reason, action: action, others: []))
+        }
+        for v in all {
+            let text = v.title + " " + v.reason + " " + v.action
+            t.check(!text.contains("\u{2014}") && !text.contains("0x") && !text.lowercased().contains("error"),
+                    "copy \(v.cause.rawValue): no em dash, code or 'error'", text)
+            t.check(v.reason.hasSuffix(".") && v.reason.filter { $0 == "." }.count == 1 + (v.reason.contains("27.") ? 1 : 0),
+                    "copy \(v.cause.rawValue): reason is one sentence", v.reason)
+            t.check(!v.action.hasSuffix("."), "copy \(v.cause.rawValue): action has no full stop (the screen adds one)", v.action)
+        }
+        let lines = InstallDiagnosis.logLines(InstallDiagnosis.verdict(F(moment: .refused, revoked: true, deviceIncluded: false)))
+        t.check(lines.first == "Most likely: revoked" && lines.last?.contains("deviceNotInProfile") == true, "A11 log keeps the runners-up", "\(lines)")
+    }
+
+    // MARK: C8: FastSign's own bundle ID against its profile.
+    do {
+        t.check(SignerSelfCheck.problem(bundleID: "dev.fastsign.app", profileAppID: "TEAM123456.*", teamID: "TEAM123456") == nil,
+                "C8 wildcard profile: fine")
+        t.check(SignerSelfCheck.problem(bundleID: "dev.fastsign.app", profileAppID: "TEAM123456.dev.fastsign.app", teamID: "TEAM123456") == nil,
+                "C8 explicit profile for FastSign's ID: fine")
+        let p = SignerSelfCheck.problem(bundleID: "com.seller.fastsign", profileAppID: "TEAM123456.com.seller.other", teamID: "TEAM123456")
+        t.check(p?.contains("com.seller.other") == true && p?.contains("Open in") == true, "C8 mismatch names the profile's ID and what breaks", p ?? "nil")
+        t.check(SignerSelfCheck.problem(bundleID: "x", profileAppID: nil, teamID: nil) == nil, "C8 no profile (simulator, App Store): nothing to say")
+    }
+
+    // MARK: Download failures without codes.
+    for code in [404, 403, 429, 503, 418] {
+        let c = DownloadCopy.http(code)
+        t.check(!c.reason.contains(String(code)) && !c.action.contains(String(code)), "download \(code): no code on screen", c.reason)
+    }
+}

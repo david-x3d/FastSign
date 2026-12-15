@@ -134,6 +134,17 @@ final class AppModel {
 
     @ObservationIgnored private var installTask: Task<Void, Never>?
 
+    /// B19: a Get was still running when FastSign last closed (iOS ended it in the background, or a crash).
+    /// Said once at the next launch so it never just vanishes.
+    var interruptedNotice: String?
+    @ObservationIgnored private static let inFlightKey = "install.inFlight"
+
+    /// C8: FastSign's own bundle ID doesn't match its profile's App ID. Shown once per signing, and in About.
+    let selfCheckProblem: String? = SignerSelfCheck.problem(bundleID: Bundle.main.bundleIdentifier ?? "",
+                                                            profileAppID: ProvisioningProfile.own?.applicationIdentifier,
+                                                            teamID: ProvisioningProfile.own?.teamID)
+    var showSelfCheck = false
+
     init(engine: any SigningEngine = EngineFactory.make()) {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
@@ -141,11 +152,40 @@ final class AppModel {
         indexLibrary()
         refreshEngine()
         showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
+        let d = UserDefaults.standard
+        Self.dropPersistedLaunchKeys(d)
+        let lens = d.string(forKey: "FSLens") != nil
+        if let title = d.string(forKey: Self.inFlightKey) {
+            d.removeObject(forKey: Self.inFlightKey)
+            if !lens {
+                interruptedNotice = "FastSign closed before \(title.isEmpty ? "the app" : title) finished installing. Tap Get to start again."
+            }
+        }
+        if let problem = selfCheckProblem, !lens {
+            let key = "selfCheck.shown." + (Bundle.main.bundleIdentifier ?? "") + "|" + (ProvisioningProfile.own?.uuid ?? "")
+            if !d.bool(forKey: key) {
+                d.set(true, forKey: key)
+                showSelfCheck = true
+                FSLog.engine.notice("self-check: \(problem, privacy: .public)")
+            }
+        }
         // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
         Notify.opened = { [weak self] in
             guard let self, self.session != nil else { return }
             self.showInstallSheet = true
         }
+    }
+
+    /// F20: the DEBUG launch keys (`-FSOpenURL`, `-FSLens`...) belong to one launch's arguments. If one ever lands
+    /// in the app's saved defaults (a tool writing the plist, an old build), every later launch would replay it, e.g.
+    /// opening an app page with no taps. Saved copies are removed; launch arguments still work.
+    private static func dropPersistedLaunchKeys(_ d: UserDefaults) {
+        guard let id = Bundle.main.bundleIdentifier, var saved = d.persistentDomain(forName: id) else { return }
+        let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle"].filter { saved[$0] != nil }
+        guard !stale.isEmpty else { return }
+        for k in stale { saved[k] = nil }
+        d.setPersistentDomain(saved, forName: id)
+        FSLog.engine.notice("removed saved launch keys: \(stale.joined(separator: ","), privacy: .public)")
     }
 
     // MARK: Engine mirrors
@@ -285,6 +325,22 @@ final class AppModel {
         return team == active
     }
 
+    /// A11: what Library knows when the engine can't see the installed copy (iOS 27's proxy, apps installed before
+    /// the engine's ledger): FastSign put another team's copy of this app on the iPhone. Said before Install,
+    /// because iOS won't replace it and only deleting it (and its data) clears the way.
+    func withLibraryChecks(_ checks: [PreflightCheck], bundleID: String) -> [PreflightCheck] {
+        #if DEBUG
+        if let lens = installWarnLens { return lens }
+        #endif
+        guard !checks.contains(where: { $0.id == "app.installed" }),
+              let rec = record(for: bundleID), let team = rec.teamID, !team.isEmpty,
+              let active = activeCertificate?.teamID, team != active else { return checks }
+        var out = checks
+        out.append(PreflightCheck(id: "app.installed", label: "Installed", value: rec.version, level: .warning,
+                                  detail: "FastSign installed this app with another developer's certificate, and iOS won't replace that copy. If it's still here, delete the old copy first; that clears its data."))
+        return out
+    }
+
     func removeRecord(_ app: InstalledApp) {
         library.removeAll { $0.id == app.id }
         #if DEBUG
@@ -371,7 +427,9 @@ final class AppModel {
         saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
 
         let stream = engine.install(request.source, title: request.title, options: request.options)
+        UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
         installTask = Task { [weak self] in
+            defer { UserDefaults.standard.removeObject(forKey: AppModel.inFlightKey) }
             for await stage in stream {
                 guard let self else { return }
                 s.receive(stage)
@@ -400,6 +458,7 @@ final class AppModel {
     }
 
     func cancel() {
+        UserDefaults.standard.removeObject(forKey: Self.inFlightKey)
         engine.cancel()
         installTask?.cancel()
         if let s = session, s.isRunning {
@@ -459,6 +518,14 @@ final class AppModel {
     }
     /// The running background lens (`-FSLens bg-*`), shown as a panel over Browse.
     var backgroundLens: BackgroundLens?
+    /// `-FSLens install-warn-team`: the pre-flight checks every app page shows instead of the engine's.
+    @ObservationIgnored var installWarnLens: [PreflightCheck]?
+
+    /// Lenses outside this file put their frozen install screen up here (`session` stays private(set)).
+    func showLensSession(_ s: InstallSession) {
+        session = s
+        showInstallSheet = true
+    }
 
     /// DEBUG lens: `-FSLens install-<state>` opens the install screen frozen at one state, using a real
     /// catalogue build (YouTube's Best Pick when the feed has it). No engine runs. Release builds have no lens.
@@ -468,6 +535,9 @@ final class AppModel {
         if name.hasPrefix("cert-") { return await openCertificateLens(name) }
         if name.hasPrefix("customise") { return await openCustomiseLens(name) }
         if name.hasPrefix("sources-") { return await openSourcesLens(name) }
+        if name.hasPrefix("install-fail-") || name == "install-warn-team" || name == "background-progress" {
+            return await openInstallDiagnosisLens(name)
+        }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?

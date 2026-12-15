@@ -67,8 +67,18 @@ struct SettingsSheet: View {
 }
 
 struct AboutView: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         List {
+            if let problem = model.selfCheckProblem {
+                // C8: said once at launch too; kept here so it can be read again.
+                Section {
+                    Text(problem).font(.body).foregroundStyle(.secondary)
+                } header: {
+                    Text("This copy of FastSign")
+                }
+            }
             Section {
                 HStack {
                     Text("Version")
@@ -86,7 +96,8 @@ struct AboutView: View {
                     }
                 }
             } footer: {
-                Text("Apps are signed on this \(Device.name). Your certificate never leaves it.")
+                // E11: docs/SELF-UPDATE.md has the whole story.
+                Text("Apps are signed on this \(Device.name). Your certificate never leaves it. A new build of FastSign keeps your certificates and apps when it has the same bundle ID and team as this one.")
             }
         }
         .listSectionSpacing(Theme.groupGap)

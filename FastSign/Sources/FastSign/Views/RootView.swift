@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
@@ -34,6 +35,10 @@ struct RootView: View {
             .onChange(of: scenePhase) { _, phase in
                 // Back in the foreground: revalidate the feed (it checks at most every few minutes).
                 if phase == .active { Task { await model.catalogue.revalidate() } }
+                // F20: FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts
+                // on Browse. Without this, iOS shows the last screen's snapshot while FastSign starts, which looked
+                // like FastSign reopening an app page by itself.
+                if phase == .background { UIApplication.shared.ignoreSnapshotOnNextApplicationLaunch() }
             }
             .fullScreenCover(isPresented: Binding(get: { model.showInstallSheet && !installAsSheet },
                                                   set: { model.showInstallSheet = $0 }),
@@ -70,6 +75,18 @@ struct RootView: View {
                     }
                 }
                 .padSheet()
+            }
+            .alert("Install didn't finish", isPresented: Binding(get: { model.interruptedNotice != nil },
+                                                                set: { if !$0 { model.interruptedNotice = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.interruptedNotice ?? "")
+            }
+            .alert("This copy of FastSign", isPresented: Binding(get: { model.showSelfCheck && model.interruptedNotice == nil },
+                                                                set: { if !$0 { model.showSelfCheck = false } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.selfCheckProblem ?? "")
             }
             .alert("Couldn't open that", isPresented: Binding(get: { model.importError != nil },
                                                              set: { if !$0 { model.importError = nil } })) {

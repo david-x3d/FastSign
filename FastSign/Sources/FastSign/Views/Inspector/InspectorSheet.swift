@@ -40,8 +40,9 @@ struct InspectorSheet: View {
         }
         .presentationDetents([.large])
         .task {
-            let r = await model.engine.preflight(inspection, sizeBytes: inspection.sizeBytes,
-                                                 minimumOS: inspection.minimumOS, bundleID: inspection.bundleID)
+            let r = model.withLibraryChecks(await model.engine.preflight(inspection, sizeBytes: inspection.sizeBytes,
+                                                 minimumOS: inspection.minimumOS, bundleID: inspection.bundleID),
+                                            bundleID: inspection.bundleID)
             withAnimation(Theme.smooth) { checks = r; checked = true }
         }
     }

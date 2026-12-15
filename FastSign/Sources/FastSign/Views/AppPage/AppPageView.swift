@@ -128,7 +128,7 @@ struct AppPageView: View {
     }
 
     @ViewBuilder private func subtitle(build: CatalogueBuild, groupName: String) -> some View {
-        let variant = NameCleaner.variant(build, groupName: groupName)
+        let variant = model.catalogue.variant(of: build)
         if build.pickNote != nil {
             let suffix = variant.map { " \u{00B7} " + $0 } ?? ""
             Text("\(Image(systemName: "asterisk")) Best Pick\(suffix)")
@@ -196,7 +196,7 @@ struct AppPageView: View {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, b in
                     Button { select(b) } label: {
                         HStack(spacing: 12) {
-                            Text(NameCleaner.variant(b, groupName: groupName) ?? groupName)
+                            Text(model.catalogue.variant(of: b) ?? groupName)
                                 .font(.body)
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
@@ -246,9 +246,15 @@ struct PrimaryGetButton: View {
         let state = model.getState(bundleID: build.bundleID, version: build.version)
         ZStack {
             switch state {
-            case .progress(let p):
-                ProgressCapsule(progress: p, label: progressLabel)
-                    .onTapGesture { model.showInstallSheet = true }
+            case .progress:
+                Group {
+                    if let s = model.session(for: build.bundleID) {
+                        LiveProgressCapsule(session: s)
+                    } else {
+                        ProgressCapsule(progress: 0, label: "")
+                    }
+                }
+                .onTapGesture { model.showInstallSheet = true }
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             case .open:
                 PrimaryButton(title: "Open") { model.open(build.bundleID) }
@@ -265,13 +271,21 @@ struct PrimaryGetButton: View {
         }
         .animation(Theme.morph, value: state)
     }
+}
 
-    private var progressLabel: String {
-        guard let s = model.session(for: build.bundleID) else { return "" }
-        for step in InstallSession.Step.allCases where s.state(of: step) == .active {
-            return s.label(for: step)
+/// ProgressCapsule following a running session. Reads the stage and progress here, not in the page.
+struct LiveProgressCapsule: View {
+    let session: InstallSession
+
+    var body: some View {
+        ProgressCapsule(progress: session.progress, label: label)
+    }
+
+    private var label: String {
+        for step in InstallSession.Step.allCases where session.state(of: step) == .active {
+            return session.label(for: step)
         }
-        return s.label(for: .sign)
+        return session.label(for: .sign)
     }
 }
 

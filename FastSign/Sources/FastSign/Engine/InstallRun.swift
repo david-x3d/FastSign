@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -143,6 +144,21 @@ final class InstallRun {
                 return
             }
             downloader = nil
+            // The feed's hash, when it gave one: never sign a file that isn't the one the catalogue lists.
+            if let expected = options.expectedSHA256?.lowercased(), !expected.isEmpty {
+                let actual = await Task.detached(priority: .userInitiated) { Self.sha256Hex(of: ipa) }.value
+                if Task.isCancelled || phase == .finished { return }
+                guard let actual else {
+                    fail("Download failed", "FastSign couldn't read the downloaded app.", detail: "sha256: file unreadable")
+                    return
+                }
+                guard actual == expected else {
+                    fail("Download didn't check out", "The file isn't the one the catalogue lists, so it wasn't signed.",
+                         detail: "sha256 expected \(expected), got \(actual)")
+                    return
+                }
+                note("sha256 verified")
+            }
         }
         if Task.isCancelled || phase == .finished { return }
 
@@ -367,6 +383,22 @@ final class InstallRun {
         defer { session.finishTasksAndInvalidate() }
         guard let (_, resp) = try? await session.data(for: req) else { return false }
         return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+}
+
+extension InstallRun {
+    /// Streams the file through SHA-256 in 1 MB reads (IPAs can be several GB). nil if it can't be read.
+    nonisolated static func sha256Hex(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk: Data?
+            do { chunk = try autoreleasepool { try handle.read(upToCount: 1 << 20) } } catch { return nil }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 

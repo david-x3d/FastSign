@@ -74,7 +74,7 @@ struct LibraryView: View {
             AppRow(iconURL: app.iconURL, iconData: app.iconPNG, title: app.name,
                    subtitle: subtitle, showsSeparator: !last) {
                 if let s = model.session(for: app.originalBundleID), s.isRunning {
-                    ProgressRing(progress: s.progress).frame(width: 74)
+                    LiveRing(session: s).frame(width: 74)
                 } else if let update {
                     Button("Update") { model.get(update) }
                         .buttonStyle(RowButtonStyle())

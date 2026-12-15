@@ -60,6 +60,7 @@ final class CatalogueStore {
     @ObservationIgnored private let feed = FeedClient()
     @ObservationIgnored private var feedTrending: [TrendingItem]?
     @ObservationIgnored private var inFlight = false
+    @ObservationIgnored private var searchIndex = SearchIndex()
 
     init() {
         sources = Disk.load([SourceRecord].self, "sources.json") ?? []
@@ -69,12 +70,15 @@ final class CatalogueStore {
 
     func group(for bundleID: String) -> AppGroup? { groups[bundleID.lowercased()] }
 
-    func displayName(for bundleID: String, fallback: String) -> String {
-        groups[bundleID.lowercased()]?.name ?? fallback
+    /// The fallback is only worked out when the app has no group yet.
+    func displayName(for bundleID: String, fallback: @autoclosure () -> String) -> String {
+        groups[bundleID.lowercased()]?.name ?? fallback()
     }
 
+    /// Cached per group when the catalogue is built (see AppGroup.variants).
     func variant(of build: CatalogueBuild) -> String? {
-        NameCleaner.variant(build, groupName: group(for: build.bundleID)?.name ?? NameCleaner.base(build.rawName))
+        if let g = group(for: build.bundleID) { return g.variant(of: build) }
+        return NameCleaner.variant(build, groupName: NameCleaner.base(build.rawName))
     }
 
     /// Fill gaps a home-feed build has (min iOS) from the full catalogue.
@@ -86,20 +90,13 @@ final class CatalogueStore {
         return b
     }
 
-    func search(_ query: String, limit: Int = 60) -> [AppGroup] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        var scored: [(Int, AppGroup)] = []
-        for g in groups.values {
-            var score = 0
-            if g.name.range(of: q, options: opts.union(.anchored)) != nil { score = 300 }
-            else if g.name.range(of: q, options: opts) != nil { score = 200 }
-            else if g.builds.contains(where: { $0.rawName.range(of: q, options: opts) != nil }) { score = 100 }
-            guard score > 0 else { continue }
-            scored.append((score + min(g.builds.count, 99), g))
-        }
-        return scored.sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1.name < $1.1.name }.prefix(limit).map(\.1)
+    /// Matching runs off the main actor on the prebuilt index. Cancelling the calling task (a newer keystroke)
+    /// stops the scan; the caller should drop the result when cancelled.
+    func search(_ query: String, limit: Int = 60) async -> [AppGroup] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let index = searchIndex
+        let task = Task.detached(priority: .userInitiated) { index.search(query, limit: limit) }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     // MARK: Loading
@@ -162,11 +159,13 @@ final class CatalogueStore {
                 guard let b = FeedParse.build(from: row, hostedBase: base) else { return nil }
                 return TrendingItem(rank: i + 1, trend: .init(appId: row.id, name: b.rawName, downloads: row.downloads ?? 0), build: b)
             }
-            phase = .ready
+            if phase != .ready { phase = .ready }
             regroup()
         case .builds(let builds, let complete):
             fastSignBuilds = builds
-            fullyLoaded = complete && !builds.isEmpty
+            // Streaming sends many of these: only notify observers when the flag really changes.
+            let full = complete && !builds.isEmpty
+            if fullyLoaded != full { fullyLoaded = full }
             regroup()
         }
     }
@@ -179,7 +178,7 @@ final class CatalogueStore {
             if let cached = Disk.loadData("home.json", in: .caches), let feed = try? JSONDecoder().decode(HomeFeed.self, from: cached) {
                 apply(home: feed)
             }
-            if let cached = Disk.loadData("repo.json", in: .caches) {
+            if let cached = await Task.detached(priority: .utility, operation: { Disk.loadData("repo.json", in: .caches) }).value {
                 let builds = await Self.decodeRepo(cached, sourceURL: FastSignFeeds.repoFull, fallback: FastSignFeeds.sourceName)
                 if !builds.isEmpty { fastSignBuilds = builds; fullyLoaded = true; regroup() }
             }
@@ -214,8 +213,8 @@ final class CatalogueStore {
             if !builds.isEmpty {
                 fastSignBuilds = builds
                 fullyLoaded = true
-                Disk.saveData(data, "repo.json", in: .caches)
                 regroup()
+                Task.detached(priority: .utility) { Disk.saveData(data, "repo.json", in: .caches) }
             }
         }
     }
@@ -234,54 +233,75 @@ final class CatalogueStore {
         }.value
     }
 
-    @ObservationIgnored private var regroupGeneration = 0
+    @ObservationIgnored private var regrouping = false
+    @ObservationIgnored private var regroupAgain = false
 
-    /// Grouping ~20,000 builds runs off the main thread; the newest request wins.
+    /// Grouping ~20,000 builds (plus names, variants and the search index) runs off the main actor. One pass
+    /// at a time: requests that arrive meanwhile collapse into one more pass with the newest inputs. Each pass
+    /// lands on the main actor in a single update, never row by row.
     private func regroup() {
-        regroupGeneration += 1
-        let generation = regroupGeneration
-        // Home builds first so picks keep their pick note when deduplicated by download URL.
-        var combined = picks + latest + fastSignBuilds
-        for (_, list) in sourceBuilds { combined += list }
-        let all = combined
-        let names = storeNames
-        let fastSign = fastSignBuilds
-        let trends = home?.trending ?? []
-        let preset = feedTrending
+        if regrouping { regroupAgain = true; return }
+        regrouping = true
         Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                Self.compute(all: all, storeNames: names, fastSign: fastSign, trends: trends, presetTrending: preset)
-            }.value
-            guard generation == regroupGeneration else { return }
-            groups = result.groups
-            buildCount = result.buildCount
-            trending = result.trending
+            repeat {
+                regroupAgain = false
+                // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
+                let input = RegroupInput(picks: picks, latest: latest, fastSign: fastSignBuilds,
+                                         sources: Array(sourceBuilds.values), storeNames: storeNames,
+                                         trends: home?.trending ?? [], presetTrending: feedTrending)
+                let result = await Task.detached(priority: .userInitiated) { Self.compute(input) }.value
+                publish(result)
+            } while regroupAgain
+            regrouping = false
         }
+    }
+
+    private func publish(_ result: Computed) {
+        searchIndex = result.searchIndex
+        groups = result.groups
+        if buildCount != result.buildCount { buildCount = result.buildCount }
+        if trending != result.trending { trending = result.trending }
+    }
+
+    private struct RegroupInput: Sendable {
+        var picks: [CatalogueBuild]
+        var latest: [CatalogueBuild]
+        var fastSign: [CatalogueBuild]
+        var sources: [[CatalogueBuild]]
+        var storeNames: [String: String]
+        var trends: [HomeFeed.Trend]
+        var presetTrending: [TrendingItem]?
     }
 
     private struct Computed: Sendable {
         var groups: [String: AppGroup]
         var buildCount: Int
         var trending: [TrendingItem]
+        var searchIndex: SearchIndex
     }
 
-    nonisolated private static func compute(all: [CatalogueBuild], storeNames: [String: String],
-                                            fastSign: [CatalogueBuild], trends: [HomeFeed.Trend],
-                                            presetTrending: [TrendingItem]?) -> Computed {
+    nonisolated private static func compute(_ input: RegroupInput) -> Computed {
+        // Home builds first so picks keep their pick note when deduplicated by download URL.
+        var all = input.picks + input.latest + input.fastSign
+        for list in input.sources { all += list }
         var g = Grouping.groups(all)
         for (key, value) in g {
-            if let name = storeNames[key], !name.isEmpty, value.builds.allSatisfy({ $0.pickNote == nil && $0.displayName == nil }) {
-                g[key]?.name = name
+            if let name = input.storeNames[key], !name.isEmpty, value.builds.allSatisfy({ $0.pickNote == nil && $0.displayName == nil }) {
+                g[key] = AppGroup(id: key, name: name, builds: value.builds)
             }
         }
-        if let presetTrending {
-            return Computed(groups: g, buildCount: g.values.reduce(0) { $0 + $1.builds.count }, trending: presetTrending)
+        let count = g.values.reduce(0) { $0 + $1.builds.count }
+        let index = SearchIndex.build(g)
+        if let presetTrending = input.presetTrending {
+            return Computed(groups: g, buildCount: count, trending: presetTrending, searchIndex: index)
         }
+        let fastSign = input.fastSign
+        let trends = input.trends
         var byName: [String: CatalogueBuild] = [:]
         for b in fastSign where byName[b.rawName] == nil { byName[b.rawName] = b }
         // Trending lists only appId, name and downloads: resolve each by its exact raw name in the catalogue.
         let trending = trends.enumerated().map { i, t in TrendingItem(rank: i + 1, trend: t, build: byName[t.name]) }
-        return Computed(groups: g, buildCount: g.values.reduce(0) { $0 + $1.builds.count }, trending: trending)
+        return Computed(groups: g, buildCount: count, trending: trending, searchIndex: index)
     }
 
     static let appleNameLookup = false
@@ -326,8 +346,8 @@ final class CatalogueStore {
 
     func loadUserSources() async {
         for s in sources {
-            if let data = try? await Net.get(s.url), let feed = try? JSONDecoder().decode(AltSource.self, from: data) {
-                sourceBuilds[s.id] = FeedParse.builds(from: feed, sourceURL: s.url, fallbackSource: feed.name)
+            if let data = try? await Net.get(s.url), let parsed = await Self.decodeSource(data, sourceURL: s.url) {
+                sourceBuilds[s.id] = parsed.builds
             }
         }
         regroup()
@@ -353,16 +373,32 @@ final class CatalogueStore {
         }
         if url.host() == "fastsign.dev" || sources.contains(where: { $0.url == url }) { throw SourceError.duplicate }
         let data = try await Net.get(url)
-        guard let feed = try? JSONDecoder().decode(AltSource.self, from: data), let apps = feed.apps, !apps.isEmpty else {
+        guard let parsed = await Self.decodeSource(data, sourceURL: url), parsed.appCount > 0 else {
             throw SourceError.notASource
         }
-        let record = SourceRecord(url: url, name: feed.name ?? url.host() ?? url.absoluteString,
-                                  iconURL: feed.iconURL.flatMap(URL.init(string:)), appCount: apps.count, addedAt: .now)
+        let record = SourceRecord(url: url, name: parsed.name ?? url.host() ?? url.absoluteString,
+                                  iconURL: parsed.iconURL, appCount: parsed.appCount, addedAt: .now)
         sources.append(record)
-        sourceBuilds[record.id] = FeedParse.builds(from: feed, sourceURL: url, fallbackSource: feed.name)
+        sourceBuilds[record.id] = parsed.builds
         Disk.save(sources, "sources.json")
         regroup()
         return record
+    }
+
+    private struct ParsedSource: Sendable {
+        var name: String?
+        var iconURL: URL?
+        var appCount: Int
+        var builds: [CatalogueBuild]
+    }
+
+    /// A user source's JSON can be megabytes: decode and parse it off the main actor.
+    nonisolated private static func decodeSource(_ data: Data, sourceURL: URL) async -> ParsedSource? {
+        await Task.detached(priority: .utility) {
+            guard let feed = try? JSONDecoder().decode(AltSource.self, from: data) else { return nil }
+            return ParsedSource(name: feed.name, iconURL: feed.iconURL.flatMap(URL.init(string:)), appCount: feed.apps?.count ?? 0,
+                                builds: FeedParse.builds(from: feed, sourceURL: sourceURL, fallbackSource: feed.name))
+        }.value
     }
 
     func removeSource(_ record: SourceRecord) {

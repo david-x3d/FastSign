@@ -62,7 +62,10 @@ final class AppModel {
     var tab: AppTab = .browse
     private(set) var certificates: [Certificate] = []
     private(set) var activeCertificate: Certificate?
-    private(set) var library: [InstalledApp] = []
+    private(set) var library: [InstalledApp] = [] { didSet { indexLibrary() } }
+    /// record(for:) without a scan per row: lower-cased original bundle ID to the first primary (not second copy)
+    /// record, in library order.
+    private(set) var recordByBundleID: [String: InstalledApp] = [:]
     private(set) var prefs: Preferences
 
     /// The Get in flight (one at a time: the engine has a single cancel()).
@@ -85,6 +88,7 @@ final class AppModel {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
         library = Disk.load([InstalledApp].self, "library.json") ?? []
+        indexLibrary()
         refreshEngine()
         showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
     }
@@ -126,13 +130,24 @@ final class AppModel {
     }
 
     func rememberedOptions(for bundleID: String) -> SignOptions {
-        prefs.options[bundleID.lowercased()] ?? SignOptions()
+        var o = prefs.options[bundleID.lowercased()] ?? SignOptions()
+        o.expectedSHA256 = nil      // belongs to one build, never remembered
+        return o
     }
 
     // MARK: Library
 
+    private func indexLibrary() {
+        var index: [String: InstalledApp] = [:]
+        for app in library where !app.secondCopy {
+            let key = app.originalBundleID.lowercased()
+            if index[key] == nil { index[key] = app }
+        }
+        recordByBundleID = index
+    }
+
     func record(for bundleID: String) -> InstalledApp? {
-        library.first { $0.originalBundleID.caseInsensitiveCompare(bundleID) == .orderedSame && !$0.secondCopy }
+        recordByBundleID[bundleID.lowercased()]
     }
 
     func isInstalled(_ bundleID: String) -> Bool {
@@ -176,13 +191,22 @@ final class AppModel {
 
     func request(for build: CatalogueBuild, options: SignOptions? = nil) -> InstallRequest {
         let b = catalogue.enriched(build)
+        var opts = options ?? rememberedOptions(for: b.bundleID)
+        // The feed's IPA hash, when known: the engine checks the download against it before signing.
+        opts.expectedSHA256 = b.facts?.sha256.flatMap(Self.sha256Hex)
         return InstallRequest(source: .remote(b.downloadURL),
                               title: catalogue.displayName(for: b.bundleID, fallback: NameCleaner.base(b.rawName)),
                               subtitle: catalogue.variant(of: b),
                               bundleID: b.bundleID, version: b.version, sizeBytes: b.size,
                               iconURL: b.iconURL, iconPNG: nil, sourceName: b.sourceName,
                               downloadURL: b.downloadURL,
-                              options: options ?? rememberedOptions(for: b.bundleID))
+                              options: opts)
+    }
+
+    /// 64 hex characters, lower-cased; anything else is ignored rather than failing every install.
+    private static func sha256Hex(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return t.count == 64 && t.allSatisfy(\.isHexDigit) ? t : nil
     }
 
     func get(_ build: CatalogueBuild) {
@@ -202,13 +226,15 @@ final class AppModel {
         let s = InstallSession(request: request, isFirstInstall: !prefs.hasInstalledOnce)
         session = s
         showInstallSheet = true
-        updatePrefs { $0.options[request.bundleID.lowercased()] = request.options }
+        var remembered = request.options
+        remembered.expectedSHA256 = nil
+        updatePrefs { $0.options[request.bundleID.lowercased()] = remembered }
 
         let stream = engine.install(request.source, title: request.title, options: request.options)
         installTask = Task { [weak self] in
             for await stage in stream {
                 guard let self else { return }
-                withAnimation(Theme.smooth) { s.apply(stage) }
+                s.receive(stage)
                 switch stage {
                 case .done: self.finished(s)
                 case .failed: self.warnings += 1

@@ -54,13 +54,93 @@ struct BuildFacts: Codable, Hashable, Sendable {
     var capabilities: [String]?
 }
 
-/// All builds of one app, grouped by bundle ID, newest first.
+/// All builds of one app, grouped by bundle ID, newest first. Everything a row shows is worked out once here,
+/// off the main actor, when the catalogue is built (never per render).
 struct AppGroup: Identifiable, Hashable, Sendable {
-    var id: String                 // lowercased bundle ID
-    var name: String               // clean app name
-    var builds: [CatalogueBuild]   // newest first
-    var iconURL: URL? { builds.first(where: { $0.iconURL != nil })?.iconURL }
+    let id: String                 // lowercased bundle ID
+    let name: String               // clean app name
+    let builds: [CatalogueBuild]   // newest first
+    let iconURL: URL?
+    /// Cleaned variant line per build (pick notes aside), keyed by `variantKey`. nil value = no variant.
+    let variants: [String: String?]
     var newest: CatalogueBuild { builds[0] }
+
+    init(id: String, name: String, builds: [CatalogueBuild]) {
+        self.id = id
+        self.name = name
+        self.builds = builds
+        iconURL = builds.first(where: { $0.iconURL != nil })?.iconURL
+        var v: [String: String?] = [:]
+        v.reserveCapacity(builds.count)
+        for b in builds {
+            let key = Self.variantKey(b)
+            if v[key] == nil { v[key] = .some(NameCleaner.cleanVariant(rawName: b.rawName, source: b.sourceName, groupName: name)) }
+        }
+        variants = v
+    }
+
+    /// The cleaned variant depends only on the raw name and source (plus the group name).
+    static func variantKey(_ b: CatalogueBuild) -> String { b.rawName + "\u{1F}" + b.sourceName }
+
+    /// Same answer as NameCleaner.variant(build, groupName: name), from the cache when the build is known.
+    func variant(of build: CatalogueBuild) -> String? {
+        if let pick = NameCleaner.pickVariant(build) { return pick }
+        if let cached = variants[Self.variantKey(build)] { return cached }
+        return NameCleaner.cleanVariant(rawName: build.rawName, source: build.sourceName, groupName: name)
+    }
+}
+
+/// Search over the catalogue, built off the main actor with the groups. Names, raw build names and tweak names
+/// are lower-cased and diacritic-folded once, so a keystroke only does plain substring checks.
+struct SearchIndex: Sendable {
+    struct Entry: Sendable {
+        var name: String           // folded group name
+        var raws: [String]         // folded raw build names and tweak names, unique
+        var bundleID: String       // lowercased
+        var group: AppGroup
+    }
+    var entries: [Entry] = []
+
+    static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    static func build(_ groups: [String: AppGroup]) -> SearchIndex {
+        var out: [Entry] = []
+        out.reserveCapacity(groups.count)
+        for g in groups.values {
+            var seen = Set<String>()
+            var raws: [String] = []
+            for b in g.builds {
+                for text in [b.rawName] + (b.facts?.tweaks ?? []) {
+                    let f = fold(text)
+                    if !f.isEmpty, seen.insert(f).inserted { raws.append(f) }
+                }
+            }
+            out.append(Entry(name: fold(g.name), raws: raws, bundleID: g.id, group: g))
+        }
+        return SearchIndex(entries: out)
+    }
+
+    /// Name prefix, then name anywhere, then a build or tweak name (or a bundle ID, when the query has a dot).
+    /// More builds rank higher within a tier. Stops early when the task is cancelled (a newer keystroke).
+    func search(_ query: String, limit: Int) -> [AppGroup] {
+        let q = Self.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !q.isEmpty else { return [] }
+        let dotted = q.contains(".")
+        var scored: [(Int, AppGroup)] = []
+        for (i, e) in entries.enumerated() {
+            if i & 511 == 0, Task.isCancelled { return [] }
+            var score = 0
+            if e.name.hasPrefix(q) { score = 300 }
+            else if e.name.contains(q) { score = 200 }
+            else if e.raws.contains(where: { $0.contains(q) }) || (dotted && e.bundleID.contains(q)) { score = 100 }
+            guard score > 0 else { continue }
+            scored.append((score + min(e.group.builds.count, 99), e.group))
+        }
+        if Task.isCancelled { return [] }
+        return scored.sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1.name < $1.1.name }.prefix(limit).map(\.1)
+    }
 }
 
 // MARK: - Feed shapes (as served by fastsign.dev on 2026-12-15)
@@ -294,11 +374,19 @@ enum NameCleaner {
     }
 
     /// What makes this build different, on one line: "Sparkle 1.7.0", "YTKACE 1.2.2", or the cleaned raw name.
+    /// Rows use the cached copy on AppGroup (CatalogueStore.variant(of:)); this is the reference.
     static func variant(_ build: CatalogueBuild, groupName: String) -> String? {
-        if let note = build.pickNote, let first = note.components(separatedBy: " · ").first, !first.isEmpty {
-            return first
-        }
-        let clean = stripSourceSuffix(build.rawName, source: build.sourceName)
+        pickVariant(build) ?? cleanVariant(rawName: build.rawName, source: build.sourceName, groupName: groupName)
+    }
+
+    /// A Best Pick's variant: the first part of its note.
+    static func pickVariant(_ build: CatalogueBuild) -> String? {
+        guard let note = build.pickNote, let first = note.components(separatedBy: " · ").first, !first.isEmpty else { return nil }
+        return first
+    }
+
+    static func cleanVariant(rawName: String, source: String, groupName: String) -> String? {
+        let clean = stripSourceSuffix(rawName, source: source)
         if clean.caseInsensitiveCompare(groupName) == .orderedSame { return nil }
         let prefixParen = groupName + " ("
         if clean.hasPrefix(prefixParen), clean.hasSuffix(")") {

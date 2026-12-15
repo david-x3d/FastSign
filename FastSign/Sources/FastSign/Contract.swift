@@ -51,6 +51,9 @@ public struct SignOptions: Codable, Hashable, Sendable {
     public var displayName: String?      // nil = keep original
     public var secondCopy: Bool = false  // install alongside an existing copy (changes bundle ID)
     public var removeExtensions: [String] = []
+    /// Lower-case hex SHA-256 the downloaded IPA must match (from the app feed), checked before signing.
+    /// nil = not known. Set per Get, never remembered.
+    public var expectedSHA256: String? = nil
     public init() {}
 }
 

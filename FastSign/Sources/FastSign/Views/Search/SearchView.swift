@@ -38,9 +38,12 @@ struct SearchView: View {
             .task(id: "\(trimmed)|\(model.catalogue.buildCount)") {
                 let q = trimmed
                 guard !q.isEmpty else { results = []; searched = ""; return }
+                // Debounce: a newer keystroke cancels this task (and the search below) before it lands.
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled else { return }
-                results = model.catalogue.search(q)
+                let found = await model.catalogue.search(q)
+                guard !Task.isCancelled else { return }
+                results = found
                 searched = q
             }
         }
@@ -86,7 +89,7 @@ struct SearchView: View {
         let count = group.builds.count
         return NavigationLink(value: AppRoute(groupKey: group.id, buildID: newest.id)) {
             AppRow(iconURL: group.iconURL, title: group.name,
-                   subtitle: count == 1 ? (NameCleaner.variant(newest, groupName: group.name) ?? newest.version) : "\(count) builds",
+                   subtitle: count == 1 ? (group.variant(of: newest) ?? newest.version) : "\(count) builds",
                    showsSeparator: !last) {
                 RowGetButton(build: newest)
             }

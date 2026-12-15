@@ -115,7 +115,7 @@ private struct InstallAccessory: View {
                         } else if s.isDone {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.limeText)
                         } else {
-                            ProgressRing(progress: s.progress, size: 22, lineWidth: 2.5)
+                            LiveRing(session: s, size: 22, lineWidth: 2.5)
                         }
                     }
                     .font(.system(size: 20))

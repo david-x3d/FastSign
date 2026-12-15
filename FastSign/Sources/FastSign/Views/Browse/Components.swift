@@ -10,15 +10,17 @@ enum ListRoute: Hashable { case trending, latest, sources }
 
 // MARK: - Get state
 
+/// No progress figure in here on purpose: rows re-render when the state changes, and only the live ring
+/// (LiveRing, LiveProgressCapsule) follows each tick.
 enum GetState: Equatable {
     case get, update, open
-    case progress(Double)
+    case progress
     case blocked
 }
 
 extension AppModel {
     func getState(bundleID: String, version: String) -> GetState {
-        if let s = session(for: bundleID), s.isRunning { return .progress(s.progress) }
+        if let s = session(for: bundleID), s.isRunning { return .progress }
         if isBusy { return .blocked }
         if let r = record(for: bundleID), isInstalled(bundleID) {
             return VersionOrder.newer(version, than: r.version) ? .update : .open
@@ -59,6 +61,17 @@ struct ProgressRing: View {
     }
 }
 
+/// ProgressRing for a running session. The only view that reads the session's progress, so ticks redraw it alone.
+struct LiveRing: View {
+    let session: InstallSession
+    var size: CGFloat = 30
+    var lineWidth: CGFloat = 3
+
+    var body: some View {
+        ProgressRing(progress: session.progress, size: size, lineWidth: lineWidth)
+    }
+}
+
 /// The row action: 30pt neutral capsule (Get / Update / Open), or a ring while installing.
 struct RowGetButton: View {
     @Environment(AppModel.self) private var model
@@ -68,9 +81,12 @@ struct RowGetButton: View {
         let state = model.getState(bundleID: build.bundleID, version: build.version)
         Group {
             switch state {
-            case .progress(let p):
+            case .progress:
                 Button { model.showInstallSheet = true } label: {
-                    ProgressRing(progress: p).frame(width: 74, height: 30)
+                    Group {
+                        if let s = model.session(for: build.bundleID) { LiveRing(session: s) } else { ProgressRing(progress: 0) }
+                    }
+                    .frame(width: 74, height: 30)
                 }
                 .buttonStyle(.plain)
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
@@ -240,8 +256,12 @@ struct CardGetButton: View {
         } label: {
             Group {
                 switch state {
-                case .progress(let p):
-                    ProgressRing(progress: p, size: 24, lineWidth: 3)
+                case .progress:
+                    if let s = model.session(for: build.bundleID) {
+                        LiveRing(session: s, size: 24, lineWidth: 3)
+                    } else {
+                        ProgressRing(progress: 0, size: 24, lineWidth: 3)
+                    }
                 case .update: Text("Update")
                 case .open: Text("Open")
                 default: Text("Get")

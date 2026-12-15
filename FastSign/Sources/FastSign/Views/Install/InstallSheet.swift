@@ -45,12 +45,7 @@ struct InstallSheet: View {
 
 private extension InstallSession {
     /// Cancel only makes sense before Apple's prompt: after that iOS owns the install.
-    var canCancel: Bool {
-        switch stage {
-        case .queued, .downloading, .preparing, .signing, .verifying: true
-        default: false
-        }
-    }
+    var canCancel: Bool { beforeApproval }
 }
 
 // MARK: - Running

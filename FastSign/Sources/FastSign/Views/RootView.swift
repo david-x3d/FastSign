@@ -105,6 +105,7 @@ struct RootView: View {
                 Tab(value: AppTab.search, role: .search) { SearchView() }
             }
             .modifier(MinimiseTabBar())
+            .modifier(TabBarSearch())
         } else {
             TabView(selection: $model.tab) {
                 BrowseView()
@@ -117,6 +118,27 @@ struct RootView: View {
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }
                     .tag(AppTab.search)
             }
+        }
+    }
+}
+
+/// iOS 26: the search tab is a search field in the tab bar. `.searchable` sits on the TabView itself (on the tab's
+/// own NavigationStack it was a page search that never reached the bar, so the field didn't show), and choosing the
+/// tab brings the keyboard straight up, like Music and the App Store. Before 26, SearchView carries its own field.
+private struct TabBarSearch: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        @Bindable var model = model
+        if #available(iOS 26, *) {
+            content
+                .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)
+                .tabViewSearchActivation(.searchTabSelection)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit(of: .search) { model.recentSearches.add(model.searchQuery) }
+        } else {
+            content
         }
     }
 }
@@ -230,6 +252,7 @@ private struct PadTabView: View {
         // Design A: the sidebar shows by default in a regular window (the user can still collapse it).
         .defaultAdaptableTabBarPlacement(.sidebar)
         .modifier(MinimiseTabBar(inSidebar: sidebarShown))
+        .modifier(TabBarSearch())
         .tabViewSidebarBottomBar {
             if model.session != nil && !model.showInstallSheet {
                 InstallAccessory()

@@ -97,6 +97,9 @@ final class AppModel {
     let catalogue = CatalogueStore()
 
     var tab: AppTab = .browse
+    /// The search field's text. On iOS 26 the field lives in the tab bar (RootView), so it's held here, not in the page.
+    var searchQuery = ""
+    let recentSearches = RecentSearches()
     /// Browse's navigation, kept here so the iPad can hand a sidebar category's page to Browse when the window
     /// narrows to compact (RootView).
     var browsePath = NavigationPath()

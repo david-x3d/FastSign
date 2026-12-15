@@ -64,7 +64,7 @@ struct LibraryView: View {
                 }
                 .padSheet()
             }
-            // Phone (and compact iPad): the dialog as it always was. Regular iPad: it hangs off the row (removeDialog).
+            // Phone (and compact iPad): the dialog as it always was. Regular iPad: it hangs off the tile or row (TileRemoveDialog).
             .confirmationDialog("Remove from Library?", isPresented: Binding(get: { confirmForget != nil && !layout.regular },
                                                                               set: { if !$0 { confirmForget = nil } }),
                                 titleVisibility: .visible, presenting: confirmForget) { app in
@@ -136,94 +136,37 @@ struct LibraryView: View {
 
     // MARK: Apps
 
-    /// `margin` is the page's, or 0 inside the iPad's right column.
+    /// Direction D "Triage": Needs you only when something does, then a Home Screen
+    /// grid grouped by the day those apps stop opening. `margin` is the page's, or 0 inside the iPad's right column.
     @ViewBuilder private func apps(margin: CGFloat) -> some View {
-        SectionHeader(title: "Apps").padding(.bottom, 4)
         if model.library.isEmpty {
+            SectionHeader(title: "Apps")
             LibraryEmpty()
                 .padding(.horizontal, margin)
-                .padding(.top, 8)
-        } else {
-            let ordered = model.libraryOrdered
-            // At most one lime fill per screen: the first update, unless the certificate's Replace has it.
-            let limeID = certificateNeedsAction ? nil : ordered.first { model.update(for: $0) != nil }?.id
-            LazyVStack(spacing: 0) {
-                ForEach(Array(ordered.enumerated()), id: \.element.id) { i, app in
-                    libraryRow(app, last: i == ordered.count - 1, lime: app.id == limeID)
-                }
-            }
-            .padding(.horizontal, margin)
-        }
-    }
-
-    private func libraryRow(_ app: InstalledApp, last: Bool, lime: Bool) -> some View {
-        let update = model.update(for: app)
-        let subtitle: String = {
-            if let update {
-                return model.updateKeepsData(app) ? "\(update.version), keeps your data" : update.version
-            }
-            return [app.variant, app.version].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
-        }()
-        return NavigationLink(value: AppRoute(groupKey: app.originalBundleID.lowercased(), buildID: update?.id)) {
-            AppRow(iconURL: app.iconURL, iconData: app.iconPNG, title: app.name,
-                   subtitle: subtitle, showsSeparator: !last) {
-                if let s = model.session(for: app.originalBundleID), s.isRunning {
-                    LiveRing(session: s).frame(width: 74)
-                } else if let update {
-                    Button("Update") { model.get(update) }
-                        .buttonStyle(RowButtonStyle(lime: lime))
-                        .disabled(model.isBusy)
-                        .accessibilityLabel("Update \(app.name)")
-                } else {
-                    Button("Open") { model.open(app) }
-                        .buttonStyle(RowButtonStyle())
-                        .accessibilityLabel("Open \(app.name)")
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Remove from Library", systemImage: "minus.circle", role: .destructive) { confirmForget = app }
-        }
-        .modifier(removeDialog(for: app))
-    }
-
-    /// Regular iPad: "Remove from Library?" is a popover, so it points at the row it's about. It never
-    /// presents in compact width, where the stack-level dialog above does instead.
-    private func removeDialog(for app: InstalledApp) -> RowRemoveDialog {
-        RowRemoveDialog(isPresented: Binding(get: { layout.regular && confirmForget?.id == app.id },
-                                             set: { if !$0 { confirmForget = nil } })) {
-            model.removeRecord(app)
-        }
-    }
-}
-
-/// No apps yet: four empty icon slots, one line and the way to Browse.
-private struct LibraryEmpty: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 16) {
-                ForEach(0..<4, id: \.self) { _ in
-                    Squircle().fill(Color.primary.opacity(0.06)).frame(width: 48, height: 48)
-                }
-            }
-            .accessibilityHidden(true)
-            Text("Apps you get appear here")
-                .font(.headline)
-                .multilineTextAlignment(.center)
                 .padding(.top, 16)
-            Button("Browse") { model.tab = .browse }
-                .font(.body.weight(.semibold))
-                .controlSize(.large)
-                .glassAction()
-                .padding(.top, 24)
+        } else {
+            let triage = model.libraryTriage()
+            if !triage.needs.isEmpty {
+                // At most one lime fill per screen: the first update that keeps data, unless Replace has it.
+                let limeID = certificateNeedsAction ? nil : triage.needs.first { $0.isUpdateKeepingData }?.id
+                SectionHeader(title: "Needs you")
+                NeedsYouCard(needs: triage.needs, limeID: limeID, confirmForget: $confirmForget)
+                    .padding(.horizontal, margin)
+                    .padding(.top, 16)
+                    .padding(.bottom, triage.groups.isEmpty ? 0 : Theme.groupGap)
+            }
+            if !triage.groups.isEmpty {
+                SectionHeader(title: "Apps")
+                VStack(alignment: .leading, spacing: Theme.groupGap) {
+                    ForEach(triage.groups) { group in
+                        AppGridGroup(group: group, showsHeader: triage.showsGroupHeaders,
+                                     sharedNames: triage.sharedNames, confirmForget: $confirmForget)
+                    }
+                }
+                .padding(.horizontal, margin)
+                .padding(.top, 16)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 32)
-        .padding(.horizontal, Theme.margin)
-        .background(Theme.quietCard, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -267,7 +210,7 @@ struct SourcesView: View {
     }
 }
 
-private struct RowRemoveDialog: ViewModifier {
+struct RowRemoveDialog: ViewModifier {
     @Binding var isPresented: Bool
     let remove: () -> Void
 

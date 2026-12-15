@@ -67,6 +67,10 @@ struct LibraryTriage {
         var action: Action?
         var signer: AppSigner
         var id: String { app.id }
+        var isUpdateKeepingData: Bool {
+            if case .update(_, true) = action { return true }
+            return false
+        }
     }
 
     struct Group: Identifiable {

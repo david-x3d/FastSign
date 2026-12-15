@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-/// FastSign's own catalogue endpoints (checked live on 2026-12-15).
+/// FastSign's public catalogue files (checked live on 2026-12-15). The store (Feed/FeedClient.swift)
+/// replaces them; these stay as the fallback while the feed is missing, refusing or unreachable.
 enum FastSignFeeds {
     static let home = URL(string: "https://fastsign.dev/home.json")!          // picks, trending, latest (~30 KB)
     static let repoLite = URL(string: "https://fastsign.dev/repo.lite.json")! // AltStore format, newest 1,000 builds
@@ -27,7 +28,8 @@ struct SourceRecord: Codable, Hashable, Identifiable, Sendable {
     var addedAt: Date
 }
 
-/// The catalogue: FastSign's home feed and full repo plus every user source, grouped by bundle ID.
+/// The catalogue: FastSign's app feed (or, as a fallback, its public home feed and repo) plus every user source,
+/// grouped by bundle ID.
 @MainActor
 @Observable
 final class CatalogueStore {
@@ -42,11 +44,22 @@ final class CatalogueStore {
     private(set) var buildCount = 0
     private(set) var fullyLoaded = false
     private(set) var sources: [SourceRecord] = []
+    /// The store is what's showing (false = the plain files).
+    private(set) var usingFeed = false
+    private(set) var feedIndex: FeedIndex?
+    /// A line the user can act on ("Update FastSign ..."), else nil.
+    private(set) var feedNotice: String?
+
+    /// Browse has something to show.
+    var hasBrowse: Bool { home != nil || feedIndex != nil }
 
     @ObservationIgnored private var fastSignBuilds: [CatalogueBuild] = []
     @ObservationIgnored private var sourceBuilds: [String: [CatalogueBuild]] = [:]
     @ObservationIgnored private var storeNames: [String: String] = Disk.load([String: String].self, "app-names.json", in: .caches) ?? [:]
     @ObservationIgnored private var lookedUp = Set<String>()
+    @ObservationIgnored private let feed = FeedClient()
+    @ObservationIgnored private var feedTrending: [TrendingItem]?
+    @ObservationIgnored private var inFlight = false
 
     init() {
         sources = Disk.load([SourceRecord].self, "sources.json") ?? []
@@ -92,9 +105,74 @@ final class CatalogueStore {
     // MARK: Loading
 
     func load(force: Bool = false) async {
-        if phase == .loading { return }
+        if inFlight { return }
         if phase == .ready && !force { return }
-        phase = .loading
+        inFlight = true
+        defer { inFlight = false }
+        if !hasBrowse { phase = .loading }
+
+        if let feed {
+            // Cache first: the last good index and catalogue paint before any request.
+            if feedIndex == nil {
+                await feed.restore { event in await self.handle(event) }
+            }
+            do {
+                try await feed.refresh(force: force) { event in await self.handle(event) }
+                feedNotice = nil
+            } catch {
+                feedNotice = error.notice
+            }
+            if usingFeed {
+                phase = .ready
+                if fastSignBuilds.isEmpty {
+                    // Browse came from the feed but the catalogue didn't: search the public repo meanwhile.
+                    await loadPublicRepos()
+                } else {
+                    await loadUserSources()
+                }
+                return
+            }
+        }
+        await loadPublic(force: force)
+    }
+
+    /// Foreground check: cheap (If-None-Match, throttled in FeedClient), and only when the feed is in use.
+    func revalidate() async {
+        guard usingFeed, !inFlight, let feed else { return }
+        inFlight = true
+        defer { inFlight = false }
+        do {
+            try await feed.refresh(force: false) { event in await self.handle(event) }
+            feedNotice = nil
+        } catch {
+            feedNotice = error.notice
+        }
+    }
+
+    private func handle(_ event: FeedClient.Event) {
+        switch event {
+        case .index(let index):
+            feedIndex = index
+            usingFeed = true
+            home = nil
+            let base = index.hostedBase
+            picks = (index.picks ?? []).compactMap { FeedParse.build(from: $0, hostedBase: base) }
+            latest = (index.newest ?? []).compactMap { FeedParse.build(from: $0, hostedBase: base) }
+            feedTrending = (index.trending ?? []).enumerated().compactMap { i, row in
+                guard let b = FeedParse.build(from: row, hostedBase: base) else { return nil }
+                return TrendingItem(rank: i + 1, trend: .init(appId: row.id, name: b.rawName, downloads: row.downloads ?? 0), build: b)
+            }
+            phase = .ready
+            regroup()
+        case .builds(let builds, let complete):
+            fastSignBuilds = builds
+            fullyLoaded = complete && !builds.isEmpty
+            regroup()
+        }
+    }
+
+    /// The public files (home.json, repo.lite.json, repo.json): the app works before the feed is deployed.
+    private func loadPublic(force: Bool) async {
 
         // 1. Cached copies first, so Browse paints instantly on later launches.
         if !force, home == nil {
@@ -114,11 +192,18 @@ final class CatalogueStore {
             Disk.saveData(data, "home.json", in: .caches)
             apply(home: feed)
         } catch {
-            if home == nil { phase = .failed("Couldn't reach fastsign.dev. Check your connection and try again."); return }
+            if home == nil {
+                phase = .failed(feedNotice ?? "Couldn't reach fastsign.dev. Check your connection and try again.")
+                return
+            }
         }
         phase = .ready
+        await loadPublicRepos()
+        await resolveStoreNames()
+    }
 
-        // 3. Lite repo for grouping, then the full repo for search and every build.
+    /// Lite repo for grouping, then the full repo for search and every build.
+    private func loadPublicRepos() async {
         if !fullyLoaded, let data = try? await Net.get(FastSignFeeds.repoLite) {
             let builds = await Self.decodeRepo(data, sourceURL: FastSignFeeds.repoLite, fallback: FastSignFeeds.sourceName)
             if !builds.isEmpty { fastSignBuilds = builds; regroup() }
@@ -133,7 +218,6 @@ final class CatalogueStore {
                 regroup()
             }
         }
-        await resolveStoreNames()
     }
 
     private func apply(home feed: HomeFeed) {
@@ -163,9 +247,10 @@ final class CatalogueStore {
         let names = storeNames
         let fastSign = fastSignBuilds
         let trends = home?.trending ?? []
+        let preset = feedTrending
         Task {
             let result = await Task.detached(priority: .userInitiated) {
-                Self.compute(all: all, storeNames: names, fastSign: fastSign, trends: trends)
+                Self.compute(all: all, storeNames: names, fastSign: fastSign, trends: trends, presetTrending: preset)
             }.value
             guard generation == regroupGeneration else { return }
             groups = result.groups
@@ -181,12 +266,16 @@ final class CatalogueStore {
     }
 
     nonisolated private static func compute(all: [CatalogueBuild], storeNames: [String: String],
-                                            fastSign: [CatalogueBuild], trends: [HomeFeed.Trend]) -> Computed {
+                                            fastSign: [CatalogueBuild], trends: [HomeFeed.Trend],
+                                            presetTrending: [TrendingItem]?) -> Computed {
         var g = Grouping.groups(all)
         for (key, value) in g {
-            if let name = storeNames[key], !name.isEmpty, value.builds.allSatisfy({ $0.pickNote == nil }) {
+            if let name = storeNames[key], !name.isEmpty, value.builds.allSatisfy({ $0.pickNote == nil && $0.displayName == nil }) {
                 g[key]?.name = name
             }
+        }
+        if let presetTrending {
+            return Computed(groups: g, buildCount: g.values.reduce(0) { $0 + $1.builds.count }, trending: presetTrending)
         }
         var byName: [String: CatalogueBuild] = [:]
         for b in fastSign where byName[b.rawName] == nil { byName[b.rawName] = b }

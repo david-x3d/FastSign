@@ -6,3 +6,5 @@ xtool/
 *.ipa
 .swiftpm/
 secrets/
+FastSign/Sources/FastSign/Generated/
+__pycache__/

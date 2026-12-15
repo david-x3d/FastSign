@@ -35,7 +35,7 @@ struct BrowseView: View {
 
     @ViewBuilder private var content: some View {
         let c = model.catalogue
-        if c.home == nil {
+        if !c.hasBrowse {
             switch c.phase {
             case .failed(let message):
                 EmptyState(title: "Browse is offline", message: message)
@@ -67,6 +67,13 @@ struct BrowseView: View {
                         latestRow(build, last: i == min(c.latest.count, 12) - 1)
                     }
                     .padding(.horizontal, Theme.margin)
+                }
+                if let notice = c.feedNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 24)
                 }
                 if c.buildCount > 0 {
                     Text("\(Fmt.count(c.buildCount)) builds of \(Fmt.count(c.groups.count)) apps")

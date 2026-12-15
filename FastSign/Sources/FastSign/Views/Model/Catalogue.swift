@@ -2,7 +2,8 @@ import Foundation
 
 /// One downloadable build from any source (FastSign catalogue or an AltStore-format repo).
 struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
-    var id: String { downloadURL.absoluteString }
+    /// The feed's stable build id when known, else the download URL (hosted feed links rotate daily).
+    var id: String { feedID ?? downloadURL.absoluteString }
     var rawName: String
     var bundleID: String
     var developer: String
@@ -16,8 +17,41 @@ struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
     var sourceURL: URL?
     var appURL: URL?              // fastsign.dev/app/<id> when known
     var pickNote: String?
+    // FastSign app feed only.
+    var feedID: String?
+    var displayName: String?      // the app's real name, decided server-side
+    var facts: BuildFacts?        // from the IPA itself, before download
 
     var groupKey: String { bundleID.lowercased() }
+
+    /// Pre-flight input from feed facts, so checks run before the download. nil until the server has looked
+    /// inside the IPA. The engine inspects the real file again after download.
+    var inspection: AppInspection? {
+        guard let f = facts, let encrypted = f.encrypted else { return nil }
+        return AppInspection(name: displayName ?? rawName, bundleID: f.ipaBundleID ?? bundleID, version: version,
+                             build: f.build ?? "", minimumOS: minOS ?? "", sizeBytes: f.unpacked ?? size ?? 0,
+                             encrypted: encrypted, injectedLibraries: f.injected ?? [],
+                             extensions: f.extensions ?? [], iconPNG: nil)
+    }
+}
+
+/// What we know about the IPA. nil = unknown.
+struct BuildFacts: Codable, Hashable, Sendable {
+    var build: String?
+    var ipaBundleID: String?
+    var sha256: String?
+    var encrypted: Bool?
+    var arm64e: Bool?
+    var inspected = false         // the full inspection ran, so empty lists below mean "none"
+    var injected: [String]?
+    var tweaks: [String]?
+    var extensions: [String]?     // appex names
+    var hasWatchApp: Bool?
+    var hasAppClip: Bool?
+    var unpacked: Int64?
+    var category: String?
+    var deviceFamily: [Int]?
+    var capabilities: [String]?
 }
 
 /// All builds of one app, grouped by bundle ID, newest first.
@@ -121,6 +155,43 @@ enum FeedParse {
         }
     }
 
+    /// A FastSign feed row. Hosted builds need the newest index's hostedBase (its link token rotates).
+    static func build(from row: FeedRow, hostedBase: String?) -> CatalogueBuild? {
+        let link: String
+        if let ipa = row.ipa { link = ipa }
+        else if let hosted = row.hosted, let base = hostedBase { link = base + hosted }
+        else { return nil }
+        guard let downloadURL = URL(string: link), let bundleID = row.bundleID, !bundleID.isEmpty else { return nil }
+        let inspected = row.slices != nil
+        let known = { (list: [String]?) in list ?? (inspected ? [] : nil) }
+        let facts = BuildFacts(
+            build: row.build, ipaBundleID: row.ipaBundleID, sha256: row.sha256, encrypted: row.encrypted, arm64e: row.arm64e,
+            inspected: inspected, injected: known(row.injected), tweaks: row.tweaks,
+            extensions: known(row.extensions?.compactMap { $0.name ?? $0.bundleID }),
+            hasWatchApp: row.watch != nil ? true : (inspected ? false : nil),
+            hasAppClip: row.appClip != nil ? true : (inspected ? false : nil),
+            unpacked: row.unpacked, category: row.category, deviceFamily: row.deviceFamily, capabilities: row.capabilities)
+        let name = (row.pickName ?? row.displayName).flatMap { $0.isEmpty ? nil : $0 }
+        let developer = row.dev ?? ""
+        return CatalogueBuild(
+            rawName: row.tweak ?? name ?? bundleID,
+            bundleID: bundleID,
+            developer: developer,
+            version: row.version ?? "",
+            date: String((row.date ?? "").prefix(10)),
+            size: row.size,
+            minOS: row.minOS,
+            iconURL: row.icon.flatMap(URL.init(string:)),
+            downloadURL: downloadURL,
+            sourceName: NameCleaner.sourceLabel(developer),
+            sourceURL: row.source.flatMap(URL.init(string:)),
+            appURL: URL(string: "https://fastsign.dev/app/\(row.id)"),
+            pickNote: row.pickNote,
+            feedID: row.id,
+            displayName: name,
+            facts: facts)
+    }
+
     static func build(from app: HomeFeed.App) -> CatalogueBuild? {
         guard let url = URL(string: app.downloadURL) else { return nil }
         return CatalogueBuild(
@@ -192,6 +263,9 @@ enum NameCleaner {
     /// Candidates are bases and bracketed names; score = builds whose raw name contains it, plus a bonus when
     /// a build is called exactly that. A Best Pick's name always wins.
     static func groupName(_ builds: [CatalogueBuild]) -> String {
+        // The feed's real name (a Best Pick's first), decided server-side.
+        if let pick = builds.first(where: { $0.pickNote != nil && $0.displayName != nil }) { return pick.displayName! }
+        if let named = builds.first(where: { $0.displayName != nil }) { return named.displayName! }
         if let pick = builds.first(where: { $0.pickNote != nil }) { return pick.rawName }
         let names = builds.map { $0.rawName.lowercased() }
         var candidates = Set<String>()
@@ -239,19 +313,46 @@ enum NameCleaner {
 
 // MARK: - Versions
 
+/// E9: numeric components (1.5.9 < 1.5.14, 1.0 == 1.0.0, any length), then build number, then date.
 enum VersionOrder {
-    static func parts(_ v: String) -> [Int] {
-        v.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+    /// Digit runs with leading zeros dropped: "v2.01-beta3" -> ["2", "1", "3"].
+    static func parts(_ v: String) -> [Substring] {
+        v.split(whereSeparator: { !$0.isASCII || !$0.isNumber }).map { p in
+            let t = p.drop { $0 == "0" }
+            return t.isEmpty ? Substring("0") : t
+        }
     }
-    /// true when a is newer than b.
-    static func newer(_ a: String, than b: String) -> Bool {
+
+    /// -1, 0 or 1. Missing components count as 0. No overflow: digit strings compare by length, then text.
+    static func compare(_ a: String, _ b: String) -> Int {
         let x = parts(a), y = parts(b)
         for i in 0..<max(x.count, y.count) {
-            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
-            if l != r { return l > r }
+            let l = i < x.count ? x[i] : "0", r = i < y.count ? y[i] : "0"
+            if l.count != r.count { return l.count < r.count ? -1 : 1 }
+            if l != r { return l < r ? -1 : 1 }
         }
-        return false
+        return 0
     }
+
+    /// Version, then build number (CFBundleVersion, when both are known), then date (yyyy-MM-dd).
+    static func compare(version a: String, build ab: String?, date ad: String,
+                        version b: String, build bb: String?, date bd: String) -> Int {
+        let v = compare(a, b)
+        if v != 0 { return v }
+        if let ab, let bb, !ab.isEmpty, !bb.isEmpty {
+            let c = compare(ab, bb)
+            if c != 0 { return c }
+        }
+        if !ad.isEmpty, !bd.isEmpty, ad != bd { return ad < bd ? -1 : 1 }
+        return 0
+    }
+
+    static func compare(_ a: CatalogueBuild, _ b: CatalogueBuild) -> Int {
+        compare(version: a.version, build: a.facts?.build, date: a.date, version: b.version, build: b.facts?.build, date: b.date)
+    }
+
+    /// true when a is newer than b.
+    static func newer(_ a: String, than b: String) -> Bool { compare(a, b) > 0 }
 }
 
 // MARK: - Grouping
@@ -268,7 +369,7 @@ enum Grouping {
         for (key, list) in byKey {
             let sorted = list.sorted { l, r in
                 if l.date != r.date { return l.date > r.date }
-                return VersionOrder.newer(l.version, than: r.version)
+                return VersionOrder.compare(l, r) > 0
             }
             out[key] = AppGroup(id: key, name: NameCleaner.groupName(sorted), builds: sorted)
         }

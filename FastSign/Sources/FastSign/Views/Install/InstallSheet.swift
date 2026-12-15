@@ -169,8 +169,8 @@ private struct RingInstallView: View {
                 hero(scale: scale, waiting: waiting, phase: phase, width: m.textWidth)
                     .offset(y: centre - InstallMetrics.ring * scale / 2)
 
-                if waiting, session.isFirstInstall {
-                    Text("\u{201C}fastsign.dev\u{201D} is FastSign handing the app to iOS.")
+                if waiting, session.isFirstInstall || session.request.isSelfUpdate {
+                    Text(session.request.isSelfUpdate ? Self.selfUpdateLine : "\u{201C}fastsign.dev\u{201D} is FastSign handing the app to iOS.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -327,6 +327,9 @@ private struct RingInstallView: View {
 
     // MARK: Buttons (same width, same height)
 
+    /// E11: said while FastSign updates itself, because it really does close at the end.
+    static let selfUpdateLine = "FastSign will close to finish the update."
+
     static var leaveHint: String {
         if #available(iOS 26, *) { return "You can leave FastSign. iOS shows the progress until it's ready." }
         return "You can leave FastSign. It keeps going and tells you when it's ready."
@@ -354,7 +357,14 @@ private struct RingInstallView: View {
                     InstallButton(title: "Show Apple's Prompt Again", prominent: false) { model.engine.reopenPrompt() }
                 }
             case .running:
-                if session.mayLeaveHint {
+                if session.request.isSelfUpdate {
+                    Text(Self.selfUpdateLine)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.horizontal, 16)
+                } else if session.mayLeaveHint {
                     // B10, B19: big jobs survive leaving FastSign, so say so rather than make people wait here.
                     Text(Self.leaveHint)
                         .font(.footnote)

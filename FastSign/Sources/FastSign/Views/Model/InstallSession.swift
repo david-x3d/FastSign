@@ -15,6 +15,8 @@ struct InstallRequest: Hashable, Sendable {
     var sourceName: String?
     var downloadURL: URL?           // for updates later
     var options: SignOptions
+    /// E11: a newer FastSign over the running one (AppModel.startSelfUpdate). Never in the Library.
+    var isSelfUpdate = false
 }
 
 /// One Get, from tap to the last stage. Drives the install sheet and the in-place Get progress.

@@ -154,6 +154,9 @@ final class AppModel {
     var interruptedNotice: String?
     @ObservationIgnored private static let inFlightKey = "install.inFlight"
 
+    /// E11: what the Settings row offers, and what the last self-update came to (said once at launch).
+    let selfUpdate = SelfUpdateModel()
+
     /// C8: FastSign's own bundle ID doesn't match its profile's App ID. Shown once per signing, and in About.
     let selfCheckProblem: String? = SignerSelfCheck.problem(bundleID: Bundle.main.bundleIdentifier ?? "",
                                                             profileAppID: ProvisioningProfile.own?.applicationIdentifier,
@@ -172,9 +175,12 @@ final class AppModel {
         let d = UserDefaults.standard
         Self.dropPersistedLaunchKeys(d)
         let lens = d.string(forKey: "FSLens") != nil
+        // E11: a self-update ends with FastSign closing; this launch says how it went (before the notice below,
+        // which it replaces).
+        let selfUpdated = selfUpdate.readPendingAtLaunch()
         if let title = d.string(forKey: Self.inFlightKey) {
             d.removeObject(forKey: Self.inFlightKey)
-            if !lens {
+            if !lens, !selfUpdated {
                 interruptedNotice = "FastSign closed before \(title.isEmpty ? "the app" : title) finished installing. Tap Get to start again."
             }
         }
@@ -198,7 +204,9 @@ final class AppModel {
     /// opening an app page with no taps. Saved copies are removed; launch arguments still work.
     private static func dropPersistedLaunchKeys(_ d: UserDefaults) {
         guard let id = Bundle.main.bundleIdentifier, var saved = d.persistentDomain(forName: id) else { return }
-        let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle"].filter { saved[$0] != nil }
+        let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle", "FSSelfUpdate",
+                     "FSSelfUpdateAuto", "FSSelfUpdateAllowSame", "FSSelfUpdateSHA256", "FSSelfUpdateHandOff",
+                     "FSSelfUpdateSettle", "FSSelfUpdateExitDelay"].filter { saved[$0] != nil }
         guard !stale.isEmpty else { return }
         for k in stale { saved[k] = nil }
         d.setPersistentDomain(saved, forName: id)
@@ -480,11 +488,16 @@ final class AppModel {
         s.signer = activeCertificate     // a switch mid-install mustn't change whose app it is
         session = s
         showInstallSheet = true
-        // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
-        saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
-
-        let stream = engine.install(request.source, title: request.title, options: request.options)
-        UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
+        let stream: AsyncStream<InstallStage>
+        if request.isSelfUpdate, let updater = engine as? SelfUpdating {
+            // E11: signed as the running FastSign; it closes at the end, so no in-flight notice and no record.
+            stream = updater.installSelf(request.source, sha256: request.options.expectedSHA256)
+        } else {
+            // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
+            saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
+            stream = engine.install(request.source, title: request.title, options: request.options)
+            UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
+        }
         installTask = Task { [weak self] in
             defer { UserDefaults.standard.removeObject(forKey: AppModel.inFlightKey) }
             for await stage in stream {
@@ -670,6 +683,7 @@ final class AppModel {
         successes += 1
         updatePrefs { $0.hasInstalledOnce = true }
         let r = s.request
+        guard !r.isSelfUpdate else { return }
         // The engine's receipt says what really landed; the request's IDs are what was asked for.
         let receipt = engine.lastReceipt
         let installedID = receipt?.bundleID ?? r.options.bundleID ?? r.bundleID

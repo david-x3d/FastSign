@@ -41,6 +41,7 @@ struct SettingsSheet: View {
                     }
                     .pickerStyle(.menu)
                 }
+                if model.selfUpdate.state != .unconfigured { updateSection }
                 Section {
                     NavigationLink("About FastSign") { AboutView() }
                 }
@@ -58,6 +59,59 @@ struct SettingsSheet: View {
         .tint(.primary)
         .presentationDetents([.medium, .large])
         .presentationBackground(Theme.sheet)
+        .task { await model.selfUpdate.refresh() }
+        .alert(model.selfUpdate.blocked?.title ?? "", isPresented: Binding(get: { model.selfUpdate.blocked != nil },
+                                                                         set: { if !$0 { model.selfUpdate.blocked = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.selfUpdate.blocked?.reason ?? "")
+        }
+    }
+
+    /// E11: only when an update source is configured (none in release builds yet).
+    private var updateSection: some View {
+        let su = model.selfUpdate
+        let available = if case .available = su.state { true } else { false }
+        return Section {
+            Button {
+                switch model.prepareSelfUpdate() {
+                case .ready(let request):
+                    dismiss()
+                    // The install screen is RootView's cover: let this sheet go first.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(450))
+                        model.start(request)
+                    }
+                case .blocked(let problem): su.blocked = problem
+                case .noCertificate:
+                    dismiss()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(450))
+                        model.showCertificateSheet = true
+                    }
+                case .nothing: break
+                }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Update FastSign").foregroundStyle(available ? .primary : .secondary)
+                        Text(su.line).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if su.state == .checking {
+                        ProgressView()
+                    } else if let figure = su.figure {
+                        Text(figure).font(Mono.font(.body)).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .disabled(!available)
+            .accessibilityHint(available ? "Signs the update with your certificate. FastSign closes to finish it." : "")
+        } footer: {
+            Text("FastSign signs the update on this \(Device.name) with your certificate, then closes to finish it. Your certificates and apps stay.")
+        }
     }
 
     private var sourcesLine: String {

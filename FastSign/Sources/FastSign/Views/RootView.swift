@@ -23,6 +23,11 @@ struct RootView: View {
                 }
                 // `-FSOpenURL <link>`: the link as if tapped in Safari (onOpenURL's own path), for on-device checks
                 // of fastsign:// links; pymobiledevice3 can launch an app but not open a URL.
+                // `-FSSelfUpdate <link> -FSSelfUpdateAuto YES`: the self-update starts by itself (E11 device tests).
+                if UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto"), !model.lensStarted {
+                    model.lensStarted = true
+                    Task { await model.autoStartSelfUpdate() }
+                }
                 if let s = UserDefaults.standard.string(forKey: "FSOpenURL"), let url = URL(string: s), !model.lensStarted {
                     model.lensStarted = true
                     Task {
@@ -86,7 +91,17 @@ struct RootView: View {
             } message: {
                 Text(model.interruptedNotice ?? "")
             }
-            .alert("This copy of FastSign", isPresented: Binding(get: { model.showSelfCheck && model.interruptedNotice == nil },
+            .alert(model.selfUpdate.notice?.title ?? "FastSign", isPresented: Binding(get: { model.selfUpdate.notice != nil },
+                                                                                       set: { if !$0 { model.selfUpdate.notice = nil } })) {
+                if model.selfUpdate.notice?.showLog == true {
+                    Button("Copy Log") { UIPasteboard.general.string = model.selfUpdate.lastLog }
+                }
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.selfUpdate.notice?.message ?? "")
+            }
+            .alert("This copy of FastSign", isPresented: Binding(get: { model.showSelfCheck && model.interruptedNotice == nil
+                                                                    && model.selfUpdate.notice == nil },
                                                                 set: { if !$0 { model.showSelfCheck = false } })) {
                 Button("OK", role: .cancel) {}
             } message: {

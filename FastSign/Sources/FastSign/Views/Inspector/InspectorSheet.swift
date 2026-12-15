@@ -67,12 +67,6 @@ struct InspectorSheet: View {
         let attention = attentionChecks
         if !attention.isEmpty {
             PreflightTable(checks: attention)
-        } else {
-            Label("Ready to install", systemImage: "checkmark.circle.fill")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .redacted(reason: checked ? [] : .placeholder)
         }
     }
 

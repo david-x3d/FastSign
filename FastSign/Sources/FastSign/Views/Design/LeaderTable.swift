@@ -147,6 +147,7 @@ struct BlockerLine: View {
         case "app.minOS": "Needs iOS \(c.value)"
         case "device.space": "Not enough free space"
         case "server.reachable": "fastsign.dev can't be reached"
+        case "app.bundleID": "Would replace FastSign itself"
         default: c.value.isEmpty ? c.label : "\(c.label): \(c.value)"
         }
     }
@@ -154,7 +155,7 @@ struct BlockerLine: View {
     /// Only fixes FastSign can start itself: all of them are a certificate change.
     static func fix(_ c: PreflightCheck) -> String? {
         switch c.id {
-        case "cert.device": "Change"
+        case "cert.device", "app.bundleID": "Change"
         case "cert.none": "Add"
         case "cert.expiry", "cert.revoked": "Replace"
         default: nil

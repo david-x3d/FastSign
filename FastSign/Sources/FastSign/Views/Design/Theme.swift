@@ -205,6 +205,17 @@ struct GlassCapsule: ViewModifier {
 
 extension View {
     func glassCapsule(interactive: Bool = true) -> some View { modifier(GlassCapsule(interactive: interactive)) }
+    func glassCircle() -> some View { modifier(GlassCircle()) }
+}
+
+struct GlassCircle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            content.background(.ultraThinMaterial, in: Circle())
+        }
+    }
 }
 
 /// A secondary capsule action: system glass on iOS 26, a quiet capsule before.
@@ -245,6 +256,25 @@ struct CloseButton: View {
             Button(action: action) { Image(systemName: systemImage) }
                 .accessibilityLabel(label)
         }
+    }
+}
+
+// MARK: - Page header
+
+/// Tab root header: the large title and the + share one row, so there's no empty bar above the title.
+struct PageHeader: View {
+    let title: String
+    var body: some View {
+        HStack(alignment: .center) {
+            Text(title)
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 12)
+            AddMenu(style: .floating)
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
     }
 }
 

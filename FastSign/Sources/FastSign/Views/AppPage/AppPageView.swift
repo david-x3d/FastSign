@@ -128,11 +128,8 @@ struct AppPageView: View {
     }
 
     @ViewBuilder private func subtitle(build: CatalogueBuild, groupName: String) -> some View {
-        let variant = model.catalogue.variant(of: build)
-        if build.pickNote != nil {
-            let suffix = variant.map { " \u{00B7} " + $0 } ?? ""
-            Text("\(Image(systemName: "asterisk")) Best Pick\(suffix)")
-        } else if let variant {
+        // Just the build. "Best Pick" already said itself on Browse.
+        if let variant = model.catalogue.variant(of: build) {
             Text(variant)
         }
     }
@@ -161,13 +158,6 @@ struct AppPageView: View {
         Group {
             if checked, !attention.isEmpty {
                 PreflightTable(checks: attention)
-                    .transition(.opacity)
-            } else {
-                Label("Ready to install", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .redacted(reason: checked ? [] : .placeholder)
                     .transition(.opacity)
             }
         }

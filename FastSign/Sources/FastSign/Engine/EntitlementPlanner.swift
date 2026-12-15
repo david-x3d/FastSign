@@ -67,16 +67,13 @@ enum EntitlementPlanner {
         let mainInfo = bundles.first?.info ?? [:]
         let originalMain = mainInfo["CFBundleIdentifier"] as? String ?? ""
 
-        // B5: explicit App ID profiles can only sign one bundle ID.
+        // B5: an explicit App ID profile only pins application-identifier.
+        // The app keeps its own CFBundleIdentifier, so one such certificate installs any number of apps.
         var finalMain = options.bundleID ?? originalMain
         if options.secondCopy && options.bundleID == nil { finalMain = originalMain + ".copy" }
         var plan = SigningPlan(finalBundleID: finalMain)
         if let explicit = profile.explicitBundleID {
-            if finalMain != explicit {
-                plan.log.append("Profile is for \(explicit) only: signing as \(explicit) instead of \(finalMain).")
-            }
-            finalMain = explicit
-            plan.finalBundleID = explicit
+            plan.log.append("Explicit profile (\(explicit)): keeping the bundle ID \(finalMain), application-identifier from the profile.")
         }
 
         // B6: removals.
@@ -166,7 +163,10 @@ enum EntitlementPlanner {
             if rewritten.contains("*") { continue }
             if !kc.contains(rewritten) { kc.append(rewritten) }
         }
-        e["keychain-access-groups"] = kc.filter { g in allowedKC.contains { Entitlements.matches(pattern: $0, value: g) } }
+        var kcAllowed = kc.filter { g in allowedKC.contains { Entitlements.matches(pattern: $0, value: g) } }
+        // Explicit profile without TEAM.*: the app's own keychain group is the pinned application-identifier.
+        if kcAllowed.isEmpty, !profile.isWildcard { kcAllowed = [profile.applicationIdentifier] }
+        e["keychain-access-groups"] = kcAllowed
 
         let groups = (original["com.apple.security.application-groups"] as? [String] ?? []).compactMap { groupMap[$0] }
         if !groups.isEmpty { e["com.apple.security.application-groups"] = Array(NSOrderedSet(array: groups)) as? [String] ?? groups }

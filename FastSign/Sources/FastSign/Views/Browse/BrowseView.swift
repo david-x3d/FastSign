@@ -8,12 +8,13 @@ struct BrowseView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
+                PageHeader(title: "Browse")
                 content
                     .animation(Theme.smooth, value: model.catalogue.home == nil)
             }
             .background(Theme.canvas)
             .navigationTitle("Browse")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { AddMenu() } }
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.catalogue.load(force: true) }
             .navigationDestination(for: AppRoute.self) { route in
                 AppPageView(route: route)
@@ -54,7 +55,6 @@ struct BrowseView: View {
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !c.picks.isEmpty {
-                    SectionHeader(title: "Best Picks").padding(.bottom, 12)
                     picks
                         .padding(.bottom, Theme.groupGap)
                 }
@@ -82,7 +82,6 @@ struct BrowseView: View {
                         .padding(.top, 24)
                 }
             }
-            .padding(.top, 8)
             .padding(.bottom, 24)
             .transition(.opacity)
         }
@@ -124,7 +123,8 @@ struct BrowseView: View {
                             trendingRow(item, last: i == page.count - 1)
                         }
                     }
-                    .containerRelativeFrame(.horizontal) { w, _ in max(0, w - Theme.margin * 2) }
+                    // The container width already excludes the content margins: use it whole.
+                    .containerRelativeFrame(.horizontal)
                 }
             }
             .scrollTargetLayout()

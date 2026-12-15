@@ -8,18 +8,18 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    PageHeader(title: "Library")
                     apps
                         .padding(.bottom, Theme.groupGap)
                     certificate
                         .padding(.bottom, Theme.groupGap)
                     settings
                 }
-                .padding(.top, 8)
                 .padding(.bottom, 24)
             }
             .background(Theme.canvas)
             .navigationTitle("Library")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { AddMenu() } }
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
             .navigationDestination(for: ListRoute.self) { list in
                 switch list {

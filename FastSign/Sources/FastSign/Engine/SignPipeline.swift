@@ -75,6 +75,15 @@ enum SignPipeline {
         guard let app = AppInspector.findApp(in: root) else {
             throw fail("Couldn't open the app", "There's no app inside this IPA.", "Choose another file")
         }
+        // B13/B14: bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
+        var notes: [String] = []
+        do {
+            let hygiene = try BundleHygiene.clean(app: app)
+            hygiene.log.forEach(log)
+            notes += hygiene.notes
+        } catch let r as BundleHygiene.Refusal {
+            throw fail(r.title, r.reason, r.action, r.detail)
+        }
         let inspection: AppInspection
         do { inspection = try AppInspector.inspect(app: app) } catch {
             let reason = (error as? LocalizedError)?.errorDescription ?? "FastSign couldn't read the app inside this IPA."
@@ -99,7 +108,6 @@ enum SignPipeline {
         var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options)
         // B26: Watch apps, App Clips and (explicit profiles) every extension go anyway, so only the encrypted
         // extensions the plan would have kept are added, planned again and told to the user.
-        var notes: [String] = []
         let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
         if !extra.isEmpty {
             options.removeExtensions += extra
@@ -115,6 +123,9 @@ enum SignPipeline {
         do {
             try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme).forEach(log)
         } catch let e as InfoPlistEditor.Failure {
+            throw fail("Couldn't prepare the app", "\(e.reason): \(e.file).", "Try Again", e.description)
+        }
+        do { try BundleHygiene.fillVersions(app: app, remove: plan.remove).forEach(log) } catch let e as InfoPlistEditor.Failure {
             throw fail("Couldn't prepare the app", "\(e.reason): \(e.file).", "Try Again", e.description)
         }
         // B7: tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.

@@ -227,5 +227,71 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let r = refusal { try TweakFixer.run(app: a, remove: []) }
         t.check(r == nil && bytes(a, "Tweak.dylib") == junk, "B7: unparseable Mach-Os skipped untouched")
     }
+
+    // MARK: B13/B14 bundle hygiene: removed and listed, or refused, before zsign sees them.
+    do {
+        func info(_ exe: String?, _ extra: [String: Any] = [:]) -> [UInt8] {
+            var d: [String: Any] = ["CFBundleIdentifier": "com.fastsign.syn.x"]
+            if let exe { d["CFBundleExecutable"] = exe }
+            d.merge(extra) { $1 }
+            return [UInt8](try! PropertyListSerialization.data(fromPropertyList: d, format: .binary, options: 0))
+        }
+        let dylib = synthMachO(filetype: MachOEdit.MH_DYLIB)
+        let a = try app("hygiene", [
+            "Syn": mainExe, "Tweak.dylib": dylib,
+            "Syn.app.dSYM/Contents/Resources/DWARF/Syn": synthMachO(filetype: 0xA),
+            "PlugIns/NoPlist.appex/NoPlist": synthMachO(),
+            "PlugIns/Empty.appex/Info.plist": info("Empty"), "PlugIns/Empty.appex/Empty": [],
+            "PlugIns/Good.appex/Info.plist": info("Good"), "PlugIns/Good.appex/Good": synthMachO(),
+            "Watch/W.app/W": synthMachO(),
+            "Frameworks/Zero.framework/Info.plist": info("Zero"), "Frameworks/Zero.framework/Zero": [],
+            "Frameworks/Script.framework/Info.plist": info("Script"), "Frameworks/Script.framework/Script": Array("#!/bin/sh\n".utf8),
+            "Frameworks/Res.framework/Assets.car": [1, 2, 3],
+            "Frameworks/Ok.framework/Info.plist": info("Ok"), "Frameworks/Ok.framework/Ok": dylib,
+        ])
+        let r = try BundleHygiene.clean(app: a)
+        let gone = ["PlugIns/Empty.appex", "PlugIns/NoPlist.appex", "Syn.app.dSYM", "Watch/W.app",
+                    "Frameworks/Script.framework", "Frameworks/Zero.framework"]
+        t.check(r.removed.sorted() == gone.sorted(), "B13/B14: dSYM, plist-less and empty bundles removed", "\(r.removed)")
+        t.check(gone.allSatisfy { !fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "B13/B14: removed from disk")
+        t.check(["PlugIns/Good.appex/Good", "Frameworks/Ok.framework/Ok", "Frameworks/Res.framework/Assets.car"].allSatisfy {
+            fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "B13/B14: good and resource-only bundles kept")
+        t.check(r.notes.count == 5 && r.notes.allSatisfy { $0.hasPrefix("Removed ") && !$0.contains("\u{2014}") },
+                "B13/B14: every removal the user should know about is listed", "\(r.notes)")
+        t.check(r.notes.contains { $0.contains("NoPlist.appex") && $0.contains("no Info.plist") }, "B14: plist-less extension named")
+
+        let b = try app("hygiene-main", ["Syn": []])
+        let rb: BundleHygiene.Refusal?
+        do { _ = try BundleHygiene.clean(app: b); rb = nil } catch let e as BundleHygiene.Refusal { rb = e }
+        t.check(rb?.title == "This app is damaged" && rb?.reason.contains("main code file") == true, "B13: empty main executable refused", "\(String(describing: rb))")
+        let c = try app("hygiene-fw", ["Syn": mainExe, "Frameworks/Bare.framework/Bare": dylib])
+        let rc: BundleHygiene.Refusal?
+        do { _ = try BundleHygiene.clean(app: c); rc = nil } catch let e as BundleHygiene.Refusal { rc = e }
+        t.check(rc?.reason.contains("Bare.framework") == true && rc?.reason.contains("no Info.plist") == true, "B14: framework code without Info.plist refused by name", "\(String(describing: rc))")
+    }
+
+    // MARK: B24: nested bundles get the main app's version keys and a name; binary plists stay binary.
+    do {
+        let mainInfo: [String: Any] = ["CFBundleIdentifier": "com.fastsign.syn", "CFBundleExecutable": "Syn",
+                                       "CFBundleVersion": "42", "CFBundleShortVersionString": "4.2"]
+        let a = try app("b24", ["Syn": mainExe])
+        try writePlist(mainInfo, a.appendingPathComponent("Info.plist"), .xml)
+        try writePlist(["CFBundleIdentifier": "com.fastsign.syn.share", "CFBundleExecutable": "Share"],
+                       a.appendingPathComponent("PlugIns/Share.appex/Info.plist"), .binary)
+        try writePlist(["CFBundleIdentifier": "com.fastsign.syn.w", "CFBundleVersion": "7", "CFBundleName": "W"],
+                       a.appendingPathComponent("PlugIns/Kept.appex/Info.plist"), .xml)
+        try writePlist(["CFBundleIdentifier": "com.fastsign.syn.gone"], a.appendingPathComponent("PlugIns/Gone.appex/Info.plist"), .xml)
+        let log = try BundleHygiene.fillVersions(app: a, remove: ["PlugIns/Gone.appex"])
+        let share = try readPlist(a.appendingPathComponent("PlugIns/Share.appex/Info.plist"))
+        t.check(share.dict["CFBundleVersion"] as? String == "42" && share.dict["CFBundleShortVersionString"] as? String == "4.2"
+                && share.dict["CFBundleName"] as? String == "Share" && share.binary, "B24: missing keys filled, binary kept", "\(share.dict)")
+        let kept = try readPlist(a.appendingPathComponent("PlugIns/Kept.appex/Info.plist"))
+        t.check(kept.dict["CFBundleVersion"] as? String == "7" && kept.dict["CFBundleShortVersionString"] as? String == "4.2",
+                "B24: existing CFBundleVersion kept", "\(kept.dict)")
+        t.check(try readPlist(a.appendingPathComponent("PlugIns/Gone.appex/Info.plist")).dict.count == 1, "B24: removed bundles untouched")
+        t.check(log.count == 2, "B24: one log line per changed bundle", "\(log)")
+        let again = try BundleHygiene.fillVersions(app: a, remove: [])
+        t.check(again.count == 1 && again[0].contains("Gone.appex"), "B24: idempotent", "\(again)")
+    }
     try? fm.removeItem(at: root)
 }

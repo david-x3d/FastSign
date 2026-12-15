@@ -308,7 +308,9 @@ final class InstallRun {
         keepAlive.start()
         watchAppState()
         let nonce = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
-        let itms = ManifestEndpoint.itmsURL(ipa: server.url, bundleID: out.bundleID, version: out.version, title: title, nonce: nonce)
+        let (itms, host) = await ManifestEndpoint.reachableItmsURL(ipa: server.url, bundleID: out.bundleID,
+                                                                    version: out.version, title: title, nonce: nonce)
+        note("Manifest host: \(host)")
         itmsURL = itms
         setPhase(.opened)
         let opened = await UIApplication.shared.open(itms)

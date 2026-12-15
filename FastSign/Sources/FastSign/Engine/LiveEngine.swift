@@ -345,19 +345,23 @@ final class LiveEngine: SigningEngine {
         }
 
         if await reachable {
-            add("server.reachable", "fastsign.dev", "Reachable", .ok)
+            add("server.reachable", "Install server", "Reachable", .ok)
         } else {
-            add("server.reachable", "fastsign.dev", "Unreachable", .blocker,
-                "iOS needs fastsign.dev to show the install prompt and it can't be reached. Check your connection, VPN or DNS filter.")
+            add("server.reachable", "Install server", "Unreachable", .blocker,
+                "iOS needs FastSign's install server to show the install prompt and it can't be reached. Check your connection, VPN or DNS filter.")
         }
         return out
     }
 
+    /// Either manifest host answering is enough.
     nonisolated static func manifestReachable() async -> Bool {
-        var req = URLRequest(url: ManifestEndpoint.base, timeoutInterval: 4)
-        req.httpMethod = "HEAD"
-        // Any HTTP answer (even 400 for missing parameters) proves the host is reachable.
-        return (try? await URLSession.shared.data(for: req)).map { $0.1 is HTTPURLResponse } ?? false
+        for b in [ManifestEndpoint.base, ManifestEndpoint.fallback] {
+            var req = URLRequest(url: b, timeoutInterval: 4)
+            req.httpMethod = "HEAD"
+            // Any HTTP answer (even 400 for missing parameters) proves the host is reachable.
+            if (try? await URLSession.shared.data(for: req)).map({ $0.1 is HTTPURLResponse }) == true { return true }
+        }
+        return false
     }
 
     nonisolated static func freeSpace() -> Int64? {

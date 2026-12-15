@@ -263,10 +263,36 @@ public struct CertificateImportProblem: Error, Sendable, Equatable {
 
 /// The only server FastSign talks to for installs: a stateless manifest echo on fastsign.dev.
 /// It only accepts IPA URLs on http://127.0.0.1, so it can't be used to install anything remote.
+/// A second host runs the same Worker code for when fastsign.dev is blocked (DNS filters, school or work
+/// Wi-Fi): the app checks the primary just before opening Apple's prompt and quietly uses the fallback if it fails.
 public enum ManifestEndpoint {
     public static let base = URL(string: "https://fastsign.dev/local/manifest.plist")!
-    /// itms-services URL for an IPA served by our local server.
-    public static func itmsURL(ipa: URL, bundleID: String, version: String, title: String, nonce: String) -> URL {
+    public static let fallback = URL(string: "https://get.kitty.delivery/local/manifest.plist")!
+
+    /// The itms-services URL on the first host that answers with a manifest (primary, then fallback). If neither
+    /// answers, the primary's URL (installd may still reach it when our own check couldn't).
+    public static func reachableItmsURL(ipa: URL, bundleID: String, version: String, title: String,
+                                        nonce: String) async -> (url: URL, host: String) {
+        var bases = [base, fallback]
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "dev.fastsign.manifestHost") == "fallback" { bases = [fallback] }
+        #endif
+        for b in bases {
+            var req = URLRequest(url: manifestURL(base: b, ipa: ipa, bundleID: bundleID, version: version,
+                                                  title: title, nonce: nonce), timeoutInterval: 4)
+            req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               String(decoding: data.prefix(512), as: UTF8.self).contains("<plist") {
+                return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: b),
+                        b.host ?? "")
+            }
+        }
+        return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: bases[0]),
+                (bases[0].host ?? "") + " (unchecked)")
+    }
+
+    static func manifestURL(base: URL, ipa: URL, bundleID: String, version: String, title: String, nonce: String) -> URL {
         var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         c.queryItems = [
             .init(name: "u", value: ipa.absoluteString),
@@ -277,8 +303,15 @@ public enum ManifestEndpoint {
         ]
         // URLComponents leaves "+" alone, which the Worker would read as a space.
         c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return c.url!
+    }
+
+    /// itms-services URL for an IPA served by our local server.
+    public static func itmsURL(ipa: URL, bundleID: String, version: String, title: String, nonce: String,
+                               base: URL = base) -> URL {
         // The manifest URL itself must be percent-encoded inside the itms-services query.
-        let manifest = c.url!.absoluteString
+        let manifest = manifestURL(base: base, ipa: ipa, bundleID: bundleID, version: version, title: title,
+                                   nonce: nonce).absoluteString
         let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-._~"))
         let encoded = manifest.addingPercentEncoding(withAllowedCharacters: allowed)!
         return URL(string: "itms-services://?action=download-manifest&url=\(encoded)")!

@@ -291,23 +291,24 @@ struct SkeletonRow: View {
 
 /// Browse while the first feed is on its way: a banner, the index block and a few rows in the real layout.
 struct BrowseSkeleton: View {
+    @Environment(\.pageLayout) private var layout
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .fill(Theme.card)
                 .frame(height: 112)
                 .padding(.trailing, 40)
-                .padding(.horizontal, Theme.margin)
+                .padding(.horizontal, layout.margin)
                 .padding(.bottom, Theme.groupGap)
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .fill(Theme.card)
                 .frame(height: 256)
                 .padding(.top, ThumbMetrics.tabHeight)
-                .padding(.horizontal, Theme.margin)
+                .padding(.horizontal, layout.margin)
                 .padding(.bottom, Theme.groupGap)
             SectionHeader(title: "Top this week").unredacted().padding(.bottom, 4)
             VStack(spacing: 0) { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
-                .padding(.horizontal, Theme.margin)
+                .padding(.horizontal, layout.margin)
         }
         .redacted(reason: .placeholder)
         .accessibilityLabel("Loading")

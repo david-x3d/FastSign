@@ -285,6 +285,7 @@ struct CloseButton: View {
 struct PageHeader<Extra: View>: View {
     let title: String
     @ViewBuilder var extra: () -> Extra
+    @Environment(\.pageLayout) private var layout
     var body: some View {
         HStack(alignment: .center) {
             Text(title)
@@ -296,7 +297,7 @@ struct PageHeader<Extra: View>: View {
                 AddMenu(style: .floating)
             }
         }
-        .padding(.horizontal, Theme.margin)
+        .padding(.horizontal, layout.margin)
         .padding(.top, 16)
         .padding(.bottom, 14)
     }
@@ -329,6 +330,7 @@ struct HeaderCircleButton: View {
 struct SectionHeader: View {
     let title: String
     var chevron = false
+    @Environment(\.pageLayout) private var layout
     var body: some View {
         HStack(spacing: 4) {
             Text(title).font(.title2.bold())
@@ -339,7 +341,7 @@ struct SectionHeader: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Theme.margin)
+        .padding(.horizontal, layout.margin)
         .accessibilityAddTraits(.isHeader)
     }
 }

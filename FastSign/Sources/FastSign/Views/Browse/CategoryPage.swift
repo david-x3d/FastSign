@@ -4,6 +4,7 @@ import SwiftUI
 /// title, the top three come first with Get, then the rest as "Popular", and the page ends on the next category.
 struct CategoryPageView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
     let slug: String
     /// Deals the next category forward (Browse's index follows).
     let next: (String) -> Void
@@ -46,7 +47,7 @@ struct CategoryPageView: View {
                         bigRow(g, rank: i + 1, last: i == top.count - 1)
                     }
                 }
-                .padding(.horizontal, Theme.margin)
+                .padding(.horizontal, layout.margin)
                 .padding(.bottom, Theme.groupGap)
                 if !rest.isEmpty {
                     SectionHeader(title: "Popular").padding(.bottom, 4)
@@ -62,12 +63,12 @@ struct CategoryPageView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, Theme.margin)
+                    .padding(.horizontal, layout.margin)
                     .padding(.bottom, Theme.groupGap)
                 }
                 if let after = upNext(after: shelf, in: all) {
                     UpNextCard(shelf: after) { next(after.id) }
-                        .padding(.horizontal, Theme.margin)
+                        .padding(.horizontal, layout.margin)
                         .id("upnext")
                 }
             }
@@ -137,7 +138,7 @@ struct CategoryPageView: View {
                     .accessibilityLabel("\(shelf.count) apps")
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, Theme.margin)
+            .padding(.horizontal, layout.margin)
             .padding(.top, 12)
             .padding(.bottom, 16)
             .accessibilityElement(children: .combine)

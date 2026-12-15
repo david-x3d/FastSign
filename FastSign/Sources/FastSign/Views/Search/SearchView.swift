@@ -3,6 +3,7 @@ import SwiftUI
 /// Keyword search over clean app names and raw build names, across every source.
 struct SearchView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
     @State private var query = ""
     @State private var results: [AppGroup] = []
     @State private var searched = ""
@@ -25,7 +26,7 @@ struct SearchView: View {
                             row(group, last: group.id == results.last?.id)
                         }
                     }
-                    .padding(.horizontal, Theme.margin)
+                    .padding(.horizontal, layout.margin)
                 }
             }
             .scrollDismissesKeyboard(.immediately)
@@ -72,7 +73,7 @@ struct SearchView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Theme.margin)
+                .padding(.horizontal, layout.margin)
             }
             .padding(.top, 8)
         }
@@ -80,7 +81,7 @@ struct SearchView: View {
 
     private var skeleton: some View {
         VStack(spacing: 0) { ForEach(0..<6, id: \.self) { _ in SkeletonRow() } }
-            .padding(.horizontal, Theme.margin)
+            .padding(.horizontal, layout.margin)
             .padding(.top, 8)
     }
 

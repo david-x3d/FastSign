@@ -56,6 +56,11 @@ struct RootView: View {
                 }
             }
             .animation(Theme.snappy, value: model.importingIPA)
+            #if DEBUG
+            .overlay(alignment: .top) {
+                if let lens = model.backgroundLens { BackgroundLensPanel(lens: lens) }
+            }
+            #endif
             .sensoryFeedback(.impact(weight: .light), trigger: model.getTaps)
             .sensoryFeedback(.success, trigger: model.successes)
             .sensoryFeedback(.warning, trigger: model.warnings)

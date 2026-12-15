@@ -111,6 +111,11 @@ final class AppModel {
         indexLibrary()
         refreshEngine()
         showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
+        // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
+        Notify.opened = { [weak self] in
+            guard let self, self.session != nil else { return }
+            self.showInstallSheet = true
+        }
     }
 
     // MARK: Engine mirrors
@@ -313,10 +318,13 @@ final class AppModel {
 
     #if DEBUG
     @ObservationIgnored var lensStarted = false
+    /// The running background lens (`-FSLens bg-*`), shown as a panel over Browse.
+    var backgroundLens: BackgroundLens?
 
     /// DEBUG lens: `-FSLens install-<state>` opens the install screen frozen at one state, using a real
     /// catalogue build (YouTube's Best Pick when the feed has it). No engine runs. Release builds have no lens.
     func openLens(_ name: String) async {
+        if name.hasPrefix("bg-") { return await openBackgroundLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?

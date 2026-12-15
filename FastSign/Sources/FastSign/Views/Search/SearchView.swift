@@ -86,10 +86,10 @@ struct SearchView: View {
 
     private func row(_ group: AppGroup, last: Bool) -> some View {
         let newest = group.builds.first(where: { $0.pickNote != nil }) ?? group.newest
-        let count = group.builds.count
+        // The build Get installs, named the same way as everywhere else (not a raw build count).
         return NavigationLink(value: AppRoute(groupKey: group.id, buildID: newest.id)) {
-            AppRow(iconURL: group.iconURL, title: group.name,
-                   subtitle: count == 1 ? (group.variant(of: newest) ?? newest.version) : "\(count) builds",
+            AppRow(iconURL: group.iconURL ?? newest.iconURL, title: group.name,
+                   subtitle: group.variant(of: newest) ?? newest.version,
                    showsSeparator: !last) {
                 RowGetButton(build: newest)
             }

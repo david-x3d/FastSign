@@ -73,7 +73,7 @@ struct AppPageView: View {
                         .padding(.horizontal, Theme.margin + 8)
                         .padding(.top, 12)
 
-                    FactStrip(facts: facts(build))
+                    FactStrip(facts: facts(build, group: group))
                         .padding(.horizontal, Theme.margin)
                         .padding(.top, 24)
 
@@ -137,9 +137,11 @@ struct AppPageView: View {
         }
     }
 
-    private func facts(_ b: CatalogueBuild) -> [FactStrip.Fact] {
+    private func facts(_ b: CatalogueBuild, group: AppGroup) -> [FactStrip.Fact] {
         var f: [FactStrip.Fact] = []
-        if !b.version.isEmpty { f.append(.init(label: "Version", value: b.version)) }
+        // Under "YTKACE 1.2.2" a bare "Version" would read as the tweak's: name the app it belongs to.
+        let versionLabel = model.catalogue.variant(of: b) == nil ? "Version" : group.name
+        if !b.version.isEmpty { f.append(.init(label: versionLabel, value: b.version)) }
         if let s = b.size, s > 0 { f.append(.init(label: "Size", value: Fmt.size(s))) }
         if let m = b.minOS, !m.isEmpty { f.append(.init(label: "Needs iOS", value: m)) }
         // Aggregated repos list every uploader ("AppDB / DPixel / ..."): the first one is enough here.

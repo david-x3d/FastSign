@@ -146,14 +146,15 @@ struct AppRow<Trailing: View>: View {
                 Spacer(minLength: 8)
                 trailing()
             }
-            .frame(maxHeight: .infinity)
+            // 72 pt at the default size; grows with Dynamic Type instead of clipping. The separator follows.
+            .padding(.vertical, 8)
+            .frame(minHeight: 72)
             .overlay(alignment: .bottom) {
                 if showsSeparator {
                     Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5)
                 }
             }
         }
-        .frame(height: 72)
         .contentShape(Rectangle())
     }
 }

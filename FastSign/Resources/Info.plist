@@ -64,6 +64,8 @@
 		<string>fsck18</string>
 		<string>fsck19</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>FastSign uses your local network when an app, source or update comes from a computer on it.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -292,6 +292,7 @@ func runTests(work: URL) throws -> Int32 {
     try runStorageTests(t, work: work)  // B25, D7, E10 (StorageTests.swift)
     runDownloadCheckTests(t)            // D6 (StorageTests.swift)
     try runDeviceFitTests(t, work: work) // C5 (DeviceFitTests.swift)
+    try runSelfUpdateTests(t, work: work)
 
     print("\(t.count - t.failures)/\(t.count) passed")
     return t.failures == 0 ? 0 : 1

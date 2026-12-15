@@ -19,6 +19,8 @@ enum SignPipeline {
         var icon: URL? = nil
         /// I2: App Groups already handed out on this device; the plan adds this app's.
         var groupLedger = AppGroupLedger()
+        /// E11: FastSign signing a newer FastSign over itself (SelfUpdate.swift). nil for every other app.
+        var selfUpdate: SelfUpdate.Target? = nil
     }
 
     /// The signed app: a STORE zip on disk, or the signed folder (holding Payload/) to serve as a virtual zip.
@@ -117,6 +119,13 @@ enum SignPipeline {
 
         // Encrypted code: EncryptedPolicy decides, here and in preflight.
         var options = input.options
+        // E11: only a newer FastSign, signed as the running one with nothing customised.
+        if let su = input.selfUpdate {
+            let info = (try? InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))) ?? [:]
+            if let r = SelfUpdate.refusal(info: info, target: su) { throw fail(r.title, r.reason, nil, "self-update: \(inspection.bundleID) \(inspection.version) (\(inspection.build))") }
+            options = SelfUpdate.signOptions(options, target: su)
+            log("Self-update: FastSign \(inspection.version) (\(inspection.build)) over \(su.running) as \(su.bundleID)")
+        }
         let encryptedParts = inspection.encryptedParts ?? []
         let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: encryptedParts)
         var removeEncrypted: [String] = []
@@ -144,6 +153,7 @@ enum SignPipeline {
         if let kept = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted).first {
             throw fail("Signing failed", "FastSign couldn't remove an encrypted extension.", "Try Again", "still planned: \(kept)")
         }
+        if let su = input.selfUpdate { SelfUpdate.pinEntitlements(&plan, target: su, profile: input.profile) }
         plan.log.forEach(log)
         if !plan.sharesGroupsWith.isEmpty {
             notes.append("Shares storage with \(plan.sharesGroupsWith.joined(separator: " and ")): the certificate has no free App Group left.")
@@ -152,7 +162,8 @@ enum SignPipeline {
             throw fail("Couldn't prepare the app", "The new icon is missing. Choose it again in Customise.", "Customise", icon.path)
         }
         do {
-            try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon).forEach(log)
+            try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon,
+                                      selfUpdate: input.selfUpdate).forEach(log)
         } catch let e as InfoPlistEditor.Failure {
             throw fail("Couldn't prepare the app", "\(e.reason): \(e.file).", "Try Again", e.description)
         }

@@ -1,0 +1,84 @@
+#!/bin/sh
+# Device test helper for FastSign updating itself (E11, docs/SELF-UPDATE.md).
+# Builds FastSign (unless --no-build), bumps CFBundleVersion so the copy on the iPhone sees a newer build, and serves
+# that IPA on this host's LAN address only, for a limited time. It never touches the iPhone: it prints the launch
+# command for you to run.
+#
+# usage: bin/selfupdate-test [--no-build] [--build N] [--version X.Y] [--port 8765] [--minutes 15]
+#   --build N      CFBundleVersion for the update (default: the built one plus a .MMDDHHMM suffix, newer every run)
+#   --version X.Y  CFBundleShortVersionString for the update (default: unchanged)
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
+build=1 bump="" ver="" port=8765 minutes=15
+while [ $# -gt 0 ]; do
+  case $1 in
+    --no-build) build=0 ;;
+    --build) bump=$2; shift ;;
+    --version) ver=$2; shift ;;
+    --port) port=$2; shift ;;
+    --minutes) minutes=$2; shift ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+[ $build = 0 ] || IOS_TIMEOUT=900 bin/build >/dev/null
+[ -f build/FastSign.ipa ] || { echo "no build/FastSign.ipa: run without --no-build" >&2; exit 1; }
+
+# The LAN address the default route leaves from. Private ranges only: this must never serve to the internet.
+ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')
+case "$ip" in
+  10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
+  *) echo "no private LAN address found (got '$ip'); not serving" >&2; exit 1 ;;
+esac
+
+serve=build/selfupdate-serve
+rm -rf "$serve"; mkdir -p "$serve"
+name=FastSign-selfupdate.ipa
+versions=$(python3 - build/FastSign.ipa "$serve/$name" "$bump" "$ver" <<'PY'
+import plistlib, sys, time, zipfile
+src, dst, bump, ver = sys.argv[1:5]
+out = ""
+with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
+    for info in zi.infolist():
+        data = zi.read(info)
+        if info.filename.count("/") == 2 and info.filename.endswith(".app/Info.plist"):
+            p = plistlib.loads(data)
+            old = f'{p.get("CFBundleShortVersionString", "?")} ({p.get("CFBundleVersion", "?")})'
+            p["CFBundleVersion"] = bump or f'{p.get("CFBundleVersion", "1")}.{time.strftime("%m%d%H%M")}'
+            if ver:
+                p["CFBundleShortVersionString"] = ver
+            data = plistlib.dumps(p, fmt=plistlib.FMT_BINARY)
+            out = f'{old} -> {p["CFBundleShortVersionString"]} ({p["CFBundleVersion"]})'
+        zo.writestr(info, data)
+if not out:
+    sys.exit("no Payload/*.app/Info.plist in the IPA")
+print(out)
+PY
+)
+sha=$(sha256sum "$serve/$name" | cut -d' ' -f1)
+size=$(stat -c %s "$serve/$name")
+
+# The bundle ID FastSign is installed under (bin/ship's test certificate), for the launch command only.
+cert=$HOME/.local/share/fastsign-signer/test-cert
+bid=$(openssl smime -inform der -verify -noverify -in "$cert/cert.mobileprovision" 2>/dev/null \
+  | awk '/<key>application-identifier<\/key>/{getline; gsub(/.*<string>[A-Z0-9]+\.|<\/string>.*/,""); print; exit}' || true)
+[ -n "$bid" ] || bid="<FastSign's bundle ID>"
+U=$FS_UDID
+url="http://$ip:$port/$name"
+
+cat <<EOF
+Update IPA: $versions, $size bytes, sha256 $sha
+Serving $url for $minutes min (LAN only, Ctrl-C to stop early).
+
+From Settings (tests the row and the install screen), then Library > gear > Update FastSign:
+  bin/dev developer dvt launch --remotepairing --udid $U "$bid -FSSelfUpdate $url -FSSelfUpdateSHA256 $sha"
+
+Or straight into the update:
+  bin/dev developer dvt launch --remotepairing --udid $U "$bid -FSSelfUpdate $url -FSSelfUpdateSHA256 $sha -FSSelfUpdateAuto YES"
+
+Hand-off variants (append): -FSSelfUpdateHandOff suspend-exit|suspend|exit|stay  -FSSelfUpdateSettle 1.5  -FSSelfUpdateExitDelay 1
+iOS asks once to allow FastSign on the local network: tap Allow. If the phone can't reach $ip, check this host's firewall.
+
+EOF
+exec timeout "$((minutes * 60))" python3 -m http.server --bind "$ip" --directory "$serve" "$port"

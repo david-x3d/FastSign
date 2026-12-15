@@ -424,6 +424,12 @@ final class LiveEngine: SigningEngine {
     // MARK: Install
 
     func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage> {
+        start(source, title: title, options: options, cert: activeCertificate, selfUpdate: nil)
+    }
+
+    /// One Get with `cert`. `selfUpdate`: FastSign signing a newer FastSign over itself.
+    private func start(_ source: AppSource, title: String, options: SignOptions, cert: Certificate?,
+                       selfUpdate: SelfUpdate.Target?, refusal: SelfUpdate.Problem? = nil) -> AsyncStream<InstallStage> {
         current?.cancel()
         let (stream, cont) = AsyncStream<InstallStage>.makeStream(bufferingPolicy: .bufferingNewest(16))
         let run = InstallRun(cont: cont)
@@ -433,8 +439,12 @@ final class LiveEngine: SigningEngine {
         cont.onTermination = { reason in
             if case .cancelled = reason { Task { @MainActor in run.cancel() } }
         }
-        guard let cert = activeCertificate else {
+        guard let cert else {
             run.finish(.failed(InstallFailure(title: "No certificate", reason: "There's no certificate to sign with.", action: "Add a certificate", log: "")))
+            return stream
+        }
+        if let refusal {
+            run.finish(.failed(InstallFailure(title: refusal.title, reason: refusal.reason, action: nil, log: "self-update: \(refusal)")))
             return stream
         }
         let paths = store.paths(cert.id)
@@ -454,7 +464,8 @@ final class LiveEngine: SigningEngine {
         run.background = bg
         bg.start()
         run.task = Task { [weak self] in
-            await run.perform(source: source, title: title, options: options, cert: cert, paths: paths, password: password)
+            await run.perform(source: source, title: title, options: options, cert: cert, paths: paths, password: password,
+                              selfUpdate: selfUpdate)
             if self?.current === run { self?.current = nil }
         }
         return stream
@@ -497,6 +508,33 @@ final class LiveEngine: SigningEngine {
     }
 }
 
+// MARK: Self-update
+
+extension LiveEngine: SelfUpdating {
+    /// The certificate FastSign is signed with when it's one of yours, else the active one; and what iOS would say.
+    func selfUpdateReadiness() -> SelfUpdateReadiness {
+        let target = SelfUpdateLive.target()
+        let candidates = certificates.map {
+            SelfUpdate.Candidate(id: $0.id, profileUUID: $0.profileUUID, usable: $0.expires > Date() && $0.revoked != true)
+        }
+        let pick = SelfUpdate.pickCertificate(candidates, signerIDs: SelfUpdateLive.signerIDs,
+                                              ownProfileUUID: ProvisioningProfile.own?.uuid, activeID: activeCertificate?.id)
+        let cert = pick.flatMap { p in certificates.first { $0.id == p.id } }
+        var problems: [SelfUpdate.Problem] = []
+        if let cert, let profile = (try? Data(contentsOf: store.paths(cert.id).profile)).flatMap({ try? ProvisioningProfile(data: $0) }) {
+            problems = SelfUpdate.problems(target: target, profileTeam: profile.teamID, profileAppID: profile.applicationIdentifier)
+        }
+        return SelfUpdateReadiness(certificate: cert, reason: pick?.reason, problems: problems, target: target)
+    }
+
+    func installSelf(_ source: AppSource, sha256: String?) -> AsyncStream<InstallStage> {
+        let r = selfUpdateReadiness()
+        var base = SignOptions()
+        base.expectedSHA256 = sha256
+        return start(source, title: "FastSign", options: SelfUpdate.signOptions(base, target: r.target), cert: r.certificate,
+                     selfUpdate: r.target, refusal: r.problems.first)
+    }
+}
 
 enum FSLog {
     static let engine = Logger(subsystem: "dev.fastsign", category: "engine")

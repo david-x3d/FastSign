@@ -27,6 +27,18 @@ struct CategoryShelf: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// Measured on device at 19 pt medium: the cap and the crossed tools carry more ink than the rest
+    /// (25 x 23 and 22 x 22 pt against about 22 x 17), so they come down a little to read as one size. The cap's
+    /// board is heavier than its tassel, so it sits half a point lower to look centred.
+    var symbolScale: CGFloat {
+        switch id {
+        case "learning": 0.9
+        case "tools": 0.94
+        default: 1
+        }
+    }
+    var symbolNudge: CGFloat { id == "learning" ? 0.5 : 0 }
+
     nonisolated static func shelves(labels: [[String]], groups: [String: AppGroup]) -> [CategoryShelf] {
         guard !labels.isEmpty else { return [] }
         var bySlug: [String: [AppGroup]] = [:]
@@ -51,19 +63,16 @@ struct CategoryShelf: Identifiable, Hashable, Sendable {
 }
 
 extension CategoryShelf {
-    /// How many builds the app has, counting only builds under its most common name. Some uploaders reuse one
-    /// bundle ID for hundreds of unrelated games (com.karbinstoree: 291 builds, a different game in nearly
-    /// every one); those must not rank as one hugely popular app.
+    /// How many builds the app has. Some uploaders reuse one bundle ID for hundreds of unrelated games
+    /// (com.karbinstoree: 291 builds under 288 different names); when nearly every build has its own name, the
+    /// group isn't one app, so it ranks by its most common name alone. Tweaked builds of one app (YouTube: 175
+    /// builds, 93 names) stay well under that line.
     nonisolated static func popularity(_ g: AppGroup) -> Int {
         var names: [String: Int] = [:]
-        var named = 0
-        for b in g.builds {
-            guard let n = b.displayName, !n.isEmpty else { continue }
-            names[n.lowercased(), default: 0] += 1
-            named += 1
-        }
-        guard named >= 4, let top = names.values.max(), top * 2 < named else { return g.builds.count }
-        return top
+        for b in g.builds { names[(b.displayName ?? b.rawName).lowercased(), default: 0] += 1 }
+        let n = g.builds.count
+        guard n >= 8, Double(names.count) > Double(n) * 0.8 else { return n }
+        return names.values.max() ?? n
     }
 }
 

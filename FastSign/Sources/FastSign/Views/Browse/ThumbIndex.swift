@@ -177,6 +177,8 @@ struct ThumbIndex: View {
                         // One size and weight for every symbol; fixed so the row never reflows with Dynamic Type.
                         .font(.system(size: 19, weight: .medium))
                         .imageScale(.medium)
+                        .scaleEffect(t.symbolScale)
+                        .offset(y: t.symbolNudge)
                         .foregroundStyle(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.primary.opacity(0.5)))
                         .frame(maxWidth: .infinity, minHeight: ThumbMetrics.tabHeight, maxHeight: ThumbMetrics.tabHeight)
                         .contentShape(Rectangle())
@@ -244,7 +246,8 @@ struct ThumbIndex: View {
         let chevron = Text(Image(systemName: "chevron.down"))
             .font(.system(.footnote, weight: .bold))
             .foregroundStyle(Color.white.opacity(0.5))
-        return Text("\(shelf.label) \(chevron)")
+        // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
+        return Text("\(shelf.label)\u{00A0}\(chevron)")
             .font(.title.bold())
             .foregroundStyle(.white)
             .lineLimit(2)

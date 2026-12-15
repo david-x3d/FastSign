@@ -35,7 +35,9 @@ struct CategoryPageView: View {
     private func page(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
         let mood = MoodStore.shared.mood(shelf.id)
         let top = model.catalogue.apps(in: shelf, limit: 3)
-        let rest = model.catalogue.apps(in: shelf, from: 3)
+        // The page lists the top 100: enough to browse, short enough that Up next is still reachable in Games
+        // (2,400+ apps). Search covers the long tail.
+        let rest = model.catalogue.apps(in: shelf, from: 3, limit: 97)
         return ScrollViewReader { proxy in ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 hero(shelf, lead: top.first, mood: mood)
@@ -104,6 +106,8 @@ struct CategoryPageView: View {
             CoverSurface.glowView(mood.far, center: UnitPoint(x: 0.05, y: 0.8), radius: 300)
         }
         .frame(height: 900)
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
+                                     .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         .offset(y: -300)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

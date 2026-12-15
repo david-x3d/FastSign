@@ -171,7 +171,7 @@ struct CertificateFan: View {
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
             .contentShape(.interaction, RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
             .modifier(CardTap(enabled: usable) { tap(c, front: front) })
-            .contextMenu { menu(c) } preview: {
+            .contextMenu { if open || front { menu(c) } } preview: {
                 face(c, front: front)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(width: width > 0 ? width : nil)
@@ -180,7 +180,6 @@ struct CertificateFan: View {
             .shadow(color: .black.opacity(open ? 0.35 : 0), radius: 12, y: -8)
             .offset(y: y + (front ? passOffset : 0))
             .opacity(!open && k > 2 ? 0 : 1)
-            .allowsHitTesting(open || front)
             .zIndex(Double(i))
             .accessibilityLabel(spoken(c, front: front))
             .accessibilityHint(hint(c, front: front, usable: usable))
@@ -286,6 +285,7 @@ struct CertificateFan: View {
 
     // MARK: Actions
 
+    /// Closed, any part of the stack (the front or an edge) opens it.
     private func tap(_ c: Certificate, front: Bool) {
         if !open { openFan(); return }
         if front { closeFan(); return }
@@ -383,6 +383,7 @@ struct CertificateFan: View {
         // The last certificate going, or the front one with nothing to take over: the page shows the empty pass,
         // so the fan must not stay open behind it.
         if model.certificates.count <= 1 { open = false }
+        if case .switched(let from, let to) = line, from.id == c.id || to.id == c.id { clearLine() }
         withAnimation(Theme.smooth) { model.remove(c) }
         if model.activeCertificate == nil { open = false }
     }
@@ -453,7 +454,8 @@ private enum FanLine: Equatable {
     var base: CGFloat?
 }
 
-/// Usable cards are buttons. Unusable ones swallow the tap, so it neither selects them nor closes the fan.
+/// Usable cards are buttons. Unusable ones only take the tap (opening a closed stack, otherwise nothing), so an
+/// open fan's dead card neither selects nor closes.
 private struct CardTap: ViewModifier {
     let enabled: Bool
     let action: () -> Void
@@ -461,7 +463,7 @@ private struct CardTap: ViewModifier {
         if enabled {
             Button(action: action) { content }.buttonStyle(PressScale())
         } else {
-            content.onTapGesture {}.accessibilityElement(children: .ignore)
+            content.onTapGesture(perform: action).accessibilityElement(children: .ignore)
         }
     }
 }

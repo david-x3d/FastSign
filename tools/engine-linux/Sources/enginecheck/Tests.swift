@@ -288,6 +288,7 @@ func runTests(work: URL) throws -> Int32 {
 
     try customiseTests(t, work: work)
     try runInstallTests(t, work: work)
+    try runSelfUpdateTests(t, work: work)
 
     print("\(t.count - t.failures)/\(t.count) passed")
     return t.failures == 0 ? 0 : 1

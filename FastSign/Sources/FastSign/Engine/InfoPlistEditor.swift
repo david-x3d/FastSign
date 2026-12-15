@@ -32,8 +32,10 @@ enum InfoPlistEditor {
     /// Always, in every kept bundle: UISupportedDevices removed, AppIdentifierPrefix set to the signing team.
     /// Customise on the main app: version, file sharing, ProMotion, Game Mode, Liquid Glass off,
     /// URL schemes, and the display name in every localisation.
+    /// - selfUpdate: FastSign signing itself: SelfUpdate.rewriteInfo on the main app, after everything else.
     @discardableResult
-    static func apply(app: URL, options: SignOptions, plan: SigningPlan, checkScheme: String?, icon: URL? = nil) throws -> [String] {
+    static func apply(app: URL, options: SignOptions, plan: SigningPlan, checkScheme: String?, icon: URL? = nil,
+                      selfUpdate: SelfUpdate.Target? = nil) throws -> [String] {
         var log: [String] = []
         let newVersion = options.version?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let mainVersion = newVersion == nil ? nil
@@ -109,6 +111,9 @@ enum InfoPlistEditor {
                        (info["CFBundleDisplayName"] as? String) != name {
                         log.append("\(rel): CFBundleDisplayName \(info["CFBundleDisplayName"] as? String ?? "none") -> \(name)")
                         info["CFBundleDisplayName"] = name
+                    }
+                    if let selfUpdate {
+                        log += SelfUpdate.rewriteInfo(&info, target: selfUpdate, originalID: originalMain, rel: rel)
                     }
                     if let checkScheme {
                         var types = info["CFBundleURLTypes"] as? [[String: Any]] ?? []

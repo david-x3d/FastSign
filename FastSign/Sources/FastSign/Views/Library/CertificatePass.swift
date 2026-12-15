@@ -84,6 +84,8 @@ struct CertificatePass: View {
     var detail: String? = nil
     /// The import sheet's print (Add Certificate): days counting up and the seal not yet stamped. nil in Library.
     var printing: PassPrinting? = nil
+    /// Library's fan: only the front card wears the seal; the cards behind show days left there instead.
+    var showsSeal = true
     @ScaledMetric(relativeTo: .largeTitle) private var figure: CGFloat = 56
 
     var body: some View {
@@ -134,6 +136,7 @@ struct CertificatePass: View {
             .foregroundStyle(stamped ? AnyShapeStyle(status.glyph) : AnyShapeStyle(.tertiary),
                              stamped ? AnyShapeStyle(status.accent) : AnyShapeStyle(.tertiary))
             .frame(width: 28, height: 28)
+            .opacity(showsSeal ? 1 : 0)
             .keyframeAnimator(initialValue: 1.0, trigger: stamped) { content, scale in
                 content.scaleEffect(scale)
             } keyframes: { _ in
@@ -241,45 +244,6 @@ struct Guilloche: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// The pass in Library. With more certificates, their top edges show above it like cards in Wallet
-/// (one edge for two, two for three or more). Tapping opens the certificates sheet.
-struct PassStack: View {
-    let certificate: Certificate
-    let count: Int
-    /// A new certificate flying in from the Add Certificate sheet: the front pass only, the edges stay put.
-    var passOffset: CGFloat = 0
-    let action: () -> Void
-
-    var body: some View {
-        let edges = min(max(count - 1, 0), 2)
-        Button(action: action) {
-            ZStack(alignment: .top) {
-                if edges == 2 {
-                    edge(Color(red: 46 / 255, green: 46 / 255, blue: 50 / 255)).padding(.horizontal, 24)
-                }
-                if edges >= 1 {
-                    edge(Color(red: 35 / 255, green: 35 / 255, blue: 38 / 255))
-                        .padding(.horizontal, 12)
-                        .padding(.top, CGFloat(edges - 1) * 8)
-                }
-                CertificatePass(certificate: certificate)
-                    .padding(.top, CGFloat(edges) * 8)
-                    .offset(y: passOffset)
-            }
-        }
-        .buttonStyle(PressScale())
-        .accessibilityHint(count > 1 ? "Switch or add certificates" : "Certificate details")
-    }
-
-    private func edge(_ c: Color) -> some View {
-        RoundedRectangle(cornerRadius: Pass.radius, style: .continuous)
-            .fill(c)
-            .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-            .frame(height: 40)
-            .accessibilityHidden(true)
     }
 }
 

@@ -76,9 +76,9 @@ enum AppTab: Hashable {
     case category(String)
 }
 
-/// Library's own sheets: the certificates stack and settings.
+/// Library's own sheets (certificates switch in place, in the Library's fan).
 enum LibrarySheet: String, Identifiable {
-    case certificates, settings
+    case settings
     var id: String { rawValue }
 }
 
@@ -197,8 +197,12 @@ final class AppModel {
         engine.remove(c); refreshEngine()
     }
 
-    func checkRevocation() async {
-        guard let c = activeCertificate else { return }
+    /// Asks Apple about one certificate (the active one by default).
+    func checkRevocation(_ certificate: Certificate? = nil) async {
+        guard let c = certificate ?? activeCertificate else { return }
+        #if DEBUG
+        if lensFixture { return }   // a lens's certificates are fake; Apple never hears about them
+        #endif
         _ = await engine.checkRevocation(c)
         refreshEngine()
     }

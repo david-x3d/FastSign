@@ -3,7 +3,8 @@ import Foundation
 
 /// DEBUG lens: `-FSLens library-<state>` shows Library with fake certificates and a fake library,
 /// in memory only (AppModel.lensFixture), built from real catalogue builds so icons, names and updates are real.
-/// States: full, one, empty, ending, revoked, ended, stack, certs, settings, nocert.
+/// States: full, one, empty, ending, revoked, ended, stack, stack2, settings, nocert, and the certificate fan:
+/// fan-1, fan-2, fan-5 (one revoked, one ended) and fan-open (fan-5, fanned out). See FanLens.swift.
 extension AppModel {
     func openLibraryLens(_ name: String) async {
         showOnboarding = false
@@ -28,12 +29,13 @@ extension AppModel {
         case "ending": active = cert("lens-main", .adHoc, days: 6); certs = [active!]
         case "revoked": active = cert("lens-main", .adHoc, days: 212, revoked: true, checkedDaysAgo: 12); certs = [active!]
         case "ended": active = cert("lens-main", .adHoc, days: -3); certs = [active!]
-        case "stack", "certs":
+        case "stack":
             certs = [cert("lens-dev", .development, days: 41),
                      cert("lens-old", .adHoc, days: 90, revoked: true, checkedDaysAgo: 12),
                      main]
         case "stack2": certs = [cert("lens-dev", .development, days: 41), main]
         case "nocert": certs = []; active = nil
+        case let s where s.hasPrefix("fan-"): certs = Self.fanLensCertificates(s, team: team); active = certs.last
         default: break
         }
 
@@ -77,7 +79,6 @@ extension AppModel {
         applyLibraryFixture(certificates: certs, active: active, library: apps)
         if light { updatePrefs { $0.appearance = .light } }   // in memory only while the fixture is on
         switch state {
-        case "certs": librarySheet = .certificates
         case "settings": librarySheet = .settings
         default: break
         }

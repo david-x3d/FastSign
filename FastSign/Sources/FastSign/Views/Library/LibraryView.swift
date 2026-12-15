@@ -8,6 +8,7 @@ struct LibraryView: View {
     /// A new certificate landing from Add Certificate: its pass starts where the sheet's pass was.
     @State private var passOffset: CGFloat = 0
     @State private var stackTop: CGFloat = 0
+    @State private var fanOpen = false
 
     var body: some View {
         @Bindable var model = model
@@ -35,7 +36,7 @@ struct LibraryView: View {
                             .padding(.top, 8)   // Browse's first block sits 22 under the header too
                             .padding(.bottom, Theme.groupGap)
                             .zIndex(1)          // a landing pass flies over the apps
-                        apps(margin: layout.margin)
+                        apps(margin: layout.margin).followsCertificateFan(fanOpen)
                     }
                 }
                 .padding(.bottom, 24)
@@ -58,7 +59,6 @@ struct LibraryView: View {
             .sheet(item: $model.librarySheet) { sheet in
                 Group {
                     switch sheet {
-                    case .certificates: CertificatesSheet()
                     case .settings: SettingsSheet()
                     }
                 }
@@ -87,9 +87,7 @@ struct LibraryView: View {
         if let c = model.activeCertificate {
             let status = PassStatus(c)
             VStack(alignment: .leading, spacing: 16) {
-                PassStack(certificate: c, count: model.certificates.count, passOffset: passOffset) {
-                    model.librarySheet = .certificates
-                }
+                CertificateFan(open: $fanOpen, passOffset: passOffset)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stackTop = $0 }
                 if let advice = status.advice {
                     // Side by side; stacked once large text would squeeze the sentence.
@@ -106,6 +104,7 @@ struct LibraryView: View {
                     }
                     .frame(minHeight: 44)
                     .transition(.opacity)
+                    .followsCertificateFan(fanOpen)
                 }
             }
         } else {

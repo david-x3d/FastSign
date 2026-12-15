@@ -17,6 +17,8 @@ struct ProvisioningProfile: @unchecked Sendable {
     let expiration: Date
     let creation: Date
     let developerCertificates: [Data]
+    let platforms: [String]                 // "iOS", "xrOS", "OSX"...; empty in very old profiles
+    let ppqCheck: Bool
 
     enum ParseError: Error { case notAProfile }
 
@@ -40,6 +42,8 @@ struct ProvisioningProfile: @unchecked Sendable {
         expiration = dict["ExpirationDate"] as? Date ?? .distantPast
         creation = dict["CreationDate"] as? Date ?? .distantPast
         developerCertificates = dict["DeveloperCertificates"] as? [Data] ?? []
+        platforms = dict["Platform"] as? [String] ?? []
+        ppqCheck = dict["PPQCheck"] as? Bool ?? false
         if teamID.isEmpty { throw ParseError.notAProfile }
     }
 
@@ -95,13 +99,33 @@ struct ProvisioningProfile: @unchecked Sendable {
     }
 
     /// true / false when we can tell, nil when we can't.
-    func includesThisDevice() -> Bool? {
-        if provisionsAllDevices { return true }
-        guard let own = Self.own else { return nil }
-        if own.provisionsAllDevices { return nil }
-        if let udid = Self.thisDeviceUDID { return devices.contains(udid) }
+    func includesThisDevice() -> Bool? { DeviceContext.current.includes(self) }
+
+    /// Profiles for iPhone: no Platform key (old profiles) or one that lists iOS.
+    var isForIOS: Bool { platforms.isEmpty || platforms.contains("iOS") }
+}
+
+/// What FastSign knows about this iPhone, from its own embedded profile. Injectable for tests.
+struct DeviceContext: Sendable, Equatable {
+    /// Devices listed in FastSign's own profile, nil when there is none (or it covers all devices).
+    var ownDevices: [String]?
+
+    static let current = DeviceContext(
+        ownDevices: ProvisioningProfile.own.flatMap { $0.provisionsAllDevices ? nil : $0.devices })
+    static let unknown = DeviceContext(ownDevices: nil)
+
+    /// One device in our own profile = this device.
+    var udid: String? { ownDevices?.count == 1 ? ownDevices?[0] : nil }
+
+    /// true / false when we can tell, nil when we can't. UDIDs compare case-insensitively (old 40-hex ones are
+    /// lower case in profiles).
+    func includes(_ p: ProvisioningProfile) -> Bool? {
+        if p.provisionsAllDevices { return true }
+        guard let own = ownDevices, !own.isEmpty else { return nil }
+        let theirs = Set(p.devices.map { $0.uppercased() })
+        if let udid { return theirs.contains(udid.uppercased()) }
         // Our own profile lists several devices; this device is one of them.
-        let mine = Set(own.devices), theirs = Set(devices)
+        let mine = Set(own.map { $0.uppercased() })
         if mine.isSubset(of: theirs) { return true }
         if mine.isDisjoint(with: theirs) { return false }
         return nil

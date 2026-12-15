@@ -19,6 +19,8 @@ public struct Certificate: Codable, Identifiable, Hashable, Sendable {
     public var appGroups: [String]
     public var revoked: Bool?            // nil = not checked yet
     public var checkedAt: Date?
+    public var profileName: String? = nil
+    public var profileUUID: String? = nil    // replacing the profile keeps the certificate's id
 }
 
 /// What we learned from an IPA before signing.
@@ -91,8 +93,10 @@ public protocol SigningEngine: AnyObject {
     var certificates: [Certificate] { get }
     var activeCertificate: Certificate? { get }
 
-    /// Import from a .zip (containing .p12 + .mobileprovision), or the two files. Password may be nil
-    /// (tries empty first). Throws CertificateImportError.needsPassword when one is required.
+    /// Import from any mix of files and links (see CertificateImportRequest). Never throws: every way it can go wrong
+    /// is a `.problem` with copy and one fix; several equally good certificates come back as `.choose`.
+    func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult
+    /// Older entry point: the same import, with problems mapped onto CertificateImportError.
     func importCertificate(files: [URL], password: String?) async throws -> Certificate
     func setActive(_ certificate: Certificate)
     func remove(_ certificate: Certificate)
@@ -122,6 +126,135 @@ public enum CertificateImportError: Error, Equatable, Sendable {
     case wrongPassword
     case missingFiles(String)
     case invalid(String)
+
+    /// The older error for a problem (needs profile / needs .p12 are "missing files", the rest "invalid").
+    public init(_ p: CertificateImportProblem) {
+        switch p.kind {
+        case .needsPassword: self = .needsPassword
+        case .wrongPassword: self = .wrongPassword
+        case .needsProfile, .needsP12: self = .missingFiles(p.message)
+        default: self = .invalid("\(p.message) \(p.fix)")
+        }
+    }
+}
+
+// MARK: - Certificate import
+
+/// What to import. Files and links can be mixed and arrive in parts: send everything picked so far each time.
+public struct CertificateImportRequest: Sendable, Equatable {
+    /// .zip (nested too), .p12/.pfx, .mobileprovision, .esigncert, .pem/.cer, .txt notes: sorted by content.
+    public var files: [URL]
+    /// feather://import-certificate?p12=&mobileprovision=&password= (base64),
+    public var links: [URL]
+    /// What the user typed, nil before we asked.
+    public var password: String?
+    /// A CertificateCandidate.id from `.choose` (or from a report's alternatives) to use that one.
+    public var choice: String?
+    /// Carry on without a .p12 that is still locked (offered when `problem.canSkip`).
+    public var skipLocked: Bool
+
+    public init(files: [URL] = [], links: [URL] = [], password: String? = nil, choice: String? = nil,
+                skipLocked: Bool = false) {
+        self.files = files
+        self.links = links
+        self.password = password
+        self.choice = choice
+        self.skipLocked = skipLocked
+    }
+}
+
+public enum CertificateImportResult: Sendable, Equatable {
+    /// Saved (or already there) and ready to sign.
+    case ready(Certificate, CertificateImportReport)
+    /// Several certificates in the files would work equally well. Best first; send one back as `choice`.
+    case choose([CertificateCandidate], CertificateImportFound)
+    /// Something is missing or wrong. Nothing was saved.
+    case problem(CertificateImportProblem)
+}
+
+public struct CertificateImportReport: Sendable, Equatable {
+    public enum Outcome: String, Sendable { case added, alreadyAdded, profileUpdated }
+    public var outcome: CertificateImportReport.Outcome
+    public var notes: [CertificateImportNote]
+    /// The other pairs found in the files, best first, each with its blocker if it has one.
+    public var alternatives: [CertificateCandidate]
+    public var found: CertificateImportFound
+}
+
+/// Something worth one line under a certificate that did import.
+public struct CertificateImportNote: Sendable, Equatable, Hashable, Identifiable {
+    public enum Kind: String, Sendable {
+        case expiresSoon, revocationNotChecked, deviceNotChecked, singleAppProfile, passwordFound, otherPairs
+    }
+    public var kind: CertificateImportNote.Kind
+    public var text: String
+    public var id: String { kind.rawValue }
+}
+
+/// What the files held, so the UI can show what it already has and ask only for what is missing.
+public struct CertificateImportFound: Sendable, Equatable {
+    public enum PasswordSource: String, Sendable { case none, typed, file, link, common }
+    public var p12: String?              // "dist/cert.p12" (last folder and the file name)
+    public var profile: String?
+    public var password: CertificateImportFound.PasswordSource?   // set once a .p12 has opened
+    public var p12Count = 0
+    public var profileCount = 0
+    public init(p12: String? = nil, profile: String? = nil, password: CertificateImportFound.PasswordSource? = nil,
+                p12Count: Int = 0, profileCount: Int = 0) {
+        self.p12 = p12; self.profile = profile; self.password = password
+        self.p12Count = p12Count; self.profileCount = profileCount
+    }
+}
+
+/// One certificate + profile pair found in the files.
+public struct CertificateCandidate: Sendable, Equatable, Identifiable {
+    public var id: String                // leaf SHA-256 + "." + profile UUID
+    public var name: String              // "Amber Genry" (CN without "iPhone Distribution: " and the team)
+    public var commonName: String
+    public var teamID: String
+    public var teamName: String
+    public var kind: Certificate.Kind
+    public var expires: Date             // earlier of certificate and profile
+    public var deviceCount: Int?         // nil for enterprise (all devices)
+    public var includesThisDevice: Bool?
+    public var revoked: Bool?
+    public var p12File: String
+    public var profileFile: String
+    public var profileName: String
+    public var recommended: Bool
+    public var blocker: CertificateImportProblem.Kind?   // nil = usable
+}
+
+public struct CertificateImportProblem: Error, Sendable, Equatable {
+    public enum Kind: String, Sendable, CaseIterable {
+        // Something to add
+        case needsProfile, needsP12, needsPassword, wrongPassword
+        // The pair
+        case mismatch, deviceNotIncluded, revoked, certificateExpired, profileExpired, notYetValid,
+             appStoreProfile, wrongPlatform
+        // The files
+        case notACertificate, certificateWithoutKey, damagedP12, unsupportedP12, damagedProfile,
+             profileNotFromApple, encryptedZip, damagedZip, tooLarge, unreadableFile
+        // Links and saving
+        case linkExpired, linkInvalid, linkUnreachable, couldNotSave
+    }
+    public var kind: CertificateImportProblem.Kind
+    public var title: String             // "Wrong password"
+    public var message: String           // one or two plain sentences
+    public var fix: String               // the one thing to do
+    public var file: String?             // the file it is about, "dist/cert.p12"
+    public var date: Date?               // expiry or revocation date when relevant
+    public var found: CertificateImportFound
+    /// needsPassword only: a usable pair exists without the locked .p12 (send skipLocked to use it).
+    public var canSkip = false
+
+    /// Keep what was picked and ask for more (true), or start again (false).
+    public var keepsFiles: Bool {
+        switch kind {
+        case .needsProfile, .needsP12, .needsPassword, .wrongPassword, .mismatch: true
+        default: false
+        }
+    }
 }
 
 /// The only server FastSign talks to for installs: a stateless manifest echo on fastsign.dev.
@@ -150,4 +283,26 @@ public enum ManifestEndpoint {
 
 public extension SigningEngine {
     func reopenPrompt() {}
+
+    /// For engines that only have the older entry point (PreviewEngine).
+    func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult {
+        do {
+            let cert = try await importCertificate(files: request.files, password: request.password)
+            return .ready(cert, CertificateImportReport(outcome: .added, notes: [], alternatives: [], found: .init()))
+        } catch let e as CertificateImportError {
+            let kind: CertificateImportProblem.Kind
+            let message: String
+            switch e {
+            case .needsPassword: (kind, message) = (.needsPassword, "This .p12 needs its password.")
+            case .wrongPassword: (kind, message) = (.wrongPassword, "That password didn't unlock it.")
+            case .missingFiles(let m): (kind, message) = (.needsProfile, m)
+            case .invalid(let m): (kind, message) = (.notACertificate, m)
+            }
+            return .problem(CertificateImportProblem(kind: kind, title: "", message: message, fix: "", file: nil,
+                                                     date: nil, found: .init()))
+        } catch {
+            return .problem(CertificateImportProblem(kind: .unreadableFile, title: "", message: "\(error)", fix: "",
+                                                     file: nil, date: nil, found: .init()))
+        }
+    }
 }

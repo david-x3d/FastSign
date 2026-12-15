@@ -1,0 +1,17 @@
+#!/bin/sh
+# Generates fixtures (host openssl + python), then builds and runs certcheck in the iOS toolkit container.
+# usage: tools/cert-linux/run            all fixture cases
+#        tools/cert-linux/run --real DIR  also one real pair (mounted read-only, facts only)
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+python3 -I "$here/gen-fixtures.py"
+real=""
+mount=""
+if [ "$1" = "--real" ]; then
+  mount="-v $(cd "$2" && pwd):/real:ro"
+  real="--real /real"
+fi
+echo | exec timeout ${IOS_TIMEOUT:-900} docker run -i --rm -u 1000:1000 -e HOME=/tmp --memory 6g --network none \
+  -v /opt/ios-toolkit:/opt/ios:ro -v "$repo":/work $mount -w /work/tools/cert-linux ios-toolkit \
+  bash -c 'export PATH=/opt/ios/bin:$PATH; . /opt/ios/bin/ios-env; swift run -c release --scratch-path /work/.ios-cache/cert-linux certcheck /work/tools/cert-linux/fixtures '"$real"

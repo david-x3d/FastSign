@@ -115,7 +115,7 @@ final class AppModel {
     var categoryPaths: [String: [AppRoute]] = [:]
     private(set) var certificates: [Certificate] = []
     private(set) var activeCertificate: Certificate?
-    private(set) var library: [InstalledApp] = [] { didSet { indexLibrary() } }
+    private(set) var library: [InstalledApp] = [] { didSet { indexLibrary(); spotlightLibrary() } }
     /// record(for:) without a scan per row: lower-cased original bundle ID to the first primary (not second copy)
     /// record, in library order.
     private(set) var recordByBundleID: [String: InstalledApp] = [:]
@@ -149,6 +149,7 @@ final class AppModel {
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
         library = Disk.load([InstalledApp].self, "library.json") ?? []
         indexLibrary()
+        LibrarySpotlight.index(library)
         refreshEngine()
         noteSelfSigner()
         showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
@@ -302,6 +303,14 @@ final class AppModel {
             if index[key] == nil { index[key] = app }
         }
         recordByBundleID = index
+    }
+
+    /// Spotlight follows the saved library only: a lens's fake apps never reach it.
+    private func spotlightLibrary() {
+        #if DEBUG
+        if lensFixture { return }
+        #endif
+        LibrarySpotlight.index(library)
     }
 
     func record(for bundleID: String) -> InstalledApp? {

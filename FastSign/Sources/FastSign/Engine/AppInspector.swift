@@ -134,6 +134,7 @@ enum AppInspector {
         var encryptedParts: [String] = []
         var minOS = info["MinimumOSVersion"] as? String ?? ""
         var injected: [String] = []
+        var arm64: Bool?
 
         func checkMachO(_ rel: String, main: Bool) {
             guard let (url, temp) = try? source.machOFile(rel) else { return }
@@ -142,6 +143,7 @@ enum AppInspector {
             guard f.isMachO else { return }
             if f.encrypted { encryptedParts.append(rel) }
             if main {
+                arm64 = f.hasArm64 || f.hasArm64e
                 if !f.minimumOS.isEmpty, compareVersions(f.minimumOS, minOS) > 0 { minOS = f.minimumOS }
                 for d in f.dylibs where isTweakLoad(d) { injected.append((d as NSString).lastPathComponent) }
             }
@@ -169,8 +171,64 @@ enum AppInspector {
             injectedLibraries: Array(Set(injected)).sorted(),
             extensions: extensions.sorted(),
             iconPNG: icon(info: info, source: source),
-            encryptedParts: Array(Set(encryptedParts)).sorted()
+            encryptedParts: Array(Set(encryptedParts)).sorted(),
+            deviceFamily: deviceFamily(info),
+            requiredCapabilities: requiredCapabilities(info),
+            arm64: arm64
         )
+    }
+
+    // MARK: C5: will it install on this kind of device
+
+    /// UIDeviceFamily as numbers (a single number or strings are accepted too). nil when absent.
+    static func deviceFamily(_ info: [String: Any]) -> [Int]? {
+        let raw = info["UIDeviceFamily"]
+        let list: [Any] = (raw as? [Any]) ?? (raw.map { [$0] } ?? [])
+        let out = list.compactMap { v -> Int? in (v as? Int) ?? (v as? String).flatMap { Int($0) } }
+        return out.isEmpty ? nil : out
+    }
+
+    /// UIRequiredDeviceCapabilities: an array of names, or a dictionary where true means required.
+    static func requiredCapabilities(_ info: [String: Any]) -> [String]? {
+        if let a = info["UIRequiredDeviceCapabilities"] as? [String] { return a.sorted() }
+        if let d = info["UIRequiredDeviceCapabilities"] as? [String: Any] {
+            return d.compactMap { k, v in (v as? Bool) == true ? k : nil }.sorted()
+        }
+        return nil
+    }
+
+    struct DeviceFit: Equatable, Sendable {
+        var blocker: Bool
+        var value: String
+        var detail: String
+    }
+
+    /// Capabilities an iPad never has, so iOS can refuse the app there. (armv7 is not one: 64-bit apps listed it for
+    /// years and every arm64 device satisfies it.)
+    static let missingOnPad = ["telephony": "a phone line", "sms": "text messaging", "gps": "GPS", "nfc": "an NFC reader"]
+
+    /// What stops the app installing on this kind of device; nil when nothing known does. arm64e is no longer a
+    /// question: every device iOS 17 supports runs arm64 and arm64e code.
+    static func deviceFit(family: [Int]?, capabilities: [String]?, arm64: Bool? = nil, isPad: Bool) -> DeviceFit? {
+        let device = isPad ? "iPad" : "iPhone"
+        if arm64 == false {
+            return DeviceFit(blocker: true, value: "32-bit only",
+                             detail: "This app is 32-bit only. iOS stopped running 32-bit apps with iOS 11, so it can't open on this \(device).")
+        }
+        if let family, !family.isEmpty {
+            if !family.contains(1) && !family.contains(2) {
+                return DeviceFit(blocker: true, value: "Not for iOS", detail: "This app isn't made for iPhone or iPad, so iOS won't install it.")
+            }
+            if !isPad && !family.contains(1) {
+                return DeviceFit(blocker: true, value: "iPad only", detail: "This app is made for iPad only, so iOS won't install it on an iPhone.")
+            }
+        }
+        if isPad, let missing = capabilities?.compactMap({ missingOnPad[$0] }), !missing.isEmpty {
+            let list = missing.count == 1 ? missing[0] : missing.dropLast().joined(separator: ", ") + " and " + missing.last!
+            return DeviceFit(blocker: false, value: "Needs \(missing.count == 1 ? missing[0] : "more")",
+                             detail: "This app says it needs \(list), which this \(device) doesn't have, so iOS may refuse it.")
+        }
+        return nil
     }
 
     /// Tweak frameworks and substrate shims (CydiaSubstrate, ElleKit, Orion, Cephei, ...).

@@ -37,6 +37,11 @@ public struct AppInspection: Codable, Hashable, Sendable {
     public var iconPNG: Data?
     /// Mach-O files still App Store encrypted, relative to the .app. nil when unknown (feed or preview data).
     public var encryptedParts: [String]? = nil
+    /// C5: UIDeviceFamily (1 iPhone, 2 iPad) and the UIRequiredDeviceCapabilities the app requires. nil when unknown.
+    public var deviceFamily: [Int]? = nil
+    public var requiredCapabilities: [String]? = nil
+    /// C5: the main executable has a 64-bit ARM slice. nil when unknown.
+    public var arm64: Bool? = nil
 }
 
 /// One plain-language check shown before installing.

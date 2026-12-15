@@ -321,6 +321,12 @@ final class LiveEngine: SigningEngine {
             }
         }
 
+        // C5: an iPad-only app on an iPhone, or capabilities this device can't have.
+        if let fit = AppInspector.deviceFit(family: inspection?.deviceFamily, capabilities: inspection?.requiredCapabilities,
+                                            arm64: inspection?.arm64, isPad: Device.isPad) {
+            add("app.device", "Made for", fit.value, fit.blocker ? .blocker : .warning, fit.detail)
+        }
+
         // Explicit App ID profiles keep each app's own bundle ID (only application-identifier is pinned).
         let finalID = inspection?.bundleID ?? bundleID
         add("app.bundleID", "Bundle ID", finalID, .ok)

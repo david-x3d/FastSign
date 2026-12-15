@@ -300,7 +300,7 @@ final class LiveEngine: SigningEngine {
         switch includes {
         case true?: add("cert.device", "This \(Device.name)", "Included", .ok)
         case false?: add("cert.device", "This \(Device.name)", "Not included", .blocker,
-                         "This \(Device.name) isn't in the certificate's profile, so iOS will refuse the app. Ask for this \(Device.name) to be added.")
+                         "This certificate was made for other devices, so apps signed with it won't install here.")
         case nil: add("cert.device", "This \(Device.name)", "Unknown", .info, "FastSign can't tell if this \(Device.name) is in the profile.")
         }
 
@@ -381,11 +381,12 @@ final class LiveEngine: SigningEngine {
             }
         }
 
-        if await reachable {
-            add("server.reachable", "Install server", "Reachable", .ok)
-        } else {
+        switch await reachable {
+        case .ok: add("server.reachable", "Install server", "Reachable", .ok)
+        case .offline: add("server.reachable", "Internet", "Offline", .blocker, "Connect to Wi-Fi or mobile data to install apps.")
+        case .blocked:
             add("server.reachable", "Install server", "Unreachable", .blocker,
-                "iOS needs FastSign's install server to show the install prompt and it can't be reached. Check your connection, VPN or DNS filter.")
+                "Apple's install prompt needs FastSign's install server, and it can't be reached. A VPN or DNS filter may be blocking it.")
         }
         return out
     }
@@ -394,14 +395,22 @@ final class LiveEngine: SigningEngine {
     static let otherTeamDetail = "A copy from another developer is installed, and iOS won't replace it. Delete the old copy first; that clears its data. Or install a second copy."
 
     /// Either manifest host answering is enough.
-    nonisolated static func manifestReachable() async -> Bool {
+    enum Reach: Sendable { case ok, offline, blocked }
+
+    nonisolated static func manifestReachable() async -> Reach {
+        var offline = true
         for b in [ManifestEndpoint.base, ManifestEndpoint.fallback] {
             var req = URLRequest(url: b, timeoutInterval: 4)
             req.httpMethod = "HEAD"
             // Any HTTP answer (even 400 for missing parameters) proves the host is reachable.
-            if (try? await URLSession.shared.data(for: req)).map({ $0.1 is HTTPURLResponse }) == true { return true }
+            do {
+                if try await URLSession.shared.data(for: req).1 is HTTPURLResponse { return .ok }
+                offline = false
+            } catch let e as URLError {
+                if ![.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(e.code) { offline = false }
+            } catch { offline = false }
         }
-        return false
+        return offline ? .offline : .blocked
     }
 
     nonisolated static func freeSpace() -> Int64? {

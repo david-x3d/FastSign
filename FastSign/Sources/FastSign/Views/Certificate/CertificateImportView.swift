@@ -17,7 +17,6 @@ struct CertificateImportView: View {
     @State private var flow = CertImportFlow()
     @State private var picking = false
     @State private var dropTargeted = false
-    @State private var copiedID = false
     @State private var showPassword = false
     @FocusState private var passwordFocused: Bool
     @State private var mint = MintState()
@@ -100,7 +99,6 @@ struct CertificateImportView: View {
             guard let kind = flow.problem?.kind, ![.needsProfile, .needsP12, .needsPassword].contains(kind) else { return nil }
             return .error
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: copiedID) { _, new in new }
         .animation(Theme.smooth, value: flow.phase)
     }
 
@@ -482,8 +480,6 @@ struct CertificateImportView: View {
     /// The engine's copy, one line and one fix. A missing iPhone names the copy button only when it's there.
     private func fixText(_ p: CertificateImportProblem) -> String {
         switch p.kind {
-        case .deviceNotIncluded:
-            return flow.udid != nil ? "Copy its ID and ask for it to be added." : p.fix
         default:
             return [p.message, p.fix].filter { !$0.isEmpty }.joined(separator: " ")
         }
@@ -616,20 +612,7 @@ struct CertificateImportView: View {
                 secondary("Use the Other Certificate") { Task { await flow.skipLockedCertificate() } }
             }
         case .deviceNotIncluded:
-            if let udid = flow.udid {
-                PrimaryButton(title: copiedID ? "Copied" : "Copy \(Device.name) ID") {
-                    UIPasteboard.general.string = udid
-                    copiedID = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copiedID = false
-                    }
-                }
-                .accessibilityHint("Copies this \(Device.name)'s ID to send to whoever made the profile")
-                secondary("Choose Other Files") { chooseAgain() }
-            } else {
-                PrimaryButton(title: "Choose Other Files") { chooseAgain() }
-            }
+            PrimaryButton(title: "Choose Other Files") { chooseAgain() }
         case .linkUnreachable, .couldNotSave:
             PrimaryButton(title: "Try Again") { Task { await flow.retry() } }
             secondary("Start Again") { flow.startAgain() }

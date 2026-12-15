@@ -139,14 +139,14 @@ struct BlockerLine: View {
 
     static func short(_ c: PreflightCheck) -> String {
         switch c.id {
-        case "cert.device": "This \(Device.name) isn't in the certificate"
+        case "cert.device": "This certificate isn't for this \(Device.name)"
         case "cert.none": "No certificate yet"
         case "cert.expiry": "Certificate expired"
         case "cert.revoked": "Certificate revoked by Apple"
         case "app.encrypted": "This IPA is still encrypted"
         case "app.minOS": "Needs iOS \(c.value)"
         case "device.space": "Not enough free space"
-        case "server.reachable": "fastsign.dev can't be reached"
+        case "server.reachable": c.value == "Offline" ? "You're offline" : "FastSign's install server can't be reached"
         case "app.bundleID": "Would replace FastSign itself"
         default: c.value.isEmpty ? c.label : "\(c.label): \(c.value)"
         }

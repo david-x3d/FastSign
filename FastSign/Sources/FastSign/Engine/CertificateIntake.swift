@@ -621,9 +621,9 @@ enum Copy {
                             : "The profile was made for a different certificate.",
              "Ask your seller for the matching profile.")
         case .deviceNotIncluded:
-            ("This \(deviceName) isn't in the profile",
-             "The profile lists \(detail.deviceCount) \(detail.deviceCount == 1 ? "device" : "devices"), and this \(deviceName) isn't one of them. iOS would refuse every app signed with it.",
-             "Ask your seller to add this \(deviceName) and send a new profile.")
+            ("This certificate isn't for this \(deviceName)",
+             "It was made for other devices, so apps signed with it won't install here.",
+             "Use a certificate made for this \(deviceName).")
         case .revoked:
             ("Certificate revoked", "Apple revoked this certificate\(on). Apps signed with it won't open.",
              "Get a new certificate from your seller.")

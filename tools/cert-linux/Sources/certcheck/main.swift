@@ -122,7 +122,7 @@ expectProblem("p12 and profile don't match", intake(["distB_1.p12", "adhocA.mobi
 expectProblem("renewed certificate (same key)", intake(["distA_1.p12", "renewedA.mobileprovision"]), .mismatch,
               contains: "older or newer copy")
 expectProblem("this iPhone not in profile", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
-              contains: "1 device")
+              contains: "won't install here")
 expectProblem("D17: a blocked pair names its holder", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
               holder: "Test Seller A")
 expectProblem("App Store profile", intake(["distA_1.p12", "storeA.mobileprovision"]), .appStoreProfile)

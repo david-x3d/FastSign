@@ -1,0 +1,344 @@
+import Foundation
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// An app FastSign installed. Our own record, keyed by the installed bundle ID.
+struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
+    var id: String { installedBundleID }
+    var installedBundleID: String
+    var originalBundleID: String
+    var name: String
+    var variant: String?
+    var version: String
+    var sizeBytes: Int64?
+    var iconURL: URL?
+    var iconPNG: Data?
+    var sourceName: String?
+    var downloadURL: URL?
+    var teamID: String?
+    var secondCopy: Bool
+    var installedAt: Date
+}
+
+struct Preferences: Codable, Sendable {
+    var hasInstalledOnce = false             // F8: explain "fastsign.dev" in Apple's prompt the first time
+    var skippedCertificate = false
+    var appearance: Appearance = .dark
+    var options: [String: SignOptions] = [:] // remembered per original bundle ID
+
+    enum Appearance: String, Codable, CaseIterable, Sendable {
+        case dark, light, system
+        var title: String {
+            switch self { case .dark: "Dark"; case .light: "Light"; case .system: "Match iPhone" }
+        }
+        var scheme: ColorScheme? {
+            switch self { case .dark: .dark; case .light: .light; case .system: nil }
+        }
+    }
+}
+
+/// Something that arrived from outside (Files, share sheet, a link).
+enum Inbound: Identifiable {
+    case ipa(local: URL, inspection: AppInspection)
+    case certificate(files: [URL])
+    var id: String {
+        switch self {
+        case .ipa(let url, _): "ipa:" + url.path()
+        case .certificate(let files): "cert:" + files.map { $0.path() }.joined(separator: ",")
+        }
+    }
+}
+
+enum AppTab: Hashable { case browse, library, search }
+
+/// The app's single source of truth. Wraps the engine (obtained only via EngineFactory.make()).
+@MainActor
+@Observable
+final class AppModel {
+    let engine: any SigningEngine
+    let catalogue = CatalogueStore()
+
+    var tab: AppTab = .browse
+    private(set) var certificates: [Certificate] = []
+    private(set) var activeCertificate: Certificate?
+    private(set) var library: [InstalledApp] = []
+    private(set) var prefs: Preferences
+
+    /// The Get in flight (one at a time: the engine has a single cancel()).
+    private(set) var session: InstallSession?
+    var showInstallSheet = false
+    var inbound: Inbound?
+    var showCertificateSheet = false
+    var showOnboarding = false
+    var importError: String?
+    var installedBundles: Set<String> = []
+
+    /// Bumped to drive .sensoryFeedback.
+    private(set) var getTaps = 0
+    private(set) var successes = 0
+    private(set) var warnings = 0
+
+    @ObservationIgnored private var installTask: Task<Void, Never>?
+
+    init(engine: any SigningEngine = EngineFactory.make()) {
+        self.engine = engine
+        prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
+        library = Disk.load([InstalledApp].self, "library.json") ?? []
+        refreshEngine()
+        showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
+    }
+
+    // MARK: Engine mirrors
+
+    func refreshEngine() {
+        certificates = engine.certificates
+        activeCertificate = engine.activeCertificate
+        installedBundles = Set(library.map(\.installedBundleID).filter { engine.isInstalled(bundleID: $0) })
+    }
+
+    func importCertificate(files: [URL], password: String?) async throws -> Certificate {
+        let cert = try await engine.importCertificate(files: files, password: password)
+        if engine.activeCertificate == nil { engine.setActive(cert) }
+        refreshEngine()
+        return cert
+    }
+
+    func setActive(_ c: Certificate) { engine.setActive(c); refreshEngine() }
+    func remove(_ c: Certificate) { engine.remove(c); refreshEngine() }
+
+    func checkRevocation() async {
+        guard let c = activeCertificate else { return }
+        _ = await engine.checkRevocation(c)
+        refreshEngine()
+    }
+
+    // MARK: Preferences
+
+    func updatePrefs(_ change: (inout Preferences) -> Void) {
+        change(&prefs)
+        Disk.save(prefs, "preferences.json")
+    }
+
+    func skipCertificate() {
+        updatePrefs { $0.skippedCertificate = true }
+        showOnboarding = false
+    }
+
+    func rememberedOptions(for bundleID: String) -> SignOptions {
+        prefs.options[bundleID.lowercased()] ?? SignOptions()
+    }
+
+    // MARK: Library
+
+    func record(for bundleID: String) -> InstalledApp? {
+        library.first { $0.originalBundleID.caseInsensitiveCompare(bundleID) == .orderedSame && !$0.secondCopy }
+    }
+
+    func isInstalled(_ bundleID: String) -> Bool {
+        guard let r = record(for: bundleID) else { return false }
+        return installedBundles.contains(r.installedBundleID) || engine.isInstalled(bundleID: r.installedBundleID)
+    }
+
+    /// A newer build of an installed app from any source (by bundle ID).
+    func update(for app: InstalledApp) -> CatalogueBuild? {
+        guard let g = catalogue.group(for: app.originalBundleID) else { return nil }
+        let candidates = g.builds.filter { VersionOrder.newer($0.version, than: app.version) }
+        // Prefer the same build line (same variant), else the newest.
+        if let v = app.variant, let same = candidates.first(where: { catalogue.variant(of: $0) == v }) { return same }
+        return candidates.first
+    }
+
+    /// "Keeps your data" only when it truly does: same team as the copy on the phone.
+    func updateKeepsData(_ app: InstalledApp) -> Bool {
+        guard let team = app.teamID, let active = activeCertificate?.teamID else { return false }
+        return team == active
+    }
+
+    func removeRecord(_ app: InstalledApp) {
+        library.removeAll { $0.id == app.id }
+        Disk.save(library, "library.json")
+    }
+
+    func open(_ bundleID: String) {
+        let installed = record(for: bundleID)?.installedBundleID ?? bundleID
+        _ = engine.open(bundleID: installed)
+    }
+
+    // MARK: Get
+
+    func session(for bundleID: String) -> InstallSession? {
+        guard let s = session, s.request.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame else { return nil }
+        return s
+    }
+
+    var isBusy: Bool { session?.isRunning == true }
+
+    func request(for build: CatalogueBuild, options: SignOptions? = nil) -> InstallRequest {
+        let b = catalogue.enriched(build)
+        return InstallRequest(source: .remote(b.downloadURL),
+                              title: catalogue.displayName(for: b.bundleID, fallback: NameCleaner.base(b.rawName)),
+                              subtitle: catalogue.variant(of: b),
+                              bundleID: b.bundleID, version: b.version, sizeBytes: b.size,
+                              iconURL: b.iconURL, iconPNG: nil, sourceName: b.sourceName,
+                              downloadURL: b.downloadURL,
+                              options: options ?? rememberedOptions(for: b.bundleID))
+    }
+
+    func get(_ build: CatalogueBuild) {
+        start(request(for: build))
+    }
+
+    func start(_ request: InstallRequest) {
+        if let s = session, s.isRunning {
+            showInstallSheet = true      // one at a time: show the one in flight
+            return
+        }
+        guard activeCertificate != nil else {
+            showCertificateSheet = true
+            return
+        }
+        getTaps += 1
+        let s = InstallSession(request: request, isFirstInstall: !prefs.hasInstalledOnce)
+        session = s
+        showInstallSheet = true
+        updatePrefs { $0.options[request.bundleID.lowercased()] = request.options }
+
+        let stream = engine.install(request.source, title: request.title, options: request.options)
+        installTask = Task { [weak self] in
+            for await stage in stream {
+                guard let self else { return }
+                withAnimation(Theme.smooth) { s.apply(stage) }
+                switch stage {
+                case .done: self.finished(s)
+                case .failed: self.warnings += 1
+                default: break
+                }
+            }
+            if let self, s.isRunning {
+                // The stream ended without a final stage: say so plainly rather than spin forever.
+                withAnimation(Theme.smooth) {
+                    s.apply(.failed(InstallFailure(title: "Install stopped", reason: "FastSign lost track of the install.",
+                                                   action: "Try Again", log: "stream ended early")))
+                }
+                self.warnings += 1
+            }
+        }
+    }
+
+    func retry() {
+        guard let s = session else { return }
+        session = nil
+        start(s.request)
+    }
+
+    func cancel() {
+        engine.cancel()
+        installTask?.cancel()
+        if let s = session, s.isRunning {
+            s.apply(.failed(InstallFailure(title: "Cancelled", reason: "Nothing was installed.", action: nil, log: "cancelled by user")))
+        }
+        showInstallSheet = false
+    }
+
+    func dismissSession() {
+        showInstallSheet = false
+        if let s = session, !s.isRunning, !s.isDone { session = nil }
+    }
+
+    private func finished(_ s: InstallSession) {
+        successes += 1
+        updatePrefs { $0.hasInstalledOnce = true }
+        let r = s.request
+        let installedID = r.options.bundleID ?? r.bundleID
+        let rec = InstalledApp(installedBundleID: installedID, originalBundleID: r.bundleID, name: r.options.displayName ?? r.title,
+                               variant: r.subtitle, version: r.version, sizeBytes: r.sizeBytes ?? s.downloadTotal,
+                               iconURL: r.iconURL, iconPNG: r.iconPNG, sourceName: r.sourceName, downloadURL: r.downloadURL,
+                               teamID: activeCertificate?.teamID, secondCopy: r.options.secondCopy, installedAt: .now)
+        library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
+        library.insert(rec, at: 0)
+        Disk.save(library, "library.json")
+        installedBundles.insert(installedID)
+    }
+
+    // MARK: Inbound files and links
+
+    func handle(url: URL) {
+        if url.isFileURL {
+            let ext = url.pathExtension.lowercased()
+            switch ext {
+            case "ipa", "tipa":
+                Task { await importIPA(url) }
+            case "zip", "p12", "pfx", "mobileprovision", "esigncert":
+                inbound = .certificate(files: [url])
+            default:
+                importError = "FastSign opens .ipa apps and certificate files (.zip, .p12, .mobileprovision)."
+            }
+            return
+        }
+        guard let scheme = url.scheme?.lowercased() else { return }
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let query = Dictionary((comps?.queryItems ?? []).compactMap { i in i.value.map { (i.name, $0) } }, uniquingKeysWith: { a, _ in a })
+        let host = url.host()?.lowercased() ?? ""
+        switch scheme {
+        case "fastsign", "altstore", "sidestore", "feather":
+            // fastsign://source?url=..., altstore://source?url=..., feather://source/<url>
+            if host == "source" || host == "add-source" {
+                let target = query["url"] ?? String(url.path().dropFirst())
+                tab = .library
+                Task { try? await catalogue.addSource(target) }
+            } else if host == "app", let id = query["bundleID"] ?? query["id"] {
+                pendingAppBundleID = id
+                tab = .browse
+            }
+        default:
+            break
+        }
+    }
+
+    /// Set by links like fastsign://app?bundleID=...; Browse pushes the app page.
+    var pendingAppBundleID: String?
+
+    var importingIPA = false
+
+    func importIPA(_ url: URL) async {
+        importingIPA = true
+        defer { importingIPA = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let (local, inspection) = try await engine.importIPA(url)
+            inbound = .ipa(local: local, inspection: inspection)
+        } catch {
+            warnings += 1
+            importError = "That file couldn't be opened as an app. " + (error as NSError).localizedDescription
+        }
+    }
+
+    func installImported(local: URL, inspection: AppInspection, secondCopy: Bool) {
+        var options = rememberedOptions(for: inspection.bundleID)
+        options.secondCopy = secondCopy
+        if secondCopy {
+            options.bundleID = inspection.bundleID + ".copy"
+            options.displayName = inspection.name + " 2"
+        } else {
+            options.bundleID = nil
+            options.displayName = nil
+        }
+        inbound = nil
+        let req = InstallRequest(source: .local(local), title: options.displayName ?? inspection.name, subtitle: nil,
+                                 bundleID: inspection.bundleID, version: inspection.version, sizeBytes: inspection.sizeBytes,
+                                 iconURL: nil, iconPNG: inspection.iconPNG, sourceName: nil, downloadURL: nil, options: options)
+        // Let the inspector sheet finish dismissing before the full-screen sheet comes up.
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            start(req)
+        }
+    }
+}
+
+enum FileTypes {
+    static var ipa: UTType { UTType("com.apple.itunes.ipa") ?? UTType(filenameExtension: "ipa") ?? .zip }
+    static var mobileProvision: UTType { UTType(filenameExtension: "mobileprovision") ?? .data }
+    static var certificateFiles: [UTType] { [.zip, .pkcs12, mobileProvision] }
+}

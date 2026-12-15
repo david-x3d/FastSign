@@ -117,6 +117,14 @@ enum SignPipeline {
         } catch let e as InfoPlistEditor.Failure {
             throw fail("Couldn't prepare the app", "\(e.reason): \(e.file).", "Try Again", e.description)
         }
+        // B7: tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
+        do {
+            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: TweakFixer.bundledElleKit())
+            tweaks.log.forEach(log)
+            notes += tweaks.notes
+        } catch let r as TweakFixer.Refusal {
+            throw fail(r.title, r.reason, r.action, r.detail)
+        }
         var entMap: [String: URL] = [:]
         var expected: [String: [String: Any]] = [:]
         for (i, b) in plan.bundles.enumerated() {

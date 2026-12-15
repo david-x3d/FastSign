@@ -286,6 +286,8 @@ func runTests(work: URL) throws -> Int32 {
         t.check(VirtualZipBody.crc32(Data("123456789".utf8)) == 0xCBF4_3926, "B20 CRC-32 check value")
     }
 
+    try runHardenTests(t, work: work)   // harden branch: B7 and friends (HardenTests.swift)
+
     print("\(t.count - t.failures)/\(t.count) passed")
     return t.failures == 0 ? 0 : 1
 }

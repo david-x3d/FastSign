@@ -104,7 +104,7 @@ final class PreviewEngine: SigningEngine {
         let needed = (inspection?.sizeBytes ?? sizeBytes ?? 0) * 2
         checks.append(.init(id: "device.space", label: "Free space", value: Fmt.size(free), level: free > needed ? .ok : .blocker,
                             detail: free > needed ? nil : "Free up \(Fmt.size(needed - free)) first."))
-        if inspection?.encrypted == true {
+        if inspection?.blockedByEncryption == true {
             checks.append(.init(id: "app.encrypted", label: "Encrypted", value: "Yes", level: .blocker,
                                 detail: "This is an App Store copy. It has to be decrypted before it can be installed."))
         }

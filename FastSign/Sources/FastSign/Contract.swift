@@ -76,7 +76,8 @@ public enum InstallStage: Equatable, Sendable {
     case verifying
     case waitingForApproval              // Apple's "would like to install" alert is up
     case installing(fraction: Double?)   // iOS is pulling the IPA / installing
-    case done(seconds: Double)
+    /// `notes`: calm one-liners for the done screen (B26: "Removed the widget: ..."), usually none.
+    case done(seconds: Double, notes: [String] = [])
     case failed(InstallFailure)
 }
 

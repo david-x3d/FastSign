@@ -29,6 +29,8 @@ enum SignPipeline {
         var name: String
         var sizeBytes: Int64         // the zip on disk; virtual zip: SpacePlan's Z (within 2% on the corpus)
         var signSeconds: Double
+        /// One-line notes for the user (B26: encrypted extensions removed). Calm news, not errors.
+        var notes: [String] = []
     }
 
     typealias Report = @Sendable (InstallStage) -> Void
@@ -82,17 +84,33 @@ enum SignPipeline {
         // Encrypted code: EncryptedPolicy decides, here and in preflight.
         var options = input.options
         let encryptedParts = inspection.encryptedParts ?? []
-        switch EncryptedPolicy.decide(encryptedParts: encryptedParts, policy: input.encryptedPolicy) {
+        let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: encryptedParts)
+        var removeEncrypted: [String] = []
+        switch EncryptedPolicy.decide(encryptedParts: encryptedParts, points: points, policy: input.encryptedPolicy) {
         case .fine: break
         case let .refuse(title, reason, action, _):
             throw fail(title, reason, action, "encrypted: " + encryptedParts.joined(separator: ", "))
-        case let .remove(bundles, _, note, _):
-            options.removeExtensions += bundles
-            log(note + " (encrypted: " + encryptedParts.joined(separator: ", ") + ")")
+        case let .remove(bundles, _, _, _):
+            removeEncrypted = bundles
+            log("Still encrypted from the App Store: " + encryptedParts.joined(separator: ", "))
         }
 
         // 2. Plan (B3-B6), then every Info.plist change in one step (B28, B15, B4 groups, A8 check scheme).
-        let plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options)
+        var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options)
+        // B26: Watch apps, App Clips and (explicit profiles) every extension go anyway, so only the encrypted
+        // extensions the plan would have kept are added, planned again and told to the user.
+        var notes: [String] = []
+        let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
+        if !extra.isEmpty {
+            options.removeExtensions += extra
+            plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options)
+            let note = EncryptedPolicy.removalNote(bundles: extra, points: points)
+            notes.append(note)
+            log(note)
+        }
+        if let kept = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted).first {
+            throw fail("Signing failed", "FastSign couldn't remove an encrypted extension.", "Try Again", "still planned: \(kept)")
+        }
         plan.log.forEach(log)
         do {
             try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme).forEach(log)
@@ -167,7 +185,8 @@ enum SignPipeline {
                 build: info["CFBundleVersion"] as? String ?? "1",
                 name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "App",
                 sizeBytes: space.zipped,
-                signSeconds: signSeconds
+                signSeconds: signSeconds,
+                notes: notes
             )
         }
         if let free = freeSpace(input.work), free < space.needBeforePackaging {
@@ -190,7 +209,8 @@ enum SignPipeline {
             build: info["CFBundleVersion"] as? String ?? "1",
             name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "App",
             sizeBytes: size,
-            signSeconds: signSeconds
+            signSeconds: signSeconds,
+            notes: notes
         )
     }
 

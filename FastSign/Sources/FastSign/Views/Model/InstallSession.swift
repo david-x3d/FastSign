@@ -45,6 +45,8 @@ final class InstallSession: Identifiable {
     private(set) var downloadTotal: Int64?
     private(set) var signSeconds: Double?
     private(set) var totalSeconds: Double?
+    /// The engine's notes for the done screen (B26: encrypted extensions removed).
+    private(set) var notes: [String] = []
     /// Only read when the log is copied, never in a view body.
     @ObservationIgnored private(set) var log: [String] = []
 
@@ -118,8 +120,9 @@ final class InstallSession: Identifiable {
             if signStartedAt == nil { signStartedAt = now }
         case .verifying, .waitingForApproval:
             if signSeconds == nil, let s = signStartedAt { signSeconds = now.timeIntervalSince(s) }
-        case .done(let seconds):
+        case .done(let seconds, let n):
             totalSeconds = seconds
+            if notes != n { notes = n }
             if signSeconds == nil, let s = signStartedAt { signSeconds = now.timeIntervalSince(s) }
         default: break
         }
@@ -243,7 +246,7 @@ final class InstallSession: Identifiable {
             return Fmt.size(r)
         case .signing(let f?): return "\(Int((f * 100).rounded()))%"
         case .installing(let f?): return "\(Int((f * 100).rounded()))%"
-        case .done(let s): return Fmt.seconds(totalSeconds ?? s)
+        case .done(let s, _): return Fmt.seconds(totalSeconds ?? s)
         case .failed: return Fmt.seconds(elapsed)
         default: return ""
         }
@@ -346,7 +349,7 @@ final class InstallSession: Identifiable {
         case .verifying: "verifying"
         case .waitingForApproval: "waiting for approval"
         case .installing(let f): "installing \(f.map { String(format: "%.2f", $0) } ?? "-")"
-        case .done(let s): "done in \(s) s"
+        case .done(let s, let n): "done in \(s) s" + n.map { "\n" + $0 }.joined()
         case .failed(let f): "failed: \(f.title). \(f.reason)\n\(f.log)"
         }
     }

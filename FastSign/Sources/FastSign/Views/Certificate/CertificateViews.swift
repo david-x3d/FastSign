@@ -15,20 +15,29 @@ extension Certificate.Kind {
 }
 
 /// Certificate status in words. No header pill: this lives in Library and on its own screens.
+/// Compact (Library): name, type, days left, and a line only when something is wrong.
 struct CertificateCard: View {
     let certificate: Certificate
+    var compact = false
 
     var body: some View {
         let days = Fmt.days(until: certificate.expires)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
+            HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(certificate.teamName.isEmpty ? certificate.name : certificate.teamName)
                         .font(.headline)
                         .lineLimit(1)
-                    Text(certificate.teamID)
-                        .font(Mono.font(.subheadline))
-                        .foregroundStyle(.secondary)
+                    if compact {
+                        Text(certificate.kind.title)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(certificate.teamID)
+                            .font(Mono.font(.subheadline))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
                 Spacer(minLength: 12)
                 VStack(alignment: .trailing, spacing: 0) {
@@ -41,38 +50,55 @@ struct CertificateCard: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            .padding(.bottom, 8)
 
-            LeaderRow(label: "Type", value: certificate.kind.title) { EmptyView() }
-            LeaderRow(label: "This iPhone", value: deviceValue) {
-                if certificate.includesThisDevice == true {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
-                } else if certificate.includesThisDevice == false {
-                    Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.failure)
+            if compact {
+                if let problem {
+                    Label(problem, systemImage: "xmark.octagon.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.failure)
+                        .padding(.top, 12)
                 }
-            }
-            LeaderRow(label: "Status", value: statusValue) {
+            } else {
+                VStack(spacing: 0) {
+                    LeaderRow(label: "Type", value: certificate.kind.title)
+                    LeaderRow(label: "This iPhone", value: deviceValue) {
+                        if certificate.includesThisDevice == true {
+                            Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                        } else if certificate.includesThisDevice == false {
+                            Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.failure)
+                        }
+                    }
+                    LeaderRow(label: "Status", value: statusValue) {
+                        if certificate.revoked == true {
+                            Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.failure)
+                        } else if certificate.revoked == false {
+                            Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                        }
+                    }
+                }
+                .padding(.top, 8)
                 if certificate.revoked == true {
-                    Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.failure)
-                } else if certificate.revoked == false {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                    Text("Revoked by Apple. Apps signed with it, FastSign included, stop opening. Get a new one from whoever issued it.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.failure)
+                        .padding(.top, 6)
+                } else if certificate.kind.needsDeveloperMode {
+                    Text("Needs Developer Mode (Settings, Privacy & Security).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 6)
                 }
-            }
-            if certificate.kind.needsDeveloperMode {
-                Text("Apps from this certificate need Developer Mode on (Settings, Privacy & Security).")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 6)
-            }
-            if certificate.revoked == true {
-                Text("Apple has revoked this certificate. Apps signed with it, FastSign included, stop opening. Get a new one from whoever issued it.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.failure)
-                    .padding(.top, 6)
             }
         }
         .padding(20)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+    }
+
+    /// The one thing worth flagging in Library, if any.
+    private var problem: String? {
+        if certificate.revoked == true { return "Revoked" }
+        if certificate.includesThisDevice == false { return "This iPhone isn't in the profile" }
+        return nil
     }
 
     private var deviceValue: String {
@@ -117,7 +143,6 @@ struct CertificateImportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if let imported {
-                    Text("Certificate added").font(.title.bold())
                     CertificateCard(certificate: imported)
                 } else {
                     intro
@@ -150,8 +175,8 @@ struct CertificateImportView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 8)
         }
-        .navigationTitle(imported == nil ? "Certificate" : "")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(imported == nil ? "Add Certificate" : "Certificate Added")
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 if imported == nil { Button("Cancel") { finish() } }
@@ -175,12 +200,9 @@ struct CertificateImportView: View {
     }
 
     private var intro: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Add your certificate").font(.title.bold())
-            Text("A .zip from your provider, or a .p12 and a .mobileprovision. It stays on this iPhone.")
-                .font(.body)
-                .foregroundStyle(.secondary)
-        }
+        Text("A .zip, or a .p12 and its .mobileprovision. It stays on this iPhone.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
     }
 
     private var fileList: some View {
@@ -201,8 +223,7 @@ struct CertificateImportView: View {
 
     private var passwordField: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Password").font(.subheadline).foregroundStyle(.secondary)
-            SecureField("Certificate password", text: $password)
+            SecureField("Password", text: $password)
                 .textContentType(.password)
                 .focused($passwordFocused)
                 .submitLabel(.go)
@@ -285,7 +306,7 @@ struct WelcomeView: View {
                     Text("Get any app on this iPhone")
                         .font(.largeTitle.bold())
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("FastSign installs apps with your own Apple developer certificate. Everything happens on this iPhone.")
+                    Text("Signed with your own developer certificate, right here on the phone.")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .padding(.top, 12)

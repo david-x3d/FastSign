@@ -9,6 +9,7 @@ struct BrowseView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 content
+                    .animation(Theme.smooth, value: model.catalogue.home == nil)
             }
             .background(Theme.canvas)
             .navigationTitle("Browse")
@@ -38,12 +39,17 @@ struct BrowseView: View {
         if c.home == nil {
             switch c.phase {
             case .failed(let message):
-                EmptyState(title: "Browse is offline", message: message)
-                    .padding(.top, 120)
-                Button("Try Again") { Task { await c.load(force: true) } }
-                    .buttonStyle(RowButtonStyle())
+                ContentUnavailableView {
+                    Label("Offline", systemImage: "wifi.slash")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Try Again") { Task { await c.load(force: true) } }
+                        .glassAction()
+                }
+                .padding(.top, 80)
             default:
-                ProgressView().controlSize(.large).padding(.top, 200).frame(maxWidth: .infinity)
+                BrowseSkeleton()
             }
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -68,16 +74,10 @@ struct BrowseView: View {
                     }
                     .padding(.horizontal, Theme.margin)
                 }
-                if c.buildCount > 0 {
-                    Text("\(Fmt.count(c.buildCount)) builds of \(Fmt.count(c.groups.count)) apps")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
-                        .contentTransition(.numericText())
-                }
             }
             .padding(.top, 8)
+            .padding(.bottom, 24)
+            .transition(.opacity)
         }
     }
 
@@ -108,7 +108,8 @@ struct BrowseView: View {
         let pages = stride(from: 0, to: items.count, by: 3).map { Array(items[$0..<min($0 + 3, items.count)]) }
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 16) {
-                ForEach(Array(pages.enumerated()), id: \.offset) { _, page in
+                // Keyed by the page's first app so pages keep their identity when the feed refreshes.
+                ForEach(pages, id: \.[0].id) { page in
                     VStack(spacing: 0) {
                         ForEach(Array(page.enumerated()), id: \.element.id) { i, item in
                             trendingRow(item, last: i == page.count - 1)

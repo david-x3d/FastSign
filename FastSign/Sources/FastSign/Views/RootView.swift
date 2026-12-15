@@ -37,9 +37,11 @@ struct RootView: View {
                 if model.importingIPA {
                     ProgressView("Reading app")
                         .padding(24)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .modifier(GlassPanel())
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
             }
+            .animation(Theme.snappy, value: model.importingIPA)
             .sensoryFeedback(.impact(weight: .light), trigger: model.getTaps)
             .sensoryFeedback(.success, trigger: model.successes)
             .sensoryFeedback(.warning, trigger: model.warnings)
@@ -70,13 +72,67 @@ struct RootView: View {
     }
 }
 
-/// iOS 26: the floating glass tab bar shrinks while scrolling down.
+/// iOS 26: the floating glass tab bar shrinks while scrolling down. On 26.1+, a hidden install rides
+/// above it as a bottom accessory (like Music's mini player); tap to bring the install screen back.
 private struct MinimiseTabBar: ViewModifier {
+    @Environment(AppModel.self) private var model
+
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26.1, *) {
+            content
+                .tabBarMinimizeBehavior(.onScrollDown)
+                .tabViewBottomAccessory(isEnabled: model.session != nil && !model.showInstallSheet) {
+                    InstallAccessory()
+                }
+        } else if #available(iOS 26, *) {
             content.tabBarMinimizeBehavior(.onScrollDown)
         } else {
             content
+        }
+    }
+}
+
+private struct InstallAccessory: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let s = model.session {
+            Button { model.showInstallSheet = true } label: {
+                HStack(spacing: 10) {
+                    AppIcon(url: s.request.iconURL, data: s.request.iconPNG, size: 28)
+                    Text(s.request.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Group {
+                        if s.failure != nil {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.failure)
+                        } else if s.isDone {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.limeText)
+                        } else {
+                            ProgressRing(progress: s.progress, size: 22, lineWidth: 2.5)
+                        }
+                    }
+                    .font(.system(size: 20))
+                    .contentTransition(.symbolEffect(.replace))
+                }
+                .padding(.horizontal, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(s.request.title), show install")
+        }
+    }
+}
+
+/// A floating panel: glass on iOS 26, material before.
+private struct GlassPanel: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape)
         }
     }
 }

@@ -448,7 +448,12 @@ final class LiveEngine: SigningEngine {
             return stream
         }
         let paths = store.paths(cert.id)
-        let password = store.password(cert.id)
+        guard let password = Keychain.get(account: cert.id) else {
+            run.finish(.failed(InstallFailure(title: "Certificate password missing",
+                                              reason: "FastSign can't read this certificate's password from the Keychain. Remove the certificate and add it again.",
+                                              action: nil, log: "keychain: no password item for \(cert.id)")))
+            return stream
+        }
         if case .local(let url) = source, url.path.hasPrefix(Self.importsDir.path) {
             importInUse = url.deletingLastPathComponent().lastPathComponent
         }

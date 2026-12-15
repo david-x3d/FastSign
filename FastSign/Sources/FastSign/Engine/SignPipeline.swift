@@ -219,6 +219,10 @@ enum SignPipeline {
             })
         } catch let e as ZSignFailure {
             if e.noSpace { throw outOfSpace("signing", space, input.work, e) }
+            if e.reason.contains("p12") || e.reason.contains("private key") {
+                throw fail("Certificate didn't open", "The certificate's password doesn't unlock its private key. Remove the certificate and add it again with the right password.",
+                           nil, e.description)
+            }
             throw fail("Signing failed", e.file.isEmpty ? e.reason : "\(e.reason) File: \(e.file).", "Try Again", e.description)
         }
         let signSeconds = Date().timeIntervalSince(t1)

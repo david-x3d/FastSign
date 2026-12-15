@@ -210,14 +210,17 @@ enum SelfUpdate {
         var e = plan.bundles[i].entitlements
         let team = profile.teamID
         let allowedKC = profile.entitlements["keychain-access-groups"] as? [String] ?? ["\(team).*"]
-        let keepKC = target.keychainGroups.filter { g in !g.contains("*") }
+        // The running copy's groups exactly, wildcards and order included. The Keychain items (certificate
+        // passwords) were saved under its default group, so changing the first group or dropping TEAM.* loses them.
+        // Unlike ordinary apps (F#575), FastSign must match its own previous signature.
+        let keepKC = target.keychainGroups
         if !keepKC.isEmpty {
             let ok = keepKC.filter { g in allowedKC.contains { Entitlements.matches(pattern: $0, value: g) } }
             for g in keepKC where !ok.contains(g) {
                 plan.log.append("Self-update: can't keep keychain group \(g); the certificate doesn't allow it.")
             }
             let planned = e["keychain-access-groups"] as? [String] ?? []
-            let merged = ok + planned.filter { !ok.contains($0) }
+            let merged = ok + planned.filter { g in !ok.contains { Entitlements.matches(pattern: $0, value: g) } }
             if !merged.isEmpty, merged != planned {
                 e["keychain-access-groups"] = merged
                 plan.log.append("Self-update: keychain groups \(merged.joined(separator: ", "))")

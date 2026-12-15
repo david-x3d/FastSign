@@ -102,7 +102,13 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
         SelfUpdate.pinEntitlements(&plan, target: pinned, profile: wild)
         let main = plan.bundles.first { $0.relativePath == "/" }
         let kc = main?.entitlements["keychain-access-groups"] as? [String] ?? []
-        t.check(kc == ["TEAM123456.shared", "TEAM123456." + running], "E11 pin: running keychain groups first, in order, wildcards and other teams out", "\(kc)")
+        t.check(kc == ["TEAM123456.shared", "TEAM123456." + running, "TEAM123456.*"], "E11 pin: running keychain groups exactly, in order, wildcard kept, other teams out", "\(kc)")
+        // The device case: zsign signed FastSign with [TEAM.*, com.apple.token]; the update must sign the same list.
+        var dev = EntitlementPlanner.plan(app: app, profile: try profile(running, ["keychain-access-groups": ["TEAM123456.*", "com.apple.token"]]), options: opts)
+        var devTarget = target; devTarget.keychainGroups = ["TEAM123456.*", "com.apple.token"]
+        SelfUpdate.pinEntitlements(&dev, target: devTarget, profile: try profile(running, ["keychain-access-groups": ["TEAM123456.*", "com.apple.token"]]))
+        let devKC = dev.bundles.first { $0.relativePath == "/" }?.entitlements["keychain-access-groups"] as? [String]
+        t.check(devKC == ["TEAM123456.*", "com.apple.token"], "E11 pin: [TEAM.*, com.apple.token] signs as exactly that (certificate passwords stay readable)", "\(String(describing: devKC))")
         t.check(main?.entitlements["com.apple.security.application-groups"] as? [String] == ["group.a"], "E11 pin: granted App Groups kept",
                 "\(String(describing: main?.entitlements))")
         t.check(plan.log.contains { $0.contains("can't keep keychain group OTHERTEAM1.x") } && plan.log.contains { $0.contains("can't keep App Group group.b") },

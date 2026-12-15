@@ -48,6 +48,13 @@ enum SignPipeline {
         InstallFailure(title: title, reason: reason, action: action, log: detail)
     }
 
+    /// B22: the disk filled up part way (zsign says so with ZS_ERR_NOSPACE). Never "damaged" or "try again".
+    static func outOfSpace(_ doing: String, _ space: SpacePlan, _ work: URL, _ e: ZSignFailure) -> InstallFailure {
+        let free = freeSpace(work).map { " \(SpacePlan.format($0)) is free now." } ?? ""
+        return fail("Not enough space", "The device ran out of storage while FastSign was \(doing) the app. It needs about \(SpacePlan.format(space.needFree(onDisk: space.ipa))) free.\(free)",
+                    "Free up space", e.description)
+    }
+
     static func run(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
         let fm = FileManager.default
         let root = input.work.appendingPathComponent("root", isDirectory: true)
@@ -74,6 +81,16 @@ enum SignPipeline {
         report(.preparing)
         let t0 = Date()
         do { try ZS.unzip(input.ipa, to: root, ipa: true) } catch let e as ZSignFailure {
+            if e.noSpace { throw outOfSpace("unpacking", space, input.work, e) }
+            // D8: a zip-slip entry or the same file twice is refused for what it is, not as a bad download.
+            if e.reason.contains("unsafe path") {
+                throw fail("This IPA isn't safe to open", "It contains a file that would be written outside the app, so FastSign won't unpack it.",
+                           "Choose another file", e.description)
+            }
+            if e.reason.contains("this file twice") {
+                throw fail("Couldn't open the app", "The IPA contains the same file twice, so there's no way to tell which one is right.",
+                           "Choose another file", e.description)
+            }
             throw fail("Couldn't open the app", "The IPA is damaged or incomplete.", "Download it again", e.description)
         }
         if input.deleteIPAAfterUnzip {
@@ -82,6 +99,15 @@ enum SignPipeline {
         log("Unzipped in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
         guard let app = AppInspector.findApp(in: root) else {
             throw fail("Couldn't open the app", "There's no app inside this IPA.", "Choose another file")
+        }
+        // B13/B14: bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
+        var notes: [String] = []
+        do {
+            let hygiene = try BundleHygiene.clean(app: app)
+            hygiene.log.forEach(log)
+            notes += hygiene.notes
+        } catch let r as BundleHygiene.Refusal {
+            throw fail(r.title, r.reason, r.action, r.detail)
         }
         let inspection: AppInspection
         do { inspection = try AppInspector.inspect(app: app) } catch {
@@ -107,7 +133,6 @@ enum SignPipeline {
         var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
         // B26: Watch apps, App Clips and (explicit profiles) every extension go anyway, so only the encrypted
         // extensions the plan would have kept are added, planned again and told to the user.
-        var notes: [String] = []
         let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
         if !extra.isEmpty {
             options.removeExtensions += extra
@@ -130,6 +155,17 @@ enum SignPipeline {
             try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon).forEach(log)
         } catch let e as InfoPlistEditor.Failure {
             throw fail("Couldn't prepare the app", "\(e.reason): \(e.file).", "Try Again", e.description)
+        }
+        do { try BundleHygiene.fillVersions(app: app, remove: plan.remove).forEach(log) } catch let e as InfoPlistEditor.Failure {
+            throw fail("Couldn't prepare the app", "\(e.reason): \(e.file).", "Try Again", e.description)
+        }
+        // B7: tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
+        do {
+            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: TweakFixer.bundledElleKit())
+            tweaks.log.forEach(log)
+            notes += tweaks.notes
+        } catch let r as TweakFixer.Refusal {
+            throw fail(r.title, r.reason, r.action, r.detail)
         }
         var entMap: [String: URL] = [:]
         var expected: [String: [String: Any]] = [:]
@@ -171,6 +207,7 @@ enum SignPipeline {
                 if level <= 2 { log((level == 1 ? "zsign error: " : "zsign: ") + msg) }
             })
         } catch let e as ZSignFailure {
+            if e.noSpace { throw outOfSpace("signing", space, input.work, e) }
             throw fail("Signing failed", e.file.isEmpty ? e.reason : "\(e.reason) File: \(e.file).", "Try Again", e.description)
         }
         let signSeconds = Date().timeIntervalSince(t1)
@@ -210,6 +247,7 @@ enum SignPipeline {
         }
         let out = outDir.appendingPathComponent("app.ipa")
         do { try ZS.zip(folder: root, to: out, level: 0) } catch let e as ZSignFailure {
+            if e.noSpace { throw outOfSpace("packaging", space, input.work, e) }
             let free = freeSpace(input.work).map { " \(SpacePlan.format($0)) is free." } ?? ""
             throw fail("Couldn't package the app", "Writing the signed app failed. It needs about \(SpacePlan.format(space.needBeforePackaging)) free.\(free)", "Free up space", e.description)
         }

@@ -288,6 +288,10 @@ func runTests(work: URL) throws -> Int32 {
 
     try customiseTests(t, work: work)
     try runInstallTests(t, work: work)
+    try runHardenTests(t, work: work)   // harden branch: B7 and friends (HardenTests.swift)
+    try runStorageTests(t, work: work)  // B25, D7, E10 (StorageTests.swift)
+    runDownloadCheckTests(t)            // D6 (StorageTests.swift)
+    try runDeviceFitTests(t, work: work) // C5 (DeviceFitTests.swift)
 
     print("\(t.count - t.failures)/\(t.count) passed")
     return t.failures == 0 ? 0 : 1

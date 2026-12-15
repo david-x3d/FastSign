@@ -37,6 +37,11 @@ public struct AppInspection: Codable, Hashable, Sendable {
     public var iconPNG: Data?
     /// Mach-O files still App Store encrypted, relative to the .app. nil when unknown (feed or preview data).
     public var encryptedParts: [String]? = nil
+    /// C5: UIDeviceFamily (1 iPhone, 2 iPad) and the UIRequiredDeviceCapabilities the app requires. nil when unknown.
+    public var deviceFamily: [Int]? = nil
+    public var requiredCapabilities: [String]? = nil
+    /// C5: the main executable has a 64-bit ARM slice. nil when unknown.
+    public var arm64: Bool? = nil
 }
 
 /// One plain-language check shown before installing.
@@ -154,6 +159,9 @@ public protocol SigningEngine: AnyObject {
 
     /// Copies a user-provided IPA (security-scoped URL) into our container and inspects it.
     func importIPA(_ url: URL) async throws -> (local: URL, inspection: AppInspection)
+    /// B25 with Reinstall: the Imports/<folder> names Library records still point at. The first call also clears
+    /// every other leftover import (launch); later calls just update what the next import keeps.
+    func keepImports(_ folders: Set<String>)
     func inspect(_ localIPA: URL) async throws -> AppInspection
 
     /// Plain checks for this app with the active certificate.
@@ -188,6 +196,7 @@ public struct InstallReceipt: Equatable, Sendable {
 }
 
 public extension SigningEngine {
+    func keepImports(_ folders: Set<String>) {}
     /// Engines that can't say (previews) report nothing; the UI falls back to the request's bundle ID.
     var lastReceipt: InstallReceipt? { nil }
 }
@@ -319,6 +328,9 @@ public struct CertificateImportProblem: Error, Sendable, Equatable {
     public var found: CertificateImportFound
     /// needsPassword only: a usable pair exists without the locked .p12 (send skipLocked to use it).
     public var canSkip = false
+    /// D17: the pair the problem is about (a blocked pair), or for needsPassword with canSkip the pair that would be
+    /// used without the locked .p12, so the blank pass can show the holder and type. nil when no pair is known.
+    public var candidate: CertificateCandidate? = nil
 
     /// Keep what was picked and ask for more (true), or start again (false).
     public var keepsFiles: Bool {

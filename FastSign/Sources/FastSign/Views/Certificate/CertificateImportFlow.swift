@@ -165,6 +165,8 @@ final class CertImportFlow {
     #endif
 
     private var generation = 0
+    /// D16: the import in flight, so leaving the sheet can stop it before it saves.
+    @ObservationIgnored private var importTask: Task<CertificateImportResult, Never>?
 
     init(phase: Phase = .empty) { self.phase = phase }
 
@@ -247,7 +249,14 @@ final class CertImportFlow {
 
     func retry() async { await run() }
 
+    /// D16: the sheet no longer wants the running import. The engine stops before saving, or undoes a new save.
+    func abandon() {
+        importTask?.cancel()
+        importTask = nil
+    }
+
     func cancel() {
+        abandon()
         generation += 1
         unlocking = false
         resetFiles()
@@ -255,6 +264,7 @@ final class CertImportFlow {
     }
 
     func startAgain() {
+        abandon()
         generation += 1
         unlocking = false
         resetFiles()
@@ -286,8 +296,11 @@ final class CertImportFlow {
         let request = CertificateImportRequest(files: files.map(\.url), links: links,
                                                password: passwordAsked ? password : nil, choice: choice,
                                                skipLocked: skipLocked)
-        let result = await importer(request)
+        let task = Task { await importer(request) }
+        importTask = task
+        let result = await task.value
         guard g == generation else { return }
+        importTask = nil
         unlocking = false
         apply(result)
     }

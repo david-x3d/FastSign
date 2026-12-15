@@ -373,7 +373,30 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 	X509* scert = (X509*)pscert;
 	EVP_PKEY* spkey = (EVP_PKEY*)pspkey;
 
-	STACK_OF(X509)* otherCerts = sk_X509_new_null();
+	// FASTSIGN (#418): upstream leaked the BIOs, the CMS, the OIDs and the attribute on every signed Mach-O (and
+	// everything on error paths). Whatever this function makes is freed here, on every return.
+	struct Scratch {
+		STACK_OF(X509)* certs = NULL;
+		BIO* in = NULL;
+		BIO* out = NULL;
+		CMS_ContentInfo* cms = NULL;
+		ASN1_OBJECT* obj = NULL;
+		ASN1_OBJECT* obj2 = NULL;
+		X509_ATTRIBUTE* attr = NULL;
+		ASN1_TYPE* type256 = NULL;
+		~Scratch() {
+			BIO_free(in);
+			BIO_free(out);
+			CMS_ContentInfo_free(cms);
+			ASN1_OBJECT_free(obj);
+			ASN1_OBJECT_free(obj2);
+			X509_ATTRIBUTE_free(attr);
+			ASN1_TYPE_free(type256);
+			if (NULL != certs) sk_X509_pop_free(certs, X509_free); // CMS_sign holds its own references
+		}
+	} scratch;
+
+	STACK_OF(X509)* otherCerts = scratch.certs = sk_X509_new_null();
 	if (!otherCerts) {
 		return CMSError();
 	}
@@ -438,13 +461,13 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 		}
 	}
 
-	BIO* in = BIO_new_mem_buf(strCDHashData.c_str(), (int)strCDHashData.size());
+	BIO* in = scratch.in = BIO_new_mem_buf(strCDHashData.c_str(), (int)strCDHashData.size());
 	if (!in) {
 		return CMSError();
 	}
 
 	int nFlags = CMS_PARTIAL | CMS_DETACHED | CMS_NOSMIMECAP | CMS_BINARY;
-	CMS_ContentInfo* cms = CMS_sign(NULL, NULL, otherCerts, NULL, nFlags);
+	CMS_ContentInfo* cms = scratch.cms = CMS_sign(NULL, NULL, otherCerts, NULL, nFlags);
 	if (!cms) {
 		return CMSError();
 	}
@@ -456,7 +479,7 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 	}
 
 	// add plist
-	ASN1_OBJECT* obj = OBJ_txt2obj("1.2.840.113635.100.9.1", 1);
+	ASN1_OBJECT* obj = scratch.obj = OBJ_txt2obj("1.2.840.113635.100.9.1", 1);
 	if (!obj) {
 		return CMSError();
 	}
@@ -477,18 +500,18 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 		sha256 += hex_upper[c & 0x0F];
 	}
 
-	ASN1_OBJECT* obj2 = OBJ_txt2obj("1.2.840.113635.100.9.2", 1);
+	ASN1_OBJECT* obj2 = scratch.obj2 = OBJ_txt2obj("1.2.840.113635.100.9.2", 1);
 	if (!obj2) {
 		return CMSError();
 	}
 
-	X509_ATTRIBUTE* attr = X509_ATTRIBUTE_new();
+	X509_ATTRIBUTE* attr = scratch.attr = X509_ATTRIBUTE_new();
 	if (!attr) {
 		return CMSError();
 	}
 	X509_ATTRIBUTE_set1_object(attr, obj2);
 
-	ASN1_TYPE* type_256 = (ASN1_TYPE*)GenerateASN1Type(sha256);
+	ASN1_TYPE* type_256 = scratch.type256 = (ASN1_TYPE*)GenerateASN1Type(sha256);
 	if (!type_256) {
 		return CMSError();
 	}
@@ -503,7 +526,7 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 		return CMSError();
 	}
 
-	BIO* out = BIO_new(BIO_s_mem());
+	BIO* out = scratch.out = BIO_new(BIO_s_mem());
 	if (!out) {
 		return CMSError();
 	}
@@ -521,8 +544,6 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 
 	strCMSOutput.clear();
 	strCMSOutput.append(bptr->data, bptr->length);
-	ASN1_TYPE_free(type_256);
-	sk_X509_pop_free(otherCerts, X509_free); // CMS_sign holds its own references
 	return (!strCMSOutput.empty());
 }
 
@@ -532,24 +553,26 @@ bool ZSignAsset::GetCMSContent(const string& strCMSDataInput, string& strContent
 		return false;
 	}
 
-	BIO* in = BIO_new(BIO_s_mem());
-	OPENSSL_assert((size_t)BIO_write(in, strCMSDataInput.data(), (int)strCMSDataInput.size()) == strCMSDataInput.size());
+	// FASTSIGN (#418): the BIO and the CMS were never freed; a read-only memory BIO also drops the assert.
+	BIO* in = BIO_new_mem_buf(strCMSDataInput.data(), (int)strCMSDataInput.size());
+	if (!in) {
+		return CMSError();
+	}
 	CMS_ContentInfo* cms = d2i_CMS_bio(in, NULL);
+	BIO_free(in);
 	if (!cms) {
 		return CMSError();
 	}
 
 	ASN1_OCTET_STRING** pos = CMS_get0_content(cms);
-	if (!pos) {
-		return CMSError();
-	}
-
-	if (!(*pos)) {
+	if (!pos || !(*pos)) {
+		CMS_ContentInfo_free(cms);
 		return CMSError();
 	}
 
 	strContentOutput.clear();
 	strContentOutput.append((const char*)ASN1_STRING_get0_data(*pos), ASN1_STRING_length(*pos));
+	CMS_ContentInfo_free(cms);
 	return (!strContentOutput.empty());
 }
 
@@ -831,6 +854,57 @@ ZSignAsset::ZSignAsset()
 	m_bSHA256Only = false;
 }
 
+// FASTSIGN (zsign #418): upstream never freed these, one key + certificate + chain leaked per signing run.
+void ZSignAsset::Retain()
+{
+	if (NULL != m_evpPKey) EVP_PKEY_up_ref((EVP_PKEY*)m_evpPKey);
+	if (NULL != m_x509Cert) X509_up_ref((X509*)m_x509Cert);
+	if (NULL != m_caCerts) m_caCerts = X509_chain_up_ref((STACK_OF(X509)*)m_caCerts);
+}
+
+void ZSignAsset::Release()
+{
+	if (NULL != m_evpPKey) EVP_PKEY_free((EVP_PKEY*)m_evpPKey);
+	if (NULL != m_x509Cert) X509_free((X509*)m_x509Cert);
+	if (NULL != m_caCerts) sk_X509_pop_free((STACK_OF(X509)*)m_caCerts, X509_free);
+	m_evpPKey = NULL;
+	m_x509Cert = NULL;
+	m_caCerts = NULL;
+}
+
+ZSignAsset::ZSignAsset(const ZSignAsset& other)
+	: m_bAdhoc(other.m_bAdhoc), m_bSHA256Only(other.m_bSHA256Only), m_bSingleBinary(other.m_bSingleBinary),
+	  m_strTeamId(other.m_strTeamId), m_strSubjectCN(other.m_strSubjectCN), m_strProvData(other.m_strProvData),
+	  m_strEntitleData(other.m_strEntitleData), m_strApplicationId(other.m_strApplicationId),
+	  m_evpPKey(other.m_evpPKey), m_x509Cert(other.m_x509Cert), m_caCerts(other.m_caCerts)
+{
+	Retain();
+}
+
+ZSignAsset& ZSignAsset::operator=(const ZSignAsset& other)
+{
+	if (this == &other) return *this;
+	Release();
+	m_bAdhoc = other.m_bAdhoc;
+	m_bSHA256Only = other.m_bSHA256Only;
+	m_bSingleBinary = other.m_bSingleBinary;
+	m_strTeamId = other.m_strTeamId;
+	m_strSubjectCN = other.m_strSubjectCN;
+	m_strProvData = other.m_strProvData;
+	m_strEntitleData = other.m_strEntitleData;
+	m_strApplicationId = other.m_strApplicationId;
+	m_evpPKey = other.m_evpPKey;
+	m_x509Cert = other.m_x509Cert;
+	m_caCerts = other.m_caCerts;
+	Retain();
+	return *this;
+}
+
+ZSignAsset::~ZSignAsset()
+{
+	Release();
+}
+
 bool ZSignAsset::Init(
 	const string& strCertFile,
 	const string& strPKeyFile, 
@@ -841,6 +915,7 @@ bool ZSignAsset::Init(
 	bool bSHA256Only,
 	bool bSingleBinary)
 {
+	Release();
 	m_bAdhoc = bAdhoc;
 	m_bSHA256Only = bSHA256Only;
 	m_bSingleBinary = bSingleBinary;
@@ -909,6 +984,7 @@ bool ZSignAsset::Init(
 	}
 
 	if (NULL == evpPKey) {
+		X509_free(x509Cert); // FASTSIGN (#418)
 		ZLog::Error(">>> Can't load p12 or private key file. Please input the correct file and password!\n");
 		return false;
 	}
@@ -940,6 +1016,7 @@ bool ZSignAsset::Init(
 				x509Cert = d2i_X509_bio(bioCert, NULL);
 				if (NULL != x509Cert) {
 					if (X509_check_private_key(x509Cert, evpPKey)) {
+						BIO_free(bioCert); // FASTSIGN (#418)
 						break;
 					}
 					X509_free(x509Cert);
@@ -951,11 +1028,14 @@ bool ZSignAsset::Init(
 	}
 
 	if (NULL == x509Cert) {
+		EVP_PKEY_free(evpPKey); // FASTSIGN (#418)
 		ZLog::Error(">>> Can't find paired certificate and private key!\n");
 		return false;
 	}
 
 	if (!GetCertSubjectCN(x509Cert, m_strSubjectCN)) {
+		EVP_PKEY_free(evpPKey); // FASTSIGN (#418)
+		X509_free(x509Cert);
 		ZLog::Error(">>> Can't find paired certificate subject common name!\n");
 		return false;
 	}

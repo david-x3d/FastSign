@@ -12,7 +12,8 @@ Checks a signed IPA the way installd and the kernel would care about, without tr
            extra, nothing stale, symlinks recorded as symlinks.
   plist    nested bundle IDs are prefixed by the main ID plus '.', CFBundleExecutable exists, version keys
            present, embedded profile present and its entitlements cover the signed ones.
-  link     every non-weak LC_LOAD_DYLIB with @rpath/@executable_path/@loader_path resolves inside the app.
+  link     every non-weak LC_LOAD_DYLIB with @rpath/@executable_path/@loader_path resolves inside the app; non-weak
+           jailbreak-only loads (/Library/..., /var/jb/..., /usr/lib/libsubstrate...) and fat arm64e.old slices warn.
 Exit 0 when there are no FAIL lines. Run with python3 -I.
 """
 import base64
@@ -387,6 +388,16 @@ def run(target, profile=None, json_out=None, keep=None):
                         want = (infos.get(bdir) or {}).get("CFBundleIdentifier")
                         if want and res["ident"] != want:
                             rep.fail(rel, "CD identifier %r != CFBundleIdentifier %r" % (res["ident"], want))
+                # B7: what a stock iPhone can't load. The arm64e.old slice is read from the slice header, which
+                # FastSign keeps in step with the fat entry.
+                if len(sls) > 1:
+                    for sl in sls:
+                        raw_sub = struct.unpack("<I", data[sl.off + 8:sl.off + 12])[0]   # macho.py masks the ABI bits
+                        if sl.cputype == 0x0100000C and raw_sub == 2:
+                            rep.warn(rel, "arm64e.old slice (cpusubtype 2 without the pointer-auth ABI bit; iOS 26 rejects it)")
+                for dep, weak in sls[0].dylibs:
+                    if not weak and jailbreak_only(dep):
+                        rep.warn(rel, "jailbreak-only load %s (dyld stops the app at launch on a stock device)" % dep)
                 # Link check.
                 for sl in sls[:1]:
                     for dep, weak in sl.dylibs:
@@ -401,8 +412,8 @@ def run(target, profile=None, json_out=None, keep=None):
                             for rp in sl.rpaths + ctx.get("main_rpaths", []):
                                 rp = rp.replace("@executable_path", app).replace("@loader_path", os.path.dirname(p))
                                 cands.append(os.path.join(rp, dep[7:]))
-                        if cands and not any(os.path.exists(c) for c in cands):
-                            rep.warn(rel, "unresolved %s" % dep)
+                        if (cands and not any(os.path.exists(c) for c in cands)) or (dep.startswith("@rpath/") and not cands):
+                            rep.warn(rel, "unresolved %s" % dep + ("" if cands else " (no LC_RPATH)"))
         rep.info("/", "%d Mach-O files checked" % n_macho)
         # Seals and plists.
         for b in bundles:
@@ -442,6 +453,17 @@ def run(target, profile=None, json_out=None, keep=None):
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
     return finish(rep, json_out)
+
+
+JB_LIBS = ("libsubstrate", "libsubstitute", "libhooker", "librocketbootstrap", "libmryipc", "libellekit", "libblackjack",
+           "libcephei", "libcrashreport", "libactivator", "libapplist", "libcolorpicker", "libsparkapplist", "libgcuniversal")
+
+
+def jailbreak_only(path):
+    """Load paths that exist only on a jailbroken device (independent of FastSign's TweakFixer.jailbreakPath)."""
+    if path.startswith(("/var/jb/", "/private/var/jb/", "/private/preboot/jb/", "/Library/", "/usr/local/lib/", "/usr/lib/TweakInject/")):
+        return True
+    return path.startswith("/usr/lib/") and os.path.basename(path).lower().startswith(JB_LIBS)
 
 
 def finish(rep, json_out):

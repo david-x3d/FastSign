@@ -4,6 +4,21 @@ import Foundation
 // enginecheck tests WORKDIR
 let a = CommandLine.arguments
 if a.count == 3, a[1] == "tests" { exit(try runTests(work: URL(fileURLWithPath: a[2]))) }
+if a.count >= 3, a[1] == "tweakfix" {   // enginecheck tweakfix APPDIR...: B7 on unpacked .app folders (edits them)
+    var rc: Int32 = 0
+    for path in a.dropFirst(2) {
+        print("== \(path)")
+        do {
+            let r = try TweakFixer.run(app: URL(fileURLWithPath: path), remove: [])
+            r.log.forEach { print("log: \($0)") }
+            r.notes.forEach { print("note: \($0)") }
+            print("changed: \(r.changed.joined(separator: ", "))")
+        } catch let e as TweakFixer.Refusal {
+            print("REFUSED: \(e.title): \(e.reason) [\(e.detail)]"); rc = 1
+        }
+    }
+    exit(rc)
+}
 if a.count >= 3, a[1] == "space" {   // enginecheck space IPA...: the B18 plan, TSV in bytes
     print("ipa\tI\tU\tZ\tL\tpeak_download\tpeak_local\tpeak_download_vzip")
     for path in a.dropFirst(2) {

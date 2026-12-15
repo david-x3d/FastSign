@@ -163,8 +163,9 @@ final class AppModel {
     init(engine: any SigningEngine = EngineFactory.make()) {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
-        library = Disk.load([InstalledApp].self, "library.json") ?? []
+        library = Disk.loadList(InstalledApp.self, "library.json") ?? []
         indexLibrary()
+        engine.keepImports(keptImportFolders)
         LibrarySpotlight.index(library)
         refreshEngine()
         noteSelfSigner()
@@ -239,7 +240,13 @@ final class AppModel {
         saveLibrary()
     }
 
+    /// The Imports/<folder> each record's kept IPA lives in (ImportedIPA.relativePath).
+    private var keptImportFolders: Set<String> {
+        Set(library.compactMap { $0.importedIPA?.split(separator: "/").first.map(String.init) })
+    }
+
     private func saveLibrary() {
+        engine.keepImports(keptImportFolders)
         #if DEBUG
         if lensFixture { return }
         #endif

@@ -73,10 +73,13 @@ func expectReady(_ name: String, _ r: Run, cn: String? = nil, profile: String? =
 }
 
 func expectProblem(_ name: String, _ r: Run, _ kind: CertificateImportProblem.Kind, canSkip: Bool? = nil,
-                   contains: String? = nil) {
+                   contains: String? = nil, hasCandidate: Bool? = nil, holder: String? = nil) {
     guard case .problem(let p) = r.decision else { check(false, name, describe(r.decision)); return }
     var ok = p.kind == kind
     if let canSkip, p.canSkip != canSkip { ok = false }
+    // D17: the pair the problem is about, so the blank pass can show the holder (nil = no pair known).
+    if let hasCandidate, (p.candidate != nil) != hasCandidate { ok = false }
+    if let holder, p.candidate?.name != holder { ok = false }
     if let contains, !(p.message + " " + p.fix).contains(contains) { ok = false }
     // House style: no em dashes, nothing empty.
     if (p.title + p.message + p.fix).contains("\u{2014}") || p.title.isEmpty || p.message.isEmpty || p.fix.isEmpty { ok = false }
@@ -90,7 +93,7 @@ expectReady("p12 + profile, common password", intake(["distA_1.p12", "adhocA.mob
 expectProblem("p12 alone asks for the profile", intake(["distA_1.p12"]), .needsProfile, contains: "distA_1.p12")
 expectProblem("profile alone asks for the p12", intake(["adhocA.mobileprovision"]), .needsP12, contains: ".p12")
 expectProblem("locked p12 asks for password", intake(["distA_locked.p12", "adhocA.mobileprovision"]), .needsPassword,
-              canSkip: false)
+              canSkip: false, hasCandidate: false)
 expectProblem("wrong typed password", intake(["distA_locked.p12", "adhocA.mobileprovision"], typed: "nope"), .wrongPassword)
 expectReady("right typed password", intake(["distA_locked.p12", "adhocA.mobileprovision"], typed: "zq9-unknown"),
             password: .typed)
@@ -120,6 +123,8 @@ expectProblem("renewed certificate (same key)", intake(["distA_1.p12", "renewedA
               contains: "older or newer copy")
 expectProblem("this iPhone not in profile", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
               contains: "1 device")
+expectProblem("D17: a blocked pair names its holder", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
+              holder: "Test Seller A")
 expectProblem("App Store profile", intake(["distA_1.p12", "storeA.mobileprovision"]), .appStoreProfile)
 expectProblem("macOS profile", intake(["distA_1.p12", "macA.mobileprovision"]), .wrongPlatform, contains: "OSX")
 expectProblem("unsigned profile", intake(["distA_1.p12", "unsignedA.mobileprovision"]), .profileNotFromApple)
@@ -182,6 +187,8 @@ if case .choose(let c, _) = two.decision {
 } else { check(false, "two sellers: choose", describe(two.decision)) }
 
 expectProblem("locked dist next to a dev pair", intake(["locked_dist.zip"]), .needsPassword, canSkip: true)
+expectProblem("D17: canSkip names the pair it would use", intake(["locked_dist.zip"]), .needsPassword, canSkip: true,
+              hasCandidate: true)
 expectReady("locked dist skipped", intake(["locked_dist.zip"], skipLocked: true), kind: .development)
 expectReady("locked dist with password", intake(["locked_dist.zip"], typed: "zq9-unknown"), kind: .adHoc)
 
@@ -324,6 +331,72 @@ if let dir = realDir {
     case .choose: print("real: choose")
     }
 }
+
+// MARK: C10 / H1: OCSP answers are believed only when the issuer signed them and they're current; nothing crashes.
+do {
+    let leaf = load("distA.cer"), wwdr = load("wwdr.cer")
+    func parse(_ name: String) -> Int? { ZS.ocspParse(load(name), leaf: leaf, issuer: wwdr)?.status }
+    check(parse("ocsp_good.der") == 0, "H1: issuer-signed good is good")
+    let rev = ZS.ocspParse(load("ocsp_revoked.der"), leaf: leaf, issuer: wwdr)
+    check(rev?.status == 1 && rev?.revokedAt == Date(timeIntervalSince1970: 1_780_056_000), "H1: issuer-signed revoked, with its date",
+          "\(String(describing: rev))")
+    check(parse("ocsp_unknown.der") == 2, "H1: responder's own unknown stays unknown")
+    check(parse("ocsp_delegated.der") == 0, "H1: good from a responder certificate the issuer made for OCSP")
+    check(parse("ocsp_delegated_revoked.der") == 1, "H1: revoked from the delegated responder")
+    for (name, what) in [("ocsp_noeku.der", "signed by an issuer certificate not meant for OCSP"),
+                         ("ocsp_forged_good.der", "forged good (same name as the issuer, other key)"),
+                         ("ocsp_forged_revoked.der", "forged revoked"),
+                         ("ocsp_stale.der", "old good replayed after its nextUpdate"),
+                         ("ocsp_future.der", "good dated in the future"),
+                         ("ocsp_other_cert.der", "answer about another certificate"),
+                         ("ocsp_unauthorized.der", "unsuccessful response")] {
+        check(parse(name) == nil, "H1: \(what) is unknown", "\(String(describing: parse(name)))")
+    }
+    check(parse("ocsp_no_next.der") == 0, "H1: no nextUpdate is still current")
+    check(ZS.ocspParse(load("ocsp_good.der"), leaf: leaf, issuer: load("distB.cer")) == nil, "H1: wrong issuer given is unknown")
+
+    // Fuzz: bit flips, overwrites, cuts and inserts on a good and a revoked answer, plus noise. Whatever comes back
+    // must never turn good into revoked or revoked into good; most become unknown.
+    var seed: UInt64 = 0x5EED_0C5F
+    func next() -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(truncatingIfNeeded: seed >> 33) }
+    var flipped = 0, survived = 0, total = 0
+    for (base, from) in [("ocsp_good.der", 0), ("ocsp_delegated_revoked.der", 1)] {
+        let src = [UInt8](load(base))
+        for n in 0..<2500 {
+            var b = src
+            switch n % 4 {
+            case 0: for _ in 0...(next() % 3) { let i = next() % b.count; b[i] ^= UInt8(1 << (next() % 8)) }
+            case 1: b[next() % b.count] = UInt8(next() % 256)
+            case 2: b = Array(b.prefix(next() % b.count))
+            default: b.insert(UInt8(next() % 256), at: next() % b.count)
+            }
+            total += 1
+            let st = ZS.ocspParse(Data(b), leaf: leaf, issuer: wwdr)?.status
+            if let st, st != from, st != 2 { flipped += 1 }
+            if st != nil { survived += 1 }
+        }
+        for len in 0..<src.count { _ = ZS.ocspParse(Data(src.prefix(len)), leaf: leaf, issuer: wwdr); total += 1 }
+    }
+    for n in 0..<500 { _ = ZS.ocspParse(Data((0..<(n * 7 % 3000)).map { _ in UInt8(next() % 256) }), leaf: leaf, issuer: wwdr); total += 1 }
+    check(flipped == 0, "C10: \(total) mutated or random OCSP answers, none flips good and revoked", "\(flipped) flipped")
+    print("ocsp fuzz: \(total) inputs, \(survived) still verified (unsigned parts touched), \(flipped) flipped")
+
+    // At most one automatic check an hour per certificate, answered or not.
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    check(RevocationCheck.due(checkedAt: nil, triedAt: nil, now: t0), "C10: never checked: due")
+    check(!RevocationCheck.due(checkedAt: t0.addingTimeInterval(-600), triedAt: nil, now: t0), "C10: answered 10 minutes ago: not due")
+    check(!RevocationCheck.due(checkedAt: t0.addingTimeInterval(-7200), triedAt: t0.addingTimeInterval(-60), now: t0),
+          "C10: no answer a minute ago (offline): not due, even with an old answer")
+    check(RevocationCheck.due(checkedAt: t0.addingTimeInterval(-7200), triedAt: t0.addingTimeInterval(-3600), now: t0), "C10: both an hour old: due")
+}
+if let i = args.firstIndex(of: "--ocsp") {
+    let dir = URL(fileURLWithPath: args[i + 1])
+    func f(_ n: String) -> Data { (try? Data(contentsOf: dir.appendingPathComponent(n))) ?? Data() }
+    let st = ZS.ocspParse(f("resp.der"), leaf: f("leaf.der"), issuer: f("issuer.der"))?.status
+    check(st == 0 || st == 1, "H1: Apple's real OCSP answer verifies", "\(String(describing: st))")
+    print("real ocsp: status \(st.map(String.init) ?? "unknown")")
+}
+
 
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

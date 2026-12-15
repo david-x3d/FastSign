@@ -25,6 +25,10 @@ final class LiveEngine: SigningEngine {
     @ObservationIgnored private var current: InstallRun?
     /// Set by the run just before it reports `.done` (Contract: lastReceipt).
     @ObservationIgnored private(set) var lastReceipt: InstallReceipt?
+    /// B25: the Imports/<uuid> folder the current Get reads, kept when newer imports clear old ones.
+    @ObservationIgnored private var importInUse: String?
+    /// Imports Library records point at (ImportedIPA): kept so Reinstall can sign them again. nil until the app says.
+    @ObservationIgnored private var keptImports: Set<String>?
     @ObservationIgnored private static let activeKey = "engine.activeCertificate"
 
     init() {
@@ -84,6 +88,8 @@ final class LiveEngine: SigningEngine {
         case .problem(let p): return .problem(p)
         case .choose(let c, let found): return .choose(c, found)
         case .ready(let pair, let found, let notes, let alternatives):
+            // D16: the sheet was closed or cancelled while this ran: save nothing.
+            if Task.isCancelled { return problem(.couldNotSave) }
             let cert = CertificateIntake.certificate(pair, ctx: ctx)
             let saved: CertificateImporter.Saved
             do {
@@ -98,6 +104,12 @@ final class LiveEngine: SigningEngine {
             case .added: (cert, .added)
             case .alreadyAdded(let c): (c, .alreadyAdded)
             case .profileUpdated(let c): (c, .profileUpdated)
+            }
+            // D16: cancelled during the save: a certificate that's new is taken out again. (One that was already
+            // there stays; a newer profile for it is kept, as the user meant to add exactly that.)
+            if Task.isCancelled, outcome == .added {
+                store.remove(final.id)
+                return problem(.couldNotSave)
             }
             certificates.removeAll { $0.id == final.id }
             certificates.append(final)
@@ -138,6 +150,9 @@ final class LiveEngine: SigningEngine {
         }
     }
 
+    /// When preflight last asked Apple about each certificate, answered or not.
+    @ObservationIgnored private var revocationTried: [String: Date] = [:]
+
     /// OCSP straight to Apple. Best effort: nil means unknown (Engine/Revocation.swift).
     func checkRevocation(_ certificate: Certificate) async -> Certificate {
         var cert = certificates.first { $0.id == certificate.id } ?? certificate
@@ -160,21 +175,33 @@ final class LiveEngine: SigningEngine {
 
     func importIPA(_ url: URL) async throws -> (local: URL, inspection: AppInspection) {
         let dir = Self.importsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        var keep: Set<String> = [dir.lastPathComponent]
+        if let importInUse { keep.insert(importInUse) }
+        keep.formUnion(keptImports ?? [])
+        let imports = Self.importsDir
         let local: URL = try await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
+            // B25: imports nothing can use any more go first, so they never add up.
+            LibraryStorage.pruneImports(imports, keeping: keep, olderThan: LibraryStorage.importGrace)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             var name = url.lastPathComponent
             if !name.lowercased().hasSuffix(".ipa") { name = (name as NSString).deletingPathExtension + ".ipa" }
             let dest = dir.appendingPathComponent(name)
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            var copyError: Error?
-            var coordError: NSError?
-            // copyItem clones on APFS, so even big IPAs copy instantly when they're on the same volume.
-            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
-                do { try fm.copyItem(at: readURL, to: dest) } catch { copyError = error }
-            }
-            if copyError != nil || coordError != nil || !fm.fileExists(atPath: dest.path) {
+            // D7: one copy at a time, retried when the provider is busy.
+            do {
+                try await LibraryStorage.copyIn(to: dest) { dest in
+                    var copyError: Error?
+                    var coordError: NSError?
+                    // copyItem clones on APFS, so even big IPAs copy instantly when they're on the same volume.
+                    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
+                        do { try FileManager.default.copyItem(at: readURL, to: dest) } catch { copyError = error }
+                    }
+                    if let e = copyError ?? coordError { throw e }
+                    if !FileManager.default.fileExists(atPath: dest.path) { throw CocoaError(.fileReadNoSuchFile) }
+                }
+            } catch {
                 try? fm.removeItem(at: dir)
                 throw EngineError(message: "Couldn't read \(url.lastPathComponent). Choose the file again.")
             }
@@ -214,7 +241,8 @@ final class LiveEngine: SigningEngine {
         // Start the network checks now, read them at the end.
         async let reachable = Self.manifestReachable()
         var cert = activeCertificate
-        if let c = cert, c.checkedAt == nil || c.checkedAt! < Date().addingTimeInterval(-3600) {
+        if let c = cert, RevocationCheck.due(checkedAt: c.checkedAt, triedAt: revocationTried[c.id]) {
+            revocationTried[c.id] = Date()
             cert = await checkRevocation(c)
         }
 
@@ -270,10 +298,10 @@ final class LiveEngine: SigningEngine {
         let includes = profile?.includesThisDevice() ?? cert.includesThisDevice
         FSLog.engine.notice("device check: own=\(ProvisioningProfile.own?.devices.count ?? -1, privacy: .public) ownAll=\(ProvisioningProfile.own?.provisionsAllDevices ?? false, privacy: .public) cert=\(profile?.devices.count ?? -1, privacy: .public) saved=\(String(describing: cert.includesThisDevice), privacy: .public) live=\(String(describing: includes), privacy: .public) overlap=\(Set(ProvisioningProfile.own?.devices ?? []).intersection(profile?.devices ?? []).count, privacy: .public)")
         switch includes {
-        case true?: add("cert.device", "This iPhone", "Included", .ok)
-        case false?: add("cert.device", "This iPhone", "Not included", .blocker,
-                         "This iPhone isn't in the certificate's profile, so iOS will refuse the app. Ask for this iPhone to be added.")
-        case nil: add("cert.device", "This iPhone", "Unknown", .info, "FastSign can't tell if this iPhone is in the profile.")
+        case true?: add("cert.device", "This \(Device.name)", "Included", .ok)
+        case false?: add("cert.device", "This \(Device.name)", "Not included", .blocker,
+                         "This \(Device.name) isn't in the certificate's profile, so iOS will refuse the app. Ask for this \(Device.name) to be added.")
+        case nil: add("cert.device", "This \(Device.name)", "Unknown", .info, "FastSign can't tell if this \(Device.name) is in the profile.")
         }
 
         // App
@@ -296,10 +324,16 @@ final class LiveEngine: SigningEngine {
         if !minOS.isEmpty {
             let device = UIDevice.current.systemVersion
             if AppInspector.compareVersions(minOS, device) > 0 {
-                add("app.minOS", "Needs iOS", minOS, .blocker, "This app needs iOS \(minOS) and this iPhone has \(device). Update iOS or pick an older version.")
+                add("app.minOS", "Needs iOS", minOS, .blocker, "This app needs iOS \(minOS) and this \(Device.name) has \(device). Update iOS or pick an older version.")
             } else {
                 add("app.minOS", "Needs iOS", minOS, .ok)
             }
+        }
+
+        // C5: an iPad-only app on an iPhone, or capabilities this device can't have.
+        if let fit = AppInspector.deviceFit(family: inspection?.deviceFamily, capabilities: inspection?.requiredCapabilities,
+                                            arm64: inspection?.arm64, isPad: Device.isPad) {
+            add("app.device", "Made for", fit.value, fit.blocker ? .blocker : .warning, fit.detail)
         }
 
         // Explicit App ID profiles keep each app's own bundle ID (only application-identifier is pinned).
@@ -405,6 +439,9 @@ final class LiveEngine: SigningEngine {
         }
         let paths = store.paths(cert.id)
         let password = store.password(cert.id)
+        if case .local(let url) = source, url.path.hasPrefix(Self.importsDir.path) {
+            importInUse = url.deletingLastPathComponent().lastPathComponent
+        }
         // From the tap, while FastSign is in the foreground: continued processing on iOS 26+, else a grace
         // period. Notification permission is asked once the Get is underway (InstallRun.perform).
         var hasDownload = false
@@ -445,6 +482,17 @@ final class LiveEngine: SigningEngine {
         for u in items where u.lastPathComponent.hasPrefix("install-") || u.lastPathComponent.hasPrefix("inspect-")
             || u.lastPathComponent.hasPrefix("cert-import-") {
             try? FileManager.default.removeItem(at: u)
+        }
+    }
+
+    func keepImports(_ folders: Set<String>) {
+        let first = keptImports == nil
+        keptImports = folders
+        // B25 at launch: only imports a Library record still points at survive (the inspector and the Get live in
+        // memory). Waits for the app's list, so a kept IPA is never cleared before Library has loaded.
+        if first {
+            let dir = Self.importsDir
+            Task.detached(priority: .utility) { LibraryStorage.pruneImports(dir, keeping: folders) }
         }
     }
 }

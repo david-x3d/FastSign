@@ -9,6 +9,8 @@ struct ZSignFailure: Error, Sendable, CustomStringConvertible {
     var reason: String
     var file: String
     var description: String { file.isEmpty ? reason : "\(reason) (\(file))" }
+    /// B22: the disk filled up while unzipping, signing or zipping.
+    var noSpace: Bool { code == Int32(ZS_ERR_NOSPACE) }
 }
 
 struct P12Identity: Sendable {

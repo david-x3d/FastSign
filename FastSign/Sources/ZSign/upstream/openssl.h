@@ -5,6 +5,11 @@ class ZSignAsset
 {
 public:
 	ZSignAsset();
+	// FASTSIGN (zsign #418): the key, leaf and CA chain are freed with the asset. Copies (bundle.cpp's per-bundle
+	// entitlement overrides) share them through OpenSSL reference counts.
+	ZSignAsset(const ZSignAsset& other);
+	ZSignAsset& operator=(const ZSignAsset& other);
+	~ZSignAsset();
 
 public:
 	bool Init(const string& strCertFile, 
@@ -55,6 +60,10 @@ public:
 	string	m_strProvData;
 	string	m_strEntitleData;
 	string	m_strApplicationId;
+
+private:
+	void	Release();
+	void	Retain();
 
 private:
 	void*	m_evpPKey;

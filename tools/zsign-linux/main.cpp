@@ -74,6 +74,7 @@ int main(int argc, char** argv) {
             if (!mach) continue;
             string dir = f.substr(0, f.rfind('/'));
             // Main executable of a bundle: same name as the bundle folder minus extension (good enough here).
+            if (f.find(".dSYM/") != string::npos) continue; // zsign never signs debug symbols
             string base = f.substr(f.rfind('/') + 1), folder = dir.substr(dir.rfind('/') + 1);
             bool mainExe = folder.substr(0, folder.rfind('.')) == base;
             rc = zs_verify_macho(f.c_str(), mainExe ? dir.c_str() : NULL, NULL, &e); if (rc) return fail("verify", rc, e);

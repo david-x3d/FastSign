@@ -321,24 +321,38 @@ bool ZMachO::ReallocCodeSignSpace()
 		string strPadding1;
 		strPadding1.append(uPadding1, 0);
 
-		ZFile::AppendFile(strNewFatMachOFile.c_str(), strFatHeader);
-		ZFile::AppendFile(strNewFatMachOFile.c_str(), strPadding1);
+		// FASTSIGN (B22): every write is checked. Upstream ignored them, so a full disk renamed a truncated fat
+		// file over the original and signing carried on. The original is only removed once the new file is whole.
+		auto fail = [&](size_t from) {
+			ZFile::RemoveFile(strNewFatMachOFile.c_str());
+			for (size_t j = from; j < arrArches.size(); j++) {
+				ZFile::RemoveFileV("%s.archo.%d", m_strFile.c_str(), (int)j);
+			}
+			m_strError = "couldn't write the re-laid-out file";
+			ZLog::ErrorV(">>> Can't sign, %s: %s\n", m_strError.c_str(), m_strFile.c_str());
+			return false;
+		};
+		if (!ZFile::AppendFile(strNewFatMachOFile.c_str(), strFatHeader) || !ZFile::AppendFile(strNewFatMachOFile.c_str(), strPadding1)) {
+			return fail(0);
+		}
 
 		for (size_t i = 0; i < arrArches.size(); i++) {
 			size_t sSize = 0;
 			string strNewArchOFile = m_strFile + ".archo." + std::to_string(i);
 			uint8_t* pData = (uint8_t*)ZFile::MapFile(strNewArchOFile.c_str(), 0, 0, &sSize, true);
 			if (NULL == pData) {
-				ZFile::RemoveFile(strNewFatMachOFile.c_str());
-				return false;
+				return fail(i);
 			}
 			string strPadding;
 			strPadding.append((uAlign - sSize % uAlign), 0);
 
-			ZFile::AppendFile(strNewFatMachOFile.c_str(), (const char*)pData, sSize);
-			ZFile::AppendFile(strNewFatMachOFile.c_str(), strPadding);
+			bool bOK = ZFile::AppendFile(strNewFatMachOFile.c_str(), (const char*)pData, sSize) &&
+				ZFile::AppendFile(strNewFatMachOFile.c_str(), strPadding);
 
 			ZFile::UnmapFile((void*)pData, sSize);
+			if (!bOK) {
+				return fail(i);
+			}
 			ZFile::RemoveFile(strNewArchOFile.c_str());
 		}
 

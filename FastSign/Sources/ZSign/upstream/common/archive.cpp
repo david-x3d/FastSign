@@ -70,7 +70,12 @@ bool Zip::_WriteLinkToZip(void* hZip, const string& strFile, const string& strRe
 		return false;
 	}
 	bool bRet = zipWriteInFileInZip(hZip, szTarget, (unsigned)n) >= 0;
-	zipCloseFileInZip(hZip);
+	if (ZIP_OK != zipCloseFileInZip(hZip)) {   // FASTSIGN (B22)
+		bRet = false;
+	}
+	if (!bRet) {
+		ZLog::ErrorV(">>> Zip: couldn't write %s (%s)\n", strRelativePath.c_str(), strerror(errno ? errno : EIO));
+	}
 	return bRet;
 }
 
@@ -121,9 +126,21 @@ bool Zip::_WriteFileToZip(void* hZip, const string& strFile, const string& strRe
 		}
 		bytes_read = fread(buffer, 1, sizeof(buffer), fp);
 	}
+	if (ferror(fp)) {
+		bRet = false;
+	}
 
-	zipCloseFileInZip(hZip);
+	// FASTSIGN (B22): closing the entry flushes it; a full disk shows here. Upstream ignored it, so a truncated
+	// zip came back as success.
+	int nErr = bRet ? 0 : errno;
+	if (ZIP_OK != zipCloseFileInZip(hZip) && bRet) {
+		bRet = false;
+		nErr = errno;
+	}
 	fclose(fp);
+	if (!bRet) {
+		ZLog::ErrorV(">>> Zip: couldn't write %s (%s)\n", strRelativePath.c_str(), strerror(nErr ? nErr : EIO));
+	}
 	return bRet;
 }
 
@@ -136,7 +153,10 @@ bool Zip::_CreateFolderToZip(void* hZip, const string& strFolder, const string& 
 		ZLog::ErrorV(">>> Zip: Failed to create folder to zip: %s\n", strRelativePath.c_str());
 		return false;
 	}
-	zipCloseFileInZip(hZip);
+	if (ZIP_OK != zipCloseFileInZip(hZip)) {   // FASTSIGN (B22)
+		ZLog::ErrorV(">>> Zip: couldn't write %s (%s)\n", strRelativePath.c_str(), strerror(errno ? errno : EIO));
+		return false;
+	}
 	return true;
 }
 
@@ -186,7 +206,11 @@ bool Zip::Archive(const string& strFolder, const string& strZipFile, int nZipLev
 		return false;
 	});
 
-    zipClose(zf, NULL);
+	// FASTSIGN (B22): zipClose writes the central directory; without it the zip is unreadable.
+	if (ZIP_OK != zipClose(zf, NULL) && bRet) {
+		ZLog::ErrorV(">>> Zip: couldn't finish %s (%s)\n", strZipFile.c_str(), strerror(errno ? errno : EIO));
+		bRet = false;
+	}
 	return bRet;
 }
 
@@ -267,6 +291,7 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 	string strFolder = strFile;
 	ZFile::PathRemoveFileSpec(strFolder);
 	if (!ZFile::CreateFolder(strFolder.c_str())) {
+		ZLog::ErrorV(">>> Zip: couldn't create the folder %s (%s)\n", strFolder.c_str(), strerror(errno ? errno : EIO));   // FASTSIGN (B22)
 		return false;
 	}
 
@@ -284,17 +309,20 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 	FILE* fp = NULL;
 	_fopen64(fp, strFile.c_str(), "wb");
 	if (NULL == fp) {
+		ZLog::ErrorV(">>> Zip: couldn't create %s (%s)\n", strFile.c_str(), strerror(errno ? errno : EIO));   // FASTSIGN (B22)
 		unzCloseCurrentFile(hZip);
 		return false;
 	}
 
 	bool bRet = true;
+	int nWriteErr = 0;
 	uint32_t uBufSize = 512 * 1024;
 	char* pbuff = (char*)malloc(uBufSize);
 	if (NULL != pbuff) {
 		int32_t nReaded = unzReadCurrentFile(hZip, pbuff, uBufSize);
 		while (nReaded > 0) {
 			if ((size_t)nReaded != fwrite(pbuff, 1, (size_t)nReaded, fp)) {
+				nWriteErr = errno ? errno : EIO;
 				bRet = false;
 				break;
 			}
@@ -308,7 +336,14 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 		bRet = false;
 	}
 
-	fclose(fp);
+	// FASTSIGN (B22): the last buffer is written on fclose; a full disk there left a short file and success.
+	if (0 != fclose(fp) && 0 == nWriteErr) {
+		nWriteErr = errno ? errno : EIO;
+		bRet = false;
+	}
+	if (0 != nWriteErr) {
+		ZLog::ErrorV(">>> Zip: couldn't write %s (%s)\n", strFile.c_str(), strerror(nWriteErr));
+	}
 	if (UNZ_CRCERROR == unzCloseCurrentFile(hZip)) {
 		ZLog::ErrorV(">>> Zip: CRC mismatch: %s\n", strPath.c_str());
 		bRet = false;

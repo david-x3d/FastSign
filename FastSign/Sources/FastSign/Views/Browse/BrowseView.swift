@@ -17,7 +17,6 @@ struct BrowseView: View {
             .background(Theme.canvas)
             .navigationTitle("Browse")
             .toolbar(.hidden, for: .navigationBar)
-            .refreshable { await model.catalogue.load(force: true) }
             .navigationDestination(for: AppRoute.self) { route in
                 AppPageView(route: route)
                     .modifier(ZoomDestination(id: route.groupKey, namespace: zoom, enabled: route.fromCard))

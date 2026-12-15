@@ -68,17 +68,19 @@ final class InstallRun {
         log.append("[\(t)] \(s)")
     }
 
-    private func fail(_ title: String, _ reason: String, _ action: String? = "Try Again", detail: String = "") {
+    private func fail(_ title: String, _ reason: String, _ action: String? = "Try Again", detail: String = "",
+                      cancellation: Bool = false) {
         if !detail.isEmpty { note(detail) }
         note("Failed: \(title). \(reason)")
-        finish(.failed(InstallFailure(title: title, reason: reason, action: action, log: log.joined(separator: "\n"))))
+        finish(.failed(InstallFailure(title: title, reason: reason, action: action, log: log.joined(separator: "\n"),
+                                      isCancellation: cancellation)))
     }
 
     func cancel() {
         guard phase != .finished else { return }
         downloader?.cancel()
         task?.cancel()
-        fail("Install cancelled", "You cancelled the install.", nil)
+        fail("Install cancelled", "You cancelled the install.", nil, cancellation: true)
     }
 
     private func teardown() {
@@ -335,7 +337,7 @@ final class InstallRun {
         case .prompt:
             // Older iOS: the alert makes FastSign inactive, and coming back without a request means Cancel.
             if promptResigned, let back = activeAgainAt, Date().timeIntervalSince(back) > 5, !requested {
-                fail("Install cancelled", "Cancelled in Apple's prompt.")
+                fail("Install cancelled", "Cancelled in Apple's prompt.", nil, cancellation: true)
             } else if inPhase > 300 {
                 fail("Install didn't start", "Apple's prompt wasn't answered.")
             }

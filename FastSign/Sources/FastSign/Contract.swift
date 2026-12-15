@@ -81,6 +81,8 @@ public struct InstallFailure: Error, Equatable, Sendable {
     public var reason: String            // one plain sentence
     public var action: String?           // "Try Again", "Delete the old copy", ...
     public var log: String               // copyable detail
+    /// The user cancelled on purpose (our Cancel or Apple's prompt): the app closes quietly, no error shown.
+    public var isCancellation = false
 }
 
 /// The engine. All methods are safe to call from the main actor.

@@ -22,7 +22,7 @@ struct RootView: View {
                 // Back in the foreground: revalidate the feed (it checks at most every few minutes).
                 if phase == .active { Task { await model.catalogue.revalidate() } }
             }
-            .fullScreenCover(isPresented: $model.showInstallSheet) {
+            .fullScreenCover(isPresented: $model.showInstallSheet, onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
                     InstallSheet(session: session)
                 }

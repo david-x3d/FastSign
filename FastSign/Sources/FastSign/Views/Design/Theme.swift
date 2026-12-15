@@ -275,7 +275,7 @@ struct PageHeader: View {
             AddMenu(style: .floating)
         }
         .padding(.horizontal, Theme.margin)
-        .padding(.top, 6)
+        .padding(.top, 16)
         .padding(.bottom, 14)
     }
 }

@@ -257,6 +257,7 @@ final class AppModel {
                 s.receive(stage)
                 switch stage {
                 case .done: self.finished(s)
+                case .failed(let f) where f.isCancellation: self.closeCancelled(s)
                 case .failed: self.warnings += 1
                 default: break
                 }
@@ -282,9 +283,26 @@ final class AppModel {
         engine.cancel()
         installTask?.cancel()
         if let s = session, s.isRunning {
-            s.apply(.failed(InstallFailure(title: "Cancelled", reason: "Nothing was installed.", action: nil, log: "cancelled by user")))
+            s.apply(.failed(InstallFailure(title: "Cancelled", reason: "Nothing was installed.", action: nil,
+                                           log: "cancelled by user", isCancellation: true)))
+            closeCancelled(s)
+        } else {
+            showInstallSheet = false
         }
-        showInstallSheet = false
+    }
+
+    /// A cancel is on purpose, not an error: close the install screen and leave nothing in the bottom bar.
+    /// With the screen up, `endedSessionClosed()` clears the session once the cover has gone (so it never empties
+    /// mid-animation); with it hidden, it goes now.
+    private func closeCancelled(_ s: InstallSession) {
+        guard session === s else { return }
+        if showInstallSheet { showInstallSheet = false } else { session = nil }
+    }
+
+    /// The install screen has gone: a failed or cancelled session goes with it. A running one stays in the bottom
+    /// bar (Hide), and so does a finished one.
+    func endedSessionClosed() {
+        if let s = session, !s.isRunning, !s.isDone { session = nil }
     }
 
     func dismissSession() {

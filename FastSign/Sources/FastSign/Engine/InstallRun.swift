@@ -223,9 +223,12 @@ final class InstallRun {
         }
 
         // 3. Unzip, plan, sign, verify, zip (off the main actor).
-        let input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: deleteAfterUnzip, work: work, certificate: cert,
+        var signInput = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: deleteAfterUnzip, work: work, certificate: cert,
                                        p12: paths.p12, password: password, profileURL: paths.profile, profile: profile,
                                        options: options, checkScheme: checkScheme)
+        signInput.icon = options.iconID.map(CustomIcon.folder)
+        signInput.groupLedger = AppGroupLedger.load()
+        let input = signInput
         let cont = self.cont
         let bg = background
         let lines = LineBuffer()
@@ -247,6 +250,8 @@ final class InstallRun {
             fail(f.title, f.reason, f.action, detail: f.log)
             return
         }
+        // I2: the groups this app was given stay its own on the next sign (update, reinstall).
+        if out.groupLedger != input.groupLedger { out.groupLedger.save() }
         note("Signed \(out.name) \(out.version) (\(out.build)) as \(out.bundleID), \(ByteCountFormatter.string(fromByteCount: out.sizeBytes, countStyle: .file))")
         if out.bundleID.caseInsensitiveCompare(Bundle.main.bundleIdentifier ?? "") == .orderedSame {
             fail("Can't install this", "It would replace FastSign itself: this certificate only covers FastSign's app ID.",

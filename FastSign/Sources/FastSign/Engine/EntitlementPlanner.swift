@@ -14,6 +14,12 @@ struct SigningPlan {
     var groupMap: [String: String] = [:]  // app's group -> profile's group
     var finalBundleID: String
     var log: [String] = []
+    /// The signing team, for Info.plist's AppIdentifierPrefix. Empty in hand-built test plans.
+    var teamID = ""
+    /// I2: the ledger with this app's groups recorded, for the caller to save.
+    var groupLedger = AppGroupLedger()
+    /// I2: bundle IDs this app shares an App Group container with because the profile ran out.
+    var sharesGroupsWith: [String] = []
 }
 
 enum EntitlementPlanner {
@@ -61,7 +67,8 @@ enum EntitlementPlanner {
         return out
     }
 
-    static func plan(app: URL, profile: ProvisioningProfile, options: SignOptions) -> SigningPlan {
+    static func plan(app: URL, profile: ProvisioningProfile, options: SignOptions,
+                     ledger: AppGroupLedger = AppGroupLedger()) -> SigningPlan {
         let team = profile.teamID
         let bundles = nestedBundles(app: app)
         let mainInfo = bundles.first?.info ?? [:]
@@ -72,6 +79,7 @@ enum EntitlementPlanner {
         var finalMain = options.bundleID ?? originalMain
         if options.secondCopy && options.bundleID == nil { finalMain = originalMain + ".copy" }
         var plan = SigningPlan(finalBundleID: finalMain)
+        plan.teamID = team
         if let explicit = profile.explicitBundleID {
             plan.log.append("Explicit profile (\(explicit)): keeping the bundle ID \(finalMain), application-identifier from the profile.")
         }
@@ -105,27 +113,24 @@ enum EntitlementPlanner {
         }
         plan.remove = remove.sorted()
 
-        // App Group mapping, consistent across bundles.
-        var appGroupsInOrder: [String] = []
+        // App Groups: one mapping for every bundle, allocated per final bundle ID from the ledger, so two
+        // apps (or an app and its copy) never share a container by accident.
+        var appGroups: [String] = []
         let originals: [String: [String: Any]] = Dictionary(uniqueKeysWithValues: bundles.map { b in
             (b.relativePath, b.executable.map { Entitlements.parse(ZS.inspectMachO($0).entitlements) } ?? [:])
         })
-        for b in bundles {
-            for g in originals[b.relativePath]?["com.apple.security.application-groups"] as? [String] ?? [] where !appGroupsInOrder.contains(g) {
-                appGroupsInOrder.append(g)
+        for b in bundles where !remove.contains(where: { b.relativePath == $0 || b.relativePath.hasPrefix($0 + "/") }) {
+            for g in originals[b.relativePath]?["com.apple.security.application-groups"] as? [String] ?? [] where !appGroups.contains(g) {
+                appGroups.append(g)
             }
         }
-        let profileGroups = profile.appGroups.filter { $0 != "*" }
-        let wildcardGroups = profile.appGroups.contains { $0.hasSuffix("*") }
-        for (i, g) in appGroupsInOrder.enumerated() {
-            if profile.appGroups.contains(where: { Entitlements.matches(pattern: $0, value: g) }) {
-                plan.groupMap[g] = g
-            } else if i < profileGroups.count, !wildcardGroups {
-                plan.groupMap[g] = profileGroups[i]
-                plan.log.append("App Group \(g) -> \(profileGroups[i]).")
-            } else {
-                plan.log.append("Dropped App Group \(g): the profile has no group left for it.")
-            }
+        plan.groupLedger = ledger
+        if !appGroups.isEmpty {
+            let a = plan.groupLedger.allocate(appGroups: appGroups, profileGroups: profile.appGroups.filter { $0 != "*" },
+                                              team: team, finalID: finalMain, originalID: originalMain)
+            plan.groupMap = a.map
+            plan.sharesGroupsWith = a.sharesWith
+            plan.log += a.log
         }
 
         for b in bundles where !remove.contains(where: { b.relativePath == $0 || b.relativePath.hasPrefix($0 + "/") }) {
@@ -137,7 +142,8 @@ enum EntitlementPlanner {
                 final = finalMain + original.dropFirst(originalMain.count)
             }
             let ents = entitlements(for: final, original: originals[b.relativePath] ?? [:], profile: profile,
-                                    groupMap: plan.groupMap, log: &plan.log, label: b.relativePath)
+                                    groupMap: plan.groupMap, log: &plan.log, label: b.relativePath,
+                                    notifications: options.notifications)
             plan.bundles.append(.init(relativePath: b.relativePath, originalID: original, finalID: final, entitlements: ents))
         }
         _ = team
@@ -146,7 +152,8 @@ enum EntitlementPlanner {
 
     /// B3: entitlements for one bundle.
     static func entitlements(for bundleID: String, original: [String: Any], profile: ProvisioningProfile,
-                             groupMap: [String: String], log: inout [String], label: String) -> [String: Any] {
+                             groupMap: [String: String], log: inout [String], label: String,
+                             notifications: Bool = true) -> [String: Any] {
         let team = profile.teamID
         let p = profile.entitlements
         var e: [String: Any] = [:]
@@ -172,6 +179,10 @@ enum EntitlementPlanner {
         if !groups.isEmpty { e["com.apple.security.application-groups"] = Array(NSOrderedSet(array: groups)) as? [String] ?? groups }
 
         for (k, v) in original where !managed.contains(k) {
+            if k == "aps-environment", !notifications {
+                log.append("\(label): dropped aps-environment (notifications off).")
+                continue
+            }
             guard let granted = p[k] else {
                 log.append("\(label): dropped \(k) (not in the profile).")
                 continue

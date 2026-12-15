@@ -29,7 +29,9 @@ struct AppPageView: View {
         Group {
             if let group, let build {
                 page(group: group, build: build)
-            } else if model.catalogue.fullyLoaded {
+            } else if model.catalogue.groupsComplete {
+                // groupsComplete, not fullyLoaded: the builds arrive a moment before they're grouped, and in that
+                // gap every app page briefly said it wasn't in your sources.
                 EmptyState(title: "Not in your sources")
                     .frame(maxHeight: .infinity)
             } else {

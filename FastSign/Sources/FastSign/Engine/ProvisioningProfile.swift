@@ -105,16 +105,34 @@ struct ProvisioningProfile: @unchecked Sendable {
     var isForIOS: Bool { platforms.isEmpty || platforms.contains("iOS") }
 }
 
-/// What FastSign knows about this iPhone, from its own embedded profile. Injectable for tests.
+/// What FastSign knows about this iPhone's UDID without private APIs. Injectable for tests.
+///
+/// iOS ran FastSign, so this iPhone is in FastSign's own embedded profile; and installd checks the device list at
+/// install time, so it is also in every profile that has installed an app here. The intersection of those lists
 struct DeviceContext: Sendable, Equatable {
-    /// Devices listed in FastSign's own profile, nil when there is none (or it covers all devices).
+    /// UDIDs this iPhone could be (upper case), nil when nothing is known.
     var ownDevices: [String]?
 
-    static let current = DeviceContext(
-        ownDevices: ProvisioningProfile.own.flatMap { $0.provisionsAllDevices ? nil : $0.devices })
+    static var current: DeviceContext {
+        let own = ProvisioningProfile.own.flatMap { $0.provisionsAllDevices ? nil : $0.devices }
+        return resolve(own: own, confirmed: confirmedLists())
+    }
     static let unknown = DeviceContext(ownDevices: nil)
 
-    /// One device in our own profile = this device.
+    /// Intersects FastSign's own list with the lists of profiles that installed apps. A list that would leave nothing
+    /// (a wrong record) is ignored.
+    static func resolve(own: [String]?, confirmed: [[String]]) -> DeviceContext {
+        var set: Set<String>? = own.map { Set($0.map { $0.uppercased() }) }
+        for list in confirmed where !list.isEmpty {
+            let l = Set(list.map { $0.uppercased() })
+            let next = set.map { $0.intersection(l) } ?? l
+            if !next.isEmpty { set = next }
+        }
+        guard let set, !set.isEmpty else { return .unknown }
+        return DeviceContext(ownDevices: set.sorted())
+    }
+
+    /// The UDID when it is certain (one candidate). Only then can the UI offer "Copy iPhone ID".
     var udid: String? { ownDevices?.count == 1 ? ownDevices?[0] : nil }
 
     /// true / false when we can tell, nil when we can't. UDIDs compare case-insensitively (old 40-hex ones are
@@ -124,11 +142,30 @@ struct DeviceContext: Sendable, Equatable {
         guard let own = ownDevices, !own.isEmpty else { return nil }
         let theirs = Set(p.devices.map { $0.uppercased() })
         if let udid { return theirs.contains(udid.uppercased()) }
-        // Our own profile lists several devices; this device is one of them.
+        // Several candidates; this iPhone is one of them.
         let mine = Set(own.map { $0.uppercased() })
         if mine.isSubset(of: theirs) { return true }
         if mine.isDisjoint(with: theirs) { return false }
         return nil
+    }
+
+    // MARK: Learning from installs
+
+    private static let confirmedKey = "device.confirmedProfileDevices"
+
+    static func confirmedLists() -> [[String]] {
+        UserDefaults.standard.array(forKey: confirmedKey) as? [[String]] ?? []
+    }
+
+    /// Call when iOS has confirmed an install (the app answers, or its version changed), never on an assumed one.
+    /// Profiles for all devices teach nothing.
+    static func recordInstall(with p: ProvisioningProfile) {
+        guard !p.provisionsAllDevices, !p.devices.isEmpty else { return }
+        let list = p.devices.map { $0.uppercased() }.sorted()
+        var all = confirmedLists()
+        guard !all.contains(list) else { return }
+        all.append(list)
+        UserDefaults.standard.set(Array(all.suffix(16)), forKey: confirmedKey)
     }
 }
 

@@ -366,18 +366,6 @@ final class LiveEngine: SigningEngine {
         case nil: break   // can't tell on this iOS; the UI adds what Library knows (AppModel.libraryChecks)
         }
 
-        // C9: an explicit App ID gives every app signed with it one identity in iOS.
-        if let profile, !profile.isWildcard {
-            let others = InstallLedger.sharingIdentity(appID: profile.applicationIdentifier, except: finalID)
-            if others.isEmpty {
-                add("cert.appID", "App ID", "One app", .info,
-                    "This certificate has one App ID, so every app signed with it shares one identity in iOS. Sign one app with it.")
-            } else {
-                add("cert.appID", "App ID", "Shared", .warning,
-                    "Another app signed with this certificate is installed, and both share one identity in iOS: file pickers, Open in and Now Playing can reach the wrong app.")
-            }
-        }
-
         // Space
         // Space. Callers pass the catalogue's IPA size (download, deleted after unzip) or, for a local
         // import, the inspection's unpacked size (the IPA is kept). SignPipeline rechecks with the exact plan.

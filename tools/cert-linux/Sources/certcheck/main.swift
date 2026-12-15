@@ -146,7 +146,7 @@ expectReady("revocation unknown never blocks", intake(["distA_1.p12", "adhocA.mo
 expectReady("device unknown never blocks", intake(["distA_1.p12", "excludedA.mobileprovision"], device: .unknown),
             note: .deviceNotChecked)
 expectReady("expires soon note", intake(["soon_1.p12", "soon.mobileprovision"]), note: .expiresSoon)
-expectReady("single app ID note", intake(["distA_1.p12", "explicitA.mobileprovision"]), note: .singleAppProfile)
+expectReady("single app ID profile imports without a warning", intake(["distA_1.p12", "explicitA.mobileprovision"]))
 
 // MARK: Broken files
 

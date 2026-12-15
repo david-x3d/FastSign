@@ -551,10 +551,6 @@ enum CertificateIntake {
         if e.includes == nil {
             out.append(.init(kind: .deviceNotChecked, text: "FastSign can't tell whether this \(deviceName) is in the profile."))
         }
-        if let bid = e.pair.profile.profile.explicitBundleID {
-            out.append(.init(kind: .singleAppProfile,
-                             text: "This profile is for one app ID (\(bid)), so apps signed with it share one identity. Links and file pickers may open the wrong app."))
-        }
         switch e.pair.identity.source {
         case .file: out.append(.init(kind: .passwordFound, text: "Unlocked with the password in the files."))
         case .common: if !e.pair.identity.password.isEmpty {

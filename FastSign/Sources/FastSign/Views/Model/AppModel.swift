@@ -352,7 +352,7 @@ final class AppModel {
 
     func start(_ request: InstallRequest) {
         #if DEBUG
-        if lensFixture { return }   // a lens never installs anything
+        if lensFixture || catalogue.sourcesFixture { return }   // a lens never installs anything
         #endif
         if let s = session, s.isRunning {
             showInstallSheet = true      // one at a time: show the one in flight
@@ -467,6 +467,7 @@ final class AppModel {
         if name.hasPrefix("library-") { return await openLibraryLens(name) }
         if name.hasPrefix("cert-") { return await openCertificateLens(name) }
         if name.hasPrefix("customise") { return await openCustomiseLens(name) }
+        if name.hasPrefix("sources-") { return await openSourcesLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?

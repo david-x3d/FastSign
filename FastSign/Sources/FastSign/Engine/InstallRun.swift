@@ -46,6 +46,7 @@ final class InstallRun {
     private var bundleID = ""
     private var buildVersion = ""
     private var checkScheme: String?
+    private var signedProfile: ProvisioningProfile?
     private var before: Workspace.Installed?
     private var sawProgress = false
 
@@ -146,6 +147,7 @@ final class InstallRun {
             fail("Certificate missing", "The certificate's files can't be read.", "Add the certificate again")
             return
         }
+        signedProfile = profile
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("install-\(UUID().uuidString)", isDirectory: true)
         self.work = work
@@ -419,9 +421,15 @@ final class InstallRun {
         }
     }
 
+    /// D11: a confirmed install proves this iPhone is in the profile. Never called on the assumed path.
+    private func learnDevice() {
+        if let p = signedProfile { DeviceContext.recordInstall(with: p) }
+    }
+
     private func checkInstalled(elapsed: TimeInterval) {
         if let scheme = checkScheme, UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!) {
             note("Installed (\(scheme) answers)")
+            learnDevice()
             return done()
         }
         if let p = Workspace.installProgress(bundleID) {
@@ -434,6 +442,7 @@ final class InstallRun {
             let changed = before == nil || before?.isPlaceholder == true || now.version != before?.version
             if changed && now.version == buildVersion {
                 note("Installed (version \(now.version ?? "?"))")
+                learnDevice()
                 return done()
             }
         }

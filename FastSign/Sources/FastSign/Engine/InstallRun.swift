@@ -278,7 +278,16 @@ final class InstallRun {
 
         // 4. Serve on loopback and check it answers.
         do {
-            let s = try LocalServer(file: out.signedIPA, name: "app.ipa") { [weak self] ev in
+            let body: ServedBody
+            switch out.signed {
+            case .zip(let ipa):
+                body = try FileBody(ipa)
+            case .folder(let folder):
+                // B20 (flag, off by default): CRC pass and layout over the signed folder, no zip on disk.
+                body = try await Task.detached(priority: .userInitiated) { try VirtualZipBody(folder: folder) }.value
+                note("Virtual zip: \(body.size) bytes")
+            }
+            let s = LocalServer(body: body, name: "app.ipa") { [weak self] ev in
                 Task { @MainActor in self?.serverEvent(ev) }
             }
             try await s.start()
@@ -393,6 +402,8 @@ final class InstallRun {
         case .finished:
             note("iOS has the whole app")
             if phase != .installing { setPhase(.installing) }
+        case .failed(let why):
+            fail("Install failed", "A file in the signed app couldn't be read while iOS was copying it.", detail: why)
         }
     }
 

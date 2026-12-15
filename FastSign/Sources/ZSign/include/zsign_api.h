@@ -121,6 +121,8 @@ int zs_macho_inspect(const char *path, zs_macho_info *out);
 int zs_macho_kind(const char *path);
 /// SHA-256 of a whole file into out (verify()'s seal check, B34). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
 int zs_sha256_file(const char *path, unsigned char out[32]);
+/// CRC-32 (zip) of a whole file (the virtual zip, B20). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
+int zs_crc32_file(const char *path, uint32_t *out);
 void zs_macho_info_free(zs_macho_info *info);
 
 /// Verifies one signed Mach-O: every slice has a CodeDirectory whose page hashes match the file, special slot

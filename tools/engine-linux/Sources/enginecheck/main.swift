@@ -1,11 +1,24 @@
 import Foundation
 
-// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--tamper]
+// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper]
 // enginecheck tests WORKDIR
 let a = CommandLine.arguments
 if a.count == 3, a[1] == "tests" { exit(try runTests(work: URL(fileURLWithPath: a[2]))) }
+if a.count >= 3, a[1] == "space" {   // enginecheck space IPA...: the B18 plan, TSV in bytes
+    print("ipa\tI\tU\tZ\tL\tpeak_download\tpeak_local\tpeak_download_vzip")
+    for path in a.dropFirst(2) {
+        var p = try SpacePlan.measure(ipa: URL(fileURLWithPath: path), keepsIPA: false)
+        p.virtualZip = false
+        let d = p.peak
+        p.keepsIPA = true
+        let l = p.peak
+        p.keepsIPA = false; p.virtualZip = true
+        print("\(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)\t\(p.ipa)\t\(p.unpacked)\t\(p.zipped)\t\(p.largestMachO)\t\(d)\t\(l)\t\(p.peak)")
+    }
+    exit(0)
+}
 guard a.count >= 6 else {
-    print("usage: enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--tamper]")
+    print("usage: enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper]")
     exit(2)
 }
 let ipa = URL(fileURLWithPath: a[1]), p12 = URL(fileURLWithPath: a[2]), password = a[3]
@@ -16,6 +29,7 @@ var options = SignOptions()
 options.bundleID = a.firstIndex(of: "--id").map { a[$0 + 1] }
 options.displayName = a.firstIndex(of: "--name").map { a[$0 + 1] }
 options.secondCopy = a.contains("--copy")
+if a.contains("--vzip") { UserDefaults.standard.set(true, forKey: VirtualZip.defaultsKey) }
 
 try? FileManager.default.removeItem(at: work)
 try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -40,10 +54,38 @@ do {
     print(String(format: "OK %@ %@ (%@) %lld bytes, sign %.2f s, total %.2f s", out.bundleID, out.version, out.build,
                  out.sizeBytes, out.signSeconds, Date().timeIntervalSince(t)))
     if let expectID, out.bundleID != expectID { print("FAIL: bundle ID \(out.bundleID) != \(expectID)"); exit(1) }
+    let signedIPA: URL
+    switch out.signed {
+    case .zip(let u):
+        signedIPA = u
+    case .folder(let folder):
+        // B20: materialise the virtual zip in 1 MB reads, then check 200 random ranges against the file.
+        let t0 = Date()
+        let body = try VirtualZipBody(folder: folder)
+        let built = Date().timeIntervalSince(t0)
+        signedIPA = work.appendingPathComponent("vzip.ipa")
+        FileManager.default.createFile(atPath: signedIPA.path, contents: nil)
+        let fh = try FileHandle(forWritingTo: signedIPA)
+        var off: Int64 = 0
+        while off < body.size { let d = try body.read(at: off, count: 1 << 20); try fh.write(contentsOf: d); off += Int64(d.count) }
+        try fh.close()
+        let whole = try FileHandle(forReadingFrom: signedIPA)
+        var rng = SystemRandomNumberGenerator()
+        for _ in 0..<200 {
+            let a = Int64.random(in: 0..<body.size, using: &rng)
+            let n = Int.random(in: 1...(1 << 20), using: &rng)
+            try whole.seek(toOffset: UInt64(a))
+            let want = try whole.read(upToCount: n) ?? Data()
+            if try body.read(at: a, count: n) != want { print("FAIL: vzip range \(a)+\(n) differs"); exit(1) }
+        }
+        try whole.close()
+        print(String(format: "vzip: %lld bytes, %d entries, index and CRCs %.2f s, 200 ranges match", body.size, body.entries.count, built))
+        try ZS.zip(folder: folder, to: work.appendingPathComponent("zs.ipa"), level: 0)   // the reference, for cmp
+    }
 
     // Re-open the signed IPA and check what we promised.
     let check = work.appendingPathComponent("check")
-    try ZS.unzip(out.signedIPA, to: check, ipa: true)
+    try ZS.unzip(signedIPA, to: check, ipa: true)
     guard let app = AppInspector.findApp(in: check) else { print("FAIL: no app"); exit(1) }
     let info = (try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil)) as! [String: Any]
     let schemes = (info["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }

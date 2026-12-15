@@ -2,18 +2,20 @@ import Foundation
 import Network
 import Security
 
-/// Serves one file on http://127.0.0.1:<random port>/<token>/<name>. Loopback only, GET/HEAD with
-/// Range and Content-Length, 404 for everything else, counts bytes. Not reachable from the network: the listener is
-/// bound to 127.0.0.1 and refuses non-loopback peers.
+/// Serves one file, or a zip built on the fly over the signed folder (B20, VirtualZipBody), on
+/// http://127.0.0.1:<random port>/<token>/<name>. Loopback only, GET/HEAD with Range and
+/// Content-Length, 404 for everything else, counts bytes. Not reachable from the network: the listener is bound to
+/// 127.0.0.1 and refuses non-loopback peers.
 final class LocalServer: @unchecked Sendable {
     enum Event: Sendable {
         case request(range: String?, head: Bool)
         case bytes(sent: Int64, total: Int64)       // cumulative bytes of the file sent (all requests)
         case finished                               // every byte of the file has been sent at least once
+        case failed(String)                         // the body couldn't be read (a served file changed, B20)
     }
 
-    let file: URL
-    let fileSize: Int64
+    let body: ServedBody
+    var fileSize: Int64 { body.size }
     let token: String
     let name: String
     private(set) var port: UInt16 = 0
@@ -21,17 +23,19 @@ final class LocalServer: @unchecked Sendable {
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var sentTotal: Int64 = 0
-    private var maxEnd: Int64 = 0
+    private var coverage = ByteCoverage()
     private var finished = false
     private let onEvent: @Sendable (Event) -> Void
 
     static let selfCheckHeader = "x-fastsign-selfcheck"
 
-    init(file: URL, name: String, onEvent: @escaping @Sendable (Event) -> Void) throws {
-        self.file = file
+    convenience init(file: URL, name: String, onEvent: @escaping @Sendable (Event) -> Void) throws {
+        try self.init(body: FileBody(file), name: name, onEvent: onEvent)
+    }
+
+    init(body: ServedBody, name: String, onEvent: @escaping @Sendable (Event) -> Void) {
+        self.body = body
         self.name = name
-        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
-        fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         var bytes = [UInt8](repeating: 0, count: 16)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         token = bytes.map { String(format: "%02x", $0) }.joined()
@@ -162,38 +166,40 @@ final class LocalServer: @unchecked Sendable {
         if partial { headers["Content-Range"] = "bytes \(start)-\(end)/\(fileSize)" }
         let status = partial ? "206 Partial Content" : "200 OK"
         if method == "HEAD" { respond(c, status: status, headers: headers); return }
-        guard let fh = try? FileHandle(forReadingFrom: file) else {
-            respond(c, status: "500 Internal Server Error", headers: ["Content-Length": "0"])
-            return
-        }
         respond(c, status: status, headers: headers) { [weak self, start, end] in
-            try? fh.seek(toOffset: UInt64(start))
-            self?.pump(c, fh: fh, offset: start, end: end, count: !selfCheck)
+            self?.queue.async { self?.pump(c, offset: start, end: end, count: !selfCheck) }
         }
     }
 
     /// Sends 256 KB at a time, next chunk only after the previous one left (back-pressure).
-    private func pump(_ c: NWConnection, fh: FileHandle, offset: Int64, end: Int64, count: Bool) {
+    private func pump(_ c: NWConnection, offset: Int64, end: Int64, count: Bool) {
         let n = Int(min(256 * 1024, end - offset + 1))
-        guard n > 0, let chunk = try? fh.read(upToCount: n), !chunk.isEmpty else {
-            try? fh.close()
+        guard n > 0 else {
             c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
             return
         }
+        let chunk: Data
+        do { chunk = try body.read(at: offset, count: n) } catch {
+            // Content-Length is already promised: drop the connection rather than send wrong bytes.
+            if count { onEvent(.failed("\(error)")) }
+            c.cancel()
+            return
+        }
+        guard !chunk.isEmpty else { c.cancel(); return }
         c.send(content: chunk, completion: .contentProcessed { [weak self] error in
             guard let self else { return }
-            if error != nil { try? fh.close(); c.cancel(); return }
+            if error != nil { c.cancel(); return }
             let next = offset + Int64(chunk.count)
             if count {
                 self.sentTotal += Int64(chunk.count)
-                self.maxEnd = max(self.maxEnd, next)
+                self.coverage.add(offset, next)
                 self.onEvent(.bytes(sent: min(self.sentTotal, self.fileSize), total: self.fileSize))
-                if !self.finished && self.maxEnd >= self.fileSize {
+                if !self.finished && self.coverage.covers(self.fileSize) {
                     self.finished = true
                     self.onEvent(.finished)
                 }
             }
-            self.pump(c, fh: fh, offset: next, end: end, count: count)
+            self.pump(c, offset: next, end: end, count: count)
         })
     }
 }

@@ -15,13 +15,17 @@ enum SignPipeline {
         var checkScheme: String?
     }
 
+    /// The signed app: a STORE zip on disk, or the signed folder (holding Payload/) to serve as a virtual zip.
+    enum Signed: Sendable { case zip(URL), folder(URL) }
+
     struct Output: Sendable {
-        var signedIPA: URL
+        var signed: Signed
+        var signedIPA: URL? { if case .zip(let u) = signed { return u } else { return nil } }
         var bundleID: String
         var version: String          // CFBundleShortVersionString
         var build: String            // CFBundleVersion
         var name: String
-        var sizeBytes: Int64
+        var sizeBytes: Int64         // the zip on disk; virtual zip: SpacePlan's Z (within 2% on the corpus)
         var signSeconds: Double
     }
 
@@ -44,13 +48,14 @@ enum SignPipeline {
             }
         }
 
-        // Space: unpacked + signed copy.
-        let ipaSize: Int64
-        do { ipaSize = (try fm.attributesOfItem(atPath: input.ipa.path)[.size] as? NSNumber)?.int64Value ?? 0 } catch {
-            throw fail("Couldn't open the app", "The downloaded IPA is missing.", "Download it again", "\(input.ipa.path): \(error)")
+        // Space: every stage's peak from the central directory; the IPA is already on disk.
+        let space: SpacePlan
+        do { space = try SpacePlan.measure(ipa: input.ipa, keepsIPA: !input.deleteIPAAfterUnzip) } catch {
+            throw fail("Couldn't open the app", "The IPA is damaged or incomplete.", "Download it again", "\(input.ipa.path): \(error)")
         }
-        if let free = freeSpace(input.work), free < ipaSize * 2 {
-            throw fail("Not enough space", "This app needs about \(ByteCountFormatter.string(fromByteCount: ipaSize * 2, countStyle: .file)) free to sign.", "Free up space")
+        log("Space plan: IPA \(SpacePlan.format(space.ipa)), unpacked \(SpacePlan.format(space.unpacked)), peak \(SpacePlan.format(space.peak))")
+        if let free = freeSpace(input.work), free < space.needFree(onDisk: space.ipa) {
+            throw fail("Not enough space", space.shortfallMessage(free: free, onDisk: space.ipa), "Free up space")
         }
 
         // 1. Unzip.
@@ -151,9 +156,25 @@ enum SignPipeline {
         } catch {
             throw fail("Signature check failed", "The signed app's Info.plist can't be read.", "Try Again", "\(error)")
         }
+        if space.virtualZip {
+            log("Virtual zip: serving the signed folder, no zip written")
+            return Output(
+                signed: .folder(root),
+                bundleID: info["CFBundleIdentifier"] as? String ?? plan.finalBundleID,
+                version: info["CFBundleShortVersionString"] as? String ?? "1.0",
+                build: info["CFBundleVersion"] as? String ?? "1",
+                name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "App",
+                sizeBytes: space.zipped,
+                signSeconds: signSeconds
+            )
+        }
+        if let free = freeSpace(input.work), free < space.needBeforePackaging {
+            throw fail("Not enough space", "Packaging the signed app needs about \(SpacePlan.format(space.needBeforePackaging)) free and \(SpacePlan.format(free)) is free: free up \(SpacePlan.format(space.needBeforePackaging - free)) more.", "Free up space")
+        }
         let out = outDir.appendingPathComponent("app.ipa")
         do { try ZS.zip(folder: root, to: out, level: 0) } catch let e as ZSignFailure {
-            throw fail("Couldn't package the app", "Writing the signed app failed. Your storage may be full.", "Free up space", e.description)
+            let free = freeSpace(input.work).map { " \(SpacePlan.format($0)) is free." } ?? ""
+            throw fail("Couldn't package the app", "Writing the signed app failed. It needs about \(SpacePlan.format(space.needBeforePackaging)) free.\(free)", "Free up space", e.description)
         }
         do { try fm.removeItem(at: root) } catch { log("Couldn't delete the unpacked copy: \(error)") }
         let size: Int64
@@ -161,7 +182,7 @@ enum SignPipeline {
             throw fail("Couldn't package the app", "The signed app wasn't written.", "Try Again", "\(error)")
         }
         return Output(
-            signedIPA: out,
+            signed: .zip(out),
             bundleID: info["CFBundleIdentifier"] as? String ?? plan.finalBundleID,
             version: info["CFBundleShortVersionString"] as? String ?? "1.0",
             build: info["CFBundleVersion"] as? String ?? "1",
@@ -194,23 +215,20 @@ enum SignPipeline {
     }
 
     static func codeBundles(_ app: URL) -> [CodeBundle] {
-        let base = app.standardizedFileURL.path + "/"
         func exe(_ d: URL) -> String? {
             guard let data = try? Data(contentsOf: d.appendingPathComponent("Info.plist")),
                   let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return nil }
             return info["CFBundleExecutable"] as? String
         }
-        var out = [CodeBundle(dir: app, rel: "/", exe: exe(app))]
-        guard let e = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return out }
-        for case let u as URL in e {
-            let ext = u.pathExtension
-            guard ["app", "appex", "xpc", "framework", "xctest", "bundle"].contains(ext),
-                  let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-                  v.isDirectory == true, v.isSymbolicLink != true else { continue }
+        let root = app.standardizedFileURL
+        var out = [CodeBundle(dir: root, rel: "/", exe: exe(root))]
+        for (rel, kind) in FileTree.list(root.path) where kind == .dir {
+            let ext = (rel as NSString).pathExtension
+            guard ["app", "appex", "xpc", "framework", "xctest", "bundle"].contains(ext) else { continue }
+            let u = root.appendingPathComponent(rel, isDirectory: true)
             let x = exe(u)
             guard x != nil || ["app", "appex", "xpc"].contains(ext) else { continue }
-            let p = u.standardizedFileURL.path
-            out.append(CodeBundle(dir: u, rel: p.hasPrefix(base) ? String(p.dropFirst(base.count)) : u.lastPathComponent, exe: x))
+            out.append(CodeBundle(dir: u, rel: rel, exe: x))
         }
         return out
     }
@@ -218,32 +236,28 @@ enum SignPipeline {
     /// B8, B34: signature of every Mach-O, entitlements as planned, embedded profile present, and every bundle's
     /// files on disk match its CodeResources files2 (hash, symlink target, nothing unsealed, nothing missing).
     static func verify(app: URL, expected: [String: [String: Any]], profile: ProvisioningProfile, log: Log) throws {
-        let fm = FileManager.default
-        let base = app.standardizedFileURL.path + "/"
         let bundles = codeBundles(app)
         var exes: [String: (dir: URL, rel: String)] = [:]
         for b in bundles { if let x = b.exe { exes[b.dir.appendingPathComponent(x).standardizedFileURL.path] = (b.dir, b.rel) } }
         var checked = 0
-        if let e = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) {
-            for case let u as URL in e {
-                guard let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                      v.isRegularFile == true, v.isSymbolicLink != true, ZS.isMachO(u) else { continue }
-                let key = u.standardizedFileURL.path
-                let bundle = exes[key]
-                let rel = key.hasPrefix(base) ? String(key.dropFirst(base.count)) : u.lastPathComponent
-                let signedXML: String?
-                do { signedXML = try ZS.verifyMachO(u, bundleDir: bundle?.dir) } catch let f as ZSignFailure {
-                    throw fail("Signature check failed", "\(f.reason) File: \(rel).", "Try Again", f.description)
-                }
-                if let bundle, let plan = expected[bundle.rel] {
-                    let got = Entitlements.parse(signedXML)
-                    if !Entitlements.equal(got, plan) {
-                        throw fail("Signature check failed", "Entitlements in \(rel) aren't what FastSign planned.", "Try Again",
-                                   "expected: \(plan)\nsigned: \(got)")
-                    }
-                }
-                checked += 1
+        for item in FileTree.list(app.path) where item.kind == .file {
+            let u = app.appendingPathComponent(item.rel)
+            guard ZS.isMachO(u) else { continue }
+            let key = u.standardizedFileURL.path
+            let bundle = exes[key]
+            let rel = item.rel
+            let signedXML: String?
+            do { signedXML = try ZS.verifyMachO(u, bundleDir: bundle?.dir) } catch let f as ZSignFailure {
+                throw fail("Signature check failed", "\(f.reason) File: \(rel).", "Try Again", f.description)
             }
+            if let bundle, let plan = expected[bundle.rel] {
+                let got = Entitlements.parse(signedXML)
+                if !Entitlements.equal(got, plan) {
+                    throw fail("Signature check failed", "Entitlements in \(rel) aren't what FastSign planned.", "Try Again",
+                               "expected: \(plan)\nsigned: \(got)")
+                }
+            }
+            checked += 1
         }
         guard let embedded = try? Data(contentsOf: app.appendingPathComponent("embedded.mobileprovision")), embedded == profile.raw else {
             throw fail("Signature check failed", "The provisioning profile wasn't embedded in the app.", "Try Again")
@@ -282,35 +296,28 @@ enum SignPipeline {
             r == "Info.plist" || r == "PkgInfo" || (r as NSString).lastPathComponent == ".DS_Store" || r.hasSuffix(".lproj/locversion.plist")
         }
 
-        let base = b.dir.standardizedFileURL.path + "/"
         var seen = Set<String>()
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]
-        guard let e = fm.enumerator(at: b.dir, includingPropertiesForKeys: keys) else {
-            throw fail("Signature check failed", "\(name) can't be read.", "Try Again")
-        }
-        for case let u as URL in e {
-            let p = u.standardizedFileURL.path
-            guard p.hasPrefix(base) else { continue }
-            let r = String(p.dropFirst(base.count))
-            let v = try? u.resourceValues(forKeys: Set(keys))
-            if v?.isSymbolicLink != true, v?.isDirectory == true { continue }
+        let dirPath = b.dir.standardizedFileURL.path
+        for (r, kind) in FileTree.list(dirPath) {
+            if kind == .dir { continue }
             if r == b.exe || r == "_CodeSignature/CodeResources" || omitted(r) || underNested(r) { continue }
             seen.insert(r)
             guard let entry = files2[r] else { throw bad("A file isn't covered by the seal", r) }
             let dict = entry as? [String: Any]
-            if v?.isSymbolicLink == true {
+            let path = dirPath + "/" + r
+            if kind == .link {
                 guard let want = dict?["symlink"] as? String else { throw bad("A symlink is sealed as a file", r) }
-                let got = try? fm.destinationOfSymbolicLink(atPath: u.path)
+                let got = try? fm.destinationOfSymbolicLink(atPath: path)
                 if got != want { throw bad("A symlink points somewhere other than its seal says", r) }
                 continue
             }
-            guard v?.isRegularFile == true else { throw bad("Not a file or a symlink", r) }
+            guard kind == .file else { throw bad("Not a file or a symlink", r) }
             if dict?["symlink"] != nil { throw bad("A file is sealed as a symlink", r) }
             guard let want = dict?["hash2"] as? Data else { throw bad("A file is sealed without a SHA-256", r) }
             let got: Data
-            if let h = hashes[p] { got = h } else {
-                guard let h = ZS.sha256(u) else { throw bad("A sealed file can't be read", r) }
-                hashes[p] = h
+            if let h = hashes[path] { got = h } else {
+                guard let h = ZS.sha256(URL(fileURLWithPath: path)) else { throw bad("A sealed file can't be read", r) }
+                hashes[path] = h
                 got = h
             }
             if got != want { throw bad("A file doesn't match its seal", r) }

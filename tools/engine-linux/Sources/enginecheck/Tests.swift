@@ -179,6 +179,35 @@ func runTests(work: URL) throws -> Int32 {
         t.check(insp.blockedByEncryption == (P.current == .refuseApp), "B26: extension-only follows the switch")
     }
 
+    // MARK: SpacePlan: stage arithmetic.
+    do {
+        let mb: Int64 = 1 << 20
+        var p = SpacePlan(ipa: 1000 * mb, unpacked: 2500 * mb, zipped: 2501 * mb, largestMachO: 100 * mb, keepsIPA: false, virtualZip: false)
+        // Download: unzip I+U 3500, sign U 2500, package U+Z 5001, install Z+D 5001; headroom 100+25+50.
+        t.check(p.peak == (5001 + 175) * mb, "B18 download peak = U+Z + L + 1% + 50 MB", "\(p.peak / mb) MB")
+        t.check(p.needFree(onDisk: p.ipa) == (4001 + 175) * mb, "B18 the downloaded IPA already on disk counts", "\(p.needFree(onDisk: p.ipa) / mb)")
+        t.check(p.peak > 2 * p.ipa, "B18 the audit's case: 1 GB IPA, 2.5 GB unpacked, beats the old 2x check")
+        p.keepsIPA = true
+        t.check(p.peak == (6001 + 175) * mb, "B18 local import keeps the IPA through packaging", "\(p.peak / mb)")
+        p.virtualZip = true
+        t.check(p.peak == (6000 + 175) * mb, "B18 virtual zip: I + U + installd", "\(p.peak / mb)")
+        p.keepsIPA = false
+        t.check(p.peak == (5000 + 175) * mb && p.needBeforePackaging == (2500 + 175) * mb, "B18 virtual zip download", "\(p.peak / mb)")
+        let e = SpacePlan.estimate(ipaBytes: 100 * mb, unpackedBytes: nil, keepsIPA: false)
+        t.check(e?.unpacked == 320 * mb, "B18 estimate from the IPA size assumes 3.2x unpacked")
+        t.check(SpacePlan.roundUp(0) == 0 && SpacePlan.roundUp(1) == 4096 && SpacePlan.roundUp(4097) == 8192,
+                "B18 unpacked files count whole 4 KB blocks")
+        t.check(VirtualZip.enabled == false, "B20 virtual zip is off by default")
+        var c = ByteCoverage()
+        c.add(900, 1000)               // a suffix range first
+        t.check(!c.covers(1000), "B39 a suffix range alone isn't the whole file")
+        c.add(0, 400); c.add(600, 900)
+        t.check(!c.covers(1000) && c.ranges.count == 2, "B39 a gap keeps it unfinished", "\(c.ranges)")
+        c.add(350, 650)
+        t.check(c.covers(1000) && c.ranges == [0...999], "B39 covered once every byte went out", "\(c.ranges)")
+        t.check(VirtualZipBody.crc32(Data("123456789".utf8)) == 0xCBF4_3926, "B20 CRC-32 check value")
+    }
+
     print("\(t.count - t.failures)/\(t.count) passed")
     return t.failures == 0 ? 0 : 1
 }

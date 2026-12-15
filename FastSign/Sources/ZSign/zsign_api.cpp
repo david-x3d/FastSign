@@ -20,6 +20,7 @@
 #include <openssl/x509v3.h>
 
 #include <mutex>
+#include <zlib.h>
 #include <sys/mman.h>
 #include <time.h>
 
@@ -702,6 +703,25 @@ extern "C" int zs_sha256_file(const char* path, unsigned char out[32])
     if (rc == ZS_OK && (EVP_DigestFinal_ex(ctx, out, &len) != 1 || len != 32)) rc = ZS_ERR_VERIFY;
     EVP_MD_CTX_free(ctx);
     fclose(f);
+    return rc;
+}
+
+// FASTSIGN: CRC-32 of a whole file for the virtual zip's headers (a separate pass after signing).
+extern "C" int zs_crc32_file(const char* path, uint32_t* out)
+{
+    if (!path || !out) return ZS_ERR_INPUT;
+    FILE* f = fopen(path, "rb");
+    if (!f) return ZS_ERR_INPUT;
+    std::vector<unsigned char> buf(1 << 20);
+    uLong crc = crc32(0L, Z_NULL, 0);
+    int rc = ZS_OK;
+    for (;;) {
+        size_t n = fread(buf.data(), 1, buf.size(), f);
+        if (n > 0) crc = crc32(crc, buf.data(), (uInt)n);
+        if (n < buf.size()) { if (ferror(f)) rc = ZS_ERR_INPUT; break; }
+    }
+    fclose(f);
+    *out = (uint32_t)crc;
     return rc;
 }
 

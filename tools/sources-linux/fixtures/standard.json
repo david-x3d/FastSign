@@ -1,0 +1,33 @@
+{
+  "name": "Standard Shape",
+  "identifier": "example.standard",
+  "sourceURL": "https://standard.example/repo.json",
+  "apps": [
+    {"name": "Lumen Photo", "bundleIdentifier": "com.example.lumen", "developerName": "Lumen", "iconURL": "https://standard.example/lumen.png",
+     "localizedDescription": "Pro unlocked", "version": "12.0", "versionDate": "2026-11-20", "downloadURL": "https://standard.example/lumen-12.0.ipa", "size": 104857600},
+    {"name": "Lumen Photo", "bundleIdentifier": "com.example.lumen", "developerName": "Lumen", "iconURL": "https://standard.example/lumen.png",
+     "localizedDescription": "Pro unlocked", "version": "12.1", "versionDate": "2026-12-14", "downloadURL": "https://standard.example/lumen-12.1.ipa", "size": "105906176"},
+    {"name": "Lumen Photo", "bundleIdentifier": "com.example.lumen", "developerName": "Lumen", "iconURL": "https://standard.example/lumen.png",
+     "localizedDescription": "Pro unlocked", "version": "11.9", "versionDate": "2026-10-01", "downloadURL": "https://standard.example/lumen-11.9.ipa", "size": 99000000},
+    {"name": "Lumen Photo", "bundleIdentifier": "com.example.lumen", "developerName": "Lumen", "iconURL": "https://standard.example/lumen.png",
+     "localizedDescription": "Listed twice", "version": "12.1", "versionDate": "2026-12-14", "downloadURL": "https://standard.example/lumen-12.1.ipa"},
+    {"name": "Lumen Photo (iOS 15+)", "bundleIdentifier": "com.example.lumen", "developerName": "Lumen", "iconURL": "https://standard.example/lumen.png",
+     "version": "11.2", "versionDate": "1765843200", "downloadURL": "https://standard.example/lumen-11.2-ios15.ipa"},
+
+    {"name": "Streamer", "bundleIdentifier": "com.example.streamer", "developerName": "Stream Co", "iconURL": "https://standard.example/streamer.png",
+     "version": "21.50.4", "versionDate": "2026-12-10", "downloadURL": "https://standard.example/streamer.ipa", "size": 200000000},
+    {"name": "Streamer (Velvet 2.1.0)", "bundleIdentifier": "com.example.streamer", "developerName": "Stream Co", "iconURL": "https://standard.example/streamer.png",
+     "version": "21.40.1", "versionDate": "2026-12-12", "downloadURL": "https://standard.example/streamer-velvet-2.1.0.ipa", "size": 210000000},
+    {"name": "Streamer (Velvet 2.0.0)", "bundleIdentifier": "com.example.streamer", "developerName": "Stream Co", "iconURL": "https://standard.example/streamer.png",
+     "version": "21.30.0", "versionDate": "2026-11-12", "downloadURL": "https://standard.example/streamer-velvet-2.0.0.ipa", "size": 209000000},
+    {"name": "Streamer (Lumos 5.2)", "bundleIdentifier": "COM.EXAMPLE.STREAMER", "developerName": "Stream Co", "iconURL": "https://standard.example/streamer.png",
+     "version": "21.20.0", "versionDate": "2026-12-01", "downloadURL": "https://standard.example/streamer-lumos-5.2.ipa", "size": 190000000},
+
+    {"name": "No Icon, Odd Date", "bundleIdentifier": "com.example.quirks", "developerName": "Quirks",
+     "version": "3.2", "versionDate": "unknown", "downloadURL": "https://standard.example/quirks.ipa", "size": 1234},
+    {"name": "Empty Link", "bundleIdentifier": "com.example.emptylink", "developerName": "Quirks", "iconURL": "https://standard.example/e.png",
+     "version": "1.0", "versionDate": "2026-12-01", "downloadURL": "", "size": 1},
+    {"name": "Marketplace Only", "bundleIdentifier": "com.example.pal", "marketplaceID": "1234567890", "iconURL": "https://standard.example/p.png",
+     "versions": [{"version": "1.0", "date": "2026-12-01", "downloadURL": "https://standard.example/pal.adp"}]}
+  ]
+}

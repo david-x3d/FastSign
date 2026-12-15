@@ -1,4 +1,5 @@
-// User-added AltStore-format sources: links, limits and a tolerant parser.
+// User-added sources: links, limits and a tolerant parser. Reads everything Feather reads: AltStore
+// sources and the "standard" (Feather) shape that lists one bundle ID many times (docs/SOURCES-FORMAT.md).
 // Pure Foundation, no UIKit, so tools/sources-linux runs it on Linux. Nothing here logs a feed's content.
 
 import Foundation
@@ -146,20 +147,39 @@ struct SkippedApp: Hashable, Sendable {
         case noBundleID
         case noDownload      // no version with a download link
         case notHTTPS        // only http downloads
+        case marketplace     // AltStore PAL: Apple's marketplace package, not an IPA (Feather refuses these too)
     }
     var name: String
     var reason: Reason
 }
 
-/// A source as FastSign keeps it: its label, and the newest build of each app it lists.
+/// A source as FastSign keeps it: its label, and one build per app it lists.
 struct ParsedSource: Sendable {
     var name: String
     var identifier: String?
     var iconURL: URL?
+    /// Every app the source lists, one build each, in the source's order: the same bundle ID many times over
+    /// (tweaks, older versions, other names) stays many builds. They join the catalogue, which sorts them into
+    /// build lines (AppGroup).
     var builds: [CatalogueBuild]
     var skipped: [SkippedApp]
-    /// Apps FastSign can offer from this source.
-    var appCount: Int { builds.count }
+    /// What the source's page lists: the newest build on each of its apps' build lines (SourceParse.rows).
+    var rows: [CatalogueBuild]
+    /// The same download listed more than once: kept once.
+    var repeatedLinks: Int
+
+    init(name: String, identifier: String?, iconURL: URL?, builds: [CatalogueBuild], skipped: [SkippedApp], repeatedLinks: Int = 0) {
+        self.name = name
+        self.identifier = identifier
+        self.iconURL = iconURL
+        self.builds = builds
+        self.skipped = skipped
+        self.repeatedLinks = repeatedLinks
+        rows = SourceParse.rows(builds)
+    }
+
+    /// Apps FastSign offers from this source, as its page lists them: one per app and build line.
+    var appCount: Int { rows.count }
 }
 
 enum SourceParse {
@@ -175,7 +195,8 @@ enum SourceParse {
         let name = shortLabel(doc.name) ?? sourceURL.host ?? sourceURL.absoluteString
         var builds: [CatalogueBuild] = []
         var skipped: [SkippedApp] = []
-        var seen: [String: Int] = [:]     // bundle ID + name, lower-cased, to its index in builds
+        var links = Set<String>()         // downloads already kept: the same file listed twice is one build
+        var repeated = 0
         for (i, item) in rawApps.enumerated() {
             guard let app = item else {
                 skipped.append(SkippedApp(name: "App \(i + 1)", reason: .unreadable))
@@ -183,32 +204,41 @@ enum SourceParse {
             }
             switch build(from: app, sourceName: name, sourceURL: sourceURL, sourceID: sourceID) {
             case .success(let b):
-                // The same app listed twice in one source: the newest build wins.
-                let key = b.bundleID.lowercased() + "\u{1F}" + b.rawName.lowercased()
-                if let at = seen[key] {
-                    if VersionOrder.compare(b, builds[at]) > 0 { builds[at] = b }
-                } else {
-                    seen[key] = builds.count
-                    builds.append(b)
-                }
+                // The same bundle ID listed again (a tweak, an older version, another name) is another build, as in
+                // Feather; the catalogue's build lines decide what a row shows and what an update moves to.
+                if links.insert(b.id).inserted { builds.append(b) } else { repeated += 1 }
             case .failure(let reason):
                 skipped.append(SkippedApp(name: label(app.name) ?? label(app.bundleIdentifier) ?? "App \(i + 1)", reason: reason))
             }
         }
         return ParsedSource(name: name, identifier: shortLabel(doc.identifier), iconURL: httpsURL(doc.iconURL),
-                            builds: builds, skipped: skipped)
+                            builds: builds, skipped: skipped, repeatedLinks: repeated)
+    }
+
+    /// One row per app and build line: the newest build on each line (AppGroup's rule: tweaks are lines of their
+    /// own, a line's newest version wins), in the source's order. Lines are worked out from this source alone; the
+    /// catalogue may still point a row at a newer build on the same line from elsewhere (AppGroup.freshest(like:)).
+    static func rows(_ builds: [CatalogueBuild]) -> [CatalogueBuild] {
+        guard builds.count > 1 else { return builds }
+        var picked = Set<String>()
+        for g in Grouping.groups(builds).values {
+            for l in g.lineNames { if let b = g.newest(onLine: l.line) { picked.insert(b.id) } }
+        }
+        var seen = Set<String>()
+        return builds.filter { picked.contains($0.id) && seen.insert($0.id).inserted }
     }
 
     /// One app's newest build: the highest version (then build number, then date) among its `versions`, or the
     /// legacy top-level fields when it has none.
     static func build(from app: RawApp, sourceName: String, sourceURL: URL, sourceID: String) -> Result<CatalogueBuild, SkippedApp.Reason> {
         guard let bundleID = label(app.bundleIdentifier), !bundleID.contains(where: \.isWhitespace) else { return .failure(.noBundleID) }
+        if let m = label(app.marketplaceID), !m.isEmpty { return .failure(.marketplace) }
         var candidates = (app.versions ?? []).compactMap { $0 }
-        if candidates.isEmpty || !candidates.contains(where: { $0.downloadURL != nil }) {
+        if candidates.isEmpty || !candidates.contains(where: { label($0.downloadURL) != nil }) {
             candidates = [RawVersion(version: app.version, buildVersion: nil, date: app.versionDate, downloadURL: app.downloadURL,
                                      size: app.size, minOSVersion: app.minOSVersion)]
         }
-        let withLink = candidates.filter { $0.downloadURL != nil }
+        let withLink = candidates.filter { label($0.downloadURL) != nil }
         guard !withLink.isEmpty else { return .failure(.noDownload) }
         let usable = withLink.filter { httpsURL($0.downloadURL) != nil }
         guard !usable.isEmpty else { return .failure(.notHTTPS) }
@@ -221,9 +251,9 @@ enum SourceParse {
             bundleID: bundleID,
             developer: label(app.developerName) ?? "",
             version: label(best.version) ?? label(app.version) ?? "",
-            date: String((label(best.date) ?? label(app.versionDate) ?? "").prefix(10)),
+            date: day(best.date).isEmpty ? day(app.versionDate) : day(best.date),
             size: best.size.flatMap { $0 > 0 ? $0 : nil } ?? app.size.flatMap { $0 > 0 ? $0 : nil },
-            minOS: label(best.minOSVersion) ?? label(app.minOSVersion),
+            minOS: label(best.minOSVersion) ?? label(app.minOSVersion) ?? minOS(inName: app.name),
             iconURL: httpsURL(app.iconURL),
             downloadURL: downloadURL,
             sourceName: sourceName,
@@ -235,8 +265,36 @@ enum SourceParse {
     }
 
     private static func compare(_ a: RawVersion, _ b: RawVersion) -> Int {
-        VersionOrder.compare(version: label(a.version) ?? "", build: label(a.buildVersion), date: String((label(a.date) ?? "").prefix(10)),
-                             version: label(b.version) ?? "", build: label(b.buildVersion), date: String((label(b.date) ?? "").prefix(10)))
+        VersionOrder.compare(version: label(a.version) ?? "", build: label(a.buildVersion), date: day(a.date),
+                             version: label(b.version) ?? "", build: label(b.buildVersion), date: day(b.date))
+    }
+
+    /// The minimum iOS a standard source writes into the name instead of minOSVersion: "YouTube Plus (iOS15+)",
+    /// "RyukGram (No Plugins, iOS 16)", "ASJTube (2.1 - iOS 16+ Support)" -> "15.0", "16.0", "16.0". The engine
+    /// checks the real one inside the IPA; this lets pre-flight say so before the download.
+    static func minOS(inName name: String?) -> String? {
+        guard let name, let r = name.range(of: #"(?i)(?<![a-z])ios\s?\d{2}(?:\.\d)?\s*(?:\+|(?=[),]))"#, options: .regularExpression) else { return nil }
+        let digits = name[r].split(whereSeparator: { !$0.isNumber })
+        guard let major = digits.first.flatMap({ Int($0) }), (9...40).contains(major) else { return nil }
+        return "\(major).\(digits.count > 1 ? String(digits[1]) : "0")"
+    }
+
+    /// A date as yyyy-MM-dd, or "" when it can't be read. Sources write "2026-12-01T10:00:00Z", "2026-1-5" and
+    /// Unix seconds (Feather reads all three); anything else ("unknown") would sort above every real date.
+    static func day(_ s: String?) -> String {
+        guard let t = label(s) else { return "" }
+        let parts = t.prefix(10).split(separator: "-", maxSplits: 2).map { $0.prefix { $0.isNumber } }
+        if parts.count == 3, parts[0].count == 4, (1...2).contains(parts[1].count), (1...2).contains(parts[2].count),
+           let m = Int(parts[1]), let d = Int(parts[2]), (1...12).contains(m), (1...31).contains(d) {
+            return parts[0] + "-" + (m < 10 ? "0" : "") + String(m) + "-" + (d < 10 ? "0" : "") + String(d)
+        }
+        if let n = Double(t), n > 1e8, n < 1e11 {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: "UTC")!
+            let c = cal.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: n))
+            if let y = c.year, let m = c.month, let d = c.day { return String(format: "%04d-%02d-%02d", y, m, d) }
+        }
+        return ""
     }
 
     /// Trimmed, single-line, capped; nil when empty.
@@ -262,7 +320,7 @@ enum SourceParse {
 
 // MARK: - Raw shapes (every field optional and loosely typed)
 
-/// The parts of an AltStore source FastSign reads. News, featured apps, permissions and screenshots are ignored.
+/// The parts of a source FastSign reads. News, featured apps, permissions and screenshots are ignored.
 struct RawSource: Decodable, Sendable {
     var name: String?
     var identifier: String?
@@ -293,9 +351,12 @@ struct RawApp: Decodable, Sendable {
     var size: Int64?
     var minOSVersion: String?
     var versions: [RawVersion?]?
+    /// AltStore PAL's App Marketplace ID: its downloads are Apple's marketplace packages, not IPAs.
+    var marketplaceID: String?
 
     enum CodingKeys: String, CodingKey {
-        case name, bundleIdentifier, developerName, iconURL, version, versionDate, downloadURL, size, minOSVersion, versions
+        case name, bundleIdentifier, developerName, iconURL, version, versionDate, downloadURL, size, minOSVersion, versions,
+             marketplaceID
     }
 
     init(from decoder: Decoder) throws {
@@ -310,6 +371,7 @@ struct RawApp: Decodable, Sendable {
         size = c.looseInt(.size)
         minOSVersion = c.loose(.minOSVersion)
         versions = c.lossyArray(RawVersion.self, .versions)
+        marketplaceID = c.loose(.marketplaceID)
     }
 }
 

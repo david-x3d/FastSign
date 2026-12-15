@@ -465,7 +465,7 @@ struct AddSourceSheet: View {
 
     private func ready(_ c: SourceCandidate) -> some View {
         let p = c.parsed
-        let shown = Array(p.builds.prefix(5))
+        let shown = Array(p.rows.prefix(5))
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 16) {
@@ -488,11 +488,14 @@ struct AddSourceSheet: View {
 
                 VStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, b in
+                        // Clean names as rows show them ("Stremio-2.0.7" -> Stremio), the tweak or version on the right.
+                        let title = model.catalogue.displayName(for: b.bundleID, fallback: NameCleaner.base(b.rawName))
                         HStack(spacing: 12) {
                             AppIcon(url: b.iconURL, size: 40)
-                            Text(b.rawName).font(.body).lineLimit(1)
+                            Text(title).font(.body).lineLimit(1)
                             Spacer(minLength: 8)
-                            Text(b.version).font(Mono.font(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(NameCleaner.variant(b, groupName: title) ?? b.version)
+                                .font(Mono.font(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .frame(minHeight: 56)
                         .overlay(alignment: .bottom) {

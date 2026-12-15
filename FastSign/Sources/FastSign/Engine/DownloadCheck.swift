@@ -24,3 +24,51 @@ enum DownloadCheck {
         return fileSize < expected ? Short(got: fileSize, expected: expected) : nil
     }
 }
+
+/// E9: a download that finished with nobody waiting (FastSign was closed) is kept for a day and reused by the next Get
+/// of the same URL. A URL can serve a newer build under the same name ("latest.ipa"), so the copy is reused only when
+/// the server still describes the same file: same ETag, or same Last-Modified and length. With no validators to
+/// compare, it's reused only within the hour; when the server can't be asked (offline), the copy is used as is.
+extension DownloadCheck {
+    struct Validators: Codable, Sendable, Equatable {
+        var etag: String?
+        var lastModified: String?
+        var length: Int64?
+        var savedAt: Date
+
+        init(etag: String? = nil, lastModified: String? = nil, length: Int64? = nil, savedAt: Date = Date()) {
+            self.etag = etag
+            self.lastModified = lastModified
+            self.length = length
+            self.savedAt = savedAt
+        }
+
+        init(_ response: URLResponse?, savedAt: Date = Date()) {
+            let http = response as? HTTPURLResponse
+            etag = http?.value(forHTTPHeaderField: "ETag")
+            lastModified = http?.value(forHTTPHeaderField: "Last-Modified")
+            let n = http?.expectedContentLength ?? -1
+            length = n > 0 ? n : nil
+            self.savedAt = savedAt
+        }
+
+        var comparable: Bool { etag != nil || lastModified != nil }
+    }
+
+    static let unvalidatedReuse: TimeInterval = 3600
+
+    /// `now` nil means the server couldn't be asked.
+    static func reuse(saved: Validators, now current: Validators?, at date: Date = Date()) -> Bool {
+        guard let current else { return true }
+        if let a = saved.etag, let b = current.etag { return weakETag(a) == weakETag(b) }
+        if let a = saved.lastModified, let b = current.lastModified {
+            return a == b && (saved.length == nil || current.length == nil || saved.length == current.length)
+        }
+        return date.timeIntervalSince(saved.savedAt) < unvalidatedReuse
+    }
+
+    /// W/"x" and "x" name the same file for this purpose.
+    private static func weakETag(_ s: String) -> String {
+        s.hasPrefix("W/") ? String(s.dropFirst(2)) : s
+    }
+}

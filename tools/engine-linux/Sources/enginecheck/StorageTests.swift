@@ -141,4 +141,20 @@ func runDownloadCheckTests(_ t: TestRun) {
     t.check(DownloadCheck.problem(fileSize: 900, response: resp(["Content-Length": "1000", "Content-Encoding": "gzip"])) == nil,
             "D6: compressed transfer not compared")
     t.check(DownloadCheck.problem(fileSize: 900, response: nil) == nil, "D6: no response, nothing to compare")
+
+    // E9: a finished download kept from before is reused only while the server still describes the same file.
+    typealias V = DownloadCheck.Validators
+    let then = Date(timeIntervalSince1970: 1_800_000_000)
+    let saved = V(resp(["ETag": "\"abc\"", "Last-Modified": "Mon, 14 Dec 2026 10:00:00 GMT", "Content-Length": "1000"]), savedAt: then)
+    t.check(saved.etag == "\"abc\"" && saved.length == 1000 && saved.comparable, "E9: validators read from the response")
+    t.check(DownloadCheck.reuse(saved: saved, now: V(etag: "W/\"abc\""), at: then.addingTimeInterval(80_000)), "E9: same ETag (weak or strong) reused")
+    t.check(!DownloadCheck.reuse(saved: saved, now: V(etag: "\"def\""), at: then), "E9: new ETag (latest.ipa moved on) not reused")
+    let lm = V(lastModified: "Mon, 14 Dec 2026 10:00:00 GMT", length: 1000, savedAt: then)
+    t.check(DownloadCheck.reuse(saved: lm, now: V(lastModified: "Mon, 14 Dec 2026 10:00:00 GMT", length: 1000), at: then), "E9: same Last-Modified and length reused")
+    t.check(!DownloadCheck.reuse(saved: lm, now: V(lastModified: "Mon, 14 Dec 2026 10:00:00 GMT", length: 2000), at: then), "E9: same date, other length not reused")
+    t.check(!DownloadCheck.reuse(saved: lm, now: V(lastModified: "Tue, 15 Dec 2026 10:00:00 GMT", length: 1000), at: then), "E9: newer Last-Modified not reused")
+    t.check(DownloadCheck.reuse(saved: saved, now: nil, at: then), "E9: server unreachable: the copy is used")
+    let bare = V(savedAt: then)
+    t.check(DownloadCheck.reuse(saved: bare, now: V(), at: then.addingTimeInterval(600)) && !DownloadCheck.reuse(saved: bare, now: V(), at: then.addingTimeInterval(4000)),
+            "E9: no validators: reused within the hour only")
 }

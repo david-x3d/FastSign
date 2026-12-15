@@ -23,8 +23,9 @@ final class Downloader: @unchecked Sendable {
     }
 
     func run(_ url: URL) async throws -> URL {
-        // A copy that finished after FastSign was closed, or a transfer still running from that time.
-        if BackgroundDownloads.shared.takeFinished(url, to: destination) {
+        // A copy that finished after FastSign was closed (still the file the server describes, E9), or a transfer
+        // still running from that time.
+        if await BackgroundDownloads.shared.takeFinished(url, to: destination) {
             let n = BackgroundDownloads.size(destination)
             progress(n, n)
             return destination
@@ -155,13 +156,35 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         }
     }
 
-    /// Moves a finished orphan of this URL to `destination`. False when there is none.
-    func takeFinished(_ url: URL, to destination: URL) -> Bool {
+    /// Moves a finished orphan of this URL to `destination`. False when there is none, or when the server now
+    /// describes a different file (E9: DownloadCheck.reuse); a stale copy is deleted.
+    func takeFinished(_ url: URL, to destination: URL) async -> Bool {
         let f = Self.finishedFile(for: url)
         guard FileManager.default.fileExists(atPath: f.path) else { return false }
+        let side = Self.validatorsFile(for: f)
+        let saved = (try? Data(contentsOf: side)).flatMap { try? JSONDecoder().decode(DownloadCheck.Validators.self, from: $0) }
+            ?? DownloadCheck.Validators(savedAt: (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
+        var current: DownloadCheck.Validators?
+        if saved.comparable {
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            req.httpMethod = "HEAD"
+            if let (_, resp) = try? await URLSession.shared.data(for: req), let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                current = DownloadCheck.Validators(http)
+            }
+        } else {
+            current = DownloadCheck.Validators()   // nothing to ask: age decides
+        }
+        try? FileManager.default.removeItem(at: side)
+        guard DownloadCheck.reuse(saved: saved, now: current) else {
+            try? FileManager.default.removeItem(at: f)
+            return false
+        }
         try? FileManager.default.removeItem(at: destination)
         return (try? FileManager.default.moveItem(at: f, to: destination)) != nil
     }
+
+    static func validatorsFile(for finished: URL) -> URL { finished.deletingPathExtension().appendingPathExtension("json") }
 
     // MARK: Delegate
 
@@ -193,6 +216,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             if let short = DownloadCheck.problem(fileSize: Self.size(dest), response: downloadTask.response) {
                 try? FileManager.default.removeItem(at: dest)
                 lock.withLock { moveErrors[id] = short }
+            } else if d == nil, let data = try? JSONEncoder().encode(DownloadCheck.Validators(downloadTask.response)) {
+                try? data.write(to: Self.validatorsFile(for: dest))   // E9: what the server said this file was
             }
         } catch {
             lock.withLock { moveErrors[id] = error }

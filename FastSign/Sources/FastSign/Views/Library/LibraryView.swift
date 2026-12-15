@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmForget: InstalledApp?
     /// A new certificate landing from Add Certificate: its pass starts where the sheet's pass was.
@@ -16,12 +17,26 @@ struct LibraryView: View {
                     PageHeader(title: "Library") {
                         HeaderCircleButton(systemImage: "gearshape", label: "Settings") { model.librarySheet = .settings }
                     }
-                    certificate
-                        .padding(.horizontal, Theme.margin)
-                        .padding(.top, 8)   // Browse's first block sits 22 under the header too
-                        .padding(.bottom, Theme.groupGap)
-                        .zIndex(1)          // a landing pass flies over the apps
-                    apps
+                    if layout.columns {
+                        // iPad, wide: the pass on the left, the apps beside it.
+                        HStack(alignment: .top, spacing: PageLayout.panelGap) {
+                            certificate
+                                .frame(width: PageLayout.leadColumn)
+                                .padding(.top, 8)
+                                .zIndex(1)
+                            VStack(alignment: .leading, spacing: 0) { apps }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                        .environment(\.pageLayout, PageLayout(margin: 0, width: layout.width, regular: true))
+                        .padding(.horizontal, layout.margin)
+                    } else {
+                        certificate
+                            .padding(.horizontal, layout.margin)
+                            .padding(.top, 8)   // Browse's first block sits 22 under the header too
+                            .padding(.bottom, Theme.groupGap)
+                            .zIndex(1)          // a landing pass flies over the apps
+                        apps
+                    }
                 }
                 .padding(.bottom, 24)
                 .animation(Theme.smooth, value: model.activeCertificate)
@@ -41,12 +56,16 @@ struct LibraryView: View {
             .onAppear { model.refreshEngine() }
             .onChange(of: model.landing) { _, landing in land(landing) }
             .sheet(item: $model.librarySheet) { sheet in
-                switch sheet {
-                case .certificates: CertificatesSheet()
-                case .settings: SettingsSheet()
+                Group {
+                    switch sheet {
+                    case .certificates: CertificatesSheet()
+                    case .settings: SettingsSheet()
+                    }
                 }
+                .padSheet()
             }
-            .confirmationDialog("Remove from Library?", isPresented: Binding(get: { confirmForget != nil },
+            // Phone (and compact iPad): the dialog as it always was. Regular iPad: it hangs off the row (removeDialog).
+            .confirmationDialog("Remove from Library?", isPresented: Binding(get: { confirmForget != nil && !layout.regular },
                                                                               set: { if !$0 { confirmForget = nil } }),
                                 titleVisibility: .visible, presenting: confirmForget) { app in
                 Button("Remove", role: .destructive) { model.removeRecord(app) }
@@ -122,7 +141,7 @@ struct LibraryView: View {
         SectionHeader(title: "Apps").padding(.bottom, 4)
         if model.library.isEmpty {
             LibraryEmpty()
-                .padding(.horizontal, Theme.margin)
+                .padding(.horizontal, layout.margin)
                 .padding(.top, 8)
         } else {
             let ordered = model.libraryOrdered
@@ -133,7 +152,7 @@ struct LibraryView: View {
                     libraryRow(app, last: i == ordered.count - 1, lime: app.id == limeID)
                 }
             }
-            .padding(.horizontal, Theme.margin)
+            .padding(.horizontal, layout.margin)
         }
     }
 
@@ -165,6 +184,16 @@ struct LibraryView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Remove from Library", systemImage: "minus.circle", role: .destructive) { confirmForget = app }
+        }
+        .modifier(removeDialog(for: app))
+    }
+
+    /// Regular iPad: "Remove from Library?" is a popover, so it points at the row it's about. It never
+    /// presents in compact width, where the stack-level dialog above does instead.
+    private func removeDialog(for app: InstalledApp) -> RowRemoveDialog {
+        RowRemoveDialog(isPresented: Binding(get: { layout.regular && confirmForget?.id == app.id },
+                                             set: { if !$0 { confirmForget = nil } })) {
+            model.removeRecord(app)
         }
     }
 }
@@ -233,7 +262,20 @@ struct SourcesView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.canvas)
         .navigationTitle("Sources")
-        .sheet(isPresented: $adding) { AddSourceSheet() }
+        .sheet(isPresented: $adding) { AddSourceSheet().padSheet() }
         .refreshable { await model.catalogue.loadUserSources() }
+    }
+}
+
+private struct RowRemoveDialog: ViewModifier {
+    @Binding var isPresented: Bool
+    let remove: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Remove from Library?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("Remove", role: .destructive, action: remove)
+        } message: {
+            Text("The app stays on your Home Screen.")
+        }
     }
 }

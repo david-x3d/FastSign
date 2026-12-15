@@ -39,7 +39,7 @@ struct InstallSheet: View {
                 }
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .navigationBarTitleDisplayMode(.inline)
-                .sheet(isPresented: $showSteps) { InstallStepsSheet(session: session) }
+                .sheet(isPresented: $showSteps) { InstallStepsSheet(session: session).padSheet() }
         }
         .statusBarHidden(false)
         #if DEBUG

@@ -32,7 +32,7 @@ struct AddMenu: View {
             }
         }
         .sheet(isPresented: $addingSource) {
-            AddSourceSheet()
+            AddSourceSheet().padSheet()
         }
     }
 }

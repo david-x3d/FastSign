@@ -48,6 +48,7 @@ struct CertificatesSheet: View {
             }
             .sheet(isPresented: $adding) {
                 NavigationStack { CertificateImportView(initialFiles: []) }
+                    .padSheet()
             }
             .confirmationDialog("Remove this certificate?", isPresented: Binding(get: { confirmRemove != nil },
                                                                                 set: { if !$0 { confirmRemove = nil } }),

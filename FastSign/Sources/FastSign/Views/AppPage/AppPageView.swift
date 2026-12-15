@@ -74,10 +74,10 @@ struct AppPageView: View {
                         columns(group: group, build: build, pick: pick)
                     } else {
                         VStack(spacing: 0) {
-                            lead(group: group, build: build, preflightHere: true)
+                            lead(group: group, build: build, preflightHere: true, margin: layout.margin)
                             let others = group.distinctBuilds(excluding: build)
                             if !others.isEmpty {
-                                otherBuilds(others, group: group, select: pick)
+                                otherBuilds(others, group: group, margin: layout.margin, select: pick)
                                     .padding(.top, Theme.groupGap)
                             }
                         }
@@ -103,21 +103,21 @@ struct AppPageView: View {
     /// The page's lead: hero, Get, (pre-flight,) facts. One column on the phone. In the iPad's two columns it is the
     /// left column on its own, so a later in-place Customise can morph this
     /// column without touching the details beside it.
-    @ViewBuilder private func lead(group: AppGroup, build: CatalogueBuild, preflightHere: Bool) -> some View {
-        hero(group: group, build: build)
+    @ViewBuilder private func lead(group: AppGroup, build: CatalogueBuild, preflightHere: Bool, margin: CGFloat) -> some View {
+        hero(group: group, build: build, margin: margin)
             .id("top")
         PrimaryGetButton(build: build, blocked: checks.worst == .blocker)
-            .padding(.horizontal, layout.margin + 8)
+            .padding(.horizontal, margin + 8)
             .padding(.top, 20)
 
         if preflightHere {
             preflight
-                .padding(.horizontal, layout.margin + 8)
+                .padding(.horizontal, margin + 8)
                 .padding(.top, 12)
         }
 
         FactStrip(facts: facts(build, group: group))
-            .padding(.horizontal, layout.margin)
+            .padding(.horizontal, margin)
             .padding(.top, 24)
     }
 
@@ -127,14 +127,14 @@ struct AppPageView: View {
         let others = group.distinctBuilds(excluding: build)
         return HStack(alignment: .top, spacing: PageLayout.panelGap) {
             VStack(spacing: 0) {
-                lead(group: group, build: build, preflightHere: false)
+                lead(group: group, build: build, preflightHere: false, margin: 0)
             }
             .frame(width: PageLayout.leadColumn)
 
             VStack(alignment: .leading, spacing: Theme.groupGap) {
                 preflight
                 if !others.isEmpty {
-                    otherBuilds(others, group: group, select: pick)
+                    otherBuilds(others, group: group, margin: 0, select: pick)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -147,7 +147,7 @@ struct AppPageView: View {
 
     // MARK: Hero
 
-    private func hero(group: AppGroup, build: CatalogueBuild) -> some View {
+    private func hero(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
         VStack(spacing: 6) {
             AppIcon(url: group.iconURL ?? build.iconURL, size: 112)
                 .padding(.bottom, 10)
@@ -161,7 +161,7 @@ struct AppPageView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .padding(.horizontal, layout.margin)
+        .padding(.horizontal, margin)
         .padding(.top, 8)
         .frame(maxWidth: .infinity)
         .contentTransition(.opacity)
@@ -224,7 +224,8 @@ struct AppPageView: View {
 
     /// One row per distinct build: its own cleaned name and version ("YTKACE 1.2.2"), or the app and its version
     /// for a plain build. Duplicates (same build from several uploaders, older iOS ports) are collapsed upstream.
-    private func otherBuilds(_ others: [CatalogueBuild], group: AppGroup, select: @escaping (CatalogueBuild) -> Void) -> some View {
+    private func otherBuilds(_ others: [CatalogueBuild], group: AppGroup, margin: CGFloat,
+                             select: @escaping (CatalogueBuild) -> Void) -> some View {
         let shown = showAllBuilds ? others : Array(others.prefix(8))
         return VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Other builds")
@@ -256,12 +257,12 @@ struct AppPageView: View {
                 }
             }
             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .padding(.horizontal, layout.margin)
+            .padding(.horizontal, margin)
             if others.count > shown.count {
                 Button("Show all \(others.count)") { withAnimation(Theme.smooth) { showAllBuilds = true } }
                     .font(.body)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, layout.margin + 20)
+                    .padding(.horizontal, margin + 20)
                     .padding(.top, 4)
             }
         }

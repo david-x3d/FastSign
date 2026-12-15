@@ -83,16 +83,16 @@ struct BrowseView: View {
                 }
                 if layout.twoUp {
                     HStack(alignment: .top, spacing: PageLayout.panelGap) {
-                        VStack(alignment: .leading, spacing: 0) { topThisWeek }
+                        VStack(alignment: .leading, spacing: 0) { topThisWeek(margin: 0) }
                             .frame(maxWidth: .infinity, alignment: .topLeading)
-                        VStack(alignment: .leading, spacing: 0) { latest }
+                        VStack(alignment: .leading, spacing: 0) { latest(margin: 0) }
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
                     .padding(.horizontal, layout.margin)
                     .environment(\.pageLayout, PageLayout(margin: 0, width: layout.width, regular: true))
                 } else {
-                    topThisWeek
-                    latest
+                    topThisWeek(margin: layout.margin)
+                    latest(margin: layout.margin)
                 }
                 if let notice = c.feedNotice {
                     Text(notice)
@@ -107,8 +107,8 @@ struct BrowseView: View {
         }
     }
 
-    /// The five most downloaded this week, each with its count.
-    @ViewBuilder private var topThisWeek: some View {
+    /// The five most downloaded this week, each with its count. `margin` is the page's, or 0 inside an iPad column.
+    @ViewBuilder private func topThisWeek(margin: CGFloat) -> some View {
         let top = model.catalogue.trending.filter { $0.build != nil }.prefix(5)
         if !top.isEmpty {
             NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Top this week", chevron: true) }
@@ -119,13 +119,13 @@ struct BrowseView: View {
                     topRow(item, last: i == top.count - 1)
                 }
             }
-            .padding(.horizontal, layout.margin)
+            .padding(.horizontal, margin)
             .padding(.bottom, Theme.groupGap)
         }
     }
 
     /// The ten newest builds.
-    @ViewBuilder private var latest: some View {
+    @ViewBuilder private func latest(margin: CGFloat) -> some View {
         let c = model.catalogue
         if !c.latest.isEmpty {
             NavigationLink(value: ListRoute.latest) { SectionHeader(title: "Latest", chevron: true) }
@@ -134,7 +134,7 @@ struct BrowseView: View {
             ForEach(Array(c.latest.prefix(10).enumerated()), id: \.element.id) { i, build in
                 latestRow(build, last: i == min(c.latest.count, 10) - 1)
             }
-            .padding(.horizontal, layout.margin)
+            .padding(.horizontal, margin)
         }
     }
 

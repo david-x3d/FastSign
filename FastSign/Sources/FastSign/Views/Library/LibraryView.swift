@@ -24,7 +24,7 @@ struct LibraryView: View {
                                 .frame(width: PageLayout.leadColumn)
                                 .padding(.top, 8)
                                 .zIndex(1)
-                            VStack(alignment: .leading, spacing: 0) { apps }
+                            VStack(alignment: .leading, spacing: 0) { apps(margin: 0) }
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
                         }
                         .environment(\.pageLayout, PageLayout(margin: 0, width: layout.width, regular: true))
@@ -35,7 +35,7 @@ struct LibraryView: View {
                             .padding(.top, 8)   // Browse's first block sits 22 under the header too
                             .padding(.bottom, Theme.groupGap)
                             .zIndex(1)          // a landing pass flies over the apps
-                        apps
+                        apps(margin: layout.margin)
                     }
                 }
                 .padding(.bottom, 24)
@@ -137,11 +137,12 @@ struct LibraryView: View {
 
     // MARK: Apps
 
-    @ViewBuilder private var apps: some View {
+    /// `margin` is the page's, or 0 inside the iPad's right column.
+    @ViewBuilder private func apps(margin: CGFloat) -> some View {
         SectionHeader(title: "Apps").padding(.bottom, 4)
         if model.library.isEmpty {
             LibraryEmpty()
-                .padding(.horizontal, layout.margin)
+                .padding(.horizontal, margin)
                 .padding(.top, 8)
         } else {
             let ordered = model.libraryOrdered
@@ -152,7 +153,7 @@ struct LibraryView: View {
                     libraryRow(app, last: i == ordered.count - 1, lime: app.id == limeID)
                 }
             }
-            .padding(.horizontal, layout.margin)
+            .padding(.horizontal, margin)
         }
     }
 

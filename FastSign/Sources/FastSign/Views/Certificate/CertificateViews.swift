@@ -158,6 +158,10 @@ struct WelcomeView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 8)
                 .modifier(PadReadableWidth())
+                // A certificate link opened before any certificate: straight to Add Certificate, which runs it.
+                .onChange(of: model.incomingCertificateLinks, initial: true) { _, links in
+                    if !links.isEmpty { withAnimation(Theme.smooth) { importing = true } }
+                }
                 .background(Theme.canvas)
             }
         }

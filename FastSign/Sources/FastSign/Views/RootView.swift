@@ -20,6 +20,15 @@ struct RootView: View {
                     model.lensStarted = true
                     Task { await model.openLens(lens) }
                 }
+                // `-FSOpenURL <link>`: the link as if tapped in Safari (onOpenURL's own path), for on-device checks
+                // of fastsign:// links; pymobiledevice3 can launch an app but not open a URL.
+                if let s = UserDefaults.standard.string(forKey: "FSOpenURL"), let url = URL(string: s), !model.lensStarted {
+                    model.lensStarted = true
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(600))
+                        model.handle(url: url)
+                    }
+                }
             }
             #endif
             .onChange(of: scenePhase) { _, phase in

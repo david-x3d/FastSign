@@ -85,6 +85,11 @@ struct CertificateImportView: View {
             model.incomingCertificateFiles = []
             add(urls)
         }
+        .onChange(of: model.incomingCertificateLinks) { _, links in
+            guard !links.isEmpty else { return }
+            model.incomingCertificateLinks = []
+            Task { await flow.add(links: links) }
+        }
         .onChange(of: flow.isMinted) { _, minted in
             if minted, case .minted(let cert, _) = flow.phase { Task { await printPass(cert) } }
         }
@@ -701,6 +706,9 @@ struct CertificateImportView: View {
         let pending = initialFiles + model.incomingCertificateFiles
         model.incomingCertificateFiles = []
         if !pending.isEmpty { add(pending) }
+        let links = model.incomingCertificateLinks
+        model.incomingCertificateLinks = []
+        if !links.isEmpty { Task { await flow.add(links: links) } }
     }
 
     private func focusPasswordSoon() {

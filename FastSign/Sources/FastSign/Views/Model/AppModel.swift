@@ -169,6 +169,17 @@ final class AppModel {
     /// The Add Certificate sheet is up: files shared into FastSign join it instead of opening another sheet.
     var certificateImportOpen = false
     var incomingCertificateFiles: [URL] = []
+    /// Certificate links opened from outside (Safari, Messages), for the sheet to run like a pasted one.
+    var incomingCertificateLinks: [URL] = []
+
+    /// fastsign://import-certificate?p12=...: Add Certificate opens (or the open one takes it) and checks the link,
+    /// with the same checking, ready and problem steps as Paste It. The link carries the files; nothing is fetched.
+    /// On first launch the welcome screen takes it instead (WelcomeView opens its own Add Certificate).
+    func openCertificateLink(_ url: URL) {
+        if !certificateImportOpen { incomingCertificateLinks = [] }
+        incomingCertificateLinks.append(url)
+        if !certificateImportOpen && !showOnboarding { inbound = .certificate(files: []) }
+    }
 
     /// Done on Add Certificate: the new pass becomes active and sits on top of the stack.
     func land(_ cert: Certificate, from frame: CGRect?) {
@@ -554,8 +565,11 @@ final class AppModel {
         let host = url.host()?.lowercased() ?? ""
         switch scheme {
         case "fastsign", "altstore", "sidestore", "feather":
+            // fastsign://import-certificate?p12=&mobileprovision=&password= (Feather's form; feather:// by paste only),
             // fastsign://source?url=..., altstore://source?url=..., feather://source/<url>
-            if host == "source" || host == "add-source" {
+            if host == "import-certificate", CertificateLink.schemes.contains(scheme) {
+                openCertificateLink(url)
+            } else if host == "source" || host == "add-source" {
                 let target = query["url"] ?? String(url.path().dropFirst())
                 tab = .library
                 Task { try? await catalogue.addSource(target) }

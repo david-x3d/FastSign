@@ -59,12 +59,12 @@ enum Theme {
 // MARK: - IBM Plex Mono (machine data only)
 
 enum Mono {
-    static let regular = "IBMPlexMono-Regular"
-    static let medium = "IBMPlexMono-Medium"
+    static let regular = "FastSignMono-Regular"
+    static let medium = "FastSignMono-Medium"
 
     /// Registers the bundled Plex Mono files for this process. Call once at launch.
     static func registerFonts() {
-        let names = ["IBMPlexMono-Regular", "IBMPlexMono-Medium"]
+        let names = ["FastSignMono-Regular", "FastSignMono-Medium"]
         for name in names {
             let url = Bundle.module.url(forResource: name, withExtension: "ttf")
                 ?? Bundle.module.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts")

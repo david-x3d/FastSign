@@ -34,7 +34,10 @@ struct RootView: View {
             #endif
             .onChange(of: scenePhase) { _, phase in
                 // Back in the foreground: revalidate the feed (it checks at most every few minutes).
-                if phase == .active { Task { await model.catalogue.revalidate() } }
+                if phase == .active {
+                    model.refreshEngine()   // apps deleted or installed while away, certificates checked
+                    Task { await model.catalogue.revalidate() }
+                }
                 // F20: FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts
                 // on Browse. Without this, iOS shows the last screen's snapshot while FastSign starts, which looked
                 // like FastSign reopening an app page by itself.
@@ -44,7 +47,8 @@ struct RootView: View {
                                                   set: { model.showInstallSheet = $0 }),
                              onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
-                    InstallSheet(session: session)
+                    // Reinstall all hands the screen from one app to the next: a fresh view per session.
+                    InstallSheet(session: session).id(session.id)
                 }
             }
             .modifier(PadInstallSheet(isPresented: Binding(get: { model.showInstallSheet && installAsSheet },
@@ -125,6 +129,7 @@ struct RootView: View {
                 Tab(value: AppTab.search, role: .search) { SearchView() }
             }
             .modifier(MinimiseTabBar())
+            .modifier(TabBarSearch())
         } else {
             TabView(selection: $model.tab) {
                 BrowseView()
@@ -137,6 +142,27 @@ struct RootView: View {
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }
                     .tag(AppTab.search)
             }
+        }
+    }
+}
+
+/// iOS 26: the search tab is a search field in the tab bar. `.searchable` sits on the TabView itself (on the tab's
+/// own NavigationStack it was a page search that never reached the bar, so the field didn't show), and choosing the
+/// tab brings the keyboard straight up, like Music and the App Store. Before 26, SearchView carries its own field.
+private struct TabBarSearch: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        @Bindable var model = model
+        if #available(iOS 26, *) {
+            content
+                .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)
+                .tabViewSearchActivation(.searchTabSelection)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit(of: .search) { model.recentSearches.add(model.searchQuery) }
+        } else {
+            content
         }
     }
 }
@@ -250,6 +276,7 @@ private struct PadTabView: View {
         // Design A: the sidebar shows by default in a regular window (the user can still collapse it).
         .defaultAdaptableTabBarPlacement(.sidebar)
         .modifier(MinimiseTabBar(inSidebar: sidebarShown))
+        .modifier(TabBarSearch())
         .tabViewSidebarBottomBar {
             if model.session != nil && !model.showInstallSheet {
                 InstallAccessory()
@@ -327,7 +354,7 @@ private struct PadInstallSheet: ViewModifier {
         if Device.isPad {
             content.sheet(isPresented: $isPresented, onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
-                    InstallSheet(session: session).padSheet()
+                    InstallSheet(session: session).id(session.id).padSheet()
                 }
             }
         } else {

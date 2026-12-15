@@ -169,6 +169,27 @@ public protocol SigningEngine: AnyObject {
     /// Is this bundle ID installed (best effort, private API with fallbacks)?
     func isInstalled(bundleID: String) -> Bool
     func open(bundleID: String) -> Bool
+
+    /// What the last install that reached `.done` put on the phone, read by the UI when `.done` arrives.
+    var lastReceipt: InstallReceipt? { get }
+}
+
+/// The installed app as signed: its real bundle ID (the IPA's own, or the one Customise chose) and the private URL
+/// scheme the engine added to see it land (fsck00 to fsck19, A8). The scheme answers `canOpenURL` for as long as
+/// that copy is on the phone, which is public API, so the Library can tell installed from deleted without
+/// LSApplicationWorkspace.
+public struct InstallReceipt: Equatable, Sendable {
+    public var bundleID: String
+    public var checkScheme: String?
+    public init(bundleID: String, checkScheme: String?) {
+        self.bundleID = bundleID
+        self.checkScheme = checkScheme
+    }
+}
+
+public extension SigningEngine {
+    /// Engines that can't say (previews) report nothing; the UI falls back to the request's bundle ID.
+    var lastReceipt: InstallReceipt? { nil }
 }
 
 public enum CertificateImportError: Error, Equatable, Sendable {

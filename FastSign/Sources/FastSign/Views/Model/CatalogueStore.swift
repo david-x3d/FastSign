@@ -112,7 +112,7 @@ final class CatalogueStore {
 
     /// Matching runs off the main actor on the prebuilt index. Cancelling the calling task (a newer keystroke)
     /// stops the scan; the caller should drop the result when cancelled.
-    func search(_ query: String, limit: Int = 60) async -> [AppGroup] {
+    func search(_ query: String, limit: Int = 60) async -> [SearchHit] {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let index = searchIndex
         let task = Task.detached(priority: .userInitiated) { index.search(query, limit: limit) }

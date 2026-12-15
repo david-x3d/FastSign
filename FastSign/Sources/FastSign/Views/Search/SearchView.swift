@@ -1,82 +1,91 @@
 import SwiftUI
 
-/// Keyword search over clean app names and raw build names, across every source.
+/// Search across every source, one row per app.
+///
+/// iOS 26+: the field lives in the tab bar (RootView puts `.searchable` on the TabView and the search tab opens
+/// with the keyboard up, like Music and the App Store). Before 26 the field sits in this page's navigation bar.
+/// Before typing: recent searches and the feed's categories. While typing: the catalogue's app groups, matched by
+/// name, developer, tweak and bundle ID (SearchIndex), each app once with its build lines as a quiet second line.
 struct SearchView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
-    @State private var query = ""
-    @State private var results: [AppGroup] = []
+    @State private var hits: [SearchHit] = []
     @State private var searched = ""
+    @State private var path = NavigationPath()
 
-    private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
+    private var trimmed: String { model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The tab bar holds the field (iOS 26+).
+    static var fieldInTabBar: Bool {
+        if #available(iOS 26, *) { return true }
+        return false
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
-                if trimmed.isEmpty {
-                    suggestions
-                } else if results.isEmpty, searched == trimmed {
-                    ContentUnavailableView.search(text: trimmed)
-                        .padding(.top, 80)
-                } else if results.isEmpty {
-                    skeleton
-                } else {
-                    LazyVStack(spacing: 0) {
-                        ForEach(results) { group in
-                            row(group, last: group.id == results.last?.id)
-                        }
-                    }
-                    .padding(.horizontal, layout.margin)
+                VStack(alignment: .leading, spacing: 0) {
+                    if Self.fieldInTabBar { PageHeader(title: "Search") }
+                    content
                 }
+                .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.immediately)
             .background(Theme.canvas)
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Apps and builds")
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .modifier(PageSearchField())
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
-            .task(id: "\(trimmed)|\(model.catalogue.buildCount)") {
+            .navigationDestination(for: CategoryRoute.self) { route in
+                CategoryPageView(slug: route.slug) { next in
+                    if !path.isEmpty { path.removeLast() }
+                    path.append(CategoryRoute(slug: next))
+                }
+            }
+            .onChange(of: path.count) { old, new in
+                // Opening a result is what makes a search worth remembering.
+                if new > old, !trimmed.isEmpty { model.recentSearches.add(trimmed) }
+            }
+            .task(id: "\(trimmed)|\(model.catalogue.buildCount)|\(model.catalogue.groupsComplete)") {
                 let q = trimmed
-                guard !q.isEmpty else { results = []; searched = ""; return }
-                // Debounce: a newer keystroke cancels this task (and the search below) before it lands.
-                try? await Task.sleep(for: .milliseconds(150))
+                guard !q.isEmpty else { hits = []; searched = ""; return }
+                // A short debounce: a newer keystroke cancels this task (and the scan below) before it lands.
+                try? await Task.sleep(for: .milliseconds(90))
                 guard !Task.isCancelled else { return }
                 let found = await model.catalogue.search(q)
                 guard !Task.isCancelled else { return }
-                results = found
+                hits = found
                 searched = q
             }
         }
     }
 
-    /// Before typing: what people are getting right now, so the tab is never a blank page.
-    @ViewBuilder private var suggestions: some View {
-        let items = model.catalogue.trending.prefix(8).filter { $0.build != nil }
-        if items.isEmpty {
-            skeleton
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                SectionHeader(title: "Trending").padding(.bottom, 4)
-                LazyVStack(spacing: 0) {
-                    ForEach(items) { item in
-                        if let build = item.build {   // already the newest on its line (TrendingItem.resolved)
-                            NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-                                AppRow(iconURL: model.catalogue.iconURL(for: build),
-                                       title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
-                                       subtitle: model.catalogue.variant(of: build) ?? build.version,
-                                       showsSeparator: item.id != items.last?.id) {
-                                    RowGetButton(build: build)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+    @ViewBuilder private var content: some View {
+        if trimmed.isEmpty {
+            BeforeTyping()
+                .padding(.top, 8)
+        } else if !hits.isEmpty {
+            // The last results stay up while the next keystroke's search runs: no skeleton flash per letter.
+            results
+        } else if searched == trimmed, model.catalogue.groupsComplete {
+            Text("No apps match \u{201C}\(trimmed)\u{201D}.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, layout.margin)
-            }
-            .padding(.top, 8)
+                .padding(.top, 16)
+        } else {
+            skeleton
         }
+    }
+
+    private var results: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(hits) { hit in
+                ResultRow(hit: hit, last: hit.id == hits.last?.id)
+            }
+        }
+        .padding(.horizontal, layout.margin)
+        .padding(.top, 8)
     }
 
     private var skeleton: some View {
@@ -84,18 +93,160 @@ struct SearchView: View {
             .padding(.horizontal, layout.margin)
             .padding(.top, 8)
     }
+}
 
-    private func row(_ group: AppGroup, last: Bool) -> some View {
-        let newest = group.rowBuild
-        // The build Get installs, named the same way as everywhere else (not a raw build count).
-        return NavigationLink(value: AppRoute(groupKey: group.id, buildID: newest.id)) {
-            AppRow(iconURL: group.iconURL ?? newest.iconURL, title: group.name,
-                   // A build from one of the user's sources says which.
-                   subtitle: SourceText.subtitle(newest, in: model.catalogue, showSource: newest.sourceID != nil),
-                   showsSeparator: !last) {
-                RowGetButton(build: newest)
+/// Before iOS 26 the search tab has no field of its own in the tab bar: the page carries it.
+private struct PageSearchField: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        @Bindable var model = model
+        if SearchView.fieldInTabBar {
+            content.toolbar(.hidden, for: .navigationBar)
+        } else {
+            content
+                .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit(of: .search) { model.recentSearches.add(model.searchQuery) }
+        }
+    }
+}
+
+enum SearchPrompt {
+    static let text = "Apps, tweaks and developers"
+}
+
+/// One app, whatever its sources and build lines: the build it installs (the installed copy's line, else the
+/// line the query named, else its usual pick) decides Get, Update or Open.
+private struct ResultRow: View {
+    @Environment(AppModel.self) private var model
+    let hit: SearchHit
+    let last: Bool
+
+    var body: some View {
+        let group = hit.group
+        let build = model.rowBuild(for: group, line: hit.line)
+        NavigationLink(value: AppRoute(groupKey: group.id, buildID: build.id)) {
+            AppRow(iconURL: group.iconURL ?? build.iconURL, title: group.name,
+                   subtitle: model.linesText(for: group, showing: build), showsSeparator: !last) {
+                RowGetButton(build: build)
             }
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Recent searches (this phone only, clearable) and the feed's categories. No "Trending": Browse has that.
+private struct BeforeTyping: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
+
+    var body: some View {
+        let recents = model.recentSearches.items
+        let shelves = model.catalogue.tabShelves
+        VStack(alignment: .leading, spacing: Theme.groupGap) {
+            if !recents.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Recent").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        Button("Clear") { withAnimation(Theme.smooth) { model.recentSearches.clear() } }
+                            .font(.body)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Clear recent searches")
+                    }
+                    .padding(.horizontal, layout.margin)
+                    VStack(spacing: 0) {
+                        ForEach(Array(recents.enumerated()), id: \.element) { i, q in
+                            SuggestionRow(symbol: "magnifyingglass", title: q, chevron: false, last: i == recents.count - 1) {
+                                model.searchQuery = q
+                            }
+                            .contextMenu {
+                                Button("Remove", systemImage: "minus.circle", role: .destructive) { model.recentSearches.remove(q) }
+                            }
+                            .accessibilityLabel("Recent search, \(q)")
+                            .accessibilityAction(named: "Remove") { model.recentSearches.remove(q) }
+                        }
+                    }
+                    .padding(.horizontal, layout.margin)
+                }
+            }
+            if !shelves.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeader(title: "Categories")
+                    VStack(spacing: 0) {
+                        ForEach(Array(shelves.enumerated()), id: \.element.id) { i, shelf in
+                            NavigationLink(value: CategoryRoute(slug: shelf.id)) {
+                                SuggestionLabel(symbol: shelf.symbol, title: shelf.label, chevron: true, last: i == shelves.count - 1)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, layout.margin)
+                }
+            }
+            if recents.isEmpty && shelves.isEmpty {
+                Text("Search every app and tweak in your sources.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, layout.margin)
+            }
+        }
+    }
+}
+
+private struct SuggestionRow: View {
+    let symbol: String
+    let title: String
+    let chevron: Bool
+    let last: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            SuggestionLabel(symbol: symbol, title: title, chevron: chevron, last: last)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 52 pt rows, symbol in a 28 pt column so the words line up, hairline under all but the last.
+private struct SuggestionLabel: View {
+    let symbol: String
+    let title: String
+    let chevron: Bool
+    let last: Bool
+    @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 28
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(.secondary)
+                .frame(width: symbolColumn)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if chevron {
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if !last {
+                Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, symbolColumn + 12)
+            }
+        }
     }
 }

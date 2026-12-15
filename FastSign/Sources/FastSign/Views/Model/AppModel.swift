@@ -29,6 +29,12 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
     /// What it was signed with, so the page can tell when a Customise hasn't been applied yet. nil before.
     var options: SignOptions? = nil
     var iconID: String? { options?.iconID }
+    /// The private URL scheme the engine added (fsck00 to fsck19, InstallReceipt). While it answers canOpenURL,
+    /// this copy is on the phone. nil for records from before it was saved.
+    var checkScheme: String? = nil
+    /// An app installed from a file: the kept IPA under Library/Imports ("<folder>/<name>.ipa"), so Reinstall can
+    /// sign it again. nil for catalogue apps and when the file wasn't kept.
+    var importedIPA: String? = nil
 }
 
 struct Preferences: Codable, Sendable {
@@ -100,6 +106,9 @@ final class AppModel {
     let catalogue = CatalogueStore()
 
     var tab: AppTab = .browse
+    /// The search field's text. On iOS 26 the field lives in the tab bar (RootView), so it's held here, not in the page.
+    var searchQuery = ""
+    let recentSearches = RecentSearches()
     /// Browse's navigation, kept here so the iPad can hand a sidebar category's page to Browse when the window
     /// narrows to compact (RootView).
     var browsePath = NavigationPath()
@@ -111,7 +120,7 @@ final class AppModel {
     var categoryPaths: [String: [AppRoute]] = [:]
     private(set) var certificates: [Certificate] = []
     private(set) var activeCertificate: Certificate?
-    private(set) var library: [InstalledApp] = [] { didSet { indexLibrary() } }
+    private(set) var library: [InstalledApp] = [] { didSet { indexLibrary(); spotlightLibrary() } }
     /// record(for:) without a scan per row: lower-cased original bundle ID to the first primary (not second copy)
     /// record, in library order.
     private(set) var recordByBundleID: [String: InstalledApp] = [:]
@@ -126,6 +135,12 @@ final class AppModel {
     var showOnboarding = false
     var importError: String?
     var installedBundles: Set<String> = []
+    /// Reinstall all in progress or just finished (ReinstallAll.swift).
+    var reinstallRun: ReinstallRun?
+    /// FastSign came back signed by another certificate since the last launch, and not every app has moved yet.
+    var selfResigned = false
+    /// Certificates whose "move your apps over" offer was turned down with Not now.
+    var reinstallDismissed = Set(UserDefaults.standard.stringArray(forKey: AppModel.reinstallDismissedKey) ?? [])
 
     /// Bumped to drive .sensoryFeedback.
     private(set) var getTaps = 0
@@ -150,7 +165,9 @@ final class AppModel {
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
         library = Disk.load([InstalledApp].self, "library.json") ?? []
         indexLibrary()
+        LibrarySpotlight.index(library)
         refreshEngine()
+        noteSelfSigner()
         showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
         let d = UserDefaults.standard
         Self.dropPersistedLaunchKeys(d)
@@ -196,7 +213,36 @@ final class AppModel {
         #endif
         certificates = engine.certificates
         activeCertificate = engine.activeCertificate
-        installedBundles = Set(library.map(\.installedBundleID).filter { engine.isInstalled(bundleID: $0) })
+        adoptLegacyScheme()
+        installedBundles = Set(library.filter(probeInstalled).map(\.installedBundleID))
+    }
+
+    /// Whether this copy is on the phone right now. Its check scheme answering is public API and proof; records
+    /// from before the scheme was saved ask the engine (LSApplicationWorkspace, private and not always right:
+    /// WQ Files showed Get after FastSign installed it, my iPhone, 2026-12-15).
+    private func probeInstalled(_ app: InstalledApp) -> Bool {
+        if let scheme = app.checkScheme { return CheckScheme.answers(scheme) }
+        return engine.isInstalled(bundleID: app.installedBundleID)
+    }
+
+    /// One record from before schemes were saved that the engine can't see, and exactly one check scheme that
+    /// answers with no record holding it: that scheme is this app's (only FastSign adds fsck schemes, one per
+    /// installed copy). Anything less clear-cut is left alone.
+    private func adoptLegacyScheme() {
+        let unseen = library.indices.filter { library[$0].checkScheme == nil && !engine.isInstalled(bundleID: library[$0].installedBundleID) }
+        guard unseen.count == 1 else { return }
+        let held = Set(library.compactMap(\.checkScheme))
+        let free = CheckScheme.pool.filter { !held.contains($0) && CheckScheme.answers($0) }
+        guard free.count == 1 else { return }
+        library[unseen[0]].checkScheme = free[0]
+        saveLibrary()
+    }
+
+    private func saveLibrary() {
+        #if DEBUG
+        if lensFixture { return }
+        #endif
+        Disk.save(library, "library.json")
     }
 
     /// The import. A `.ready` certificate is saved by the engine, but Library keeps showing the old
@@ -304,14 +350,25 @@ final class AppModel {
         recordByBundleID = index
     }
 
+    /// Spotlight follows the saved library only: a lens's fake apps never reach it.
+    private func spotlightLibrary() {
+        #if DEBUG
+        if lensFixture { return }
+        #endif
+        LibrarySpotlight.index(library)
+    }
+
     func record(for bundleID: String) -> InstalledApp? {
         recordByBundleID[bundleID.lowercased()]
     }
 
+    /// Installed per the last probe (launch, foreground, Library, each finished install): cheap enough for every row.
     func isInstalled(_ bundleID: String) -> Bool {
         guard let r = record(for: bundleID) else { return false }
-        return installedBundles.contains(r.installedBundleID) || engine.isInstalled(bundleID: r.installedBundleID)
+        return installedBundles.contains(r.installedBundleID)
     }
+
+    func isInstalled(record app: InstalledApp) -> Bool { installedBundles.contains(app.installedBundleID) }
 
     /// A newer build of an installed app from any source (by bundle ID), on the same build line
     /// (AppGroup.update(from:variant:)). Every Get resolves with the same rule (AppGroup.freshest(like:)).
@@ -538,6 +595,7 @@ final class AppModel {
         if name.hasPrefix("install-fail-") || name == "install-warn-team" || name == "background-progress" {
             return await openInstallDiagnosisLens(name)
         }
+        if name.hasPrefix("search-") { return await openSearchLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?
@@ -612,13 +670,15 @@ final class AppModel {
         successes += 1
         updatePrefs { $0.hasInstalledOnce = true }
         let r = s.request
-        let installedID = r.options.bundleID ?? r.bundleID
+        // The engine's receipt says what really landed; the request's IDs are what was asked for.
+        let receipt = engine.lastReceipt
+        let installedID = receipt?.bundleID ?? r.options.bundleID ?? r.bundleID
         let signer = s.signer ?? activeCertificate
         // A copy is any install under another bundle ID: Library shows it as its own app.
         let isCopy = installedID.caseInsensitiveCompare(r.bundleID) != .orderedSame
         var signed = r.options
         signed.expectedSHA256 = nil
-        let rec = InstalledApp(installedBundleID: installedID, originalBundleID: r.bundleID, name: r.options.displayName ?? r.title,
+        var rec = InstalledApp(installedBundleID: installedID, originalBundleID: r.bundleID, name: r.options.displayName ?? r.title,
                                variant: r.subtitle, version: r.version, sizeBytes: r.sizeBytes ?? s.downloadTotal,
                                iconURL: r.options.iconID == nil ? r.iconURL : nil,
                                iconPNG: Self.iconPreview(r.options.iconID) ?? r.iconPNG,
@@ -626,7 +686,14 @@ final class AppModel {
                                teamID: signer?.teamID, secondCopy: isCopy, installedAt: .now,
                                certificateID: signer?.id, signerName: signer.map(Pass.holder), signerExpires: signer?.expires,
                                options: signed)
+        rec.checkScheme = receipt?.checkScheme
+        if case .local(let url) = r.source { rec.importedIPA = ImportedIPA.relativePath(url) }
         library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
+        // The scheme was free when this install began, so no other copy answers it any more: another record holding
+        // it is stale (its app was deleted and the scheme reused).
+        if let scheme = rec.checkScheme {
+            for i in library.indices where library[i].checkScheme == scheme { library[i].checkScheme = nil }
+        }
         library.insert(rec, at: 0)
         Disk.save(library, "library.json")
         installedBundles.insert(installedID)

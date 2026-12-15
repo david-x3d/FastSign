@@ -23,6 +23,8 @@ final class LiveEngine: SigningEngine {
 
     @ObservationIgnored private let store = CertificateStore.shared
     @ObservationIgnored private var current: InstallRun?
+    /// Set by the run just before it reports `.done` (Contract: lastReceipt).
+    @ObservationIgnored private(set) var lastReceipt: InstallReceipt?
     @ObservationIgnored private static let activeKey = "engine.activeCertificate"
 
     init() {
@@ -392,6 +394,8 @@ final class LiveEngine: SigningEngine {
         let (stream, cont) = AsyncStream<InstallStage>.makeStream(bufferingPolicy: .bufferingNewest(16))
         let run = InstallRun(cont: cont)
         current = run
+        lastReceipt = nil
+        run.onDone = { [weak self] receipt in self?.lastReceipt = receipt }
         cont.onTermination = { reason in
             if case .cancelled = reason { Task { @MainActor in run.cancel() } }
         }

@@ -6,6 +6,8 @@ import Foundation
 /// States: full, one, empty, ending, revoked, ended, stack, stack2, settings, nocert, and the certificate fan:
 /// fan-1, fan-2, fan-5 (one revoked, one ended) and fan-open (fan-5, fanned out). See FanLens.swift.
 /// The apps section (D "Triage"): apps-8, apps-needs, apps-40, apps-empty, apps-fan. See LibraryAppsLens.swift.
+/// Summary, manage list and Reinstall all: summary, manage, reinstall-all, reinstall-running, reinstall-failed,
+/// after-revoke. See LibraryRecoveryLens.swift.
 extension AppModel {
     func openLibraryLens(_ name: String) async {
         showOnboarding = false
@@ -16,6 +18,9 @@ extension AppModel {
         // groupsComplete, not fullyLoaded: the apps lenses read groups, which land a moment after the builds.
         for _ in 0..<300 where !catalogue.groupsComplete { try? await Task.sleep(for: .milliseconds(100)) }
         if state.hasPrefix("apps-") { return openLibraryAppsLens(state) }   // LibraryAppsLens.swift
+        if ["summary", "manage"].contains(state) || state.hasPrefix("reinstall-") || state == "after-revoke" {
+            return openLibraryRecoveryLens(state)                             // LibraryRecoveryLens.swift
+        }
 
         let team = "QX7M2K4L9A"
         func cert(_ id: String, _ kind: Certificate.Kind, days: Int, revoked: Bool? = false, checkedDaysAgo: Int = 0) -> Certificate {

@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 import UserNotifications
 
@@ -18,6 +19,7 @@ struct FastSignApp: App {
                 .preferredColorScheme(model.prefs.appearance.scheme)
                 .tint(.primary)
                 .onOpenURL { url in model.handle(url: url) }
+                .onContinueUserActivity(CSSearchableItemActionType) { model.openFromSpotlight($0) }
         }
     }
 }

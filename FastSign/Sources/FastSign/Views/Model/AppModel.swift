@@ -128,6 +128,12 @@ final class AppModel {
     var showOnboarding = false
     var importError: String?
     var installedBundles: Set<String> = []
+    /// Reinstall all in progress or just finished (ReinstallAll.swift).
+    var reinstallRun: ReinstallRun?
+    /// FastSign came back signed by another certificate since the last launch, and not every app has moved yet.
+    var selfResigned = false
+    /// Certificates whose "move your apps over" offer was turned down with Not now.
+    var reinstallDismissed = Set(UserDefaults.standard.stringArray(forKey: AppModel.reinstallDismissedKey) ?? [])
 
     /// Bumped to drive .sensoryFeedback.
     private(set) var getTaps = 0
@@ -142,6 +148,7 @@ final class AppModel {
         library = Disk.load([InstalledApp].self, "library.json") ?? []
         indexLibrary()
         refreshEngine()
+        noteSelfSigner()
         showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
         // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
         Notify.opened = { [weak self] in

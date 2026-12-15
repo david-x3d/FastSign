@@ -39,6 +39,17 @@ for row in "${CASES[@]}"; do
         if grep -E "^(FAIL|WARN)" "$OUT/$n.verify.txt" | grep -qE "$a"; then ok=0; why="verify.py: $(grep -E "^(FAIL|WARN)" "$OUT/$n.verify.txt" | grep -m1 -E "$a")"; fi
       done
       grep -q "SUMMARY fail=0" "$OUT/$n.verify.txt" || { ok=0; why="verify.py: $(grep -m1 '^FAIL' "$OUT/$n.verify.txt")"; }
+      if [ "$n" = unicode_app ]; then   # B17: names and multi-line strings come out exactly as they went in
+        python3 -I - "$ipa" <<'PY' || { ok=0; why="unicode names or plist strings changed"; }
+import plistlib, sys, zipfile
+app = "Payload/My App & 中文 العربية 😀.app/"
+z = zipfile.ZipFile(sys.argv[1]); names = set(z.namelist())
+need = [app + "My App & 中文", app + "Frameworks/Space Kit.framework/Space Kit", app + "Resources/Ünïcödé & spaces 😀.txt"]
+p = plistlib.loads(z.read(app + "Info.plist"))
+sys.exit(0 if all(x in names for x in need) and p["CFBundleDisplayName"] == "Tom & Jerry <中文> 😀"
+         and p["NSCameraUsageDescription"] == "Line one\nLine two & \"three\"\n\tTabbed" else 1)
+PY
+      fi
     else ok=0; why="no signed IPA"; fi
   fi
   rm -rf "$ROOT/build/corpus-check/work/$n.engine"

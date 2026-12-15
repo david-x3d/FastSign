@@ -117,14 +117,21 @@ struct Mood: Codable, Hashable, Sendable {
         var color: Color { Color(red: r, green: g, blue: b) }
     }
 
-    /// Hues that turn brown or olive when darkened (orange to yellow-green). Never used for a cover.
-    static func isMuddy(_ h: Double) -> Bool { (45...130).contains(h) }
+    /// Hues that turn brown or olive at cover lightness (orange through yellow to yellow-green, OKLCH 40 to
+    /// 146; Duolingo's green, 138, comes out olive). Never used for a cover.
+    static func isMuddy(_ h: Double) -> Bool { (40...146).contains(h) }
+
+    /// Brick reds (22 to 40, YouTube's red is 29) read brown when darkened: lean them to crimson.
+    static func settle(_ h: Double) -> Double? {
+        if isMuddy(h) { return nil }
+        return (22..<40).contains(h) ? 18 : h
+    }
 
     /// Before the icons load: a fixed hue per known slug (close to what their icons give), else one from the slug.
     static func fallback(_ slug: String) -> Mood {
         let table: [String: (Double, Double)] = [
-            "social": (350, 20), "video-music": (25, 350), "photo-editing": (310, 280), "games": (285, 250),
-            "health-fitness": (195, 160), "learning": (150, 190), "tools": (250, 220),
+            "social": (350, 18), "video-music": (18, 350), "photo-editing": (310, 280), "games": (285, 250),
+            "health-fitness": (195, 160), "learning": (160, 195), "tools": (250, 220),
         ]
         if let t = table[slug] { return Mood(hue: t.0, accent: t.1) }
         var h: UInt32 = 2166136261
@@ -140,12 +147,12 @@ struct Mood: Codable, Hashable, Sendable {
         let hues = palettes.compactMap { p -> Double? in
             let lch = OKLCH.from(p.dominant)
             guard lch.c > 0.06 else { return nil }
-            return isMuddy(lch.h) ? nil : lch.h
+            return settle(lch.h)
         }
         guard let lead = hues.first else { return fallback(slug) }
         let accent = hues.dropFirst().first { angle(lead, $0) > 20 } ?? {
-            let a = (lead + 35).truncatingRemainder(dividingBy: 360)
-            return isMuddy(a) ? (lead + 325).truncatingRemainder(dividingBy: 360) : a
+            let up = (lead + 35).truncatingRemainder(dividingBy: 360)
+            return settle(up) ?? settle((lead + 325).truncatingRemainder(dividingBy: 360)) ?? lead
         }()
         return Mood(hue: lead, accent: accent)
     }
@@ -195,7 +202,7 @@ final class MoodStore {
     static let shared = MoodStore()
 
     private struct Saved: Codable { var mood: Mood; var icons: String }
-    private var saved: [String: Saved] = Disk.load([String: Saved].self, "moods.json", in: .caches) ?? [:]
+    private var saved: [String: Saved] = Disk.load([String: Saved].self, "moods-2.json", in: .caches) ?? [:]
     @ObservationIgnored private var working = Set<String>()
 
     func mood(_ slug: String) -> Mood { saved[slug]?.mood ?? Mood.fallback(slug) }
@@ -211,6 +218,6 @@ final class MoodStore {
         guard palettes.count == icons.count else { return }
         let mood = Mood.from(palettes, slug: slug)
         withAnimation(Theme.smooth) { saved[slug] = Saved(mood: mood, icons: key) }
-        Disk.save(saved, "moods.json", in: .caches)
+        Disk.save(saved, "moods-2.json", in: .caches)
     }
 }

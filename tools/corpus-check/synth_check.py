@@ -84,7 +84,7 @@ def assess(name, rc, msg, out, work, rep, signer):
     if name == "symlinks":
         z, m = zmodes(out)
         res = []
-        for n in ("Frameworks/V.framework/Versions/Current", "Frameworks/V.framework/V", "Resources/link.txt"):
+        for n in ("Frameworks/C.framework/Libraries/Inj.dylib", "Resources/link.txt", "Resources/assets"):
             e = m.get(APP + n) or m.get(APP + n + "/")
             if e is None:
                 res.append("%s missing" % n)
@@ -186,6 +186,7 @@ EXPECT = {
     "macho_in_resources": ("signs; loose helper gets no entitlements; executable .bundle sealed",
                            lambda r: _ok(r) and "Resources/tool signed id=tool ents=0" in r["finding"] and "Plugin.bundle CodeResources=True" in r["finding"]),
     "framework_no_plist": ("refused, naming the framework and the missing Info.plist", lambda r: _refused(r, "Bar.framework", "Info.plist")),
+    "versioned_framework": ("refused, naming the framework: no Info.plist at its root", lambda r: _refused(r, "V.framework", "Info.plist")),
     "symlinks": ("symlinks stay symlinks and are sealed", lambda r: _ok(r) and r["finding"].count("-> symlink") == 3),
     "modes": ("read-only files become writable, Mach-Os executable",
               lambda r: _ok(r) and r["finding"] == "Syn 0o755; ro.txt 0o644; ro_exec.sh 0o755; Frameworks/ro.dylib 0o755; empty 0o644"),
@@ -194,7 +195,9 @@ EXPECT = {
     "fat_text_differs": ("each slice gets its own execSegLimit", lambda r: _ok(r) and r["finding"].startswith("0 execSegLimit")),
     "lc_free_8": ("refused, naming the file: no room for LC_CODE_SIGNATURE", lambda r: _refused(r, "tight.dylib")),
     "no_text_section": ("signs: free space measured to the first section or segment data", _ok),
-    "nested_bundles": ("signs; XPC service sealed", lambda r: _ok(r) and "XPCServices/Svc.xpc seal=True" in r["finding"]),
+    "nested_bundles": ("signs; XPC service sealed; the only verifier finding is the unprefixed appex (the Swift planner's job)",
+                       lambda r: r["sign_rc"] == 0 and r["verify"] == "fail=1 PlugIns/Other.appex: bundle ID 'com.other.widget' not prefixed by 'com.fastsign.syn.'"
+                       and "XPCServices/Svc.xpc seal=True" in r["finding"]),
     "names": ("names kept byte for byte with the UTF-8 flag", lambda r: _ok(r) and "'Resources/trailing '" in r["finding"]),
     "names_cp437": ("raw UTF-8 names round-trip and match the seal", _ok),
     "duplicates": ("refused, naming the duplicate", lambda r: _refused(r, "dup.txt")),

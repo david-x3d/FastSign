@@ -527,7 +527,8 @@ bool ZFile::EnumFolder(const char* szFolder, bool bRecursive, enum_folder_callba
 			bFolder = true;
 		} else if (DT_UNKNOWN == ptr->d_type) {
 			struct stat st = { 0 };
-			if (0 == stat(strPath.c_str(), &st) && S_ISDIR(st.st_mode)) {
+			// FASTSIGN (B27): lstat, so a symlink to a folder is a link (not followed), as with d_type.
+			if (0 == lstat(strPath.c_str(), &st) && S_ISDIR(st.st_mode)) {
 				bFolder = true;
 			}
 		}

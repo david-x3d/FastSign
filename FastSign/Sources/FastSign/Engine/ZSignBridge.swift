@@ -127,9 +127,12 @@ enum ZS {
 
     // MARK: Zip
 
-    static func unzip(_ zip: URL, to dest: URL, strict: Bool = true) throws {
+    /// ipa: only Payload/ is extracted and symlinks are created (refused if they point outside the app, B27, B35).
+    /// Without it (certificate zips) symlink entries are left out.
+    static func unzip(_ zip: URL, to dest: URL, strict: Bool = true, ipa: Bool = false) throws {
         var e = zs_error()
-        let rc = zs_unzip(zip.path, dest.path, strict ? 1 : 0, &e)
+        let flags = (strict ? Int32(ZS_UNZIP_STRICT) : 0) | (ipa ? Int32(ZS_UNZIP_IPA) : 0)
+        let rc = zs_unzip(zip.path, dest.path, flags, &e)
         if rc != ok { throw failure(rc, e) }
     }
 

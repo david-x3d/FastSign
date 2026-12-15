@@ -413,8 +413,10 @@ def run(target, profile=None, json_out=None, keep=None):
             if info is None:
                 rep.fail(b or "/", "code bundle without readable Info.plist")
                 continue
-            if not b.endswith(ZSIGN_BUNDLES) and b:
-                rep.fail(b, "bundle with an executable that zsign does not treat as a bundle (%s)" % b.rsplit(".", 1)[-1])
+            # Since B36 FastSign seals .xpc services and .bundles with an executable too; seal_check below
+            # fails them if the signer didn't.
+            if not b.endswith(ZSIGN_BUNDLES + (".xpc", ".bundle")) and b:
+                rep.fail(b, "bundle with an executable that FastSign does not treat as a bundle (%s)" % b.rsplit(".", 1)[-1])
             seal_check(app, b, info, rep, bundles)
             if b:
                 bid = info.get("CFBundleIdentifier")

@@ -58,9 +58,15 @@ typedef struct zs_sign_request {
 /// Signs in place. Returns ZS_OK or an error code with `err` filled.
 int zs_sign(const zs_sign_request *req, zs_error *err);
 
-/// Extracts a zip (zip-slip safe, restores Unix modes). Strict: any skipped entry fails.
-int zs_unzip(const char *zip_path, const char *dest_dir, int strict, zs_error *err);
-/// Zips `folder`'s contents (e.g. the folder holding Payload/). level 0 = STORE.
+enum {
+    ZS_UNZIP_STRICT = 1,   // any skipped entry or duplicate name fails
+    ZS_UNZIP_IPA = 2,      // only Payload/ is extracted; symlinks are created (refused if they leave the app)
+};
+/// Extracts a zip (zip-slip safe, restores Unix modes, names byte for byte, STORE and deflate only).
+/// flags: ZS_UNZIP_*. Without ZS_UNZIP_IPA symlink entries are left out.
+int zs_unzip(const char *zip_path, const char *dest_dir, int flags, zs_error *err);
+/// Zips the Payload/ folder inside `folder` (the folder holding Payload/). level 0 = STORE. Symlinks are stored
+/// as symlinks, non-ASCII names get the UTF-8 flag.
 int zs_zip(const char *folder, const char *zip_path, int level, zs_error *err);
 
 /// Content of a CMS (DER) blob, e.g. the plist inside a .mobileprovision. Free with zs_free.

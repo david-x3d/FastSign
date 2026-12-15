@@ -37,7 +37,7 @@ do {
 
     // Re-open the signed IPA and check what we promised.
     let check = work.appendingPathComponent("check")
-    try ZS.unzip(out.signedIPA, to: check)
+    try ZS.unzip(out.signedIPA, to: check, ipa: true)
     guard let app = AppInspector.findApp(in: check) else { print("FAIL: no app"); exit(1) }
     let info = (try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil)) as! [String: Any]
     let schemes = (info["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }

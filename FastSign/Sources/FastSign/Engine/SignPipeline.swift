@@ -49,7 +49,7 @@ enum SignPipeline {
         // 1. Unzip.
         report(.preparing)
         let t0 = Date()
-        do { try ZS.unzip(input.ipa, to: root) } catch let e as ZSignFailure {
+        do { try ZS.unzip(input.ipa, to: root, ipa: true) } catch let e as ZSignFailure {
             throw fail("Couldn't open the app", "The IPA is damaged or incomplete.", "Download it again", e.description)
         }
         if input.deleteIPAAfterUnzip { try? fm.removeItem(at: input.ipa) }

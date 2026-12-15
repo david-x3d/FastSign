@@ -408,13 +408,14 @@ extern "C" int zs_sign(const zs_sign_request* req, zs_error* err)
     return ZS_OK;
 }
 
-extern "C" int zs_unzip(const char* zip_path, const char* dest_dir, int strict, zs_error* err)
+extern "C" int zs_unzip(const char* zip_path, const char* dest_dir, int flags, zs_error* err)
 {
     if (err) memset(err, 0, sizeof(*err));
     if (!zip_path || !dest_dir) { SetErr(err, "Missing path."); return ZS_ERR_INPUT; }
+    bool strict = (flags & ZS_UNZIP_STRICT) != 0;
     std::lock_guard<std::mutex> guard(g_lock);
     Scope scope;
-    if (!Zip::Extract(zip_path, dest_dir)) {
+    if (!Zip::Extract(zip_path, dest_dir, (flags & ZS_UNZIP_IPA) != 0)) {
         SetErrFromLog(err, scope.cap.lastError, dest_dir, "The file isn't a readable zip archive.");
         return ZS_ERR_ZIP;
     }
@@ -433,7 +434,7 @@ extern "C" int zs_zip(const char* folder, const char* zip_path, int level, zs_er
     std::lock_guard<std::mutex> guard(g_lock);
     Scope scope;
     ZFile::RemoveFile(zip_path);
-    if (!Zip::Archive(folder, zip_path, level)) {
+    if (!Zip::Archive(folder, zip_path, level, true)) {
         SetErrFromLog(err, scope.cap.lastError, folder, "Couldn't write the signed app archive.");
         return ZS_ERR_ZIP;
     }

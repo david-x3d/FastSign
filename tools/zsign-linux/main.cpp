@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
             else if (!strcmp(argv[i], "--ent") && i + 1 < argc) { string kv = argv[++i]; size_t eq = kv.find('='); keys.push_back(kv.substr(0, eq)); paths.push_back(kv.substr(eq + 1)); }
         }
         zs_error e; double t0 = now();
-        int rc = zs_unzip(in.c_str(), work.c_str(), 1, &e); if (rc) return fail("unzip", rc, e);
+        int rc = zs_unzip(in.c_str(), work.c_str(), ZS_UNZIP_STRICT | ZS_UNZIP_IPA, &e); if (rc) return fail("unzip", rc, e);
         double t1 = now();
         vector<const char*> kp, pp; for (auto& k : keys) kp.push_back(k.c_str()); for (auto& p : paths) pp.push_back(p.c_str());
         zs_sign_request r; memset(&r, 0, sizeof(r));

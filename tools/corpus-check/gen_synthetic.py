@@ -216,15 +216,26 @@ def c_fw(p):
     write(p, f)
 
 
-@case("symlinks", "symlink entries (macOS-style framework Versions and a file link) survive unzip, signing and zip")
+@case("symlinks", "symlink entries (a dylib link inside a flat framework as in Spotify's CydiaSubstrate, a file link, a folder link) survive unzip, signing and zip")
 def c_sym(p):
+    f = base_files()
+    fw = APP + "Frameworks/C.framework/"
+    f[fw + "C"] = mk_macho(MH_DYLIB, dylib_id="@rpath/C.framework/C")
+    f[fw + "Info.plist"] = plistlib.dumps(info(BID + ".c", "C", CFBundlePackageType="FMWK"))
+    f[fw + "Libraries/Boot.dylib"] = mk_macho(MH_DYLIB, dylib_id="@rpath/C.framework/Libraries/Boot.dylib")
+    f[APP + "Resources/real.txt"] = b"real"
+    f[APP + "Resources/real_assets/a.txt"] = b"asset"
+    write(p, f, symlinks={fw + "Libraries/Inj.dylib": "Boot.dylib", APP + "Resources/link.txt": "real.txt",
+                          APP + "Resources/assets": "real_assets"})
+
+
+@case("versioned_framework", "a macOS-style versioned framework (Info.plist under Versions/A/Resources, links at the top): iOS needs a flat framework")
+def c_vfw(p):
     f = base_files()
     fw = APP + "Frameworks/V.framework/"
     f[fw + "Versions/A/V"] = mk_macho(MH_DYLIB, dylib_id="@rpath/V.framework/V")
     f[fw + "Versions/A/Resources/Info.plist"] = plistlib.dumps(info(BID + ".v", "V", CFBundlePackageType="FMWK"))
-    f[APP + "Resources/real.txt"] = b"real"
-    write(p, f, symlinks={fw + "Versions/Current": "A", fw + "V": "Versions/Current/V",
-                          fw + "Resources": "Versions/Current/Resources", APP + "Resources/link.txt": "real.txt"})
+    write(p, f, symlinks={fw + "Versions/Current": "A", fw + "V": "Versions/Current/V", fw + "Resources": "Versions/Current/Resources"})
 
 
 @case("modes", "0-byte files, read-only (0444, 0555) files and a Mach-O stored without exec bit keep or gain the right modes")

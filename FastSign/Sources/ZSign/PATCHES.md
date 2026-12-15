@@ -19,6 +19,13 @@ fc53194; every change since is marked `FASTSIGN` in the source.
 | bundle.cpp | Mach-O detection uses `ZMachO::ProbeFile`; loose Mach-Os are signed with no entitlements unless `m_mapEntitlements` names the file; every signing error is "reason: path" | B29, B41 (helpers got the main app's entitlements), B40 |
 | zsign_api.cpp | `GetSlices` requires each fat slice to start with a Mach-O magic; `zs_macho_kind` exposes the probe to Swift | B29: Swift and zsign agree on what is code |
 | archo.{h,cpp} | `s_uExecSegLimit` (static) is now the member `m_uExecSegLimit` | B31: every slice of a fat file got the last slice's __TEXT size as execSegLimit, and concurrent signing raced on it |
+| common/archive.{h,cpp} | Symlinks: zipped as S_IFLNK entries holding the target (lstat, not followed); extracted only in IPA mode, after every file, and refused when the target is absolute or leaves Payload/X.app (following the archive's own links, 40 hops) | B27: links were followed on zip (duplicates, or a loop) and lost on unzip |
+| common/archive.{h,cpp} | IPA mode (`Extract(..., true)`) skips entries outside Payload/; `Archive(..., true)` writes only Payload/ | B35: __MACOSX, iTunesMetadata.plist and stray files went into the signed IPA |
+| common/archive.cpp | Methods other than store and deflate, encrypted entries, names with NUL or over PATH_MAX, and duplicate names fail with the method name and the path; names are no longer trimmed | B32: deflate64/bzip2/LZMA/zstd entries were written as garbage; trimmed names collided |
+| common/archive.cpp | General-purpose bit 11 (UTF-8) set on non-ASCII names | B33: other unzippers read the names as CP437 |
+| common/fs.cpp | `EnumFolder` DT_UNKNOWN fallback uses `lstat` | B27: a link to a folder was walked into |
+| bundle.cpp | Symlinks are sealed in files2 as `{symlink: target}` (left out of v1 `files`) and never treated as Mach-O; .xpc, and .bundle with a CFBundleExecutable, are bundles; a bundle-looking folder with no flat Info.plist, ID or executable is refused in strict mode (resource-only frameworks skipped); a bundle the entitlement plan doesn't name is signed with none | B27, B36 (.xpc shipped unsigned, macOS-style frameworks), B41 |
+| zsign_api.cpp | `zs_unzip` flags (`ZS_UNZIP_STRICT`, `ZS_UNZIP_IPA`); `zs_zip` writes only Payload/ | B27, B35 |
 
 Not ported yet: zsign #418 (leaks: ZSignAsset never frees its key/cert; one leak per signing run), #415
 (ExtensionKit points: upstream's plugin rename already walks Extensions/*.appex; the remaining part is unclear without

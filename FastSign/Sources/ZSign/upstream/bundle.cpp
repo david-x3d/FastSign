@@ -90,22 +90,39 @@ bool ZBundle::GetSignFolderInfo(const string& strFolder, jvalue& jvNode, bool bG
 	return true;
 }
 
+static bool IsSymlink(const string& strPath)
+{
+	struct stat st = { 0 };
+	return 0 == lstat(strPath.c_str(), &st) && S_ISLNK(st.st_mode);
+}
+
+// FASTSIGN (B36): which folders are code bundles. .xpc services and plug-in .bundles that name an executable
+// get their own seal like .app, .appex and .framework (upstream left them unsealed).
+static bool IsBundleSuffix(const string& strPath)
+{
+	return ZFile::IsPathSuffix(strPath, ".app") || ZFile::IsPathSuffix(strPath, ".appex") ||
+		ZFile::IsPathSuffix(strPath, ".framework") || ZFile::IsPathSuffix(strPath, ".xctest") ||
+		ZFile::IsPathSuffix(strPath, ".xpc");
+}
+
 bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 {
 	vector<string> allBundles;
+	bool bBad = false;
 	
 	std::function<void(const string&)> findAllBundles = [&](const string& currentPath) {
 		ZFile::EnumFolder(currentPath.c_str(), false, NULL, [&](bool bFolder, const string& strPath) {
 			if (bFolder) {
-				if (ZFile::IsPathSuffix(strPath, ".app") ||
-					ZFile::IsPathSuffix(strPath, ".appex") ||
-					ZFile::IsPathSuffix(strPath, ".framework") ||
-					ZFile::IsPathSuffix(strPath, ".xctest")) {
-					allBundles.push_back(strPath);
-					findAllBundles(strPath);
-				} else {
-					findAllBundles(strPath);
+				bool bBundle = IsBundleSuffix(strPath);
+				if (!bBundle && ZFile::IsPathSuffix(strPath, ".bundle")) {
+					jvalue jvPlist;
+					jvPlist.read_plist_from_file("%s/Info.plist", strPath.c_str());
+					bBundle = !jvPlist["CFBundleExecutable"].as_string().empty();
 				}
+				if (bBundle) {
+					allBundles.push_back(strPath);
+				}
+				findAllBundles(strPath);
 			}
 			return false;
 		});
@@ -124,12 +141,40 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 		jvalue jvNode;
 		if (GetSignFolderInfo(bundlePath, jvNode)) {
 			jvInfo["folders"].push_back(jvNode);
+			continue;
 		}
+		// FASTSIGN (B36): upstream dropped these silently and the bundle shipped without a seal. iOS refuses to
+		// install a framework or extension it can't read, so say which one and why.
+		jvalue jvPlist;
+		bool bHasPlist = ZFile::IsFileExistsV("%s/Info.plist", bundlePath.c_str());
+		if (bHasPlist) {
+			jvPlist.read_plist_from_file("%s/Info.plist", bundlePath.c_str());
+		}
+		bool bFramework = ZFile::IsPathSuffix(bundlePath, ".framework");
+		if (bFramework && bHasPlist && jvPlist["CFBundleExecutable"].as_string().empty() && !jvPlist["CFBundleIdentifier"].as_string().empty()) {
+			continue; // resource-only framework: nothing to sign, sealed by its parent
+		}
+		const char* why = !bHasPlist ? "has no Info.plist at its root (iOS needs a flat bundle)" :
+			jvPlist["CFBundleIdentifier"].as_string().empty() ? "has no CFBundleIdentifier in its Info.plist" :
+			"has no CFBundleExecutable in its Info.plist";
+		if (m_bStrict) {
+			ZLog::ErrorV(">>> Can't sign, this bundle %s: %s\n", why, bundlePath.c_str());
+			bBad = true;
+			break;
+		}
+		ZLog::WarnV(">>> Not sealed, this bundle %s: %s\n", why, bundlePath.c_str());
+	}
+	if (bBad) {
+		return false;
 	}
 	
 	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
 		if (bFolder || string::npos != strPath.find(".dSYM") ||
 			string::npos != strPath.find("_WatchKitStub")) {
+			return false;
+		}
+		// FASTSIGN (B27): a symlink is sealed as a link; the file it points to is signed in its own right.
+		if (IsSymlink(strPath)) {
 			return false;
 		}
 		// FASTSIGN (B29, B36): a bounds-checked probe instead of the bare magic test. Broken fat headers
@@ -147,10 +192,17 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 {
 	set<string> setFiles;
+	map<string, string> mapLinks; // FASTSIGN (B27): sealed as {symlink: target} in files2, left out of files
 	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
 		if (!bFolder) {
 			string strNode = strPath.substr(strFolder.size() + 1);
 			ZUtil::StringReplace(strNode, "\\", "/");
+			if (IsSymlink(strPath)) {
+				char szTarget[PATH_MAX + 1] = { 0 };
+				ssize_t n = readlink(strPath.c_str(), szTarget, PATH_MAX);
+				mapLinks[strNode] = (n > 0) ? string(szTarget, (size_t)n) : string();
+				return false;
+			}
 			setFiles.insert(strNode);
 		}
 		return false;
@@ -258,6 +310,14 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 				jvCodeRes["files2"][strKey]["optional"] = true;
 			}
 		}
+	}
+
+	for (map<string, string>::const_iterator it = mapLinks.begin(); it != mapLinks.end(); ++it) {
+		if (it->second.empty()) {
+			ZLog::ErrorV(">>> Can't read the symlink: %s/%s\n", strFolder.c_str(), it->first.c_str());
+			return false;
+		}
+		jvCodeRes["files2"][it->first]["symlink"] = it->second;
 	}
 
 	jvCodeRes["rules"]["^.*"] = true;
@@ -518,6 +578,13 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		assetOverride.m_strEntitleData = itEnt->second;
 		pAsset = &assetOverride;
 		ZLog::PrintV(">>> Entitlements: \t%s (per bundle)\n", strFolder.c_str());
+	} else if (!m_mapEntitlements.empty()) {
+		// FASTSIGN (B41): with a plan, a bundle it doesn't name (an XPC service, a plug-in .bundle) gets no
+		// entitlements rather than the profile's full set.
+		assetOverride = *m_pSignAsset;
+		assetOverride.m_strEntitleData = "";
+		pAsset = &assetOverride;
+		ZLog::PrintV(">>> Entitlements: \t%s (none, not in the plan)\n", strFolder.c_str());
 	}
 
 	if (!macho.Sign(pAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {

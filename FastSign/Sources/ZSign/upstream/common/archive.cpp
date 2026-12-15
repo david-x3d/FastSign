@@ -1,4 +1,5 @@
 #include "archive.h"
+#include <deque>
 
 #if defined(ZSIGN_SYSTEM_MINIZIP_NG)
 #include <zip.h>
@@ -39,8 +40,48 @@ void Zip::GetModificationTime(const char* path, void* zfi)
 	}
 }
 
+// FASTSIGN (B33): bit 11 says the name is UTF-8. Set it on non-ASCII names so readers that follow the spec don't
+// decode them as CP437 (they would no longer match the seal).
+static int NameFlag(const string& strName)
+{
+	for (unsigned char c : strName) {
+		if (c >= 0x80) {
+			return 0x800;
+		}
+	}
+	return 0;
+}
+
+// FASTSIGN (B27): a symlink is stored as a symlink (S_IFLNK in the external attributes, the target as the data),
+// the way Apple's tools and Info-ZIP do, so frameworks keep Versions/Current and tweaks keep their links.
+bool Zip::_WriteLinkToZip(void* hZip, const string& strFile, const string& strRelativePath)
+{
+	char szTarget[PATH_MAX + 1] = { 0 };
+	ssize_t n = readlink(strFile.c_str(), szTarget, PATH_MAX);
+	if (n <= 0) {
+		ZLog::ErrorV(">>> Zip: can't read the symlink: %s\n", strFile.c_str());
+		return false;
+	}
+	zip_fileinfo zi = { 0 };
+	GetModificationTime(strFile.c_str(), &zi);
+	zi.external_fa = ((uint32_t)(S_IFLNK | 0755)) << 16;
+	if (ZIP_OK != zipOpenNewFileInZip4_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, 0, 0, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0x0314, NameFlag(strRelativePath), 0)) {
+		ZLog::ErrorV(">>> Zip: Failed to add file to zip: %s\n", strRelativePath.c_str());
+		return false;
+	}
+	bool bRet = zipWriteInFileInZip(hZip, szTarget, (unsigned)n) >= 0;
+	zipCloseFileInZip(hZip);
+	return bRet;
+}
+
 bool Zip::_WriteFileToZip(void* hZip, const string& strFile, const string& strRelativePath, int zip_level)
 {
+	{
+		struct stat lst = { 0 };
+		if (0 == lstat(strFile.c_str(), &lst) && S_ISLNK(lst.st_mode)) {
+			return _WriteLinkToZip(hZip, strFile, strRelativePath);
+		}
+	}
 	FILE* fp = NULL;
 	_fopen64(fp, strFile.c_str(), "rb");
 	if (NULL == fp) {
@@ -64,7 +105,7 @@ bool Zip::_WriteFileToZip(void* hZip, const string& strFile, const string& strRe
 		fseeko(fp, 0, SEEK_SET);
 	}
 	zi.external_fa = (uMode & 0xFFFF) << 16;
-	if (ZIP_OK != zipOpenNewFileInZip4_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, nMethod, zip_level, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0x0314, 0, (st.st_size >= 0xFFFFFFFFLL) ? 1 : 0)) {
+	if (ZIP_OK != zipOpenNewFileInZip4_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, nMethod, zip_level, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0x0314, NameFlag(strRelativePath), (st.st_size >= 0xFFFFFFFFLL) ? 1 : 0)) {
 		fclose(fp);
 		ZLog::ErrorV(">>> Zip: Failed to add file to zip: %s\n", strRelativePath.c_str());
 		return false;
@@ -91,7 +132,7 @@ bool Zip::_CreateFolderToZip(void* hZip, const string& strFolder, const string& 
 	zip_fileinfo zi = { 0 };
 	GetModificationTime(strFolder.c_str(), &zi);
 	zi.external_fa = ((uint32_t)(S_IFDIR | 0755) << 16) | 0x10;
-	if (ZIP_OK != zipOpenNewFileInZip4_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, 0, 0, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0x0314, 0, 0)) {
+	if (ZIP_OK != zipOpenNewFileInZip4_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, 0, 0, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0x0314, NameFlag(strRelativePath), 0)) {
 		ZLog::ErrorV(">>> Zip: Failed to create folder to zip: %s\n", strRelativePath.c_str());
 		return false;
 	}
@@ -99,7 +140,7 @@ bool Zip::_CreateFolderToZip(void* hZip, const string& strFolder, const string& 
 	return true;
 }
 
-bool Zip::Archive(const string& strFolder, const string& strZipFile, int nZipLevel)
+bool Zip::Archive(const string& strFolder, const string& strZipFile, int nZipLevel, bool bPayloadOnly)
 {
 	 if (nZipLevel < 0 || nZipLevel > 9) {
 		ZLog::ErrorV(">>> Zip: Invalid compression level: %d\n", nZipLevel);
@@ -113,7 +154,15 @@ bool Zip::Archive(const string& strFolder, const string& strZipFile, int nZipLev
     }
 
 	bool bRet = true;
-	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
+	// FASTSIGN (B35): an IPA is Payload/ only; nothing else in the folder is zipped.
+	auto filter = [&](bool bFolder, const string& strPath) {
+		if (!bPayloadOnly) {
+			return false;
+		}
+		string strRelativePath = strPath.substr(strFolder.size() + 1);
+		return strRelativePath != "Payload" && 0 != strRelativePath.rfind("Payload/", 0);
+	};
+	ZFile::EnumFolder(strFolder.c_str(), true, filter, [&](bool bFolder, const string& strPath) {
 		string strRelativePath = strPath.substr(strFolder.size() + 1);
 		ZUtil::StringReplace(strRelativePath, "\\", "/");
 
@@ -163,8 +212,14 @@ bool Zip::_EnumZipItems(const char* zip_file, enum_zip_items_callback callback)
 			break;
 		}
 
+		// FASTSIGN (B33): names are kept byte for byte (upstream trimmed spaces, renaming files). A name that
+		// doesn't fit or holds a NUL byte is refused rather than shortened.
+		if (fi.size_filename >= PATH_MAX || strlen(szPath) != fi.size_filename) {
+			ZLog::ErrorV(">>> Zip: an entry name is too long or contains a NUL byte: %s\n", szPath);
+			bRet = false;
+			break;
+		}
 		string strPath = szPath;
-		ZUtil::StringTrim(strPath);
 
 #ifdef _WIN32
 		iconv ic;
@@ -188,7 +243,7 @@ bool Zip::_EnumZipItems(const char* zip_file, enum_zip_items_callback callback)
 		}
 
 		if (NULL != callback) {
-			if (!callback(uf, bFolder, strPath)) {
+			if (!callback(uf, bFolder, strPath, &fi)) {
 				bRet = false;
 				break;
 			}
@@ -297,11 +352,155 @@ static bool _IsPathSafe(const string& strPath)
 	return true;
 }
 
-bool Zip::_Extract(const char* zip_file, const char* output_folder)
+static vector<string> SplitPath(const string& strPath)
 {
-	return _EnumZipItems(zip_file, [&](unzFile uFile, bool bFolder, const string& strPath) {
+	vector<string> arr;
+	size_t start = 0;
+	while (start <= strPath.size()) {
+		size_t end = strPath.find('/', start);
+		if (end == string::npos) {
+			end = strPath.size();
+		}
+		arr.push_back(strPath.substr(start, end - start));
+		start = end + 1;
+	}
+	return arr;
+}
+
+// FASTSIGN (B27): follows the archive's own links (no other links exist in a fresh extraction) from the link's
+// folder. False if the walk ever leaves the app folder (the first two components, Payload/X.app), is absolute,
+// or loops.
+static bool LinkStaysInside(const map<string, string>& mapLinks, const string& strLink, const string& strTarget)
+{
+	vector<string> arrLink = SplitPath(strLink);
+	if (arrLink.size() < 3 || strTarget.empty() || '/' == strTarget[0]) {
+		return false;
+	}
+	vector<string> arrApp(arrLink.begin(), arrLink.begin() + 2);
+	deque<string> todo(arrLink.begin(), arrLink.end() - 1);
+	for (const string& c : SplitPath(strTarget)) {
+		todo.push_back(c);
+	}
+	vector<string> cur;
+	int nHops = 0;
+	auto inside = [&]() {
+		if (cur.size() < arrApp.size()) {
+			return false;
+		}
+		return std::equal(arrApp.begin(), arrApp.end(), cur.begin());
+	};
+	bool bStarted = false;
+	while (!todo.empty()) {
+		string c = todo.front();
+		todo.pop_front();
+		if (c.empty() || "." == c) {
+			continue;
+		}
+		if (".." == c) {
+			if (cur.empty()) {
+				return false;
+			}
+			cur.pop_back();
+		} else {
+			cur.push_back(c);
+			string strCur;
+			for (size_t i = 0; i < cur.size(); i++) {
+				strCur += (i ? "/" : "") + cur[i];
+			}
+			map<string, string>::const_iterator it = mapLinks.find(strCur);
+			if (it != mapLinks.end()) {
+				if (++nHops > 40 || it->second.empty() || '/' == it->second[0]) {
+					return false;
+				}
+				cur.pop_back();
+				vector<string> arrNext = SplitPath(it->second);
+				for (auto r = arrNext.rbegin(); r != arrNext.rend(); ++r) {
+					todo.push_front(*r);
+				}
+			}
+		}
+		if (cur.size() >= arrApp.size()) {
+			bStarted = true;
+		}
+		if (bStarted && !inside()) {
+			return false;
+		}
+	}
+	return inside();
+}
+
+static const char* MethodName(uint16_t m)
+{
+	switch (m) {
+	case 1: return "shrink";
+	case 6: return "implode";
+	case 9: return "deflate64";
+	case 12: return "bzip2";
+	case 14: return "LZMA";
+	case 93: return "zstd";
+	case 95: return "xz";
+	case 96: return "JPEG";
+	case 97: return "WavPack";
+	case 98: return "PPMd";
+	case 99: return "AES";
+	}
+	return "an unknown";
+}
+
+bool Zip::_Extract(const char* zip_file, const char* output_folder, bool bPayloadOnly)
+{
+	string strRoot = output_folder;
+	set<string> setSeen;
+	map<string, string> mapLinks;
+	vector<string> arrLinks;
+	bool bOK = _EnumZipItems(zip_file, [&](unzFile uFile, bool bFolder, const string& strPath, const void* pfi) {
+		const unz_file_info64& fi = *(const unz_file_info64*)pfi;
+		// FASTSIGN (B35): an IPA is Payload/ only (iTunesMetadata.plist, __MACOSX, SC_Info are left out).
+		if (bPayloadOnly && "Payload" != strPath && 0 != strPath.rfind("Payload/", 0)) {
+			ZLog::PrintV(">>> Zip: left out (not under Payload/): %s\n", strPath.c_str());
+			return true;
+		}
 		if (!_IsPathSafe(strPath)) {
 			ZLog::ErrorV(">>> Zip: Skipping unsafe path: %s\n", strPath.c_str());
+			return true;
+		}
+		// FASTSIGN (B33): the same name twice is refused in strict mode (upstream let the last one win silently).
+		if (!setSeen.insert(strPath).second && !bFolder) {
+			ZLog::ErrorV(">>> Zip: the archive has this file twice: %s/%s\n", output_folder, strPath.c_str());
+		}
+		// FASTSIGN (B32): only STORE and deflate. Upstream wrote bzip2 data raw as the file and called deflate64
+		// "not a zip".
+		if (fi.flag & 1) {
+			ZLog::ErrorV(">>> Zip: this entry is encrypted, which isn't supported: %s/%s\n", output_folder, strPath.c_str());
+			return false;
+		}
+		if (!bFolder && 0 != fi.compression_method && Z_DEFLATED != fi.compression_method) {
+			ZLog::ErrorV(">>> Zip: this entry uses %s compression (method %u), which isn't supported: %s/%s\n",
+				MethodName((uint16_t)fi.compression_method), (unsigned)fi.compression_method, output_folder, strPath.c_str());
+			return false;
+		}
+		uint32_t uMode = (3 == (fi.version >> 8)) ? (uint32_t)(fi.external_fa >> 16) : 0;
+		if (!bFolder && S_IFLNK == (uMode & S_IFMT)) {
+			// FASTSIGN (B27): read the target now, create the link once every file is out.
+			if (fi.uncompressed_size == 0 || fi.uncompressed_size > PATH_MAX) {
+				ZLog::ErrorV(">>> Zip: a symlink has no target or one that is too long: %s/%s\n", output_folder, strPath.c_str());
+				return false;
+			}
+			if (UNZ_OK != unzOpenCurrentFile(uFile)) {
+				return false;
+			}
+			char szTarget[PATH_MAX + 1] = { 0 };
+			int n = unzReadCurrentFile(uFile, szTarget, PATH_MAX);
+			if (UNZ_CRCERROR == unzCloseCurrentFile(uFile) || n <= 0 || (uint64_t)n != fi.uncompressed_size || strlen(szTarget) != (size_t)n) {
+				ZLog::ErrorV(">>> Zip: a symlink is damaged: %s/%s\n", output_folder, strPath.c_str());
+				return false;
+			}
+			if (bPayloadOnly) {
+				mapLinks[strPath] = szTarget;
+				arrLinks.push_back(strPath);
+			} else {
+				ZLog::WarnV(">>> Zip: left out a symlink: %s\n", strPath.c_str());
+			}
 			return true;
 		}
 		if (bFolder) {
@@ -315,12 +514,34 @@ bool Zip::_Extract(const char* zip_file, const char* output_folder)
 		}
 		return true;
 	});
+	if (!bOK) {
+		return false;
+	}
+
+	for (const string& strLink : arrLinks) {
+		const string& strTarget = mapLinks[strLink];
+		if (!LinkStaysInside(mapLinks, strLink, strTarget)) {
+			ZLog::ErrorV(">>> Zip: this symlink points outside the app (%s): %s/%s\n", strTarget.c_str(), output_folder, strLink.c_str());
+			return false;
+		}
+		string strFile = strRoot + "/" + strLink;
+		string strFolder = strFile;
+		ZFile::PathRemoveFileSpec(strFolder);
+		if (!ZFile::CreateFolder(strFolder.c_str())) {
+			return false;
+		}
+		if (0 != symlink(strTarget.c_str(), strFile.c_str())) {
+			ZLog::ErrorV(">>> Zip: can't create this symlink (%s): %s\n", strerror(errno), strFile.c_str());
+			return false;
+		}
+	}
+	return true;
 }
 
-bool Zip::Extract(const char* zip_file, const char* output_folder)
+bool Zip::Extract(const char* zip_file, const char* output_folder, bool bPayloadOnly)
 {
 	ZFile::RemoveFolder(output_folder);
-	if (!_Extract(zip_file, output_folder)) {
+	if (!_Extract(zip_file, output_folder, bPayloadOnly)) {
 		ZFile::RemoveFolder(output_folder);
 		return false;
 	}

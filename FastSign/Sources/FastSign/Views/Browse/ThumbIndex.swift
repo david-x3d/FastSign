@@ -259,14 +259,15 @@ struct ThumbIndex: View {
     }
 
     private func count(_ shelf: CategoryShelf) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            // Plex Mono digits are 0.667 em tall against SF's 0.705 em caps: 18 pt digits stand as tall as
-            // 17 pt SF capitals (11.98 pt on device), so the count matches the title's cap height.
-            Text(shelf.count, format: .number)
-                .font(.custom(Mono.regular, size: 18, relativeTo: .body))
+        // 3 pt plus the chevron's own sidebearing matches the word space (6.3 pt, measured on device).
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            // One SF run, not Mono digits beside SF words: the Mono's wide sidebearings left the number, the word
+            // and the chevron as three loose pieces. Tabular digits keep the rolling count steady.
+            Text("\(shelf.count.formatted()) \(shelf.count == 1 ? "app" : "apps")")
+                .font(.body)
+                .monospacedDigit()
                 .contentTransition(.numericText(value: Double(shelf.count)))
                 .redacted(reason: model.catalogue.fullyLoaded ? [] : .placeholder)
-            Text(shelf.count == 1 ? "app" : "apps").font(.body)
             Image(systemName: "chevron.forward").font(.system(.footnote, weight: .semibold))
         }
         .foregroundStyle(Color.white.opacity(0.62))

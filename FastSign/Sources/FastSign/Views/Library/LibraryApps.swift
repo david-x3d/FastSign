@@ -100,14 +100,14 @@ private struct NeedRow: View {
             switch need.action {
             case .update(let build, _):
                 Button("Update") { model.get(build) }
-                    .buttonStyle(RowButtonStyle(lime: lime))
+                    .buttonStyle(RowButtonStyle(lime: lime && !need.clearsData))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                     .disabled(model.isBusy)
                     .accessibilityLabel("Update \(app.name)")
             case .reinstall:
                 Button("Reinstall") { model.reinstall(app) }
-                    .buttonStyle(RowButtonStyle())
+                    .buttonStyle(RowButtonStyle(lime: false))   // never lime: it may need a delete first (clearsData)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                     .disabled(model.isBusy)

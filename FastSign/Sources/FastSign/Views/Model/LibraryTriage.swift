@@ -71,6 +71,17 @@ struct LibraryTriage {
             if case .update(_, true) = action { return true }
             return false
         }
+        /// The action replaces a copy from another team (or one whose team is unknown): iOS won't install over it,
+        /// so it has to be deleted first, data and all. Such an action is never the lime one.
+        var clearsData: Bool {
+            switch action {
+            case .update(_, let keeps): !keeps
+            case .reinstall: !keepsData
+            case nil: false
+            }
+        }
+        /// Same team as the active certificate (AppModel.updateKeepsData).
+        var keepsData = true
     }
 
     struct Group: Identifiable {
@@ -146,25 +157,29 @@ extension AppModel {
                 switch state {
                 case .revoked(let on):
                     let when = on.map { " on " + Pass.shortDate($0) } ?? ""
-                    return .init(app: app, kind: .revoked, reason: "Stopped opening\(when). Its certificate was revoked",
-                                 action: deadAction(app, update: newer, keeps: keeps, signer: signer), signer: signer)
+                    let action = deadAction(app, update: newer, keeps: keeps, signer: signer)
+                    return .init(app: app, kind: .revoked,
+                                 reason: Self.withTeamNote("Stopped opening\(when). Its certificate was revoked", action, keeps),
+                                 action: action, signer: signer, keepsData: keeps)
                 case .ended(let on):
+                    let action = deadAction(app, update: newer, keeps: keeps, signer: signer)
                     return .init(app: app, kind: .ended,
-                                 reason: "Stopped opening on \(Pass.shortDate(on)). Its certificate ended",
-                                 action: deadAction(app, update: newer, keeps: keeps, signer: signer), signer: signer)
+                                 reason: Self.withTeamNote("Stopped opening on \(Pass.shortDate(on)). Its certificate ended", action, keeps),
+                                 action: action, signer: signer, keepsData: keeps)
                 default: break
                 }
                 if let newer {
                     return .init(app: app, kind: keeps ? .updateKeepsData : .updateClearsData,
                                  reason: keeps ? "Update ready, keeps your data"
                                                : "Update ready. Delete it first; that clears its data",
-                                 action: .update(newer, keepsData: keeps), signer: signer)
+                                 action: .update(newer, keepsData: keeps), signer: signer, keepsData: keeps)
                 }
                 if case .ending(let end) = state {
                     // Reinstall only helps when the active certificate outlasts the app's own.
                     let outlasts = canSign && active.map { $0.id != signer.key && $0.expires > end } == true
-                    return .init(app: app, kind: .ending, reason: Self.stopsOpening(end, now: now),
-                                 action: outlasts && canReinstall(app) ? .reinstall : nil, signer: signer)
+                    let action: LibraryTriage.Need.Action? = outlasts && canReinstall(app) ? .reinstall : nil
+                    return .init(app: app, kind: .ending, reason: Self.withTeamNote(Self.stopsOpening(end, now: now), action, keeps),
+                                 action: action, signer: signer, keepsData: keeps)
                 }
                 return nil
             }()
@@ -196,6 +211,13 @@ extension AppModel {
         guard activeCanSign, activeCertificate?.id != signer.key else { return nil }
         if let update { return .update(update, keepsData: keeps) }
         return canReinstall(app) ? .reinstall : nil
+    }
+
+    /// The other-team Update row's honesty for any action that replaces another team's copy: iOS refuses to
+    /// install over it, so say it must be deleted first and that this clears its data.
+    static func withTeamNote(_ reason: String, _ action: LibraryTriage.Need.Action?, _ keeps: Bool) -> String {
+        guard action != nil, !keeps else { return reason }
+        return reason + ". Delete it first; that clears its data"
     }
 
     /// "Stops opening today", "tomorrow", "in 6 days" (calendar days, so 11 pm tomorrow is still tomorrow).

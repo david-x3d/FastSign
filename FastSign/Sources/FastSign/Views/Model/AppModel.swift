@@ -130,7 +130,7 @@ final class AppModel {
     init(engine: any SigningEngine = EngineFactory.make()) {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
-        library = Disk.load([InstalledApp].self, "library.json") ?? []
+        library = Disk.loadList(InstalledApp.self, "library.json") ?? []
         indexLibrary()
         refreshEngine()
         showOnboarding = certificates.isEmpty && !prefs.skippedCertificate

@@ -470,8 +470,24 @@ enum Disk {
     }
 
     static func load<T: Decodable>(_ type: T.Type, _ name: String, in place: Place = .documents) -> T? {
-        guard let data = try? Data(contentsOf: url(name, in: place)) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        let u = url(name, in: place)
+        guard let data = try? Data(contentsOf: u) else { return nil }
+        if let v = try? JSONDecoder().decode(T.self, from: data) { return v }
+        LibraryStorage.quarantine(u)   // E10: set aside, so the next save can't destroy it
+        return nil
+    }
+
+    /// E10: a list keeps every record that still decodes; the original is kept aside when any were dropped.
+    static func loadList<T: Decodable>(_ type: T.Type, _ name: String, in place: Place = .documents) -> [T]? {
+        let u = url(name, in: place)
+        guard let data = try? Data(contentsOf: u) else { return nil }
+        if let v = try? JSONDecoder().decode([T].self, from: data) { return v }
+        guard let partial = LibraryStorage.decodeList(T.self, from: data) else {
+            LibraryStorage.quarantine(u)
+            return nil
+        }
+        LibraryStorage.quarantine(u, keepOriginal: true)
+        return partial.items
     }
 
     static func save<T: Encodable>(_ value: T, _ name: String, in place: Place = .documents) {

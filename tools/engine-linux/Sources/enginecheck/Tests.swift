@@ -287,6 +287,7 @@ func runTests(work: URL) throws -> Int32 {
     }
 
     try runHardenTests(t, work: work)   // harden branch: B7 and friends (HardenTests.swift)
+    try runStorageTests(t, work: work)  // B25, D7, E10 (StorageTests.swift)
 
     print("\(t.count - t.failures)/\(t.count) passed")
     return t.failures == 0 ? 0 : 1

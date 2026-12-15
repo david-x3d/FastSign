@@ -23,6 +23,8 @@ final class LiveEngine: SigningEngine {
 
     @ObservationIgnored private let store = CertificateStore.shared
     @ObservationIgnored private var current: InstallRun?
+    /// B25: the Imports/<uuid> folder the current Get reads, kept when newer imports clear old ones.
+    @ObservationIgnored private var importInUse: String?
     @ObservationIgnored private static let activeKey = "engine.activeCertificate"
 
     init() {
@@ -158,21 +160,32 @@ final class LiveEngine: SigningEngine {
 
     func importIPA(_ url: URL) async throws -> (local: URL, inspection: AppInspection) {
         let dir = Self.importsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        var keep: Set<String> = [dir.lastPathComponent]
+        if let importInUse { keep.insert(importInUse) }
+        let imports = Self.importsDir
         let local: URL = try await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
+            // B25: imports nothing can use any more go first, so they never add up.
+            LibraryStorage.pruneImports(imports, keeping: keep, olderThan: LibraryStorage.importGrace)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             var name = url.lastPathComponent
             if !name.lowercased().hasSuffix(".ipa") { name = (name as NSString).deletingPathExtension + ".ipa" }
             let dest = dir.appendingPathComponent(name)
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            var copyError: Error?
-            var coordError: NSError?
-            // copyItem clones on APFS, so even big IPAs copy instantly when they're on the same volume.
-            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
-                do { try fm.copyItem(at: readURL, to: dest) } catch { copyError = error }
-            }
-            if copyError != nil || coordError != nil || !fm.fileExists(atPath: dest.path) {
+            // D7: one copy at a time, retried when the provider is busy.
+            do {
+                try await LibraryStorage.copyIn(to: dest) { dest in
+                    var copyError: Error?
+                    var coordError: NSError?
+                    // copyItem clones on APFS, so even big IPAs copy instantly when they're on the same volume.
+                    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
+                        do { try FileManager.default.copyItem(at: readURL, to: dest) } catch { copyError = error }
+                    }
+                    if let e = copyError ?? coordError { throw e }
+                    if !FileManager.default.fileExists(atPath: dest.path) { throw CocoaError(.fileReadNoSuchFile) }
+                }
+            } catch {
                 try? fm.removeItem(at: dir)
                 throw EngineError(message: "Couldn't read \(url.lastPathComponent). Choose the file again.")
             }
@@ -381,6 +394,9 @@ final class LiveEngine: SigningEngine {
         }
         let paths = store.paths(cert.id)
         let password = store.password(cert.id)
+        if case .local(let url) = source, url.path.hasPrefix(Self.importsDir.path) {
+            importInUse = url.deletingLastPathComponent().lastPathComponent
+        }
         // From the tap, while FastSign is in the foreground: continued processing on iOS 26+, else a grace
         // period. Notification permission is asked once the Get is underway (InstallRun.perform).
         var hasDownload = false
@@ -417,6 +433,8 @@ final class LiveEngine: SigningEngine {
             || u.lastPathComponent.hasPrefix("cert-import-") {
             try? FileManager.default.removeItem(at: u)
         }
+        // B25: no imported IPA is referred to across launches (the inspector and the Get live in memory).
+        LibraryStorage.pruneImports(importsDir)
     }
 }
 

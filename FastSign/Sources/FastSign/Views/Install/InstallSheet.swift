@@ -8,10 +8,20 @@ struct InstallSheet: View {
     let session: InstallSession
     @State private var showSteps = false
 
+    /// Library > Appearance > Install screen. DEBUG builds also take `-FSInstallStyle ring|fullColour`.
+    private var style: Preferences.InstallStyle {
+        #if DEBUG
+        if let raw = UserDefaults.standard.string(forKey: "FSInstallStyle"), let s = Preferences.InstallStyle(rawValue: raw) {
+            return s
+        }
+        #endif
+        return model.prefs.installStyle
+    }
+
     var body: some View {
         let phase = session.phase
         NavigationStack {
-            RingInstallView(session: session, showSteps: $showSteps)
+            RingInstallView(session: session, style: style, showSteps: $showSteps)
                 // System bar buttons: Liquid Glass on iOS 26, plain bar items before.
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -125,8 +135,13 @@ private struct RingInstallView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     let session: InstallSession
+    let style: Preferences.InstallStyle
     @Binding var showSteps: Bool
     @State private var promptHint = false
+
+    /// Full colour puts the app's colour behind everything, so lime never appears on it: the ring and Open turn
+    /// white. A failure drains the field to graphite, where lime is fine again.
+    private var full: Bool { style == .fullColour }
     @State private var copied = false
 
     var body: some View {
@@ -143,8 +158,12 @@ private struct RingInstallView: View {
 
             ZStack(alignment: .top) {
                 PaletteReader(url: session.request.iconURL, data: session.request.iconPNG) { palette in
-                    HeroGlow(palette: palette, centre: CGPoint(x: full.width / 2, y: centre), size: full)
-                        .opacity(phase == .failed ? 0 : 1)
+                    if self.full {
+                        ColourField(palette: palette, drained: phase == .failed)
+                    } else {
+                        HeroGlow(palette: palette, centre: CGPoint(x: full.width / 2, y: centre), size: full)
+                            .opacity(phase == .failed ? 0 : 1)
+                    }
                 }
 
                 hero(scale: scale, waiting: waiting, phase: phase, width: m.textWidth)
@@ -171,6 +190,8 @@ private struct RingInstallView: View {
             .offset(x: -ins.leading, y: -ins.top)
         }
         .background(Theme.canvas.ignoresSafeArea())
+        // White type on the colour field in either appearance.
+        .environment(\.colorScheme, full ? .dark : scheme)
         .task(id: session.phase == .waiting) {
             // iOS 27 can't tell us if the alert was dismissed, so offer it again after a beat.
             promptHint = false
@@ -220,8 +241,9 @@ private struct RingInstallView: View {
         let failed = session.phase == .failed
         return ZStack {
             HeroRing(progress: session.progress,
-                         arc: failed ? Color.primary.opacity(0.28) : (scheme == .dark ? Theme.lime : Theme.limeText),
-                         track: Color.primary.opacity(0.1),
+                         arc: failed ? Color.primary.opacity(0.28)
+                             : full ? Color.white : (scheme == .dark ? Theme.lime : Theme.limeText),
+                         track: Color.primary.opacity(full ? 0.2 : 0.1),
                          lineWidth: InstallMetrics.stroke)
             AppIcon(url: session.request.iconURL, data: session.request.iconPNG, size: InstallMetrics.icon)
                 .saturation(failed ? 0 : 1)
@@ -301,7 +323,7 @@ private struct RingInstallView: View {
             Group {
             switch phase {
             case .done:
-                InstallButton(title: "Open", prominent: true) {
+                InstallButton(title: "Open", prominent: true, fill: full ? .white : Theme.lime) {
                     model.open(session.request.options.bundleID ?? session.request.bundleID)
                     model.dismissSession()
                 }
@@ -330,6 +352,7 @@ private struct RingInstallView: View {
 struct InstallButton: View {
     let title: String
     let prominent: Bool
+    var fill: Color = Theme.lime
     let action: () -> Void
 
     var body: some View {
@@ -345,7 +368,7 @@ struct InstallButton: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
-                .tint(Theme.lime)
+                .tint(fill)
             } else {
                 Button(action: action) {
                     label.frame(maxWidth: .infinity, minHeight: InstallButton.labelHeight)
@@ -358,7 +381,7 @@ struct InstallButton: View {
             Button(action: action) {
                 label.frame(maxWidth: .infinity, minHeight: InstallMetrics.button).contentShape(Capsule())
             }
-            .buttonStyle(FlatCapsuleStyle(prominent: prominent))
+            .buttonStyle(FlatCapsuleStyle(prominent: prominent, fill: fill))
         }
     }
 
@@ -407,10 +430,11 @@ struct NumberText: View {
 
 private struct FlatCapsuleStyle: ButtonStyle {
     let prominent: Bool
+    let fill: Color
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(prominent ? Color.black : Color.primary)
-            .background(Capsule().fill(prominent ? Theme.lime : Theme.raised))
+            .background(Capsule().fill(prominent ? fill : Theme.raised))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Theme.snappy, value: configuration.isPressed)
     }
@@ -434,6 +458,24 @@ struct HeroRing: View {
                 .opacity(progress > 0.004 ? 1 : 0)
                 .animation(Theme.smooth, value: progress)
         }
+    }
+}
+
+/// Full colour style: the app's colour fills the screen, darker towards the bottom so white type and the glass
+/// buttons keep their contrast. Failure drains it to graphite.
+private struct ColourField: View {
+    let palette: IconPalette?
+    let drained: Bool
+
+    var body: some View {
+        let c = (palette ?? .neutral).dominant.field(maxBrightness: 0.6)
+        let top = drained ? Color(white: 0.16) : c.color
+        let bottom = drained ? Color(white: 0.06) : Color(red: c.r * 0.38, green: c.g * 0.38, blue: c.b * 0.38)
+        LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.5), value: drained)
+            .animation(Theme.smooth, value: palette)
+            .accessibilityHidden(true)
     }
 }
 

@@ -26,6 +26,26 @@ struct Preferences: Codable, Sendable {
     var skippedCertificate = false
     var appearance: Appearance = .dark
     var options: [String: SignOptions] = [:] // remembered per original bundle ID
+    var installStyle: InstallStyle = .ring   // F13: Library > Appearance > Install screen
+
+    enum InstallStyle: String, Codable, CaseIterable, Sendable {
+        case ring, fullColour
+        var title: String {
+            switch self { case .ring: "Ring"; case .fullColour: "Full colour" }
+        }
+    }
+
+    init() {}
+
+    /// Every key is optional, so a field added later never resets the rest of someone's preferences.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hasInstalledOnce = try c.decodeIfPresent(Bool.self, forKey: .hasInstalledOnce) ?? false
+        skippedCertificate = try c.decodeIfPresent(Bool.self, forKey: .skippedCertificate) ?? false
+        appearance = (try? c.decodeIfPresent(Appearance.self, forKey: .appearance)) ?? .dark
+        options = (try? c.decodeIfPresent([String: SignOptions].self, forKey: .options)) ?? [:]
+        installStyle = (try? c.decodeIfPresent(InstallStyle.self, forKey: .installStyle)) ?? .ring
+    }
 
     enum Appearance: String, Codable, CaseIterable, Sendable {
         case dark, light, system

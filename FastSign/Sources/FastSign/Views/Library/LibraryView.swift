@@ -147,6 +147,21 @@ struct LibraryView: View {
             .padding(.leading, 20)
             .padding(.trailing, 8)
             .frame(minHeight: 50)
+            Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 20)
+            HStack {
+                Text("Install screen")
+                Spacer()
+                Picker("Install screen", selection: Binding(get: { model.prefs.installStyle },
+                                                            set: { v in model.updatePrefs { $0.installStyle = v } })) {
+                    ForEach(Preferences.InstallStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .tint(.secondary)
+            }
+            .padding(.leading, 20)
+            .padding(.trailing, 8)
+            .frame(minHeight: 50)
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .padding(.horizontal, Theme.margin)

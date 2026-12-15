@@ -421,6 +421,8 @@ struct CustomiseEditor: View {
                 }
             }
         }
+        // The app's tint is .primary (white in dark), which made an ON switch a white pill with a white knob.
+        .tint(.green)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(minHeight: 52)

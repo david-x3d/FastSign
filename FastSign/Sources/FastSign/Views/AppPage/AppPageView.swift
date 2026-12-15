@@ -140,7 +140,10 @@ struct AppPageView: View {
     }
 
     @ViewBuilder private func editor(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
-        if let binding = Binding($draft) {
+        // Not Binding($draft): that force-unwraps, and the editor still renders while it fades out after Get or Done
+        // has cleared the draft. Fall back to the last value so the fading editor reads something real.
+        if let current = draft {
+            let binding = Binding(get: { draft ?? current }, set: { if draft != nil { draft = $0 } })
             CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL,
                             extensions: build.inspection?.extensions ?? [], moreOpen: $moreOpen, hero: hero,
                             get: { editorGet(build: build) })
@@ -234,7 +237,8 @@ struct AppPageView: View {
                 .padding(.top, 12)
         }
 
-        FactStrip(facts: facts(build, group: group))
+        // No card behind the facts: a rounded rect under the Get capsule read as two clashing shapes.
+        FactStrip(facts: facts(build, group: group), fill: .clear)
             .padding(.horizontal, margin)
             .padding(.top, 24)
     }

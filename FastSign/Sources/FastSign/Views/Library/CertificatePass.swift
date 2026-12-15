@@ -86,6 +86,8 @@ struct CertificatePass: View {
     var printing: PassPrinting? = nil
     /// Library's fan: only the front card wears the seal; the cards behind show days left there instead.
     var showsSeal = true
+    /// Library's open fan: the type line counts the card's apps ("Ad hoc, 5 apps"). Replaces the type line.
+    var kindLine: String? = nil
     @ScaledMetric(relativeTo: .largeTitle) private var figure: CGFloat = 56
 
     var body: some View {
@@ -96,7 +98,7 @@ struct CertificatePass: View {
                     Text(Pass.holder(certificate))
                         .font(.title2.bold())
                         .lineLimit(2)
-                    Text(detail.map { certificate.kind.title + " \u{00B7} " + $0 } ?? certificate.kind.title)
+                    Text(kindLine ?? detail.map { certificate.kind.title + " \u{00B7} " + $0 } ?? certificate.kind.title)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

@@ -115,6 +115,11 @@ extension AppModel {
         return AppSigner(pick)
     }
 
+    /// Apps per signing certificate id (the fan's "Ad hoc, 5 apps").
+    var appCounts: [String: Int] {
+        library.reduce(into: [:]) { counts, app in counts[signer(for: app).key, default: 0] += 1 }
+    }
+
     /// The active certificate can sign right now.
     var activeCanSign: Bool {
         activeCertificate.map(CertificateFan.usable) ?? false

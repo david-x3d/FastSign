@@ -191,7 +191,7 @@ struct CertificateFan: View {
     /// The front keeps its seal; cards behind show days left in Mono where the seal was, crossfading on a switch.
     @ViewBuilder private func face(_ c: Certificate, front: Bool) -> some View {
         if Self.usable(c) || front {
-            CertificatePass(certificate: c, showsSeal: front)
+            CertificatePass(certificate: c, showsSeal: front, kindLine: kindLine(c))
                 .overlay(alignment: .topTrailing) {
                     FanDays(certificate: c)
                         .opacity(front ? 0 : 1)
@@ -199,7 +199,21 @@ struct CertificateFan: View {
                         .padding(.trailing, Theme.margin)
                 }
         } else {
-            FanDeadCard(certificate: c)
+            FanDeadCard(certificate: c, kindLine: kindLine(c))
+        }
+    }
+
+    /// Open, each card counts the apps it signed (library apps r1, D): "Ad hoc, 5 apps", "Development, no apps".
+    private func kindLine(_ c: Certificate) -> String? {
+        guard open else { return nil }
+        return c.kind.title + ", " + Self.apps(model.appCounts[c.id] ?? 0)
+    }
+
+    static func apps(_ n: Int) -> String {
+        switch n {
+        case 0: "no apps"
+        case 1: "1 app"
+        default: "\(n) apps"
         }
     }
 
@@ -403,10 +417,11 @@ struct CertificateFan: View {
         case .ended: ", ended on " + Pass.shortDate(c.expires) + ", can't sign"
         default: ", \(d) \(d == 1 ? "day" : "days") left"
         }
-        guard front else { return head + state }
+        let carries = open ? ", " + Self.apps(model.appCounts[c.id] ?? 0) : ""
+        guard front else { return head + carries + state }
         let more = model.certificates.count - 1
         let tail = more > 0 ? " \(more) more." : ""
-        return open ? head + state + ", signs new installs"
+        return open ? head + carries + state + ", signs new installs"
                     : "Certificates. " + head + state + ", signs new installs." + tail
     }
 
@@ -433,7 +448,8 @@ struct CertificateFan: View {
     #if DEBUG
     /// `-FSLens library-fan-open`: the fan opens by itself once the lens's fake certificates are in.
     private func openForLens() async {
-        guard UserDefaults.standard.string(forKey: "FSLens") == "library-fan-open" else { return }
+        let lens = UserDefaults.standard.string(forKey: "FSLens")
+        guard lens == "library-fan-open" || lens == "library-apps-fan" else { return }
         for _ in 0..<300 where !model.lensFixture { try? await Task.sleep(for: .milliseconds(100)) }
         guard model.lensFixture else { return }
         try? await Task.sleep(for: .milliseconds(900))
@@ -518,6 +534,7 @@ private struct FanDays: View {
 /// at 45 %, no seal, and what happened in words. It can't sign, so it can't be chosen.
 struct FanDeadCard: View {
     let certificate: Certificate
+    var kindLine: String? = nil
 
     var body: some View {
         let revoked = certificate.revoked == true
@@ -529,7 +546,7 @@ struct FanDeadCard: View {
                     Text(Pass.holder(certificate))
                         .font(.title2.bold())
                         .lineLimit(2)
-                    Text(certificate.kind.title)
+                    Text(kindLine ?? certificate.kind.title)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

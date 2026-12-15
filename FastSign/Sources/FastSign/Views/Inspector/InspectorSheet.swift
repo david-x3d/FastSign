@@ -118,7 +118,7 @@ struct InspectorSheet: View {
             Button {
                 model.installImported(local: local, inspection: inspection, secondCopy: true)
             } label: {
-                Text("Install Second Copy")
+                Text("Install a Copy")
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity)
             }

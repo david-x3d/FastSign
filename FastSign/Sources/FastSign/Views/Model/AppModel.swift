@@ -26,6 +26,9 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
     var certificateID: String? = nil
     var signerName: String? = nil
     var signerExpires: Date? = nil
+    /// What it was signed with, so the page can tell when a Customise hasn't been applied yet. nil before.
+    var options: SignOptions? = nil
+    var iconID: String? { options?.iconID }
 }
 
 struct Preferences: Codable, Sendable {
@@ -325,7 +328,7 @@ final class AppModel {
         // The feed's IPA hash, when known: the engine checks the download against it before signing.
         opts.expectedSHA256 = b.facts?.sha256.flatMap(Self.sha256Hex)
         return InstallRequest(source: .remote(b.downloadURL),
-                              title: catalogue.displayName(for: b.bundleID, fallback: NameCleaner.base(b.rawName)),
+                              title: opts.displayName ?? catalogue.displayName(for: b.bundleID, fallback: NameCleaner.base(b.rawName)),
                               subtitle: catalogue.variant(of: b),
                               bundleID: b.bundleID, version: b.version, sizeBytes: b.size,
                               iconURL: catalogue.iconURL(for: b), iconPNG: nil, sourceName: b.sourceName,
@@ -360,9 +363,8 @@ final class AppModel {
         s.signer = activeCertificate     // a switch mid-install mustn't change whose app it is
         session = s
         showInstallSheet = true
-        var remembered = request.options
-        remembered.expectedSHA256 = nil
-        updatePrefs { $0.options[request.bundleID.lowercased()] = remembered }
+        // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
+        saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
 
         let stream = engine.install(request.source, title: request.title, options: request.options)
         installTask = Task { [weak self] in
@@ -431,6 +433,9 @@ final class AppModel {
     /// installs, opens apps or writes to disk while it's on.
     @ObservationIgnored private(set) var lensFixture = false
 
+    /// `-FSLens customise*`: the app page opens its editor once, in this state (Customise.swift).
+    var customiseLens: String?
+
     /// `-FSLens cert-*`: the Add Certificate sheet's flow, handed over when the sheet appears.
     var importLens: CertImportFlow?
 
@@ -457,6 +462,7 @@ final class AppModel {
         if name.hasPrefix("bg-") { return await openBackgroundLens(name) }
         if name.hasPrefix("library-") { return await openLibraryLens(name) }
         if name.hasPrefix("cert-") { return await openCertificateLens(name) }
+        if name.hasPrefix("customise") { return await openCustomiseLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?
@@ -533,11 +539,18 @@ final class AppModel {
         let r = s.request
         let installedID = r.options.bundleID ?? r.bundleID
         let signer = s.signer ?? activeCertificate
+        // A copy is any install under another bundle ID: Library shows it as its own app.
+        let isCopy = installedID.caseInsensitiveCompare(r.bundleID) != .orderedSame
+        var signed = r.options
+        signed.expectedSHA256 = nil
         let rec = InstalledApp(installedBundleID: installedID, originalBundleID: r.bundleID, name: r.options.displayName ?? r.title,
                                variant: r.subtitle, version: r.version, sizeBytes: r.sizeBytes ?? s.downloadTotal,
-                               iconURL: r.iconURL, iconPNG: r.iconPNG, sourceName: r.sourceName, downloadURL: r.downloadURL,
-                               teamID: signer?.teamID, secondCopy: r.options.secondCopy, installedAt: .now,
-                               certificateID: signer?.id, signerName: signer.map(Pass.holder), signerExpires: signer?.expires)
+                               iconURL: r.options.iconID == nil ? r.iconURL : nil,
+                               iconPNG: Self.iconPreview(r.options.iconID) ?? r.iconPNG,
+                               sourceName: r.sourceName, downloadURL: r.downloadURL,
+                               teamID: signer?.teamID, secondCopy: isCopy, installedAt: .now,
+                               certificateID: signer?.id, signerName: signer.map(Pass.holder), signerExpires: signer?.expires,
+                               options: signed)
         library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
         library.insert(rec, at: 0)
         Disk.save(library, "library.json")
@@ -602,15 +615,19 @@ final class AppModel {
     }
 
     func installImported(local: URL, inspection: AppInspection, secondCopy: Bool) {
-        var options = rememberedOptions(for: inspection.bundleID)
-        options.secondCopy = secondCopy
+        var options = customisation(for: inspection.bundleID)
         if secondCopy {
-            options.bundleID = inspection.bundleID + ".copy"
-            options.displayName = inspection.name + " 2"
-        } else {
-            options.bundleID = nil
-            options.displayName = nil
+            let copy = newCopy(of: inspection.bundleID, name: inspection.name)
+            options = copy.remembered ?? SignOptions()
+            options.bundleID = copy.bundleID
+            options.displayName = copy.name
+            options.secondCopy = true
+            options.notifications = false
         }
+        installImported(local: local, inspection: inspection, options: options)
+    }
+
+    func installImported(local: URL, inspection: AppInspection, options: SignOptions) {
         inbound = nil
         let req = InstallRequest(source: .local(local), title: options.displayName ?? inspection.name, subtitle: nil,
                                  bundleID: inspection.bundleID, version: inspection.version, sizeBytes: inspection.sizeBytes,

@@ -11,6 +11,10 @@ struct AppPageView: View {
     @State private var checked = false
     @State private var showAllBuilds = false
     @State private var showTitle = false
+    /// Customise: the page itself becomes the editor while this is set.
+    @State private var draft: CustomiseDraft?
+    @State private var moreOpen = false
+    @Namespace private var hero
 
     private var group: AppGroup? { model.catalogue.group(for: route.groupKey) }
 
@@ -42,10 +46,22 @@ struct AppPageView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(draft != nil)
+        .toolbar(draft == nil ? .automatic : .hidden, for: .tabBar)
         .toolbar {
+            if draft != nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { cancelEditing() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { finishEditing() }
+                        .fontWeight(.semibold)
+                        .disabled(!draftValid)
+                }
+            }
             // The name joins the bar once the hero has scrolled away (iOS 18+).
             ToolbarItem(placement: .principal) {
-                if let group {
+                if let group, draft == nil {
                     HStack(spacing: 8) {
                         AppIcon(url: group.iconURL ?? build?.iconURL, size: 24)
                         Text(group.name).font(.headline).lineLimit(1)
@@ -54,14 +70,100 @@ struct AppPageView: View {
                     .accessibilityHidden(!showTitle)
                 }
             }
-            if let url = build?.appURL {
+            if draft == nil, let group, let build {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel("Share")
+                    moreMenu(group: group, build: build)
                 }
             }
         }
+        #if DEBUG
+        .task(id: build?.id) { await customiseLens() }
+        #endif
     }
+
+    // MARK: ••• menu and Customise
+
+    private func moreMenu(group: AppGroup, build: CatalogueBuild) -> some View {
+        Menu {
+            Button("Customise", systemImage: "paintbrush") { startEditing(group: group, build: build, copy: false) }
+            Button("Install a Copy", systemImage: "plus.square.on.square") { startEditing(group: group, build: build, copy: true) }
+            if let url = build.appURL {
+                ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+            if model.isCustomised(build.bundleID) {
+                Divider()
+                Button("Reset to Original", systemImage: "arrow.uturn.backward") {
+                    withAnimation(Theme.smooth) { model.resetCustomisation(build.bundleID) }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("More")
+    }
+
+    private func startEditing(group: AppGroup, build: CatalogueBuild, copy: Bool) {
+        var d = CustomiseDraft(originalID: build.bundleID, originalName: group.name, originalVersion: build.version,
+                               remembered: model.customisation(for: build.bundleID))
+        if copy {
+            let c = model.newCopy(of: build.bundleID, name: group.name)
+            d = CustomiseDraft(originalID: build.bundleID, originalName: group.name, originalVersion: build.version,
+                               remembered: c.remembered ?? SignOptions())
+            d.bundleID = c.bundleID
+            d.name = c.name
+            d.suggestedCopyName = c.name
+        }
+        withAnimation(Theme.smooth) { draft = d }
+    }
+
+    private var draftValid: Bool {
+        guard let d = draft else { return false }
+        return model.bundleIDProblem(d) == nil && CustomiseRules.isValidVersion(d.version.trimmed) && !d.name.trimmed.isEmpty
+    }
+
+    private func cancelEditing() {
+        if let d = draft { model.discardIcon(d.iconID) }
+        withAnimation(Theme.smooth) { draft = nil; moreOpen = false }
+    }
+
+    private func finishEditing() {
+        guard let d = draft, draftValid else { return }
+        model.commit(d)
+        withAnimation(Theme.smooth) { draft = nil; moreOpen = false }
+    }
+
+    private func editorGet(build: CatalogueBuild) {
+        guard let d = draft, draftValid else { return }
+        model.get(build, draft: d)
+        withAnimation(Theme.smooth) { draft = nil; moreOpen = false }
+    }
+
+    @ViewBuilder private func editor(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
+        if let binding = Binding($draft) {
+            CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL,
+                            extensions: build.inspection?.extensions ?? [], moreOpen: $moreOpen, hero: hero,
+                            get: { editorGet(build: build) })
+                .padding(.horizontal, margin)
+                .padding(.top, 8)
+                .transition(.opacity)
+        }
+    }
+
+    #if DEBUG
+    /// `-FSLens customise`, `customise-more`, `customise-copy`, `customise-notifs-off` (AppModel.openCustomiseLens).
+    private func customiseLens() async {
+        guard let lens = model.customiseLens, draft == nil, let group, let build else { return }
+        model.customiseLens = nil
+        try? await Task.sleep(for: .milliseconds(700))
+        let copy = lens == "customise-copy" || lens == "customise-notifs-off"
+        startEditing(group: group, build: build, copy: copy)
+        if lens == "customise-more" || lens == "customise-notifs-off" {
+            try? await Task.sleep(for: .milliseconds(500))
+            withAnimation(Theme.smooth) { moreOpen = true }
+        }
+    }
+    #endif
 
     private func page(group: AppGroup, build: CatalogueBuild) -> some View {
         ScrollViewReader { proxy in
@@ -73,7 +175,12 @@ struct AppPageView: View {
                     }
                 }
                 Group {
-                    if layout.columns {
+                    if draft != nil {
+                        // iPad too: one centred column, the editor needs no details beside it.
+                        editor(group: group, build: build, margin: layout.margin)
+                            .frame(maxWidth: layout.columns ? 560 : .infinity)
+                            .frame(maxWidth: .infinity)
+                    } else if layout.columns {
                         columns(group: group, build: build, pick: pick)
                     } else {
                         VStack(spacing: 0) {
@@ -89,7 +196,15 @@ struct AppPageView: View {
                 .padding(.bottom, 40)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .modifier(TitleOnScroll(show: $showTitle, threshold: 200))
+            .onChange(of: moreOpen) { _, open in
+                guard open else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    withAnimation(Theme.smooth) { proxy.scrollTo("more", anchor: .top) }
+                }
+            }
         }
         .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") {
             checked = false
@@ -151,10 +266,13 @@ struct AppPageView: View {
     // MARK: Hero
 
     private func hero(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
-        VStack(spacing: 6) {
-            AppIcon(url: group.iconURL ?? build.iconURL, size: 112)
+        let custom = model.customisation(for: build.bundleID)
+        return VStack(spacing: 6) {
+            AppIcon(url: custom.iconID == nil ? group.iconURL ?? build.iconURL : nil, data: AppModel.iconPreview(custom.iconID), size: 112)
+                .id(custom.iconID ?? "original")
+                .matchedGeometryEffect(id: "icon", in: hero)
                 .padding(.bottom, 10)
-            Text(group.name)
+            Text(custom.displayName ?? group.name)
                 .font(.title.bold())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -171,8 +289,11 @@ struct AppPageView: View {
     }
 
     @ViewBuilder private func subtitle(build: CatalogueBuild, groupName: String) -> some View {
-        // Just the build. "Best Pick" already said itself on Browse.
-        if let variant = model.catalogue.variant(of: build) {
+        // Just the build. "Best Pick" already said itself on Browse. A customised app says so in words.
+        let variant = model.catalogue.variant(of: build)
+        if model.isCustomised(build.bundleID) {
+            Text(variant.map { "\($0), customised" } ?? "Customised")
+        } else if let variant {
             Text(variant)
         }
     }
@@ -292,6 +413,9 @@ struct PrimaryGetButton: View {
                 }
                 .onTapGesture { model.showInstallSheet = true }
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            case .open where model.needsReapply(build.bundleID):
+                // Customised since it was installed: Get re-signs it with the new choices.
+                PrimaryButton(title: "Reinstall", enabled: !blocked) { model.get(build) }
             case .open:
                 PrimaryButton(title: "Open") { model.open(build.bundleID) }
             case .update:

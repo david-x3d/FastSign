@@ -99,7 +99,7 @@ private struct NeedRow: View {
         } else {
             switch need.action {
             case .update(let build, _):
-                Button("Update") { model.get(build) }
+                Button("Update") { model.update(app, to: build) }
                     .buttonStyle(RowButtonStyle(lime: lime && !need.clearsData))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())

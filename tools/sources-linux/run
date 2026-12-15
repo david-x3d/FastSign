@@ -1,0 +1,21 @@
+#!/bin/sh
+# Source parser tests on Linux (the iOS toolkit).
+#   tools/sources-linux/run         every check against the fixtures in tools/sources-linux/fixtures
+#   tools/sources-linux/run real    also fetch a few public AltStore sources once (read-only, at most 20 MB each)
+#                                   into .ios-cache/source-samples (never committed) and parse them; prints counts only
+set -e
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+args=/work/tools/sources-linux/fixtures
+if [ "$1" = real ]; then
+    dir="$repo/.ios-cache/source-samples"
+    mkdir -p "$dir"
+    for pair in "utm https://alt.getutm.app" \
+                "sidecommunity https://community-apps.sidestore.io/sidecommunity.json" \
+                "feather https://raw.githubusercontent.com/claration/Feather/refs/heads/main/app-repo.json" \
+                "provenance https://provenance-emu.com/apps.json"; do
+        set -- $pair
+        curl -sSL --proto '=https' --max-time 20 --max-filesize 20971520 -o "$dir/$1.json" "$2" || echo "fetch failed: $1"
+    done
+    args="$args /work/.ios-cache/source-samples"
+fi
+exec "$repo/bin/ios" "cd /work/tools/sources-linux && swift run -c release --scratch-path /work/.ios-cache/sources-linux sourcecheck $args"

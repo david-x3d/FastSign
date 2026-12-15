@@ -1,0 +1,13 @@
+{
+  "name": "Mixed Bag",
+  "apps": [
+    "this is not an app",
+    {"name": "No Bundle", "versions": [{"version": "1.0", "downloadURL": "https://example.com/a.ipa"}]},
+    {"name": "No Download", "bundleIdentifier": "com.example.nodl", "versions": [{"version": "1.0"}]},
+    {"name": "Plain HTTP", "bundleIdentifier": "com.example.http", "versions": [{"version": "1.0", "downloadURL": "http://example.com/h.ipa"}]},
+    {"name": 12345, "bundleIdentifier": "com.example.numbername", "versions": [{"version": 2, "downloadURL": "https://example.com/n.ipa", "size": "huge"}]},
+    {"name": "Good One", "bundleIdentifier": "com.example.good", "versions": [{"version": "1.0.1", "downloadURL": "https://example.com/good.ipa", "size": 4096}, "junk", null]},
+    null,
+    {"name": "Spaces In ID", "bundleIdentifier": "com example spaces", "versions": [{"version": "1", "downloadURL": "https://example.com/s.ipa"}]}
+  ]
+}

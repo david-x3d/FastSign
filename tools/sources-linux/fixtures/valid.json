@@ -1,0 +1,45 @@
+{
+  "name": "Nightfall Repo",
+  "identifier": "dev.nightfall.repo",
+  "subtitle": "Builds from the Nightfall team",
+  "iconURL": "https://nightfall.example/icon.png",
+  "website": "https://nightfall.example",
+  "tintColor": "#5b8cff",
+  "featuredApps": ["dev.nightfall.reader"],
+  "apps": [
+    {
+      "name": "Nightfall Reader",
+      "bundleIdentifier": "dev.nightfall.reader",
+      "developerName": "Nightfall",
+      "subtitle": "Read anything",
+      "localizedDescription": "A reader.",
+      "iconURL": "https://nightfall.example/reader.png",
+      "tintColor": "#ffffff",
+      "screenshotURLs": ["https://nightfall.example/s1.png"],
+      "appPermissions": {"entitlements": [], "privacy": {}},
+      "versions": [
+        {"version": "1.9.0", "date": "2026-11-01T10:00:00Z", "downloadURL": "https://nightfall.example/reader-1.9.0.ipa", "size": 1000, "minOSVersion": "16.0"},
+        {"version": "1.10.0", "buildVersion": "41", "date": "2026-12-01T10:00:00-07:00", "localizedDescription": "Fixes", "downloadURL": "https://nightfall.example/reader-1.10.0.ipa", "size": "52428800", "minOSVersion": "17.0"},
+        {"version": "1.10.0", "buildVersion": "40", "date": "2026-11-28", "downloadURL": "https://nightfall.example/reader-1.10.0-b40.ipa", "size": 52000000}
+      ]
+    },
+    {
+      "name": "Nightfall Notes",
+      "bundleIdentifier": "dev.nightfall.notes",
+      "developerName": "Nightfall",
+      "iconURL": "https://nightfall.example/notes.png",
+      "versions": [
+        {"version": "3.0", "date": "2026-10-10", "downloadURL": "https://nightfall.example/notes-3.0.ipa", "size": 2048.0}
+      ]
+    },
+    {
+      "name": "Nightfall Notes",
+      "bundleIdentifier": "dev.nightfall.notes",
+      "developerName": "Nightfall",
+      "versions": [
+        {"version": "3.1", "date": "2026-12-10", "downloadURL": "https://nightfall.example/notes-3.1.ipa"}
+      ]
+    }
+  ],
+  "news": [{"title": "Hello", "identifier": "n1", "caption": "x", "date": "2026-12-01"}]
+}

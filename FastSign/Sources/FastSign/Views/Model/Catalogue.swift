@@ -21,6 +21,8 @@ struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
     var feedID: String?
     var displayName: String?      // the app's real name, decided server-side
     var facts: BuildFacts?        // from the IPA itself, before download
+    /// The user-added source this build came from (SourceRecord.id); nil for FastSign's own catalogue.
+    var sourceID: String? = nil
 
     var groupKey: String { bundleID.lowercased() }
 

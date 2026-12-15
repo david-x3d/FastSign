@@ -69,7 +69,7 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         self.id = id
         self.name = name
         self.builds = builds
-        iconURL = builds.first(where: { $0.iconURL != nil })?.iconURL
+        iconURL = Self.bestIcon(builds)
         var v: [String: String?] = [:]
         v.reserveCapacity(builds.count)
         for b in builds {
@@ -77,6 +77,46 @@ struct AppGroup: Identifiable, Hashable, Sendable {
             if v[key] == nil { v[key] = .some(NameCleaner.cleanVariant(rawName: b.rawName, source: b.sourceName, groupName: name)) }
         }
         variants = v
+    }
+
+    /// The app's real icon, not whatever a repo pasted in: Apple's own artwork (512 px) first, then FastSign's
+    /// channel icons, then repo icons, and stock-image sites last. Within a tier, the URL most builds use.
+    static func bestIcon(_ builds: [CatalogueBuild]) -> URL? {
+        var counts: [URL: Int] = [:]
+        for b in builds { if let u = b.iconURL { counts[u, default: 0] += 1 } }
+        return counts.min { a, b in
+            let ta = iconTier(a.key), tb = iconTier(b.key)
+            return ta != tb ? ta < tb : (a.value != b.value ? a.value > b.value : a.key.absoluteString < b.key.absoluteString)
+        }?.key
+    }
+
+    static func iconTier(_ url: URL) -> Int {
+        let host = url.host()?.lowercased() ?? ""
+        if host.hasSuffix("mzstatic.com") { return 0 }
+        if host == "fastsign.dev" { return 1 }
+        if ["vecteezy.com", "duckduckgo.com", "wikimedia.org", "imgur.com", "pngtree.com", "freepik.com", "flaticon.com",
+            "pinimg.com", "pngwing.com", "iconfinder.com", "icons8.com", "twimg.com"].contains(where: { host.hasSuffix($0) }) { return 3 }
+        return 2
+    }
+
+    /// One row per distinct build (same cleaned name and version), for "Other builds". Of each set, the one with the
+    /// newest app version (then the newest upload). Order follows the group (newest first).
+    func distinctBuilds(excluding current: CatalogueBuild?) -> [CatalogueBuild] {
+        func key(_ b: CatalogueBuild) -> String { (variant(of: b) ?? "").lowercased() }
+        let skip = current.map(key)
+        var best: [String: CatalogueBuild] = [:]
+        var order: [String] = []
+        for b in builds {
+            let k = key(b)
+            if k == skip { continue }
+            if let have = best[k] {
+                if VersionOrder.compare(b, have) > 0 { best[k] = b }
+            } else {
+                best[k] = b
+                order.append(k)
+            }
+        }
+        return order.compactMap { best[$0] }
     }
 
     /// The cleaned variant depends only on the raw name and source (plus the group name).
@@ -386,16 +426,134 @@ enum NameCleaner {
     }
 
     static func cleanVariant(rawName: String, source: String, groupName: String) -> String? {
-        let clean = stripSourceSuffix(rawName, source: source)
-        if clean.caseInsensitiveCompare(groupName) == .orderedSame { return nil }
-        let prefixParen = groupName + " ("
-        if clean.hasPrefix(prefixParen), clean.hasSuffix(")") {
-            return String(clean.dropFirst(prefixParen.count).dropLast())
+        label(rawName: rawName, groupName: groupName, source: source)?.text
+    }
+
+    /// A build's own name and version, without uploader noise: "YTKACE (1.2.2) - Bonus Tweaks (IPAVault) iOS 16+"
+    /// -> YTKACE 1.2.2. nil when the build is the plain app (its own version is then the app's version).
+    struct Label: Hashable, Sendable {
+        var name: String
+        var version: String?
+        var text: String { version.map { "\(name) \($0)" } ?? name }
+    }
+
+    static func label(rawName: String, groupName: String, source: String) -> Label? {
+        let group = groupName.trimmingCharacters(in: .whitespaces)
+        var s = Rx.dashes.replace(rawName.replacingOccurrences(of: "_", with: " "), with: " - ")
+            .trimmingCharacters(in: .whitespaces)
+        if !group.isEmpty, s.range(of: group, options: [.caseInsensitive, .anchored]) != nil {
+            let rest = s.dropFirst(group.count).trimmingCharacters(in: .whitespaces)
+            if rest.hasPrefix("("), rest.hasSuffix(")") {
+                s = String(rest.dropFirst().dropLast())          // "YouTube (YTKACE 1.2.0)"
+            } else if rest.hasPrefix("- ") || s.dropFirst(group.count).hasPrefix(": ") {
+                // "YouTube - YTKACE" is a tweak; "Game - Idle RPG" is the store subtitle.
+                let tail = rest.drop { $0 == "-" || $0 == ":" || $0 == " " }
+                let tweakish = !tail.contains(" ") || tail.contains("+") || tail.rangeOfCharacter(from: .decimalDigits) != nil
+                s = tweakish ? String(tail) : group
+            }
         }
-        if clean.lowercased().hasPrefix(groupName.lowercased() + " ") {
-            return String(clean.dropFirst(groupName.count + 1)).trimmingCharacters(in: .whitespaces)
+        // "Twitter (NFB 7.4.1)" in the X group: an old app name in front of the tweak and its version.
+        if let open = s.firstIndex(of: "("), s.hasSuffix(")"), s[..<open].trimmingCharacters(in: .whitespaces).split(separator: " ").count == 1,
+           s[..<open].rangeOfCharacter(from: .decimalDigits) == nil {
+            let inner = s[s.index(after: open)..<s.index(before: s.endIndex)]
+            if inner.rangeOfCharacter(from: .decimalDigits) != nil, inner.contains(where: { $0.isLetter }),
+               Rx.version.firstMatch(String(inner)).map({ !$0.before.trimmingCharacters(in: .whitespaces).isEmpty }) == true {
+                s = String(inner)
+            }
         }
-        return clean
+        if !group.isEmpty { s = removing("for " + group, from: s) }
+        s = Rx.noise.replace(s, with: " ")
+        if source.count > 2 { s = removing(source, from: s) }
+        s = tidy(s)
+        var version: String?
+        if let m = Rx.version.firstMatch(s) {
+            var v = m.group
+            s = tidy(m.before + " " + Rx.stray.replace(m.after, with: " "))
+            v = Rx.prerelease.replace(v, with: " $1 ").lowercased()
+            v = Rx.buildSuffix.replace(v, with: " b$1")
+            version = v.split(separator: " ").joined(separator: " ")
+        }
+        if s.isEmpty || norm(s) == norm(group) { return nil }
+        return Label(name: s, version: version)
+    }
+
+    /// Every whole-word, case-insensitive occurrence of `phrase` replaced by a space.
+    private static func removing(_ phrase: String, from text: String) -> String {
+        var s = text
+        var from = s.startIndex
+        while let r = s.range(of: phrase, options: .caseInsensitive, range: from..<s.endIndex) {
+            let before = r.lowerBound == s.startIndex || !(s[s.index(before: r.lowerBound)].isLetter || s[s.index(before: r.lowerBound)].isNumber)
+            let after = r.upperBound == s.endIndex || !(s[r.upperBound].isLetter || s[r.upperBound].isNumber)
+            if before, after {
+                s.replaceSubrange(r, with: " ")
+                from = s.startIndex
+            } else {
+                from = r.upperBound
+            }
+        }
+        return s
+    }
+
+    /// Separators and brackets left behind once noise is gone: "( - x" -> "(x", "x - )" -> "x)", "()" -> "".
+    private static func tidy(_ text: String) -> String {
+        var s = Rx.openSep.replace(text, with: "(")
+        s = Rx.sepClose.replace(s, with: ")")
+        s = Rx.emptyParens.replace(s, with: " ")
+        s = Rx.doubleSep.replace(s, with: " ")
+        s = s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        s = Rx.edgeSep.replace(s, with: "")
+        if s.filter({ $0 == "(" }).count != s.filter({ $0 == ")" }).count {
+            s = s.replacingOccurrences(of: "(", with: " ").replacingOccurrences(of: ")", with: " ")
+                .split(separator: " ").joined(separator: " ")
+        }
+        if s.hasPrefix("("), s.hasSuffix(")"), s.filter({ $0 == "(" }).count == 1 {
+            s = String(s.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        return s
+    }
+}
+
+/// Precompiled patterns for NameCleaner.label (it runs once per build when the catalogue is built).
+private enum Rx {
+    static let dashes = make("\\s[\u{2013}\u{2014}]\\s")
+    static let noise = make("(?<!\\w)(?:" + [
+        "\\+\\s*bonus tweaks", "bonus tweaks", "not patched", "patched", "cracked", "original", "only!*", "no plugins",
+        "downgraded to [\\d.]+", "(?:for\\s+)?ios\\s?(?:sdk\\s?)?\\d+(?:\\.\\d+)?\\+?(?:\\s+support)?", "legacy support",
+        "ipavault", "mrdrvt\\d*", "drifty(?:winds)?", "spy_g", "iosdecrypted", "hazel's eeveespotify ipas", "_?cypwn",
+        "-\\s*v\\d+\\.\\d+(?:\\.\\d+)?(?=\\s|\\)|$)",
+    ].joined(separator: "|") + ")(?!\\w)")
+    static let version = make("(?<![\\w.])v?(\\d+(?:\\.\\d+)+(?:\\s?-?b\\d+|b|[-. ]?(?:beta|alpha|rc)(?:[ .]?\\d+)?)?)(?![\\w.])")
+    /// A second version after the build's own is the base app's ("EeveeSpotify-5.8.8-9.0.26"): dropped.
+    static let stray = make("-?(?<![\\w.])\\d+(?:\\.\\d+)+(?![\\w.])")
+    static let prerelease = make("[-. ]?(beta|alpha|rc)[ .]?")
+    static let buildSuffix = make("\\s?-?b(\\d+)$")
+    static let openSep = make("\\(\\s*[-+|\u{00B7}:,\\s]*")
+    static let sepClose = make("[-+|\u{00B7}:,\\s]*\\)")
+    static let emptyParens = make("\\(\\s*\\)")
+    static let doubleSep = make("\\s+[-+|\u{00B7},]\\s*(?=[-+|\u{00B7},])")
+    static let edgeSep = make("^[\\s\\-+|\u{00B7}:,]+|[\\s\\-+|\u{00B7}:,]+$")
+
+    static func make(_ pattern: String) -> NSRegularExpression {
+        // Patterns are literals (or escaped names): a failure here is a programming error.
+        try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+}
+
+private extension NSRegularExpression {
+    func replace(_ s: String, with template: String) -> String {
+        stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
+    }
+
+    func firstGroup(_ s: String) -> String? {
+        guard let m = firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), m.numberOfRanges > 1,
+              let r = Range(m.range(at: 1), in: s) else { return nil }
+        return String(s[r])
+    }
+
+    func firstMatch(_ s: String) -> (group: String, before: String, after: String)? {
+        guard let m = firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let whole = Range(m.range, in: s), let g = Range(m.range(at: 1), in: s) else { return nil }
+        return (String(s[g]), String(s[..<whole.lowerBound]), String(s[whole.upperBound...]))
     }
 }
 

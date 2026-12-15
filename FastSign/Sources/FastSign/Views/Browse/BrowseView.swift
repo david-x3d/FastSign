@@ -2,13 +2,14 @@ import SwiftUI
 
 struct BrowseView: View {
     @Environment(AppModel.self) private var model
-    @State private var path = NavigationPath()
+    @Environment(\.pageLayout) private var layout
     @Namespace private var zoom
     /// The category the thumb index shows. Remembered on this phone only (a convenience, not state that matters).
     @AppStorage("browse.category") private var category = "social"
 
     var body: some View {
-        NavigationStack(path: $path) {
+        @Bindable var model = model
+        NavigationStack(path: $model.browsePath) {
             ScrollView {
                 PageHeader(title: "Browse")
                 content
@@ -24,8 +25,8 @@ struct BrowseView: View {
             .navigationDestination(for: CategoryRoute.self) { route in
                 CategoryPageView(slug: route.slug) { next in
                     withAnimation(Theme.smooth) { category = next }
-                    if !path.isEmpty { path.removeLast() }
-                    path.append(CategoryRoute(slug: next))
+                    if !model.browsePath.isEmpty { model.browsePath.removeLast() }
+                    model.browsePath.append(CategoryRoute(slug: next))
                 }
             }
             .navigationDestination(for: ListRoute.self) { list in
@@ -38,7 +39,7 @@ struct BrowseView: View {
             .onChange(of: model.pendingAppBundleID) { _, id in
                 guard let id else { return }
                 model.pendingAppBundleID = nil
-                path.append(AppRoute(groupKey: id.lowercased()))
+                model.browsePath.append(AppRoute(groupKey: id.lowercased()))
             }
             #if DEBUG
             .task { await lens() }
@@ -70,30 +71,28 @@ struct BrowseView: View {
                         .padding(.bottom, Theme.groupGap)
                 }
                 if !c.categories.isEmpty {
-                    ThumbIndex(selected: $category)
-                        .padding(.bottom, Theme.groupGap)
-                }
-                let top = c.trending.filter { $0.build != nil }.prefix(5)
-                if !top.isEmpty {
-                    NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Top this week", chevron: true) }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 4)
-                    VStack(spacing: 0) {
-                        ForEach(Array(top.enumerated()), id: \.element.id) { i, item in
-                            topRow(item, last: i == top.count - 1)
-                        }
+                    if layout.regular {
+                        // iPad, regular: the sidebar holds the categories by name, so Browse shows their shelves
+                        // without the thumb index (round 2, decision 1).
+                        CategoryShelves()
+                            .padding(.bottom, Theme.groupGap)
+                    } else {
+                        ThumbIndex(selected: $category)
+                            .padding(.bottom, Theme.groupGap)
                     }
-                    .padding(.horizontal, Theme.margin)
-                    .padding(.bottom, Theme.groupGap)
                 }
-                if !c.latest.isEmpty {
-                    NavigationLink(value: ListRoute.latest) { SectionHeader(title: "Latest", chevron: true) }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 4)
-                    ForEach(Array(c.latest.prefix(10).enumerated()), id: \.element.id) { i, build in
-                        latestRow(build, last: i == min(c.latest.count, 10) - 1)
+                if layout.twoUp {
+                    HStack(alignment: .top, spacing: PageLayout.panelGap) {
+                        VStack(alignment: .leading, spacing: 0) { topThisWeek }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        VStack(alignment: .leading, spacing: 0) { latest }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
-                    .padding(.horizontal, Theme.margin)
+                    .padding(.horizontal, layout.margin)
+                    .environment(\.pageLayout, PageLayout(margin: 0, width: layout.width, regular: true))
+                } else {
+                    topThisWeek
+                    latest
                 }
                 if let notice = c.feedNotice {
                     Text(notice)
@@ -105,6 +104,37 @@ struct BrowseView: View {
             }
             .padding(.bottom, 24)
             .transition(.opacity)
+        }
+    }
+
+    /// The five most downloaded this week, each with its count.
+    @ViewBuilder private var topThisWeek: some View {
+        let top = model.catalogue.trending.filter { $0.build != nil }.prefix(5)
+        if !top.isEmpty {
+            NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Top this week", chevron: true) }
+                .buttonStyle(.plain)
+                .padding(.bottom, 4)
+            VStack(spacing: 0) {
+                ForEach(Array(top.enumerated()), id: \.element.id) { i, item in
+                    topRow(item, last: i == top.count - 1)
+                }
+            }
+            .padding(.horizontal, layout.margin)
+            .padding(.bottom, Theme.groupGap)
+        }
+    }
+
+    /// The ten newest builds.
+    @ViewBuilder private var latest: some View {
+        let c = model.catalogue
+        if !c.latest.isEmpty {
+            NavigationLink(value: ListRoute.latest) { SectionHeader(title: "Latest", chevron: true) }
+                .buttonStyle(.plain)
+                .padding(.bottom, 4)
+            ForEach(Array(c.latest.prefix(10).enumerated()), id: \.element.id) { i, build in
+                latestRow(build, last: i == min(c.latest.count, 10) - 1)
+            }
+            .padding(.horizontal, layout.margin)
         }
     }
 
@@ -120,12 +150,15 @@ struct BrowseView: View {
                     }
                     .buttonStyle(PressScale())
                     .modifier(ZoomSource(id: build.groupKey, namespace: zoom))
-                    .containerRelativeFrame(.horizontal) { w, _ in max(0, w - 40) }
+                    // iPad, regular: two across, each (content - 16) / 2.
+                    .containerRelativeFrame(.horizontal) { w, _ in
+                        layout.regular ? max(0, (w - Theme.margin) / 2) : max(0, w - 40)
+                    }
                 }
             }
             .scrollTargetLayout()
         }
-        .contentMargins(.horizontal, Theme.margin, for: .scrollContent)
+        .contentMargins(.horizontal, layout.margin, for: .scrollContent)
         .modifier(OnePageAtATime())
     }
 
@@ -177,7 +210,7 @@ struct BrowseView: View {
         category = rest
         guard push else { return }
         for _ in 0..<300 where !model.catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
-        path.append(CategoryRoute(slug: rest))
+        model.browsePath.append(CategoryRoute(slug: rest))
     }
     #endif
 }
@@ -226,6 +259,7 @@ struct BestPickBanner: View {
 
 struct TrendingListView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
@@ -247,7 +281,7 @@ struct TrendingListView: View {
                     }
                 }
             }
-            .padding(.horizontal, Theme.margin)
+            .padding(.horizontal, layout.margin)
         }
         .background(Theme.canvas)
         .navigationTitle("Trending")
@@ -257,6 +291,7 @@ struct TrendingListView: View {
 
 struct LatestListView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
@@ -273,7 +308,7 @@ struct LatestListView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, Theme.margin)
+            .padding(.horizontal, layout.margin)
         }
         .background(Theme.canvas)
         .navigationTitle("Latest")

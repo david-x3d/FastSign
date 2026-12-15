@@ -3,6 +3,10 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPad in a regular window: the install shows as a centred form sheet. Chosen when it
+    /// opens and held while it's up, so a resize never re-presents it. Always false on iPhone.
+    @State private var installAsSheet = false
 
     var body: some View {
         @Bindable var model = model
@@ -22,24 +26,38 @@ struct RootView: View {
                 // Back in the foreground: revalidate the feed (it checks at most every few minutes).
                 if phase == .active { Task { await model.catalogue.revalidate() } }
             }
-            .fullScreenCover(isPresented: $model.showInstallSheet, onDismiss: { model.endedSessionClosed() }) {
+            .fullScreenCover(isPresented: Binding(get: { model.showInstallSheet && !installAsSheet },
+                                                  set: { model.showInstallSheet = $0 }),
+                             onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
                     InstallSheet(session: session)
                 }
+            }
+            .modifier(PadInstallSheet(isPresented: Binding(get: { model.showInstallSheet && installAsSheet },
+                                                           set: { model.showInstallSheet = $0 })))
+            .onChange(of: sizeClass, initial: true) { _, _ in
+                if !model.showInstallSheet { installAsSheet = Device.isPad && sizeClass == .regular }
+            }
+            .onChange(of: model.showInstallSheet) { _, shown in
+                if !shown { installAsSheet = Device.isPad && sizeClass == .regular }
             }
             .fullScreenCover(isPresented: $model.showOnboarding) {
                 WelcomeView()
             }
             .sheet(isPresented: $model.showCertificateSheet) {
                 NavigationStack { CertificateImportView(initialFiles: []) }
+                    .padSheet()
             }
             .sheet(item: $model.inbound) { inbound in
-                switch inbound {
-                case .ipa(let local, let inspection):
-                    InspectorSheet(local: local, inspection: inspection)
-                case .certificate(let files):
-                    NavigationStack { CertificateImportView(initialFiles: files) }
+                Group {
+                    switch inbound {
+                    case .ipa(let local, let inspection):
+                        InspectorSheet(local: local, inspection: inspection)
+                    case .certificate(let files):
+                        NavigationStack { CertificateImportView(initialFiles: files) }
+                    }
                 }
+                .padSheet()
             }
             .alert("Couldn't open that", isPresented: Binding(get: { model.importError != nil },
                                                              set: { if !$0 { model.importError = nil } })) {
@@ -64,11 +82,14 @@ struct RootView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: model.getTaps)
             .sensoryFeedback(.success, trigger: model.successes)
             .sensoryFeedback(.warning, trigger: model.warnings)
+            .modifier(WindowDrop())
     }
 
     @ViewBuilder private var tabs: some View {
         @Bindable var model = model
-        if #available(iOS 18, *) {
+        if #available(iOS 18, *), Device.isPad {
+            PadTabView()
+        } else if #available(iOS 18, *) {
             TabView(selection: $model.tab) {
                 Tab("Browse", systemImage: "square.grid.2x2.fill", value: AppTab.browse) { BrowseView() }
                 Tab("Library", systemImage: "square.stack.3d.up.fill", value: AppTab.library) { LibraryView() }
@@ -95,12 +116,14 @@ struct RootView: View {
 /// above it as a bottom accessory (like Music's mini player); tap to bring the install screen back.
 private struct MinimiseTabBar: ViewModifier {
     @Environment(AppModel.self) private var model
+    /// iPad with the sidebar showing: the install rides at the sidebar's foot instead (PadTabView).
+    var inSidebar = false
 
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
             content
                 .tabBarMinimizeBehavior(.onScrollDown)
-                .tabViewBottomAccessory(isEnabled: model.session != nil && !model.showInstallSheet) {
+                .tabViewBottomAccessory(isEnabled: model.session != nil && !model.showInstallSheet && !inSidebar) {
                     InstallAccessory()
                 }
         } else if #available(iOS 26, *) {
@@ -152,6 +175,125 @@ private struct GlassPanel: ViewModifier {
             content.glassEffect(.regular, in: shape)
         } else {
             content.background(.regularMaterial, in: shape)
+        }
+    }
+}
+
+// MARK: - iPad (direction A, Sidebar)
+
+/// The iPad's tab view: the phone's three tabs plus a sidebar-only Categories section. `.sidebarAdaptable` turns it
+/// into a sidebar in a regular window and back into the phone's bottom tab bar in a compact one (the sidebar-only
+/// categories then hide). It's one TabView whatever the width, so a resize keeps every tab's state.
+@available(iOS 18, *)
+private struct PadTabView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The tab bar is showing as the sidebar (reported by the tab content, which is where SwiftUI says it).
+    @State private var sidebarShown = false
+
+    var body: some View {
+        @Bindable var model = model
+        TabView(selection: $model.tab) {
+            Tab("Browse", systemImage: "square.grid.2x2.fill", value: AppTab.browse) {
+                BrowseView().modifier(PadTabContent(sidebarShown: $sidebarShown))
+            }
+            Tab("Library", systemImage: "square.stack.3d.up.fill", value: AppTab.library) {
+                LibraryView().modifier(PadTabContent(sidebarShown: $sidebarShown))
+            }
+            Tab(value: AppTab.search, role: .search) {
+                SearchView().modifier(PadTabContent(sidebarShown: $sidebarShown))
+            }
+            // Round 2, decision 1: on iPad the categories live here, by name, and each opens its shelf.
+            TabSection("Categories") {
+                ForEach(model.catalogue.tabShelves) { shelf in
+                    Tab(shelf.label, systemImage: shelf.symbol, value: AppTab.category(shelf.id)) {
+                        CategoryTab(slug: shelf.id).modifier(PadTabContent(sidebarShown: $sidebarShown))
+                    }
+                    .tabPlacement(.sidebarOnly)
+                }
+            }
+            .tabPlacement(.sidebarOnly)
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .modifier(MinimiseTabBar(inSidebar: sidebarShown))
+        .tabViewSidebarBottomBar {
+            if model.session != nil && !model.showInstallSheet {
+                InstallAccessory()
+                    .frame(height: 56)
+                    .glassCapsule()
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: sizeClass) { _, size in
+            if size == .compact { foldCategoryIntoBrowse() }
+        }
+    }
+
+    /// Narrowed to compact with a sidebar category open: the phone has no sidebar, so Browse takes the category's
+    /// page and the app pages above it, and the tab bar shows Browse. Widening again leaves them on Browse.
+    private func foldCategoryIntoBrowse() {
+        guard case .category(let slug) = model.tab else { return }
+        var path = NavigationPath()
+        path.append(CategoryRoute(slug: slug))
+        for route in model.categoryPaths[slug] ?? [] { path.append(route) }
+        model.categoryPaths[slug] = nil
+        model.browsePath = path
+        model.tab = .browse
+    }
+}
+
+/// One tab's content on iPad: measures its PageLayout and reports whether the tab bar is the sidebar.
+@available(iOS 18, *)
+private struct PadTabContent: ViewModifier {
+    @Environment(\.tabBarPlacement) private var placement
+    @Binding var sidebarShown: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(PageLayoutReader())
+            .onChange(of: placement == .sidebar, initial: true) { _, shown in sidebarShown = shown }
+    }
+}
+
+/// A sidebar category: its shelf (the category page) as the root of its own stack.
+private struct CategoryTab: View {
+    @Environment(AppModel.self) private var model
+    let slug: String
+
+    var body: some View {
+        NavigationStack(path: Binding(get: { model.categoryPaths[slug] ?? [] },
+                                      set: { model.categoryPaths[slug] = $0 })) {
+            CategoryPageView(slug: slug) { next in
+                // Up next: the next category's own sidebar row, or Browse when it's one of the few beyond seven
+                // that only Browse's menu reaches.
+                if model.catalogue.tabShelves.contains(where: { $0.id == next }) {
+                    model.tab = .category(next)
+                } else {
+                    var path = NavigationPath()
+                    path.append(CategoryRoute(slug: next))
+                    model.browsePath = path
+                    model.tab = .browse
+                }
+            }
+                .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
+        }
+    }
+}
+
+/// iPad, regular window: the install as a centred form sheet. iPhone: nothing (the full-screen cover stays).
+private struct PadInstallSheet: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        if Device.isPad {
+            content.sheet(isPresented: $isPresented, onDismiss: { model.endedSessionClosed() }) {
+                if let session = model.session {
+                    InstallSheet(session: session).padSheet()
+                }
+            }
+        } else {
+            content
         }
     }
 }

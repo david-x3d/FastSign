@@ -140,10 +140,11 @@ struct WelcomeView: View {
                         .foregroundStyle(Theme.limeText)
                         .accessibilityHidden(true)
                         .padding(.bottom, 24)
-                    Text("Get any app on this iPhone")
+                    Text(Device.isPad ? "Get any app on this iPad" : "Get any app on this iPhone")
                         .font(.largeTitle.bold())
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Signed with your own developer certificate, right here on the phone.")
+                    Text(Device.isPad ? "Signed with your own developer certificate, right here on the iPad."
+                                      : "Signed with your own developer certificate, right here on the phone.")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .padding(.top, 12)
@@ -156,8 +157,21 @@ struct WelcomeView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 8)
+                .modifier(PadReadableWidth())
                 .background(Theme.canvas)
             }
+        }
+    }
+}
+
+/// iPad: the welcome keeps a phone-like 560 pt column, centred, instead of a title and a lime button stretched
+/// across the whole screen. iPhone: nothing.
+private struct PadReadableWidth: ViewModifier {
+    func body(content: Content) -> some View {
+        if Device.isPad {
+            content.frame(maxWidth: 560).frame(maxWidth: .infinity)
+        } else {
+            content
         }
     }
 }

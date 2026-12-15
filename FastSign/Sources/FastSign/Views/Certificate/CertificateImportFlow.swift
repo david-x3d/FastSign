@@ -12,6 +12,8 @@ struct StagedFile: Hashable, Sendable {
     var isZip: Bool { ext == "zip" || ext == "esigncert" }
     var isIdentity: Bool { ["p12", "pfx", "pem", "key"].contains(ext) }
     var isProfile: Bool { ext == "mobileprovision" || ext == "provisionprofile" }
+    /// A picked folder, staged as a copy of just the files worth reading (IntakeFolder).
+    var isFolder = false
 }
 
 enum CertStaging {
@@ -20,7 +22,9 @@ enum CertStaging {
     }
 
     /// Copies each file under its own name (names can carry the password: "pass 1234.p12"). A file we can't copy,
-    /// or one too large to be a certificate, is passed through so the engine names the problem.
+    /// or one too large to be a certificate, is passed through so the engine names the problem. A folder is copied
+    /// as just its wanted files, structure kept ("Pass 1234/cert.p12"), while its security scope is open: the
+    /// picker's scope covers everything inside it and ends here, so nothing reads the original again.
     nonisolated static func stage(_ urls: [URL]) -> [StagedFile] {
         var out: [StagedFile] = []
         for url in urls {
@@ -28,6 +32,13 @@ enum CertStaging {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             var staged: URL?
             var error: NSError?
+            if IntakeFolder.isFolder(url) {
+                NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { readURL in
+                    staged = copyFolder(readURL, name: url.lastPathComponent)
+                }
+                out.append(StagedFile(url: staged ?? url, name: url.lastPathComponent, isFolder: true))
+                continue
+            }
             NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { readURL in
                 let size = (try? readURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 guard size <= CertificateIntake.maxInputBytes else { return }
@@ -47,6 +58,21 @@ enum CertStaging {
             try FileManager.default.copyItem(at: url, to: dest)
             return dest
         } catch { return nil }
+    }
+
+    /// The folder's wanted files (IntakeFolder.entries) under root/<uuid>/<name>/, nil when none could be copied.
+    nonisolated static func copyFolder(_ url: URL, name: String) -> URL? {
+        let entries = IntakeFolder.entries(url)
+        let dest = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            .appending(path: name.isEmpty ? "folder" : name, directoryHint: .isDirectory)
+        let fm = FileManager.default
+        do { try fm.createDirectory(at: dest, withIntermediateDirectories: true) } catch { return nil }
+        for e in entries {
+            let to = dest.appending(path: e.relative)
+            try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.copyItem(at: e.url, to: to)
+        }
+        return dest
     }
 
     /// Files dragged onto the sheet: the provider's file is only valid inside its callback, so copy it there.
@@ -96,6 +122,8 @@ final class CertImportFlow {
     /// Bumps on every problem shown, so a repeated wrong password still buzzes.
     private(set) var problemCount = 0
     private(set) var files: [StagedFile] = []
+    /// Certificate links pasted on the empty sheet. Sent with the files.
+    private(set) var links: [URL] = []
     /// The engine asked for a password at least once, so it's sent from now on.
     private(set) var passwordAsked = false
     var password = ""
@@ -119,9 +147,15 @@ final class CertImportFlow {
     /// Run the script as soon as the sheet appears (cert-minted plays the print).
     var lensAutoRun = false
 
-    func setLens(files names: [String], phase: Phase, password: String = "", asked: Bool = false) {
+    /// A name ending in "/" is a folder.
+    func setLens(files names: [String], links: [URL] = [], phase: Phase, password: String = "", asked: Bool = false) {
         isLens = true
-        files = names.map { StagedFile(url: URL(fileURLWithPath: "/lens").appending(path: $0), name: $0) }
+        files = names.map { n in
+            let folder = n.hasSuffix("/")
+            let name = folder ? String(n.dropLast()) : n
+            return StagedFile(url: URL(fileURLWithPath: "/lens").appending(path: name), name: name, isFolder: folder)
+        }
+        self.links = links
         self.phase = phase
         self.password = password
         passwordAsked = asked
@@ -141,6 +175,7 @@ final class CertImportFlow {
     var problem: CertificateImportProblem? { if case .problem(let p) = phase { p } else { nil } }
     var asksPassword: Bool { [.needsPassword, .wrongPassword].contains(problem?.kind) }
     var hasZip: Bool { files.contains(where: \.isZip) }
+    var hasInput: Bool { !files.isEmpty || !links.isEmpty }
 
     /// This iPhone's ID, only when certain (CERT-IMPORT.md "This iPhone's ID").
     var udid: String? {
@@ -171,6 +206,25 @@ final class CertImportFlow {
         skipLocked = false
         choice = nil
         await run()
+    }
+
+    /// A pasted link starts afresh or joins what's already picked, like files do.
+    func add(links new: [URL]) async {
+        guard !new.isEmpty else { return }
+        if let p = problem, !p.keepsFiles { resetFiles() }
+        if isMinted { return }
+        for u in new where !links.contains(u) { links.append(u) }
+        skipLocked = false
+        choice = nil
+        await run()
+    }
+
+    /// A problem found before the engine is asked (nothing to paste). Buzzes like the engine's own.
+    func show(_ p: CertificateImportProblem) {
+        generation += 1
+        unlocking = false
+        problemCount += 1
+        withAnimation(Theme.smooth) { phase = .problem(p) }
     }
 
     func unlock() async {
@@ -210,6 +264,7 @@ final class CertImportFlow {
     private func resetFiles() {
         let old = files
         files = []
+        links = []
         chosen = nil
         password = ""
         passwordAsked = false
@@ -224,12 +279,13 @@ final class CertImportFlow {
     }
 
     private func run(inPlace: Bool = false) async {
-        guard let importer, !files.isEmpty else { return }
+        guard let importer, hasInput else { return }
         generation += 1
         let g = generation
         if inPlace { unlocking = true } else { withAnimation(Theme.smooth) { phase = .checking } }
-        let request = CertificateImportRequest(files: files.map(\.url), password: passwordAsked ? password : nil,
-                                               choice: choice, skipLocked: skipLocked)
+        let request = CertificateImportRequest(files: files.map(\.url), links: links,
+                                               password: passwordAsked ? password : nil, choice: choice,
+                                               skipLocked: skipLocked)
         let result = await importer(request)
         guard g == generation else { return }
         unlocking = false
@@ -250,6 +306,7 @@ final class CertImportFlow {
             if !p.keepsFiles && p.kind != .couldNotSave && p.kind != .linkUnreachable {
                 // Start again from the next pick, but keep showing which file it was until then.
                 files = []
+                links = []
                 passwordAsked = false
                 choice = nil
                 skipLocked = false

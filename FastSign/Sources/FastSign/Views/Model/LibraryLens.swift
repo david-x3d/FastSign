@@ -5,6 +5,7 @@ import Foundation
 /// in memory only (AppModel.lensFixture), built from real catalogue builds so icons, names and updates are real.
 /// States: full, one, empty, ending, revoked, ended, stack, stack2, settings, nocert, and the certificate fan:
 /// fan-1, fan-2, fan-5 (one revoked, one ended) and fan-open (fan-5, fanned out). See FanLens.swift.
+/// The apps section (D "Triage"): apps-8, apps-needs, apps-40, apps-empty, apps-fan. See LibraryAppsLens.swift.
 extension AppModel {
     func openLibraryLens(_ name: String) async {
         showOnboarding = false
@@ -13,6 +14,7 @@ extension AppModel {
         let light = state.hasSuffix("-light")
         if light { state = String(state.dropLast("-light".count)) }
         for _ in 0..<300 where !catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
+        if state.hasPrefix("apps-") { return openLibraryAppsLens(state) }   // LibraryAppsLens.swift
 
         let team = "QX7M2K4L9A"
         func cert(_ id: String, _ kind: Certificate.Kind, days: Int, revoked: Bool? = false, checkedDaysAgo: Int = 0) -> Certificate {

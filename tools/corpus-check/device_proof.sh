@@ -48,6 +48,10 @@ if mode == "names":
     add("ProofNames/emoji \U0001F355.txt", b"emoji\n")
     add("ProofNames/中文 عربي.txt", b"cjk arabic\n")
     add("ProofNames/link.txt", "emoji \U0001F355.txt".encode(), link=True)
+if mode == "links":
+    add("ProofLinks/real/a.txt", b"through a link\n")
+    add("ProofLinks/dir", b"real", link=True)
+    add("ProofLinks/file.txt", b"real/a.txt", link=True)
 if mode == "pad":
     class Zero:
         def __init__(s, n): s.n = n
@@ -74,7 +78,10 @@ sign "$C/feather.ipa" "$OUT/DP1a-feather-zszip.ipa" "$W/dp1" && python3 -I "$CC/
 
 echo "DP2 feather + non-ASCII names (NFC, NFD, emoji, CJK, Arabic) + a symlink: as zsign does it today, then vzip"
 # The verifier fails DP2a on purpose: without the UTF-8 flag a spec reader decodes the names as CP437 (the finding).
-mutate names "$C/feather.ipa" "$W/dp2-in.ipa"; sign "$W/dp2-in.ipa" "$OUT/DP2a-names-zszip.ipa" "$W/dp2"
+# Since B33 (d02ebf7) fszsign sets the flag, so DP2a is signed with the pre-fix build when it exists (fszsign-base).
+mutate names "$C/feather.ipa" "$W/dp2-in.ipa"
+if [ -x "$SIGNER-base" ]; then SIGNER=$SIGNER-base sign "$W/dp2-in.ipa" "$OUT/DP2a-names-zszip.ipa" "$W/dp2"
+else echo "  DP2a skipped: no $SIGNER-base (a build from before B33)"; sign "$W/dp2-in.ipa" "$W/dp2-unused.ipa" "$W/dp2"; fi
 python3 -I "$CC/vzip.py" write "$W/dp2" "$OUT/DP2b-names-vzip.ipa" 2>>"$W/vzip.log" \
   && python3 -I "$CC/verify.py" "$OUT/DP2b-names-vzip.ipa" -q | tail -1 | sed 's/^/  verify DP2b-names-vzip.ipa: /'
 
@@ -87,6 +94,30 @@ if [ "${1:-}" = "--big" ]; then
   mutate pad "$C/feather.ipa" "$W/dp4-in.ipa" && sign "$W/dp4-in.ipa" "$W/dp4-zs.ipa" "$W/dp4" \
     && python3 -I "$CC/vzip.py" write "$W/dp4" "$OUT/DP4-zip64-vzip.ipa" 2>/dev/null; rm -f "$W/dp4-in.ipa" "$W/dp4-zs.ipa"
 fi
+# Proofs through the app's own Swift pipeline (tools/engine-linux: the real planner, InfoPlistEditor and ZS.zip). Under
+# the test profile (explicit App ID) each keeps its own bundle ID and gets the profile's application-identifier.
+engine() { # NAME OUT ARGS...: signs $W/NAME.ipa through enginecheck and keeps out/app.ipa as OUT
+  local n=$1 o=$2; shift 2
+  IPA_DIR=${W#$ROOT/} KEEP_WORK=1 ENGINE_ARGS="$*" timeout 1800 "$CC/engine_run.sh" "$n" >/dev/null 2>&1
+  local app=$ROOT/build/corpus-check/work/$n.engine/out/app.ipa
+  if [ -f "$app" ]; then mv "$app" "$OUT/$o"; echo "  $o: $(grep -m1 '^OK' "$ROOT/build/corpus-check/engine/$n.log" | cut -c1-90)"
+  else echo "  $o not built: $(grep -m1 -E '^FAIL' "$ROOT/build/corpus-check/engine/$n.log")"; fi
+  rm -rf "$ROOT/build/corpus-check/work/$n.engine"
+}
+if [ -x "$ROOT/.ios-cache/engine-linux/release/enginecheck" ]; then
+  echo "DP8 discord with its encrypted extensions removed (B26 .removeEncryptedExtensions)"
+  if [ -f "$C/discord-enmity.ipa" ]; then cp "$C/discord-enmity.ipa" "$W/dp8.ipa"; engine dp8 DP8-discord-encrypted-removed.ipa --remove-encrypted
+  else echo "  skipped: fetch.sh discord-enmity first"; fi
+  echo "DP9 feather + a folder link and a file link, through the engine"
+  mutate links "$C/feather.ipa" "$W/dp9.ipa" && engine dp9 DP9-feather-symlinks.ipa --tamper
+  echo "DP10 feather with display name 'Fé🍕' (non-BMP: zsign's writer made it CESU-8), Info.plist kept binary"
+  cp "$C/feather.ipa" "$W/dp10.ipa" && engine dp10 DP10-feather-renamed.ipa --tamper --name Fé🍕   # one word: engine_run.sh splits ENGINE_ARGS
+  echo "DP11 DP2's names through the engine's ZS.zip, UTF-8 flag set"
+  cp "$W/dp2-in.ipa" "$W/dp11.ipa" && engine dp11 DP11-names-utf8.ipa --tamper
+  mkdir -p "$OUT/src" && cp "$C/feather.ipa" "$OUT/src/feather.ipa"   # DP12: imported into FastSign itself
+else
+  echo "DP8 to DP11 skipped: build tools/engine-linux first"
+fi
 unset PW
 rm -rf "$W" "$OUT/.verify-tmp"; rm -f "$OUT"/*.log
-( cd "$OUT" && sha256sum *.ipa > SHA256SUMS && ls -la )
+( cd "$OUT" && sha256sum *.ipa src/*.ipa > SHA256SUMS 2>/dev/null; ls -la . src )

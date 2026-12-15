@@ -13,6 +13,8 @@ enum SignPipeline {
         var profile: ProvisioningProfile
         var options: SignOptions
         var checkScheme: String?
+        /// B26: the app uses EncryptedPolicy.current; the Linux harness sets it to build device proof DP8.
+        var encryptedPolicy: EncryptedPolicy = .current
     }
 
     /// The signed app: a STORE zip on disk, or the signed folder (holding Payload/) to serve as a virtual zip.
@@ -80,7 +82,7 @@ enum SignPipeline {
         // Encrypted code: EncryptedPolicy decides, here and in preflight.
         var options = input.options
         let encryptedParts = inspection.encryptedParts ?? []
-        switch EncryptedPolicy.decide(encryptedParts: encryptedParts) {
+        switch EncryptedPolicy.decide(encryptedParts: encryptedParts, policy: input.encryptedPolicy) {
         case .fine: break
         case let .refuse(title, reason, action, _):
             throw fail(title, reason, action, "encrypted: " + encryptedParts.joined(separator: ", "))

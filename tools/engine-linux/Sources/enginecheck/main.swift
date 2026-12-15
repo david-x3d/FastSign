@@ -1,6 +1,6 @@
 import Foundation
 
-// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper]
+// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper] [--remove-encrypted]
 // enginecheck tests WORKDIR
 let a = CommandLine.arguments
 if a.count == 3, a[1] == "tests" { exit(try runTests(work: URL(fileURLWithPath: a[2]))) }
@@ -18,7 +18,7 @@ if a.count >= 3, a[1] == "space" {   // enginecheck space IPA...: the B18 plan, 
     exit(0)
 }
 guard a.count >= 6 else {
-    print("usage: enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper]")
+    print("usage: enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper] [--remove-encrypted]")
     exit(2)
 }
 let ipa = URL(fileURLWithPath: a[1]), p12 = URL(fileURLWithPath: a[2]), password = a[3]
@@ -46,9 +46,11 @@ let cert = Certificate(id: id.sha256, name: id.commonName, teamID: profile.teamI
 
 let t = Date()
 do {
+    var input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: false, work: work, certificate: cert, p12: p12, password: password,
+                                   profileURL: profileURL, profile: profile, options: options, checkScheme: "fsck07")
+    if a.contains("--remove-encrypted") { input.encryptedPolicy = .removeEncryptedExtensions }   // B26, DP8
     let out = try SignPipeline.run(
-        .init(ipa: ipa, deleteIPAAfterUnzip: false, work: work, certificate: cert, p12: p12, password: password,
-              profileURL: profileURL, profile: profile, options: options, checkScheme: "fsck07"),
+        input,
         report: { print("stage: \($0)") },
         log: { print("log: \($0)") })
     print(String(format: "OK %@ %@ (%@) %lld bytes, sign %.2f s, total %.2f s", out.bundleID, out.version, out.build,

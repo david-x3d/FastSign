@@ -168,7 +168,9 @@ extension AppModel {
         }
         // iOS won't install over a copy from another team; it has to go first, data and all.
         if app.teamID != target.teamID, isInstalled(record: app) {
-            return "Signed by another team. Delete it from your Home Screen first, then reinstall it here."
+            return app.teamID == nil
+                ? "FastSign doesn't know who signed it. Delete it from your Home Screen first, then reinstall it here."
+                : "Signed by another team. Delete it from your Home Screen first, then reinstall it here."
         }
         return nil
     }

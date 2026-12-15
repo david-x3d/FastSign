@@ -273,6 +273,8 @@ final class AppModel {
     }
 
     #if DEBUG
+    @ObservationIgnored var lensStarted = false
+
     /// DEBUG lens: `-FSLens install-<state>` opens the install screen frozen at one state, using a real
     /// catalogue build (YouTube's Best Pick when the feed has it). No engine runs. Release builds have no lens.
     func openLens(_ name: String) async {

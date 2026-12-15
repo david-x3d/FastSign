@@ -33,7 +33,10 @@ struct InstallSheet: View {
         }
         .statusBarHidden(false)
         #if DEBUG
-        .onAppear { if UserDefaults.standard.string(forKey: "FSLens") == "install-steps" { showSteps = true } }
+        .onAppear {
+            let d = UserDefaults.standard
+            if d.string(forKey: "FSLens") == "install-steps" || d.bool(forKey: "FSSteps") { showSteps = true }
+        }
         #endif
     }
 }
@@ -261,7 +264,6 @@ private struct RingInstallView: View {
                 Text(session.statusLabel)
                     .font(.body)
                     .foregroundStyle(.primary)
-                    .contentTransition(.opacity)
                 let value = session.statusValue
                 if !value.isEmpty {
                     NumberText(value)
@@ -270,6 +272,11 @@ private struct RingInstallView: View {
                         .padding(.leading, 8)
                 }
             }
+            .fixedSize()
+            // A new step replaces the whole line (a blur, never two centred lines overlapping); numbers inside a
+            // step roll in place.
+            .id(session.statusLabel)
+            .transition(.blurReplace)
             // The words sit on the centre line; the chevron hangs off the end so it doesn't pull them left.
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.forward")
@@ -370,10 +377,13 @@ struct NumberText: View {
     }
 
     var body: some View {
-        Self.runs(string).reduce(Text(verbatim: "")) { text, run in
-            let piece = Text(verbatim: run.text).font(run.number ? Mono.font(style) : .system(style))
-            return Text("\(text)\(piece)")
+        var a = AttributedString()
+        for run in Self.runs(string) {
+            var piece = AttributedString(run.text)
+            piece.font = run.number ? Mono.font(style) : .system(style)
+            a += piece
         }
+        return Text(a)
     }
 
     /// Splits "88 of 146 MB" into number and word runs. A dot or comma counts as part of a number only between

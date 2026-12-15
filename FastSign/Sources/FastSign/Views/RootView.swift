@@ -11,7 +11,11 @@ struct RootView: View {
             .task { await model.catalogue.load() }
             #if DEBUG
             .task {
-                if let lens = UserDefaults.standard.string(forKey: "FSLens") { await model.openLens(lens) }
+                // Unstructured, so a re-render that restarts this task can't cancel the lens halfway.
+                if let lens = UserDefaults.standard.string(forKey: "FSLens"), !model.lensStarted {
+                    model.lensStarted = true
+                    Task { await model.openLens(lens) }
+                }
             }
             #endif
             .onChange(of: scenePhase) { _, phase in

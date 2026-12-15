@@ -33,7 +33,7 @@ struct AppPageView: View {
             }
         }
         .background {
-            PaletteReader(url: build?.iconURL ?? group?.iconURL) { palette in
+            PaletteReader(url: group?.iconURL ?? build?.iconURL) { palette in
                 IconGlow(palette: palette)
             }
         }
@@ -43,7 +43,7 @@ struct AppPageView: View {
             ToolbarItem(placement: .principal) {
                 if let group {
                     HStack(spacing: 8) {
-                        AppIcon(url: build?.iconURL ?? group.iconURL, size: 24)
+                        AppIcon(url: group.iconURL ?? build?.iconURL, size: 24)
                         Text(group.name).font(.headline).lineLimit(1)
                     }
                     .opacity(showTitle ? 1 : 0)
@@ -77,9 +77,9 @@ struct AppPageView: View {
                         .padding(.horizontal, Theme.margin)
                         .padding(.top, 24)
 
-                    let others = group.builds.filter { $0.id != build.id }
+                    let others = group.distinctBuilds(excluding: build)
                     if !others.isEmpty {
-                        otherBuilds(others, groupName: group.name) { picked in
+                        otherBuilds(others, group: group) { picked in
                             withAnimation(Theme.smooth) {
                                 selectedID = picked.id
                                 proxy.scrollTo("top", anchor: .top)
@@ -109,7 +109,7 @@ struct AppPageView: View {
 
     private func hero(group: AppGroup, build: CatalogueBuild) -> some View {
         VStack(spacing: 6) {
-            AppIcon(url: build.iconURL ?? group.iconURL, size: 112)
+            AppIcon(url: group.iconURL ?? build.iconURL, size: 112)
                 .padding(.bottom, 10)
             Text(group.name)
                 .font(.title.bold())
@@ -132,8 +132,8 @@ struct AppPageView: View {
         if build.pickNote != nil {
             let suffix = variant.map { " \u{00B7} " + $0 } ?? ""
             Text("\(Image(systemName: "asterisk")) Best Pick\(suffix)")
-        } else {
-            Text(variant ?? build.sourceName)
+        } else if let variant {
+            Text(variant)
         }
     }
 
@@ -142,7 +142,9 @@ struct AppPageView: View {
         if !b.version.isEmpty { f.append(.init(label: "Version", value: b.version)) }
         if let s = b.size, s > 0 { f.append(.init(label: "Size", value: Fmt.size(s))) }
         if let m = b.minOS, !m.isEmpty { f.append(.init(label: "Needs iOS", value: m)) }
-        if !b.sourceName.isEmpty { f.append(.init(label: "Source", value: b.sourceName, mono: false)) }
+        // Aggregated repos list every uploader ("AppDB / DPixel / ..."): the first one is enough here.
+        let source = b.sourceName.components(separatedBy: " / ").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        if !source.isEmpty { f.append(.init(label: "Source", value: source, mono: false)) }
         return f
     }
 
@@ -188,7 +190,9 @@ struct AppPageView: View {
 
     // MARK: Other builds
 
-    private func otherBuilds(_ others: [CatalogueBuild], groupName: String, select: @escaping (CatalogueBuild) -> Void) -> some View {
+    /// One row per distinct build: its own cleaned name and version ("YTKACE 1.2.2"), or the app and its version
+    /// for a plain build. Duplicates (same build from several uploaders, older iOS ports) are collapsed upstream.
+    private func otherBuilds(_ others: [CatalogueBuild], group: AppGroup, select: @escaping (CatalogueBuild) -> Void) -> some View {
         let shown = showAllBuilds ? others : Array(others.prefix(8))
         return VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Other builds")
@@ -196,22 +200,18 @@ struct AppPageView: View {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, b in
                     Button { select(b) } label: {
                         HStack(spacing: 12) {
-                            Text(model.catalogue.variant(of: b) ?? groupName)
+                            Text(group.variant(of: b) ?? "\(group.name) \(b.version)")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
                             Spacer(minLength: 8)
-                            Text(b.version)
-                                .font(Mono.font(.body))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .layoutPriority(1)
                             Image(systemName: "chevron.forward")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 20)
+                        .padding(.vertical, 14)
                         .frame(minHeight: 52)
                         .contentShape(Rectangle())
                     }

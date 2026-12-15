@@ -91,18 +91,73 @@ struct CheckMark: View {
     }
 }
 
-/// A run of pre-flight checks as one table.
+/// A run of pre-flight checks: blockers first as one short line with their fix, then the table.
 struct PreflightTable: View {
     let checks: [PreflightCheck]
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(checks) { check in
+            ForEach(checks.filter { $0.level == .blocker }) { BlockerLine(check: $0) }
+            ForEach(checks.filter { $0.level != .blocker }) { check in
                 LeaderRow(label: check.label, value: check.value,
                           detail: check.level == .ok ? nil : check.detail) {
                     CheckMark(level: check.level)
                 }
             }
+        }
+    }
+}
+
+/// A blocker in one line: what's wrong in a few words, and the one thing to do about it when there is one.
+/// The engine's full sentence stays available to VoiceOver as the hint.
+struct BlockerLine: View {
+    @Environment(AppModel.self) private var model
+    let check: PreflightCheck
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "xmark.octagon.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.failure)
+                .accessibilityHidden(true)
+            Text(Self.short(check))
+                .font(.subheadline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 8)
+            if let fix = Self.fix(check) {
+                Button(fix) { model.showCertificateSheet = true }
+                    .font(.subheadline.weight(.semibold))
+                    .controlSize(.small)
+                    .glassAction()
+            }
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(check.detail ?? "")
+    }
+
+    static func short(_ c: PreflightCheck) -> String {
+        switch c.id {
+        case "cert.device": "This iPhone isn't in the certificate"
+        case "cert.none": "No certificate yet"
+        case "cert.expiry": "Certificate expired"
+        case "cert.revoked": "Certificate revoked by Apple"
+        case "app.encrypted": "This IPA is still encrypted"
+        case "app.minOS": "Needs iOS \(c.value)"
+        case "device.space": "Not enough free space"
+        case "server.reachable": "fastsign.dev can't be reached"
+        default: c.value.isEmpty ? c.label : "\(c.label): \(c.value)"
+        }
+    }
+
+    /// Only fixes FastSign can start itself: all of them are a certificate change.
+    static func fix(_ c: PreflightCheck) -> String? {
+        switch c.id {
+        case "cert.device": "Change"
+        case "cert.none": "Add"
+        case "cert.expiry", "cert.revoked": "Replace"
+        default: nil
         }
     }
 }

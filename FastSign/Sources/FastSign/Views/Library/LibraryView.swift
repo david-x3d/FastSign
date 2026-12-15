@@ -47,11 +47,9 @@ struct LibraryView: View {
     @ViewBuilder private var apps: some View {
         SectionHeader(title: "Apps").padding(.bottom, 4)
         if model.library.isEmpty {
-            Text("Apps you get show up here.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            LibraryEmpty()
                 .padding(.horizontal, Theme.margin)
-                .padding(.top, 4)
+                .padding(.top, 8)
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(Array(model.library.enumerated()), id: \.element.id) { i, app in
@@ -152,6 +150,29 @@ struct LibraryView: View {
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .padding(.horizontal, Theme.margin)
+    }
+}
+
+/// No apps yet: a quiet card with the mark, one line and the way to Browse. Same footprint as a short list,
+/// so the page doesn't jump when the first app lands.
+private struct LibraryEmpty: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.system(size: 30, weight: .regular))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text("Apps you get appear here")
+                .font(.headline)
+            Button("Browse") { model.tab = .browse }
+                .font(.subheadline.weight(.semibold))
+                .glassAction()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

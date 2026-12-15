@@ -61,7 +61,7 @@ struct SearchView: View {
                     ForEach(items) { item in
                         if let build = item.build {
                             NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-                                AppRow(iconURL: build.iconURL,
+                                AppRow(iconURL: model.catalogue.iconURL(for: build),
                                        title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
                                        subtitle: model.catalogue.variant(of: build) ?? build.version,
                                        showsSeparator: item.id != items.last?.id) {

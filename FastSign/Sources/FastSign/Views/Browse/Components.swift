@@ -115,8 +115,8 @@ struct AppRow<Trailing: View>: View {
     let iconURL: URL?
     var iconData: Data? = nil
     let title: String
+    /// The build's own name and version (or the app's version) in SF: Plex Mono is for fact strips and tables only.
     var subtitle: String? = nil
-    var monoSubtitle = false
     var rank: Int? = nil
     var showsSeparator = true
     @ViewBuilder var trailing: () -> Trailing
@@ -136,14 +136,9 @@ struct AppRow<Trailing: View>: View {
                         .font(.body)
                         .lineLimit(1)
                     if let subtitle, !subtitle.isEmpty {
-                        Group {
-                            if monoSubtitle {
-                                Text(subtitle).font(Mono.font(.subheadline))
-                            } else {
-                                Text(subtitle).font(.subheadline)
-                            }
-                        }
-                        .foregroundStyle(.secondary)
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     }
@@ -200,6 +195,8 @@ enum BestPickNotes {
     static let byBundleID: [String: String] = [:]
 }
 
+/// A dark card with the icon's colour as a soft glow behind it (Artwork's Best Pick, F3): never a flat colour
+/// slab, never lime on saturated colour. Always dark, like artwork, in either appearance.
 struct BestPickCard: View {
     @Environment(AppModel.self) private var model
     let build: CatalogueBuild
@@ -207,10 +204,11 @@ struct BestPickCard: View {
     var body: some View {
         let name = model.catalogue.displayName(for: build.bundleID, fallback: build.rawName)
         let variant = model.catalogue.variant(of: build)
-        PaletteReader(url: build.iconURL) { palette in
+        let icon = model.catalogue.iconURL(for: build)
+        PaletteReader(url: icon) { palette in
             ZStack {
-                IconField(palette: palette)
-                LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .center, endPoint: .bottom)
+                Theme.pickCard
+                SoftGlow(palette: palette, center: UnitPoint(x: 0.5, y: 0.4), radius: 230)
                 VStack(alignment: .leading, spacing: 0) {
                     // The section is already titled Best Picks: the card carries only my line, if any.
                     if let note = BestPickNotes.byBundleID[build.bundleID.lowercased()] {
@@ -220,14 +218,14 @@ struct BestPickCard: View {
                             .lineLimit(2)
                     }
                     Spacer(minLength: 12)
-                    AppIcon(url: build.iconURL, size: 96)
+                    AppIcon(url: icon, size: 104)
                         .frame(maxWidth: .infinity)
                     Spacer(minLength: 12)
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(name).font(.headline).foregroundStyle(.white).lineLimit(1)
                             if let variant {
-                                Text(variant).font(.subheadline).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                                Text(variant).font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                             }
                         }
                         Spacer(minLength: 8)

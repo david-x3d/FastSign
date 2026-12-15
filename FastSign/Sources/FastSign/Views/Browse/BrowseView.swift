@@ -108,13 +108,15 @@ struct BrowseView: View {
         .scrollTargetBehavior(.viewAligned)
     }
 
-    // MARK: Trending (pages of three)
+    // MARK: Trending (full-width pages of three)
 
+    /// Whole pages, no peek: a sliver of the next page's icons read as clipped, not as a hint.
+    /// The header's chevron leads to the full list.
     private var trending: some View {
         let items = model.catalogue.trending
         let pages = stride(from: 0, to: items.count, by: 3).map { Array(items[$0..<min($0 + 3, items.count)]) }
         return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 16) {
+            LazyHStack(alignment: .top, spacing: Theme.margin * 2) {
                 // Keyed by the page's first app so pages keep their identity when the feed refreshes.
                 ForEach(pages, id: \.[0].id) { page in
                     VStack(spacing: 0) {
@@ -122,22 +124,21 @@ struct BrowseView: View {
                             trendingRow(item, last: i == page.count - 1)
                         }
                     }
-                    .containerRelativeFrame(.horizontal) { w, _ in max(0, w - Theme.margin * 2 - 28) }
+                    .containerRelativeFrame(.horizontal) { w, _ in max(0, w - Theme.margin * 2) }
                 }
             }
             .scrollTargetLayout()
         }
         .contentMargins(.horizontal, Theme.margin, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
+        .modifier(OnePageAtATime())
     }
 
     @ViewBuilder private func trendingRow(_ item: TrendingItem, last: Bool) -> some View {
         if let build = item.build {
             NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-                AppRow(iconURL: build.iconURL,
+                AppRow(iconURL: model.catalogue.iconURL(for: build),
                        title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
                        subtitle: model.catalogue.variant(of: build) ?? build.version,
-                       monoSubtitle: model.catalogue.variant(of: build) == nil,
                        rank: item.rank, showsSeparator: !last) {
                     RowGetButton(build: build)
                 }
@@ -152,14 +153,13 @@ struct BrowseView: View {
         }
     }
 
-    /// Latest: the variant when there is one (so two Spotify builds read differently), else version and size.
+    /// Latest: the build's own name and version (so two Spotify builds read differently), else the app's version.
     private func latestRow(_ build: CatalogueBuild, last: Bool) -> some View {
-        let variant = model.catalogue.variant(of: build)
-        return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-            AppRow(iconURL: build.iconURL,
+        NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
+            AppRow(iconURL: model.catalogue.iconURL(for: build),
                    title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
-                   subtitle: variant ?? [build.version, Fmt.size(build.size)].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
-                   monoSubtitle: variant == nil, showsSeparator: !last) {
+                   subtitle: model.catalogue.variant(of: build) ?? build.version,
+                   showsSeparator: !last) {
                 RowGetButton(build: build)
             }
         }
@@ -178,7 +178,7 @@ struct TrendingListView: View {
                 ForEach(items) { item in
                     if let build = item.build {
                         NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-                            AppRow(iconURL: build.iconURL,
+                            AppRow(iconURL: model.catalogue.iconURL(for: build),
                                    title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
                                    subtitle: model.catalogue.variant(of: build) ?? build.version,
                                    rank: item.rank, showsSeparator: item.rank < items.count) {
@@ -208,7 +208,7 @@ struct LatestListView: View {
                 let items = model.catalogue.latest
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, build in
                     NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-                        AppRow(iconURL: build.iconURL,
+                        AppRow(iconURL: model.catalogue.iconURL(for: build),
                                title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
                                subtitle: model.catalogue.variant(of: build) ?? build.version,
                                showsSeparator: i < items.count - 1) {
@@ -227,6 +227,17 @@ struct LatestListView: View {
 }
 
 // MARK: - Motion helpers
+
+/// Pages snap one at a time on 18+ (a hard flick can't skip past a page).
+struct OnePageAtATime: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+        } else {
+            content.scrollTargetBehavior(.viewAligned)
+        }
+    }
+}
 
 struct PressScale: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {

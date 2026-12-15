@@ -198,7 +198,7 @@ final class AppModel {
                               title: catalogue.displayName(for: b.bundleID, fallback: NameCleaner.base(b.rawName)),
                               subtitle: catalogue.variant(of: b),
                               bundleID: b.bundleID, version: b.version, sizeBytes: b.size,
-                              iconURL: b.iconURL, iconPNG: nil, sourceName: b.sourceName,
+                              iconURL: catalogue.iconURL(for: b), iconPNG: nil, sourceName: b.sourceName,
                               downloadURL: b.downloadURL,
                               options: opts)
     }

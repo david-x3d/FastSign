@@ -75,6 +75,11 @@ final class CatalogueStore {
         groups[bundleID.lowercased()]?.name ?? fallback()
     }
 
+    /// The app's best icon (AppGroup.bestIcon), so every row and card shows the same real artwork.
+    func iconURL(for build: CatalogueBuild) -> URL? {
+        group(for: build.bundleID)?.iconURL ?? build.iconURL
+    }
+
     /// Cached per group when the catalogue is built (see AppGroup.variants).
     func variant(of build: CatalogueBuild) -> String? {
         if let g = group(for: build.bundleID) { return g.variant(of: build) }

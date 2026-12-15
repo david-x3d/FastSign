@@ -259,36 +259,23 @@ struct IconGlow: View {
     }
 }
 
-/// A Best Pick field: the icon's own colours as a mesh (18+) or gradient (17).
-struct IconField: View {
+/// The icon colour as a soft radial glow at a point, fading to nothing: the Best Pick card's light source.
+/// Brightness is capped so saturated icons (YouTube red) glow rather than flood the card.
+struct SoftGlow: View {
     let palette: IconPalette?
+    var center: UnitPoint = .center
+    var radius: CGFloat = 220
 
     var body: some View {
-        let p = palette ?? .neutral
-        let d = p.dominant.field(maxBrightness: 0.82)
-        let darker = RGB(d, scale: 0.55)
-        let c = p.corners.map { blend($0, d, 0.65).field(maxBrightness: 0.82) }
-        if #available(iOS 18, *) {
-            MeshGradient(width: 3, height: 3, points: [
-                [0, 0], [0.5, 0], [1, 0],
-                [0, 0.5], [0.55, 0.45], [1, 0.5],
-                [0, 1], [0.5, 1], [1, 1],
-            ], colors: [
-                c[0].color, d.color, c[1].color,
-                d.color, d.color, c[1].color,
-                c[2].color, darker.color, darker.color,
-            ])
-        } else {
-            LinearGradient(colors: [d.color, darker.color], startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
+        let c = (palette ?? .neutral).dominant.field(maxBrightness: 0.6)
+        RadialGradient(stops: [
+            .init(color: c.color.opacity(0.62), location: 0),
+            .init(color: c.color.opacity(0.36), location: 0.3),
+            .init(color: c.color.opacity(0.14), location: 0.62),
+            .init(color: c.color.opacity(0.04), location: 0.85),
+            .init(color: .clear, location: 1),
+        ], center: center, startRadius: 0, endRadius: radius)
+        .animation(Theme.smooth, value: palette)
+        .accessibilityHidden(true)
     }
-
-    private typealias RGB = IconPalette.RGB
-    private func blend(_ a: RGB, _ b: RGB, _ t: Double) -> RGB {
-        RGB(r: a.r * (1 - t) + b.r * t, g: a.g * (1 - t) + b.g * t, b: a.b * (1 - t) + b.b * t)
-    }
-}
-
-private extension IconPalette.RGB {
-    init(_ c: IconPalette.RGB, scale: Double) { self.init(r: c.r * scale, g: c.g * scale, b: c.b * scale) }
 }

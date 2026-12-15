@@ -29,6 +29,9 @@ enum Theme {
             : UIColor.secondarySystemGroupedBackground })
     }
 
+    /// Best Pick cards: a step above the canvas so the glow has somewhere to fade (#141414), in both appearances.
+    static let pickCard = Color(white: 20 / 255)
+
     /// Raised controls on cards (#2c2c2e).
     static var raised: Color {
         Color(UIColor { $0.userInterfaceStyle == .dark
@@ -122,11 +125,18 @@ struct PrimaryButton: View {
     let action: () -> Void
 
     var body: some View {
-        if #available(iOS 26, *) {
+        if !enabled {
+            // Inert on purpose: a flat neutral capsule, not lime glass with the colour drained out.
+            Button(action: action) {
+                Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(InertCapsuleStyle())
+            .disabled(true)
+        } else if #available(iOS 26, *) {
             Button(action: action) {
                 Text(title)
                     .font(.headline)
-                    .foregroundStyle(enabled ? Color.black : Color.secondary)
+                    .foregroundStyle(Color.black)
                     .frame(maxWidth: .infinity, minHeight: 30)
             }
             .buttonStyle(.glassProminent)
@@ -144,6 +154,14 @@ struct PrimaryButton: View {
             .buttonStyle(LimeCapsuleStyle(enabled: enabled))
             .disabled(!enabled)
         }
+    }
+}
+
+struct InertCapsuleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.tertiary)
+            .background(Theme.raised.opacity(0.7), in: Capsule())
     }
 }
 

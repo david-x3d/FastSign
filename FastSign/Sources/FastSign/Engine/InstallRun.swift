@@ -126,6 +126,17 @@ final class InstallRun {
                  paths: CertificateStore.Paths, password: String) async {
         appTitle = title
         emit(.queued)
+        // Before iOS 26 there's no continued processing task: keep FastSign alive from the tap, not just from
+        // Apple's prompt, so a big download or sign survives leaving the app.
+        if #unavailable(iOS 26) { keepAlive.start() }
+        // Notification permission ("ready to install" while away) once the Get is visibly underway, not on the
+        // tap itself, so the system prompt never lands mid-animation. Asked once per install of FastSign.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            // Unattended lens runs never raise a system prompt unless asked (-FSLensNotify YES).
+            let d = UserDefaults.standard
+            if d.string(forKey: "FSLens") == nil || d.bool(forKey: "FSLensNotify") { Notify.askOnce() }
+        }
         note("FastSign engine \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"), iOS \(UIDevice.current.systemVersion)")
         note("Certificate: \(cert.kind.rawValue), team \(cert.teamID), \(cert.applicationIdentifier)")
 

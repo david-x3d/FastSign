@@ -105,8 +105,8 @@ engine() { # NAME OUT ARGS...: signs $W/NAME.ipa through enginecheck and keeps o
   rm -rf "$ROOT/build/corpus-check/work/$n.engine"
 }
 if [ -x "$ROOT/.ios-cache/engine-linux/release/enginecheck" ]; then
-  echo "DP8 discord with its encrypted extensions removed (B26 .removeEncryptedExtensions)"
-  if [ -f "$C/discord-enmity.ipa" ]; then cp "$C/discord-enmity.ipa" "$W/dp8.ipa"; engine dp8 DP8-discord-encrypted-removed.ipa --remove-encrypted
+  echo "DP8 discord with its encrypted extensions removed (B26 .removeEncryptedExtensions), own bundle ID so it can't replace a real Discord"
+  if [ -f "$C/discord-enmity.ipa" ]; then cp "$C/discord-enmity.ipa" "$W/dp8.ipa"; engine dp8 DP8-discord-encrypted-removed.ipa --remove-encrypted --id dev.fastsign.dp8.discord
   else echo "  skipped: fetch.sh discord-enmity first"; fi
   echo "DP9 feather + a folder link and a file link, through the engine"
   mutate links "$C/feather.ipa" "$W/dp9.ipa" && engine dp9 DP9-feather-symlinks.ipa --tamper

@@ -35,10 +35,10 @@ extension AppModel {
         }
         var apps: [InstalledApp] = []
         var day = 0
-        /// An older build on the newest build's line, so the update check (same line only) offers the newest.
+        /// An older build the update check (same line only) offers an update for. The newest build overall is
+        /// often a one-off tweak upload with nothing older on its line, so any line will do.
         func olderOnLine(_ g: AppGroup) -> CatalogueBuild? {
-            let line = g.line(of: g.newest)
-            return g.builds.first { g.line(of: $0) == line && VersionOrder.newer(g.newest.version, than: $0.version) }
+            g.builds.first { g.update(from: $0.version, variant: g.variant(of: $0)) != nil }
         }
         func add(_ g: AppGroup, _ signer: Certificate, older: Bool = false, copyOf: Bool = false) {
             let newest = g.newest

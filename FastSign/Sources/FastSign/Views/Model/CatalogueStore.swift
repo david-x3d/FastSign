@@ -53,6 +53,9 @@ final class CatalogueStore {
     private(set) var groups: [String: AppGroup] = [:]
     private(set) var buildCount = 0
     private(set) var fullyLoaded = false
+    /// `groups` are built from the complete catalogue. Grouping runs off the main actor, so this follows
+    /// `fullyLoaded` by a moment; until then groups may hold only the index's builds.
+    private(set) var groupsComplete = false
     private(set) var sources: [SourceRecord] = []
     /// The store is what's showing (false = the plain files).
     private(set) var usingFeed = false
@@ -265,7 +268,7 @@ final class CatalogueStore {
             repeat {
                 regroupAgain = false
                 // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
-                let input = RegroupInput(picks: picks, latest: latest, fastSign: fastSignBuilds,
+                let input = RegroupInput(complete: fullyLoaded, picks: picks, latest: latest, fastSign: fastSignBuilds,
                                          sources: Array(sourceBuilds.values), storeNames: storeNames,
                                          trends: home?.trending ?? [], presetTrending: feedTrending,
                                          categoryLabels: usingFeed ? (feedIndex?.categories ?? []) : [])
@@ -282,9 +285,11 @@ final class CatalogueStore {
         if buildCount != result.buildCount { buildCount = result.buildCount }
         if trending != result.trending { trending = result.trending }
         if categories != result.categories { categories = result.categories }
+        if groupsComplete != result.complete { groupsComplete = result.complete }
     }
 
     private struct RegroupInput: Sendable {
+        var complete: Bool
         var picks: [CatalogueBuild]
         var latest: [CatalogueBuild]
         var fastSign: [CatalogueBuild]
@@ -296,6 +301,7 @@ final class CatalogueStore {
     }
 
     private struct Computed: Sendable {
+        var complete = false
         var groups: [String: AppGroup]
         var buildCount: Int
         var trending: [TrendingItem]
@@ -318,7 +324,7 @@ final class CatalogueStore {
         let shelves = CategoryShelf.shelves(labels: input.categoryLabels, groups: g)
         // Trending names the upload that got the downloads, which can be a version behind (TrendingItem.resolved).
         if let presetTrending = input.presetTrending {
-            return Computed(groups: g, buildCount: count, trending: presetTrending.map { $0.resolved(in: g) },
+            return Computed(complete: input.complete, groups: g, buildCount: count, trending: presetTrending.map { $0.resolved(in: g) },
                             searchIndex: index, categories: shelves)
         }
         let fastSign = input.fastSign
@@ -327,7 +333,7 @@ final class CatalogueStore {
         for b in fastSign where byName[b.rawName] == nil { byName[b.rawName] = b }
         // Trending lists only appId, name and downloads: resolve each by its exact raw name in the catalogue.
         let trending = trends.enumerated().map { i, t in TrendingItem(rank: i + 1, trend: t, build: byName[t.name]).resolved(in: g) }
-        return Computed(groups: g, buildCount: count, trending: trending, searchIndex: index, categories: shelves)
+        return Computed(complete: input.complete, groups: g, buildCount: count, trending: trending, searchIndex: index, categories: shelves)
     }
 
     static let appleNameLookup = false

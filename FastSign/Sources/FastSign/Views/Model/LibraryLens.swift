@@ -13,7 +13,8 @@ extension AppModel {
         var state = String(name.dropFirst("library-".count))
         let light = state.hasSuffix("-light")
         if light { state = String(state.dropLast("-light".count)) }
-        for _ in 0..<300 where !catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
+        // groupsComplete, not fullyLoaded: the apps lenses read groups, which land a moment after the builds.
+        for _ in 0..<300 where !catalogue.groupsComplete { try? await Task.sleep(for: .milliseconds(100)) }
         if state.hasPrefix("apps-") { return openLibraryAppsLens(state) }   // LibraryAppsLens.swift
 
         let team = "QX7M2K4L9A"

@@ -14,12 +14,15 @@ struct AppPageView: View {
 
     private var group: AppGroup? { model.catalogue.group(for: route.groupKey) }
 
+    /// A build picked under Other builds is installed exactly. A build the route names (a trending row, a pick,
+    /// Latest, a link) moves to the newest on its line, so a fresh Get is never a version behind the update check.
     private var build: CatalogueBuild? {
         guard let group else { return nil }
-        let wanted = selectedID ?? route.buildID
-        return group.builds.first { $0.id == wanted }
-            ?? group.builds.first { $0.pickNote != nil }
-            ?? group.builds.first
+        if let selectedID, let picked = group.builds.first(where: { $0.id == selectedID }) { return picked }
+        if let wanted = route.buildID, let named = group.builds.first(where: { $0.id == wanted }) {
+            return group.freshest(like: named)
+        }
+        return group.rowBuild
     }
 
     var body: some View {

@@ -60,7 +60,7 @@ struct SearchView: View {
                 SectionHeader(title: "Trending").padding(.bottom, 4)
                 LazyVStack(spacing: 0) {
                     ForEach(items) { item in
-                        if let build = item.build {
+                        if let build = item.build {   // already the newest on its line (TrendingItem.resolved)
                             NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
                                 AppRow(iconURL: model.catalogue.iconURL(for: build),
                                        title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
@@ -86,7 +86,7 @@ struct SearchView: View {
     }
 
     private func row(_ group: AppGroup, last: Bool) -> some View {
-        let newest = group.builds.first(where: { $0.pickNote != nil }) ?? group.newest
+        let newest = group.rowBuild
         // The build Get installs, named the same way as everywhere else (not a raw build count).
         return NavigationLink(value: AppRoute(groupKey: group.id, buildID: newest.id)) {
             AppRow(iconURL: group.iconURL ?? newest.iconURL, title: group.name,

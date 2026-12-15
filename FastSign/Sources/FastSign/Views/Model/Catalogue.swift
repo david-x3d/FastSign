@@ -54,29 +54,89 @@ struct BuildFacts: Codable, Hashable, Sendable {
     var capabilities: [String]?
 }
 
-/// All builds of one app, grouped by bundle ID, newest first. Everything a row shows is worked out once here,
-/// off the main actor, when the catalogue is built (never per render).
+/// All builds of one app, grouped by bundle ID, newest upload first. Everything a row shows is worked out once
+/// here, off the main actor, when the catalogue is built (never per render).
 struct AppGroup: Identifiable, Hashable, Sendable {
     let id: String                 // lowercased bundle ID
     let name: String               // clean app name
-    let builds: [CatalogueBuild]   // newest first
+    let builds: [CatalogueBuild]   // newest upload first
     let iconURL: URL?
-    /// Cleaned variant line per build (pick notes aside), keyed by `variantKey`. nil value = no variant.
-    let variants: [String: String?]
-    var newest: CatalogueBuild { builds[0] }
+    /// The highest version in the group (then build number; the newest upload on a tie), from any source.
+    /// Upload order is not version order: a repo can post an older version after another posted a newer one.
+    let newest: CatalogueBuild
+    /// Cleaned label per build (pick notes aside), keyed by `variantKey`. nil value = the plain app.
+    private let labels: [String: NameCleaner.Label?]
+    /// Build line ("" = the plain app, else the tweak's name without its version) to its newest build.
+    private let newestOnLine: [String: CatalogueBuild]
+    /// Variant text as rows show it (and as InstalledApp.variant records it) to its line.
+    private let lineOfVariant: [String: String]
 
     init(id: String, name: String, builds: [CatalogueBuild]) {
         self.id = id
         self.name = name
         self.builds = builds
         iconURL = Self.bestIcon(builds)
-        var v: [String: String?] = [:]
-        v.reserveCapacity(builds.count)
+        var l: [String: NameCleaner.Label?] = [:]
+        l.reserveCapacity(builds.count)
+        var top: [String: CatalogueBuild] = [:]
+        var lines: [String: String] = [:]
+        var best = builds[0]
         for b in builds {
             let key = Self.variantKey(b)
-            if v[key] == nil { v[key] = .some(NameCleaner.cleanVariant(rawName: b.rawName, source: b.sourceName, groupName: name)) }
+            if l[key] == nil { l[key] = .some(NameCleaner.label(rawName: b.rawName, groupName: name, source: b.sourceName)) }
+            let label = l[key] ?? nil
+            let line = Self.line(label)
+            if let have = top[line] {
+                if Self.fresher(b, than: have) { top[line] = b }
+            } else {
+                top[line] = b
+            }
+            if Self.fresher(b, than: best) { best = b }
+            if let text = label?.text, lines[text] == nil { lines[text] = line }
+            if let pick = NameCleaner.pickVariant(b), lines[pick] == nil { lines[pick] = line }
         }
-        variants = v
+        labels = l
+        newestOnLine = top
+        lineOfVariant = lines
+        newest = best
+    }
+
+    // MARK: Which build a Get installs
+
+    /// Strictly newer app version (then build number). Dates never decide: a re-upload of the same version is
+    /// not newer, so a Best Pick isn't swapped for someone else's copy of the same build.
+    static func fresher(_ a: CatalogueBuild, than b: CatalogueBuild) -> Bool {
+        VersionOrder.compare(version: a.version, build: a.facts?.build, date: "",
+                             version: b.version, build: b.facts?.build, date: "") > 0
+    }
+
+    private static func line(_ label: NameCleaner.Label?) -> String { label?.name.lowercased() ?? "" }
+
+    /// The build's line: the plain app (""), or a tweak by name ("taurus"), whatever source posted it.
+    /// Different lines are different apps to people, so nothing here crosses one.
+    func line(of build: CatalogueBuild) -> String {
+        Self.line(labels[Self.variantKey(build)] ?? NameCleaner.label(rawName: build.rawName, groupName: name, source: build.sourceName))
+    }
+
+    /// The build a Get installs when a list, card or link points at `build`: the newest build on the same line
+    /// from any source, or `build` itself when nothing newer exists. Trending, picks and Latest name a specific
+    /// upload, which can be a version behind by the time it's shown (WQ Files 0.9.71 vs 0.9.72, 2026-12-15).
+    func freshest(like build: CatalogueBuild) -> CatalogueBuild {
+        guard let top = newestOnLine[line(of: build)], Self.fresher(top, than: build) else { return build }
+        return top
+    }
+
+    /// The build Get installs from a list row: the Best Pick's line when the group has one, else the newest.
+    var rowBuild: CatalogueBuild { builds.first(where: { $0.pickNote != nil }).map(freshest(like:)) ?? newest }
+
+    /// The update check: the newest build on the installed copy's line when it's newer than `version`. Only
+    /// when that line has left the catalogue altogether does the newest build overall stand in.
+    func update(from version: String, variant: String?) -> CatalogueBuild? {
+        let line = variant.map { v in
+            lineOfVariant[v] ?? Self.line(NameCleaner.label(rawName: v, groupName: "", source: ""))
+        } ?? ""
+        let candidate = newestOnLine[line] ?? newest
+        return VersionOrder.newer(candidate.version, than: version) ? candidate : nil
     }
 
     /// The app's real icon, not whatever a repo pasted in: Apple's own artwork (512 px) first, then FastSign's
@@ -125,7 +185,7 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     /// Same answer as NameCleaner.variant(build, groupName: name), from the cache when the build is known.
     func variant(of build: CatalogueBuild) -> String? {
         if let pick = NameCleaner.pickVariant(build) { return pick }
-        if let cached = variants[Self.variantKey(build)] { return cached }
+        if let cached = labels[Self.variantKey(build)] { return cached?.text }
         return NameCleaner.cleanVariant(rawName: build.rawName, source: build.sourceName, groupName: name)
     }
 }
@@ -620,5 +680,10 @@ enum Grouping {
             out[key] = AppGroup(id: key, name: NameCleaner.groupName(sorted), builds: sorted)
         }
         return out
+    }
+
+    /// `build` as a Get should install it (AppGroup.freshest(like:)): the same rule as the update check.
+    static func current(_ build: CatalogueBuild, in groups: [String: AppGroup]) -> CatalogueBuild {
+        groups[build.groupKey]?.freshest(like: build) ?? build
     }
 }

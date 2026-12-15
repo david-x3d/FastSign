@@ -16,6 +16,14 @@ struct TrendingItem: Identifiable, Hashable, Sendable {
     var rank: Int
     var trend: HomeFeed.Trend
     var build: CatalogueBuild?
+
+    /// The same app with `build` moved to the newest build on its line, so the row, its app page and its Get
+    /// never offer the version behind (the trending row is whichever upload got this week's downloads).
+    func resolved(in groups: [String: AppGroup]) -> TrendingItem {
+        var item = self
+        item.build = build.map { Grouping.current($0, in: groups) }
+        return item
+    }
 }
 
 /// A user-added AltStore-format source.
@@ -87,6 +95,10 @@ final class CatalogueStore {
         if let g = group(for: build.bundleID) { return g.variant(of: build) }
         return NameCleaner.variant(build, groupName: NameCleaner.base(build.rawName))
     }
+
+    /// The build a Get installs when a row or card names `build` (AppGroup.freshest(like:)): never a version
+    /// behind what the update check would offer.
+    func current(_ build: CatalogueBuild) -> CatalogueBuild { Grouping.current(build, in: groups) }
 
     /// Fill gaps a home-feed build has (min iOS) from the full catalogue.
     func enriched(_ build: CatalogueBuild) -> CatalogueBuild {
@@ -304,15 +316,17 @@ final class CatalogueStore {
         let count = g.values.reduce(0) { $0 + $1.builds.count }
         let index = SearchIndex.build(g)
         let shelves = CategoryShelf.shelves(labels: input.categoryLabels, groups: g)
+        // Trending names the upload that got the downloads, which can be a version behind (TrendingItem.resolved).
         if let presetTrending = input.presetTrending {
-            return Computed(groups: g, buildCount: count, trending: presetTrending, searchIndex: index, categories: shelves)
+            return Computed(groups: g, buildCount: count, trending: presetTrending.map { $0.resolved(in: g) },
+                            searchIndex: index, categories: shelves)
         }
         let fastSign = input.fastSign
         let trends = input.trends
         var byName: [String: CatalogueBuild] = [:]
         for b in fastSign where byName[b.rawName] == nil { byName[b.rawName] = b }
         // Trending lists only appId, name and downloads: resolve each by its exact raw name in the catalogue.
-        let trending = trends.enumerated().map { i, t in TrendingItem(rank: i + 1, trend: t, build: byName[t.name]) }
+        let trending = trends.enumerated().map { i, t in TrendingItem(rank: i + 1, trend: t, build: byName[t.name]).resolved(in: g) }
         return Computed(groups: g, buildCount: count, trending: trending, searchIndex: index, categories: shelves)
     }
 

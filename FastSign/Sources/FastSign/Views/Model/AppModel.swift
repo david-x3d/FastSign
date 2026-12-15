@@ -255,13 +255,10 @@ final class AppModel {
         return installedBundles.contains(r.installedBundleID) || engine.isInstalled(bundleID: r.installedBundleID)
     }
 
-    /// A newer build of an installed app from any source (by bundle ID).
+    /// A newer build of an installed app from any source (by bundle ID), on the same build line
+    /// (AppGroup.update(from:variant:)). Every Get resolves with the same rule (AppGroup.freshest(like:)).
     func update(for app: InstalledApp) -> CatalogueBuild? {
-        guard let g = catalogue.group(for: app.originalBundleID) else { return nil }
-        let candidates = g.builds.filter { VersionOrder.newer($0.version, than: app.version) }
-        // Prefer the same build line (same variant), else the newest.
-        if let v = app.variant, let same = candidates.first(where: { catalogue.variant(of: $0) == v }) { return same }
-        return candidates.first
+        catalogue.group(for: app.originalBundleID)?.update(from: app.version, variant: app.variant)
     }
 
     /// "Keeps your data" only when it truly does: same team as the copy on the phone.

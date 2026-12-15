@@ -76,11 +76,6 @@ extension CategoryShelf {
     }
 }
 
-extension AppGroup {
-    /// The build Get installs from a list row: a Best Pick when the group has one, else the newest.
-    var rowBuild: CatalogueBuild { builds.first(where: { $0.pickNote != nil }) ?? newest }
-}
-
 extension CatalogueStore {
     func shelf(_ slug: String) -> CategoryShelf? { categories.first { $0.id == slug } }
 

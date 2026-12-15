@@ -144,7 +144,8 @@ struct BrowseView: View {
     private var picks: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: Theme.margin) {
-                ForEach(model.catalogue.picks) { build in
+                ForEach(model.catalogue.picks) { pick in
+                    let build = model.catalogue.current(pick)
                     NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id, fromCard: true)) {
                         BestPickBanner(build: build)
                     }
@@ -183,8 +184,9 @@ struct BrowseView: View {
     }
 
     /// Latest: the build's own name and version, and a quiet chevron: the row opens the app page, where Get is.
-    private func latestRow(_ build: CatalogueBuild, last: Bool) -> some View {
-        NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
+    private func latestRow(_ upload: CatalogueBuild, last: Bool) -> some View {
+        let build = model.catalogue.current(upload)
+        return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
             AppRow(iconURL: model.catalogue.iconURL(for: build),
                    title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
                    subtitle: model.catalogue.variant(of: build) ?? build.version,
@@ -296,7 +298,8 @@ struct LatestListView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 let items = model.catalogue.latest
-                ForEach(Array(items.enumerated()), id: \.element.id) { i, build in
+                ForEach(Array(items.enumerated()), id: \.element.id) { i, upload in
+                    let build = model.catalogue.current(upload)
                     NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
                         AppRow(iconURL: model.catalogue.iconURL(for: build),
                                title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),

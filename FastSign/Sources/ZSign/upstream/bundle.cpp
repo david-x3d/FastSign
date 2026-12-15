@@ -3,6 +3,12 @@
 #include "macho.h"
 #include "sys/stat.h"
 #include "sys/types.h"
+#ifdef FASTSIGN_B23
+// AUDIT PROTOTYPE (audit/signing-safety, not for shipping): B23 parallel CodeResources hashing.
+#include <atomic>
+#include <thread>
+#include <cstdlib>
+#endif
 
 ZBundle::ZBundle()
 {
@@ -181,7 +187,32 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 	jvCodeRes["files"] = jvalue(jvalue::E_OBJECT);
 	jvCodeRes["files2"] = jvalue(jvalue::E_OBJECT);
 
+#ifdef FASTSIGN_B23
+	// Hash every file on a pool first (no logging, no shared writes), then build the plist serially in set order.
+	vector<string> arrKeys(setFiles.begin(), setFiles.end());
+	vector<string> arrSHA1(arrKeys.size()), arrSHA256(arrKeys.size());
+	vector<char> arrOK(arrKeys.size(), 0);
+	{
+		int nThreads = getenv("ZS_THREADS") ? atoi(getenv("ZS_THREADS")) : 4;
+		if (nThreads < 1) nThreads = 1;
+		std::atomic<size_t> next(0);
+		auto worker = [&]() {
+			for (size_t i; (i = next.fetch_add(1)) < arrKeys.size();) {
+				if (m_bRemoveProvision && arrKeys[i] == "embedded.mobileprovision") continue;
+				arrOK[i] = ZSHA::SHABase64File((strFolder + "/" + arrKeys[i]).c_str(), arrSHA1[i], arrSHA256[i]) ? 1 : 0;
+			}
+		};
+		vector<std::thread> arrThreads;
+		for (int t = 1; t < nThreads; t++) arrThreads.emplace_back(worker);
+		worker();
+		for (auto& t : arrThreads) t.join();
+	}
+	size_t uIndex = 0;
+#endif
 	for (string strKey : setFiles) {
+#ifdef FASTSIGN_B23
+		size_t uMine = uIndex++;
+#endif
 		if (m_bRemoveProvision && strKey == "embedded.mobileprovision") {
 			string strProvFile = strFolder + "/embedded.mobileprovision";
 			remove(strProvFile.c_str());
@@ -192,7 +223,13 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 		string strFile = strFolder + "/" + strKey;
 		string strSHA1Base64;
 		string strSHA256Base64;
+#ifdef FASTSIGN_B23
+		strSHA1Base64 = arrSHA1[uMine];
+		strSHA256Base64 = arrSHA256[uMine];
+		if (!arrOK[uMine]) {
+#else
 		if (!ZSHA::SHABase64File(strFile.c_str(), strSHA1Base64, strSHA256Base64)) {
+#endif
 			ZLog::ErrorV(">>> Can't get file SHASum! %s\n", strFile.c_str());
 			return false;
 		}
@@ -213,6 +250,13 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 			bomit2 = true;
 		}
 
+#ifdef FASTSIGN_B23
+		// AUDIT PROBE (B20): record what each CodeResources pass hashed, to find files that change afterwards.
+		if (getenv("ZS_PROBE")) {
+			FILE* fp = fopen(getenv("ZS_PROBE"), "a");
+			if (fp) { fprintf(fp, "%s\t%s\t%s\n", strFolder.c_str(), strKey.c_str(), strSHA256Base64.c_str()); fclose(fp); }
+		}
+#endif
 		if (!bomit1) {
 			if (string::npos != strKey.rfind(".lproj/")) {
 				jvCodeRes["files"][strKey]["hash"] = "data:" + strSHA1Base64;

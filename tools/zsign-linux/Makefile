@@ -4,11 +4,11 @@
 ROOT := $(abspath ../..)
 ZS := $(ROOT)/FastSign/Sources/ZSign
 OSSL ?= $(ROOT)/.ios-cache/openssl-host/out
-OUT := $(ROOT)/.ios-cache/zsign-linux
+OUT ?= $(ROOT)/.ios-cache/zsign-linux
 
 CXX ?= g++
 CC ?= gcc
-FLAGS := -O2 -w -I$(ZS)/include -I$(ZS)/upstream -I$(ZS)/upstream/common -I$(OSSL)/include -DZSIGN_VERSION=1.1.3-fastsign -MMD -MP
+FLAGS := -O2 -w -I$(ZS)/include -I$(ZS)/upstream -I$(ZS)/upstream/common -I$(OSSL)/include -DZSIGN_VERSION=1.1.3-fastsign -MMD -MP $(EXTRA)
 CXXFLAGS := -std=c++17 $(FLAGS)
 CFLAGS := $(FLAGS)
 

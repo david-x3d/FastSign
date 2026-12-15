@@ -42,8 +42,7 @@ enum SignPipeline {
 
         // Space: unpacked + signed copy.
         let ipaSize = (try? fm.attributesOfItem(atPath: input.ipa.path)[.size] as? NSNumber)?.int64Value ?? 0
-        if let free = try? input.work.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
-           free < ipaSize * 2 {
+        if let free = freeSpace(input.work), free < ipaSize * 2 {
             throw fail("Not enough space", "This app needs about \(ByteCountFormatter.string(fromByteCount: ipaSize * 2, countStyle: .file)) free to sign.", "Free up space")
         }
 
@@ -131,6 +130,14 @@ enum SignPipeline {
             sizeBytes: size,
             signSeconds: signSeconds
         )
+    }
+
+    static func freeSpace(_ url: URL) -> Int64? {
+        #if os(Linux)
+        return nil
+        #else
+        return (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        #endif
     }
 
     private final class Counter: @unchecked Sendable {

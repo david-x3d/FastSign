@@ -62,7 +62,10 @@ final class CatalogueStore {
     var hasBrowse: Bool { home != nil || feedIndex != nil }
 
     @ObservationIgnored private var fastSignBuilds: [CatalogueBuild] = []
+    /// Every build each source lists, by SourceRecord.id: all of them join the catalogue.
     @ObservationIgnored var sourceBuilds: [String: [CatalogueBuild]] = [:]
+    /// What each source's page lists: one build per app and build line (ParsedSource.rows).
+    @ObservationIgnored var sourceRows: [String: [CatalogueBuild]] = [:]
     @ObservationIgnored var sourcesRestored = false
     /// A DEBUG lens's fake sources are showing: nothing is fetched or written to disk.
     @ObservationIgnored var sourcesFixture = false

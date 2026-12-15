@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// A user-added AltStore-format source. Saved in Documents/sources.json; its last good file is kept in
+/// A user-added source, AltStore or standard (Feather) shape. Saved in Documents/sources.json; its last good file is kept in
 /// Caches/sources so it paints offline and at launch. Fields after `addedAt` are optional so records written
 /// before them decode unchanged.
 struct SourceRecord: Codable, Hashable, Identifiable, Sendable {
@@ -33,16 +33,21 @@ struct SourceCandidate: Identifiable, Sendable {
 extension CatalogueStore {
     // MARK: Reading
 
-    /// The source's apps as rows show them, by name.
+    /// The source's apps as rows show them, one per app and build line, by name (then the build's own name).
+    /// Two rows that the whole catalogue puts on one line (and so would show the same build) are one row.
     func sourceApps(_ id: String) -> [CatalogueBuild] {
-        (sourceBuilds[id] ?? []).sorted {
-            displayName(for: $0.bundleID, fallback: $0.rawName).localizedStandardCompare(displayName(for: $1.bundleID, fallback: $1.rawName)) == .orderedAscending
-        }
+        var seen = Set<String>()
+        let rows = (sourceRows[id] ?? []).filter { seen.insert(current($0).id).inserted }
+        let named = rows.map { (build: $0, name: displayName(for: $0.bundleID, fallback: $0.rawName)) }
+        return named.sorted { a, b in
+            let order = a.name.localizedStandardCompare(b.name)
+            return order != .orderedSame ? order == .orderedAscending : a.build.rawName.localizedStandardCompare(b.build.rawName) == .orderedAscending
+        }.map(\.build)
     }
 
     /// The newest builds across every user source (by date, then name), for Browse's "From your sources".
     func newestFromSources(limit: Int) -> [CatalogueBuild] {
-        let all = sources.flatMap { sourceBuilds[$0.id] ?? [] }
+        let all = sources.flatMap { sourceRows[$0.id] ?? [] }
         return Array(all.sorted { $0.date != $1.date ? $0.date > $1.date : $0.rawName < $1.rawName }.prefix(limit))
     }
 
@@ -65,10 +70,7 @@ extension CatalogueStore {
                 return (r.id, p)
             }
         }.value
-        for (id, p) in parsed {
-            sourceBuilds[id] = p.builds
-            sourceSkipped[id] = p.skipped
-        }
+        for (id, p) in parsed { keep(p, for: id) }
         if !parsed.isEmpty { regroup() }
     }
 
@@ -112,8 +114,7 @@ extension CatalogueStore {
         guard let i = sources.firstIndex(where: { $0.id == id }) else { return }   // removed while it loaded
         switch outcome {
         case .fresh(let p, let data, let etag):
-            sourceBuilds[id] = p.builds
-            sourceSkipped[id] = p.skipped
+            keep(p, for: id)
             sources[i].name = p.name
             sources[i].iconURL = p.iconURL
             sources[i].identifier = p.identifier
@@ -129,6 +130,12 @@ extension CatalogueStore {
         case .failed(let problem):
             sources[i].problem = problem.message
         }
+    }
+
+    private func keep(_ p: ParsedSource, for id: String) {
+        sourceBuilds[id] = p.builds
+        sourceRows[id] = p.rows
+        sourceSkipped[id] = p.skipped
     }
 
     // MARK: Adding and removing
@@ -165,8 +172,7 @@ extension CatalogueStore {
                                   addedAt: .now, identifier: c.parsed.identifier, refreshedAt: .now, problem: nil,
                                   skipped: c.parsed.skipped.count, etag: c.etag)
         sources.append(record)
-        sourceBuilds[record.id] = c.parsed.builds
-        sourceSkipped[record.id] = c.parsed.skipped
+        keep(c.parsed, for: record.id)
         if !sourcesFixture {
             let data = c.data, id = record.id
             Task.detached(priority: .utility) { SourceCache.save(data, id) }
@@ -179,6 +185,7 @@ extension CatalogueStore {
     func removeSource(_ record: SourceRecord) {
         sources.removeAll { $0.id == record.id }
         sourceBuilds[record.id] = nil
+        sourceRows[record.id] = nil
         sourceSkipped[record.id] = nil
         refreshingSources.remove(record.id)
         if !sourcesFixture { SourceCache.remove(record.id) }
@@ -197,6 +204,7 @@ extension CatalogueStore {
         sourcesFixture = true
         sources = list.map(\.0)
         sourceBuilds = Dictionary(list.map { ($0.0.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+        sourceRows = sourceBuilds.mapValues(SourceParse.rows)
         sourceSkipped = Dictionary(list.map { ($0.0.id, $0.2) }, uniquingKeysWith: { a, _ in a })
         refreshingSources = []
         regroup()

@@ -434,6 +434,42 @@ def c_encappex(p):
     write(p, f)
 
 
+@case("symlink_abs", "a symlink with an absolute target (/etc/passwd) must be refused, naming the entry")
+def c_symabs(p):
+    write(p, base_files(), symlinks={APP + "Resources/evil": "/etc/passwd"})
+
+
+@case("symlink_escape", "a symlink whose relative target climbs out of the .app must be refused, naming the entry")
+def c_symesc(p):
+    write(p, base_files(), symlinks={APP + "Resources/evil": "../../../outside.txt"})
+
+
+@case("fat_bad", "a CA FE BA BE file whose fat header points past the end of the file is a resource, not a crash")
+def c_fatbad(p):
+    f = base_files()
+    hdr = struct.pack(">II", 0xCAFEBABE, 2)
+    hdr += struct.pack(">iiIII", CPU_ARM64, SUB_ALL, 0x4000, 0x100000, 14)
+    hdr += struct.pack(">iiIII", CPU_ARM64, SUB_E, 0x200000, 0x100000, 14)
+    f[APP + "Resources/notfat.bin"] = hdr + b"\x00" * 300
+    write(p, f)
+
+
+@case("fat64", "a FAT_MAGIC_64 (CA FE BA BF) Mach-O is detected and refused by name, not shipped with its old signature")
+def c_fat64(p):
+    f = base_files()
+    a = mk_macho(MH_DYLIB, dylib_id="@rpath/f64.dylib")
+    b = mk_macho(MH_DYLIB, sub=SUB_E, dylib_id="@rpath/f64.dylib")
+    hdr = struct.pack(">II", 0xCAFEBABF, 2)
+    off1 = PAGE
+    off2 = off1 + ((len(a) + PAGE - 1) // PAGE) * PAGE
+    hdr += struct.pack(">iiQQII", CPU_ARM64, SUB_ALL, off1, len(a), 14, 0)
+    hdr += struct.pack(">iiQQII", CPU_ARM64, SUB_E, off2, len(b), 14, 0)
+    data = hdr.ljust(off1, b"\x00") + a
+    data = data.ljust(off2, b"\x00") + b
+    f[APP + "Frameworks/f64.dylib"] = data
+    write(p, f)
+
+
 def c_big(p):
     """4.1 GB of zeros, deflated (the IPA is small, the unpacked file needs zip64 by size)."""
     f = base_files()

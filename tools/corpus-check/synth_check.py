@@ -1,6 +1,8 @@
-"""synth_check.py SYNTH_DIR WORK_DIR [--signer PATH] [--only NAME]: runs every synthetic case through the signer
+"""synth_check.py SYNTH_DIR WORK_DIR [--signer PATH] [--only NAME] [--gate]: runs every synthetic case through the signer
 (unzip -> sign --strict -> verify -> zip STORE), then the structural verifier and a case-specific assertion.
 Prints one line per case: name, signer result, verifier result, finding. Writes WORK_DIR/results.json.
+--gate also checks each case against EXPECT (the behaviour FastSign promises), prints PASS or FAIL per case and
+exits 1 if any case fails. Cases missing from EXPECT are reported as UNCHECKED.
 The test certificate is read from FASTSIGN_TEST_CERT (default ~/.local/share/fastsign-signer/test-cert); the
 password is passed to the signer and never printed. Run with python3 -I.
 """
@@ -19,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import macho  # noqa: E402
 import verify  # noqa: E402
 
+SYNTH_DIR = [None]
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CERT = os.environ.get("FASTSIGN_TEST_CERT", os.path.expanduser("~/.local/share/fastsign-signer/test-cert"))
 APP = "Payload/Syn.app/"
@@ -134,7 +137,12 @@ def assess(name, rc, msg, out, work, rep, signer):
             tail = f.read()
         return "%d entries in output; zip64 EOCD=%s; unzip -t rc=%d" % (len(m), b"PK\x06\x06" in tail, subprocess.run(["unzip", "-tqq", out], capture_output=True).returncode)
     if name == "plist_fidelity":
-        return plist_diff(signer, out, work)
+        if "--rename" in sys.argv:
+            return plist_diff(signer, out, work)
+        zo = zipfile.ZipFile(out)
+        zi = zipfile.ZipFile(os.path.join(SYNTH_DIR[0], "plist_fidelity.ipa"))
+        changed = [rel for rel in ("Info.plist", "PlugIns/Share.appex/Info.plist") if zi.read(APP + rel) != zo.read(APP + rel)]
+        return "changed: " + ", ".join(changed) if changed else "unchanged (byte for byte)"
     return "sign rc=%d %s" % (rc, msg[:150] if rc else "")
 
 
@@ -162,11 +170,57 @@ def plist_diff(signer, out, work):
     return " | ".join(res)
 
 
+def _ok(row):
+    return row["sign_rc"] == 0 and row["verify"].startswith("fail=0")
+
+
+def _refused(row, *words):
+    """Refused cleanly (exit 1, not a crash) with every word in the message."""
+    m = row["sign_msg"]
+    return row["sign_rc"] == 1 and "Failed! []" not in m and all(w in m for w in words)
+
+
+# What each case must do. Each entry: (description, predicate over the result row).
+EXPECT = {
+    "base": ("signs and verifies", _ok),
+    "macho_in_resources": ("signs; loose helper gets no entitlements; executable .bundle sealed",
+                           lambda r: _ok(r) and "Resources/tool signed id=tool ents=0" in r["finding"] and "Plugin.bundle CodeResources=True" in r["finding"]),
+    "framework_no_plist": ("refused, naming the framework and the missing Info.plist", lambda r: _refused(r, "Bar.framework", "Info.plist")),
+    "symlinks": ("symlinks stay symlinks and are sealed", lambda r: _ok(r) and r["finding"].count("-> symlink") == 3),
+    "modes": ("read-only files become writable, Mach-Os executable",
+              lambda r: _ok(r) and r["finding"] == "Syn 0o755; ro.txt 0o644; ro_exec.sh 0o755; Frameworks/ro.dylib 0o755; empty 0o644"),
+    "java_class": ("a CA FE BA BE non-Mach-O is a resource, no crash", _ok),
+    "truncated_macho": ("refused, naming the file", lambda r: _refused(r, "t.dylib")),
+    "fat_text_differs": ("each slice gets its own execSegLimit", lambda r: _ok(r) and r["finding"].startswith("0 execSegLimit")),
+    "lc_free_8": ("refused, naming the file: no room for LC_CODE_SIGNATURE", lambda r: _refused(r, "tight.dylib")),
+    "no_text_section": ("signs: free space measured to the first section or segment data", _ok),
+    "nested_bundles": ("signs; XPC service sealed", lambda r: _ok(r) and "XPCServices/Svc.xpc seal=True" in r["finding"]),
+    "names": ("names kept byte for byte with the UTF-8 flag", lambda r: _ok(r) and "'Resources/trailing '" in r["finding"]),
+    "names_cp437": ("raw UTF-8 names round-trip and match the seal", _ok),
+    "duplicates": ("refused, naming the duplicate", lambda r: _refused(r, "dup.txt")),
+    "outside_payload": ("only Payload/ is extracted and zipped", lambda r: _ok(r) and r["finding"] == "output keeps: "),
+    "data_descriptors": ("signs", _ok),
+    "method_bzip2": ("refused by method and name", lambda r: _refused(r, "bzip2", "b.txt")),
+    "method_deflate64": ("refused by method and name", lambda r: _refused(r, "deflate64", "d.txt")),
+    "encrypted_entry": ("refused by name", lambda r: _refused(r, "encrypted", "e.txt")),
+    "cd_mismatch": ("refused", lambda r: r["sign_rc"] == 1),
+    "entries_70k": ("signs; zip64 end records", lambda r: _ok(r) and "zip64 EOCD=True; unzip -t rc=0" in r["finding"]),
+    "plist_fidelity": ("signs without touching plists (rewrites are Swift's job, B28)", lambda r: _ok(r) and r["finding"].startswith("unchanged")),
+    "encrypted_appex": ("the signer refuses an encrypted binary by name (policy is Swift's, B26)", lambda r: _refused(r, "Share")),
+    "symlink_abs": ("refused, naming the link", lambda r: _refused(r, "Resources/evil")),
+    "symlink_escape": ("refused, naming the link", lambda r: _refused(r, "Resources/evil")),
+    "fat_bad": ("a broken fat header is a resource, no crash", _ok),
+    "fat64": ("FAT_MAGIC_64 refused by name", lambda r: _refused(r, "f64.dylib", "64-bit fat")),
+}
+
+
 def main():
     args = sys.argv[1:]
     synth, work_root = args[0], args[1]
     signer = args[args.index("--signer") + 1] if "--signer" in args else os.path.join(ROOT, ".ios-cache/zsign-linux/fszsign")
     only = args[args.index("--only") + 1] if "--only" in args else None
+    SYNTH_DIR[0] = synth
+    gate = "--gate" in args
     os.makedirs(work_root, exist_ok=True)
     cases = [l.split("\t") for l in open(os.path.join(synth, "CASES.tsv")).read().splitlines()]
     results = []
@@ -190,13 +244,23 @@ def main():
         crashed = rc < 0
         row = {"case": name, "proves": proves, "sign_rc": rc, "crash_signal": -rc if crashed else None, "sign_msg": msg if rc else "",
                "verify": vres, "finding": finding}
+        if gate:
+            exp = EXPECT.get(name)
+            row["expect"] = exp[0] if exp else None
+            row["gate"] = ("PASS" if exp[1](row) else "FAIL") if exp else "UNCHECKED"
         results.append(row)
         print("%-18s rc=%-4s verify=[%s]\n    %s%s" % (name, rc, vres[:300], finding[:600], ("\n    msg: " + msg[:200]) if rc else ""), flush=True)
+        if gate:
+            print("    %s: %s" % (row["gate"], row["expect"] or "no expectation"), flush=True)
         if "--keep" not in args:
             shutil.rmtree(work, ignore_errors=True)
             if os.path.exists(out):
                 os.remove(out)
     json.dump(results, open(os.path.join(work_root, "results.json"), "w"), indent=1)
+    if gate:
+        bad = [r["case"] for r in results if r["gate"] != "PASS"]
+        print("gate: %d/%d PASS%s" % (len(results) - len(bad), len(results), ("; not passing: " + ", ".join(bad)) if bad else ""))
+        sys.exit(1 if bad else 0)
 
 
 if __name__ == "__main__":

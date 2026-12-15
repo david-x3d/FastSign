@@ -4,12 +4,12 @@
 # that IPA on this host's LAN address only, for a limited time. It never touches the iPhone: it prints the launch
 # command for you to run.
 #
-# usage: bin/selfupdate-test [--no-build] [--build N] [--version X.Y] [--port 8765] [--minutes 15]
+# usage: bin/selfupdate-test [--no-build] [--build N] [--version X.Y] [--port 8766] [--minutes 15]
 #   --build N      CFBundleVersion for the update (default: the built one plus a .MMDDHHMM suffix, newer every run)
 #   --version X.Y  CFBundleShortVersionString for the update (default: unchanged)
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
-build=1 bump="" ver="" port=8765 minutes=15
+build=1 bump="" ver="" port=8766 minutes=15
 while [ $# -gt 0 ]; do
   case $1 in
     --no-build) build=0 ;;

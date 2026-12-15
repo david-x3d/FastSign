@@ -84,6 +84,8 @@ final class LiveEngine: SigningEngine {
         case .problem(let p): return .problem(p)
         case .choose(let c, let found): return .choose(c, found)
         case .ready(let pair, let found, let notes, let alternatives):
+            // D16: the sheet was closed or cancelled while this ran: save nothing.
+            if Task.isCancelled { return problem(.couldNotSave) }
             let cert = CertificateIntake.certificate(pair, ctx: ctx)
             let saved: CertificateImporter.Saved
             do {
@@ -98,6 +100,12 @@ final class LiveEngine: SigningEngine {
             case .added: (cert, .added)
             case .alreadyAdded(let c): (c, .alreadyAdded)
             case .profileUpdated(let c): (c, .profileUpdated)
+            }
+            // D16: cancelled during the save: a certificate that's new is taken out again. (One that was already
+            // there stays; a newer profile for it is kept, as the user meant to add exactly that.)
+            if Task.isCancelled, outcome == .added {
+                store.remove(final.id)
+                return problem(.couldNotSave)
             }
             certificates.removeAll { $0.id == final.id }
             certificates.append(final)
@@ -281,10 +289,10 @@ final class LiveEngine: SigningEngine {
         let includes = profile?.includesThisDevice() ?? cert.includesThisDevice
         FSLog.engine.notice("device check: own=\(ProvisioningProfile.own?.devices.count ?? -1, privacy: .public) ownAll=\(ProvisioningProfile.own?.provisionsAllDevices ?? false, privacy: .public) cert=\(profile?.devices.count ?? -1, privacy: .public) saved=\(String(describing: cert.includesThisDevice), privacy: .public) live=\(String(describing: includes), privacy: .public) overlap=\(Set(ProvisioningProfile.own?.devices ?? []).intersection(profile?.devices ?? []).count, privacy: .public)")
         switch includes {
-        case true?: add("cert.device", "This iPhone", "Included", .ok)
-        case false?: add("cert.device", "This iPhone", "Not included", .blocker,
-                         "This iPhone isn't in the certificate's profile, so iOS will refuse the app. Ask for this iPhone to be added.")
-        case nil: add("cert.device", "This iPhone", "Unknown", .info, "FastSign can't tell if this iPhone is in the profile.")
+        case true?: add("cert.device", "This \(Device.name)", "Included", .ok)
+        case false?: add("cert.device", "This \(Device.name)", "Not included", .blocker,
+                         "This \(Device.name) isn't in the certificate's profile, so iOS will refuse the app. Ask for this \(Device.name) to be added.")
+        case nil: add("cert.device", "This \(Device.name)", "Unknown", .info, "FastSign can't tell if this \(Device.name) is in the profile.")
         }
 
         // App
@@ -307,7 +315,7 @@ final class LiveEngine: SigningEngine {
         if !minOS.isEmpty {
             let device = UIDevice.current.systemVersion
             if AppInspector.compareVersions(minOS, device) > 0 {
-                add("app.minOS", "Needs iOS", minOS, .blocker, "This app needs iOS \(minOS) and this iPhone has \(device). Update iOS or pick an older version.")
+                add("app.minOS", "Needs iOS", minOS, .blocker, "This app needs iOS \(minOS) and this \(Device.name) has \(device). Update iOS or pick an older version.")
             } else {
                 add("app.minOS", "Needs iOS", minOS, .ok)
             }

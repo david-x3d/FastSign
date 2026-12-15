@@ -251,6 +251,9 @@ public struct CertificateImportProblem: Error, Sendable, Equatable {
     public var found: CertificateImportFound
     /// needsPassword only: a usable pair exists without the locked .p12 (send skipLocked to use it).
     public var canSkip = false
+    /// D17: the pair the problem is about (a blocked pair), or for needsPassword with canSkip the pair that would be
+    /// used without the locked .p12, so the blank pass can show the holder and type. nil when no pair is known.
+    public var candidate: CertificateCandidate? = nil
 
     /// Keep what was picked and ask for more (true), or start again (false).
     public var keepsFiles: Bool {

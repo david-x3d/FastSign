@@ -16,6 +16,15 @@ struct IntakeFile: Sendable {
     var ext: String { (fileName as NSString).pathExtension.lowercased() }
 }
 
+/// D18: "iPad" or "iPhone" for this file's copy (Views' Device.name isn't built into tools/cert-linux). From the
+/// hardware model, so it's right off the main actor too; anything else (a Linux test host) reads as iPhone.
+private let deviceName: String = {
+    var u = utsname()
+    uname(&u)
+    let machine = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    return machine.hasPrefix("iPad") ? "iPad" : "iPhone"
+}()
+
 enum CertificateIntake {
 
     static let maxInputBytes = 32 << 20
@@ -389,13 +398,15 @@ enum CertificateIntake {
             p12Count: a.inputs.identities.count, profileCount: a.inputs.profiles.count)
 
         func problem(_ k: CertificateImportProblem.Kind, file: String? = nil, date: Date? = nil, canSkip: Bool = false,
-                     detail: Copy.Detail = .init()) -> Decision {
-            .problem(Copy.problem(k, file: file, date: date, found: found, canSkip: canSkip, detail: detail))
+                     detail: Copy.Detail = .init(), candidate: CertificateCandidate? = nil) -> Decision {
+            var p = Copy.problem(k, file: file, date: date, found: found, canSkip: canSkip, detail: detail)
+            p.candidate = candidate
+            return .problem(p)
         }
-        func askPassword(canSkip: Bool) -> Decision {
+        func askPassword(canSkip: Bool, fallback: CertificateCandidate? = nil) -> Decision {
             found.password = nil
             found.p12 = a.locked.first?.shortName ?? found.p12
-            return problem(a.typed == nil ? .needsPassword : .wrongPassword, file: found.p12, canSkip: canSkip)
+            return problem(a.typed == nil ? .needsPassword : .wrongPassword, file: found.p12, canSkip: canSkip, candidate: fallback)
         }
         func ownProblem() -> Decision {
             // The .p12 candidates that aren't usable, worst news first.
@@ -470,7 +481,8 @@ enum CertificateIntake {
                 .contains(k) ? found.profile : found.p12
             return problem(k, file: file, date: date,
                            detail: .init(deviceCount: e.pair.profile.profile.devices.count,
-                                         platforms: e.pair.profile.profile.platforms))
+                                         platforms: e.pair.profile.profile.platforms),
+                           candidate: candidate(e, recommended: false))
         }
 
         if let choice, let picked = all.first(where: { $0.pair.id == choice }) {
@@ -488,7 +500,9 @@ enum CertificateIntake {
             let bestIsDev = viable.first.map { $0.rank[4] == 0 } ?? true
             let unmatchedNonDev = unmatched.contains { !$0.profile.getTaskAllow || $0.profile.provisionsAllDevices }
             if viable.isEmpty && !unmatched.isEmpty { return askPassword(canSkip: false) }
-            if !viable.isEmpty && bestIsDev && unmatchedNonDev { return askPassword(canSkip: true) }
+            if let best = viable.first, bestIsDev && unmatchedNonDev {
+                return askPassword(canSkip: true, fallback: candidate(best, recommended: true))
+            }
         }
 
         guard let best = viable.first else { return blocked(all[0]) }
@@ -535,7 +549,7 @@ enum CertificateIntake {
             out.append(.init(kind: .revocationNotChecked, text: "Apple didn't answer the revocation check. FastSign will try again later."))
         }
         if e.includes == nil {
-            out.append(.init(kind: .deviceNotChecked, text: "FastSign can't tell whether this iPhone is in the profile."))
+            out.append(.init(kind: .deviceNotChecked, text: "FastSign can't tell whether this \(deviceName) is in the profile."))
         }
         if let bid = e.pair.profile.profile.explicitBundleID {
             out.append(.init(kind: .singleAppProfile,
@@ -611,9 +625,9 @@ enum Copy {
                             : "The profile was made for a different certificate.",
              "Ask your seller for the matching profile.")
         case .deviceNotIncluded:
-            ("This iPhone isn't in the profile",
-             "The profile lists \(detail.deviceCount) \(detail.deviceCount == 1 ? "device" : "devices"), and this iPhone isn't one of them. iOS would refuse every app signed with it.",
-             "Ask your seller to add this iPhone and send a new profile.")
+            ("This \(deviceName) isn't in the profile",
+             "The profile lists \(detail.deviceCount) \(detail.deviceCount == 1 ? "device" : "devices"), and this \(deviceName) isn't one of them. iOS would refuse every app signed with it.",
+             "Ask your seller to add this \(deviceName) and send a new profile.")
         case .revoked:
             ("Certificate revoked", "Apple revoked this certificate\(on). Apps signed with it won't open.",
              "Get a new certificate from your seller.")
@@ -624,13 +638,13 @@ enum Copy {
              "Ask your seller for a new profile.")
         case .notYetValid:
             ("Not valid yet", "This certificate only starts working\(on).",
-             "Check the date and time on this iPhone, or wait until then.")
+             "Check the date and time on this \(deviceName), or wait until then.")
         case .appStoreProfile:
-            ("App Store profile", "This profile is for uploading to the App Store, so it can't install apps on an iPhone.",
+            ("App Store profile", "This profile is for uploading to the App Store, so it can't install apps on an \(deviceName).",
              "Use the development or ad hoc profile instead.")
         case .wrongPlatform:
-            ("Not an iPhone profile",
-             "This profile is for \(detail.platforms.isEmpty ? "another platform" : detail.platforms.joined(separator: ", ")), not iPhone.",
+            ("Not an \(deviceName) profile",
+             "This profile is for \(detail.platforms.isEmpty ? "another platform" : detail.platforms.joined(separator: ", ")), not iOS.",
              "Use the iOS profile that came with the certificate.")
         case .notACertificate:
             ("No certificate found", "There's no .p12 or .mobileprovision in \(f).",
@@ -663,7 +677,7 @@ enum Copy {
         case .linkUnreachable:
             ("Couldn't open the link", "FastSign couldn't download the certificate.", "Check your connection and try again.")
         case .couldNotSave:
-            ("Couldn't save", "The certificate couldn't be saved on this iPhone.", "Try again. If it keeps failing, restart FastSign.")
+            ("Couldn't save", "The certificate couldn't be saved on this \(deviceName).", "Try again. If it keeps failing, restart FastSign.")
         }
         return CertificateImportProblem(kind: k, title: title, message: message, fix: fix, file: file, date: d,
                                         found: found, canSkip: canSkip)

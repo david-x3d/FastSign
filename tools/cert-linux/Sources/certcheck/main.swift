@@ -73,10 +73,13 @@ func expectReady(_ name: String, _ r: Run, cn: String? = nil, profile: String? =
 }
 
 func expectProblem(_ name: String, _ r: Run, _ kind: CertificateImportProblem.Kind, canSkip: Bool? = nil,
-                   contains: String? = nil) {
+                   contains: String? = nil, hasCandidate: Bool? = nil, holder: String? = nil) {
     guard case .problem(let p) = r.decision else { check(false, name, describe(r.decision)); return }
     var ok = p.kind == kind
     if let canSkip, p.canSkip != canSkip { ok = false }
+    // D17: the pair the problem is about, so the blank pass can show the holder (nil = no pair known).
+    if let hasCandidate, (p.candidate != nil) != hasCandidate { ok = false }
+    if let holder, p.candidate?.name != holder { ok = false }
     if let contains, !(p.message + " " + p.fix).contains(contains) { ok = false }
     // House style: no em dashes, nothing empty.
     if (p.title + p.message + p.fix).contains("\u{2014}") || p.title.isEmpty || p.message.isEmpty || p.fix.isEmpty { ok = false }
@@ -90,7 +93,7 @@ expectReady("p12 + profile, common password", intake(["distA_1.p12", "adhocA.mob
 expectProblem("p12 alone asks for the profile", intake(["distA_1.p12"]), .needsProfile, contains: "distA_1.p12")
 expectProblem("profile alone asks for the p12", intake(["adhocA.mobileprovision"]), .needsP12, contains: ".p12")
 expectProblem("locked p12 asks for password", intake(["distA_locked.p12", "adhocA.mobileprovision"]), .needsPassword,
-              canSkip: false)
+              canSkip: false, hasCandidate: false)
 expectProblem("wrong typed password", intake(["distA_locked.p12", "adhocA.mobileprovision"], typed: "nope"), .wrongPassword)
 expectReady("right typed password", intake(["distA_locked.p12", "adhocA.mobileprovision"], typed: "zq9-unknown"),
             password: .typed)
@@ -120,6 +123,8 @@ expectProblem("renewed certificate (same key)", intake(["distA_1.p12", "renewedA
               contains: "older or newer copy")
 expectProblem("this iPhone not in profile", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
               contains: "1 device")
+expectProblem("D17: a blocked pair names its holder", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
+              holder: "Test Seller A")
 expectProblem("App Store profile", intake(["distA_1.p12", "storeA.mobileprovision"]), .appStoreProfile)
 expectProblem("macOS profile", intake(["distA_1.p12", "macA.mobileprovision"]), .wrongPlatform, contains: "OSX")
 expectProblem("unsigned profile", intake(["distA_1.p12", "unsignedA.mobileprovision"]), .profileNotFromApple)
@@ -182,6 +187,8 @@ if case .choose(let c, _) = two.decision {
 } else { check(false, "two sellers: choose", describe(two.decision)) }
 
 expectProblem("locked dist next to a dev pair", intake(["locked_dist.zip"]), .needsPassword, canSkip: true)
+expectProblem("D17: canSkip names the pair it would use", intake(["locked_dist.zip"]), .needsPassword, canSkip: true,
+              hasCandidate: true)
 expectReady("locked dist skipped", intake(["locked_dist.zip"], skipLocked: true), kind: .development)
 expectReady("locked dist with password", intake(["locked_dist.zip"], typed: "zq9-unknown"), kind: .adHoc)
 

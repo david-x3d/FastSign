@@ -763,6 +763,8 @@ struct CertificateImportView: View {
         if case .minted(let cert, _) = flow.phase, !landed {
             landed = true
             landCertificate(cert, from: nil)
+        } else {
+            flow.abandon()   // D16: swiped away mid-check: nothing gets saved behind the user's back
         }
         #if DEBUG
         if flow.isLens { return }

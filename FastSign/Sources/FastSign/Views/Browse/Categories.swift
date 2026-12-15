@@ -150,7 +150,9 @@ struct Mood: Codable, Hashable, Sendable {
             return settle(lch.h)
         }
         guard let lead = hues.first else { return fallback(slug) }
-        let accent = hues.dropFirst().first { angle(lead, $0) > 20 } ?? {
+        // Neighbouring hues only (20 to 70 degrees away): a far-apart pair (Spotify green, YouTube red) blends
+        // through brown where the two glows meet.
+        let accent = hues.dropFirst().first { (20...70).contains(angle(lead, $0)) } ?? {
             let up = (lead + 35).truncatingRemainder(dividingBy: 360)
             return settle(up) ?? settle((lead + 325).truncatingRemainder(dividingBy: 360)) ?? lead
         }()
@@ -202,7 +204,7 @@ final class MoodStore {
     static let shared = MoodStore()
 
     private struct Saved: Codable { var mood: Mood; var icons: String }
-    private var saved: [String: Saved] = Disk.load([String: Saved].self, "moods-2.json", in: .caches) ?? [:]
+    private var saved: [String: Saved] = Disk.load([String: Saved].self, "moods-3.json", in: .caches) ?? [:]
     @ObservationIgnored private var working = Set<String>()
 
     func mood(_ slug: String) -> Mood { saved[slug]?.mood ?? Mood.fallback(slug) }
@@ -218,6 +220,6 @@ final class MoodStore {
         guard palettes.count == icons.count else { return }
         let mood = Mood.from(palettes, slug: slug)
         withAnimation(Theme.smooth) { saved[slug] = Saved(mood: mood, icons: key) }
-        Disk.save(saved, "moods-2.json", in: .caches)
+        Disk.save(saved, "moods-3.json", in: .caches)
     }
 }

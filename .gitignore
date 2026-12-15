@@ -1,0 +1,8 @@
+build/
+.ios-cache/
+.theos/
+.build/
+xtool/
+*.ipa
+.swiftpm/
+secrets/

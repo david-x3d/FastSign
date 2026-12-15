@@ -1,0 +1,4 @@
+version: 1
+bundleID: dev.fastsign.app
+iconPath: Resources/AppIcon.png
+infoPath: Resources/Info.plist

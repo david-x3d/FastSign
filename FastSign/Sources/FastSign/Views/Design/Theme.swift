@@ -179,13 +179,15 @@ struct LimeCapsuleStyle: ButtonStyle {
 
 /// Row Get: 30pt capsule, about 74pt wide, 15 semibold, neutral fill (lime is reserved for the screen's primary).
 struct RowButtonStyle: ButtonStyle {
+    /// On a tinted surface (a category cover) the capsule is 13 % white, so it takes the tint instead of greying it.
+    var onTint = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.primary)
             .frame(minWidth: 74, minHeight: 30)
             .padding(.horizontal, 4)
-            .background(Theme.raised, in: Capsule())
+            .background(onTint ? AnyShapeStyle(Color.white.opacity(0.13)) : AnyShapeStyle(Theme.raised), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(Theme.snappy, value: configuration.isPressed)
     }

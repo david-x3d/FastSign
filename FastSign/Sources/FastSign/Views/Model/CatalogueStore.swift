@@ -40,6 +40,8 @@ final class CatalogueStore {
     private(set) var picks: [CatalogueBuild] = []
     private(set) var latest: [CatalogueBuild] = []
     private(set) var trending: [TrendingItem] = []
+    /// The feed's categories, each with its apps ranked by how many builds they have. Empty without the feed.
+    private(set) var categories: [CategoryShelf] = []
     private(set) var groups: [String: AppGroup] = [:]
     private(set) var buildCount = 0
     private(set) var fullyLoaded = false
@@ -253,7 +255,8 @@ final class CatalogueStore {
                 // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
                 let input = RegroupInput(picks: picks, latest: latest, fastSign: fastSignBuilds,
                                          sources: Array(sourceBuilds.values), storeNames: storeNames,
-                                         trends: home?.trending ?? [], presetTrending: feedTrending)
+                                         trends: home?.trending ?? [], presetTrending: feedTrending,
+                                         categoryLabels: usingFeed ? (feedIndex?.categories ?? []) : [])
                 let result = await Task.detached(priority: .userInitiated) { Self.compute(input) }.value
                 publish(result)
             } while regroupAgain
@@ -266,6 +269,7 @@ final class CatalogueStore {
         groups = result.groups
         if buildCount != result.buildCount { buildCount = result.buildCount }
         if trending != result.trending { trending = result.trending }
+        if categories != result.categories { categories = result.categories }
     }
 
     private struct RegroupInput: Sendable {
@@ -276,6 +280,7 @@ final class CatalogueStore {
         var storeNames: [String: String]
         var trends: [HomeFeed.Trend]
         var presetTrending: [TrendingItem]?
+        var categoryLabels: [[String]]
     }
 
     private struct Computed: Sendable {
@@ -283,6 +288,7 @@ final class CatalogueStore {
         var buildCount: Int
         var trending: [TrendingItem]
         var searchIndex: SearchIndex
+        var categories: [CategoryShelf] = []
     }
 
     nonisolated private static func compute(_ input: RegroupInput) -> Computed {
@@ -297,8 +303,9 @@ final class CatalogueStore {
         }
         let count = g.values.reduce(0) { $0 + $1.builds.count }
         let index = SearchIndex.build(g)
+        let shelves = CategoryShelf.shelves(labels: input.categoryLabels, groups: g)
         if let presetTrending = input.presetTrending {
-            return Computed(groups: g, buildCount: count, trending: presetTrending, searchIndex: index)
+            return Computed(groups: g, buildCount: count, trending: presetTrending, searchIndex: index, categories: shelves)
         }
         let fastSign = input.fastSign
         let trends = input.trends
@@ -306,7 +313,7 @@ final class CatalogueStore {
         for b in fastSign where byName[b.rawName] == nil { byName[b.rawName] = b }
         // Trending lists only appId, name and downloads: resolve each by its exact raw name in the catalogue.
         let trending = trends.enumerated().map { i, t in TrendingItem(rank: i + 1, trend: t, build: byName[t.name]) }
-        return Computed(groups: g, buildCount: count, trending: trending, searchIndex: index)
+        return Computed(groups: g, buildCount: count, trending: trending, searchIndex: index, categories: shelves)
     }
 
     static let appleNameLookup = false

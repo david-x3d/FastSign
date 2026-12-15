@@ -76,6 +76,7 @@ struct LiveRing: View {
 struct RowGetButton: View {
     @Environment(AppModel.self) private var model
     let build: CatalogueBuild
+    var onTint = false
 
     var body: some View {
         let state = model.getState(bundleID: build.bundleID, version: build.version)
@@ -92,7 +93,7 @@ struct RowGetButton: View {
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             default:
                 Button(title(state)) { model.perform(state, build: build) }
-                    .buttonStyle(RowButtonStyle())
+                    .buttonStyle(RowButtonStyle(onTint: onTint))
                     .disabled(state == .blocked)
                     .opacity(state == .blocked ? 0.5 : 1)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -288,23 +289,27 @@ struct SkeletonRow: View {
     }
 }
 
-/// Browse while the first feed is on its way: a card and a few rows in the real layout.
+/// Browse while the first feed is on its way: a banner, the index block and a few rows in the real layout.
 struct BrowseSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: "Best Picks").unredacted().padding(.bottom, 12)
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .fill(Theme.card)
-                .frame(height: 312)
-                .padding(.trailing, 28)
+                .frame(height: 112)
+                .padding(.trailing, 40)
                 .padding(.horizontal, Theme.margin)
                 .padding(.bottom, Theme.groupGap)
-            SectionHeader(title: "Trending").unredacted().padding(.bottom, 4)
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .fill(Theme.card)
+                .frame(height: 256)
+                .padding(.top, ThumbMetrics.tabHeight)
+                .padding(.horizontal, Theme.margin)
+                .padding(.bottom, Theme.groupGap)
+            SectionHeader(title: "Top this week").unredacted().padding(.bottom, 4)
             VStack(spacing: 0) { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
                 .padding(.horizontal, Theme.margin)
         }
         .redacted(reason: .placeholder)
-        .padding(.top, 8)
         .accessibilityLabel("Loading")
     }
 }

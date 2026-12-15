@@ -4,6 +4,8 @@ struct BrowseView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
     @Namespace private var zoom
+    /// The category the thumb index shows. Remembered on this phone only (a convenience, not state that matters).
+    @AppStorage("browse.category") private var category = "social"
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -20,6 +22,13 @@ struct BrowseView: View {
                 AppPageView(route: route)
                     .modifier(ZoomDestination(id: route.groupKey, namespace: zoom, enabled: route.fromCard))
             }
+            .navigationDestination(for: CategoryRoute.self) { route in
+                CategoryPageView(slug: route.slug) { next in
+                    withAnimation(Theme.smooth) { category = next }
+                    if !path.isEmpty { path.removeLast() }
+                    path.append(CategoryRoute(slug: next))
+                }
+            }
             .navigationDestination(for: ListRoute.self) { list in
                 switch list {
                 case .trending: TrendingListView()
@@ -32,6 +41,9 @@ struct BrowseView: View {
                 model.pendingAppBundleID = nil
                 path.append(AppRoute(groupKey: id.lowercased()))
             }
+            #if DEBUG
+            .task { await lens() }
+            #endif
         }
     }
 
@@ -58,19 +70,29 @@ struct BrowseView: View {
                     picks
                         .padding(.bottom, Theme.groupGap)
                 }
-                if !c.trending.isEmpty {
-                    NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Trending", chevron: true) }
+                if !c.categories.isEmpty {
+                    ThumbIndex(selected: $category)
+                        .padding(.bottom, Theme.groupGap)
+                }
+                let top = c.trending.filter { $0.build != nil }.prefix(5)
+                if !top.isEmpty {
+                    NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Top this week", chevron: true) }
                         .buttonStyle(.plain)
                         .padding(.bottom, 4)
-                    trending
-                        .padding(.bottom, Theme.groupGap)
+                    VStack(spacing: 0) {
+                        ForEach(Array(top.enumerated()), id: \.element.id) { i, item in
+                            topRow(item, last: i == top.count - 1)
+                        }
+                    }
+                    .padding(.horizontal, Theme.margin)
+                    .padding(.bottom, Theme.groupGap)
                 }
                 if !c.latest.isEmpty {
                     NavigationLink(value: ListRoute.latest) { SectionHeader(title: "Latest", chevron: true) }
                         .buttonStyle(.plain)
                         .padding(.bottom, 4)
-                    ForEach(Array(c.latest.prefix(12).enumerated()), id: \.element.id) { i, build in
-                        latestRow(build, last: i == min(c.latest.count, 12) - 1)
+                    ForEach(Array(c.latest.prefix(10).enumerated()), id: \.element.id) { i, build in
+                        latestRow(build, last: i == min(c.latest.count, 10) - 1)
                     }
                     .padding(.horizontal, Theme.margin)
                 }
@@ -89,42 +111,17 @@ struct BrowseView: View {
 
     // MARK: Best Picks
 
+    /// Compact 112 pt banners, paged, the next one peeking 40 pt so the row reads as swipeable.
     private var picks: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 12) {
+            LazyHStack(spacing: Theme.margin) {
                 ForEach(model.catalogue.picks) { build in
                     NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id, fromCard: true)) {
-                        BestPickCard(build: build)
+                        BestPickBanner(build: build)
                     }
                     .buttonStyle(PressScale())
                     .modifier(ZoomSource(id: build.groupKey, namespace: zoom))
-                    .containerRelativeFrame(.horizontal) { w, _ in max(0, w - Theme.margin * 2 - 28) }
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .contentMargins(.horizontal, Theme.margin, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
-    }
-
-    // MARK: Trending (full-width pages of three)
-
-    /// Whole pages, no peek: a sliver of the next page's icons read as clipped, not as a hint.
-    /// The header's chevron leads to the full list.
-    private var trending: some View {
-        let items = model.catalogue.trending
-        let pages = stride(from: 0, to: items.count, by: 3).map { Array(items[$0..<min($0 + 3, items.count)]) }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: Theme.margin * 2) {
-                // Keyed by the page's first app so pages keep their identity when the feed refreshes.
-                ForEach(pages, id: \.[0].id) { page in
-                    VStack(spacing: 0) {
-                        ForEach(Array(page.enumerated()), id: \.element.id) { i, item in
-                            trendingRow(item, last: i == page.count - 1)
-                        }
-                    }
-                    // The container width already excludes the content margins: use it whole.
-                    .containerRelativeFrame(.horizontal)
+                    .containerRelativeFrame(.horizontal) { w, _ in max(0, w - 40) }
                 }
             }
             .scrollTargetLayout()
@@ -133,37 +130,96 @@ struct BrowseView: View {
         .modifier(OnePageAtATime())
     }
 
-    @ViewBuilder private func trendingRow(_ item: TrendingItem, last: Bool) -> some View {
-        if let build = item.build {
-            NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-                AppRow(iconURL: model.catalogue.iconURL(for: build),
-                       title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
-                       subtitle: model.catalogue.variant(of: build) ?? build.version,
-                       rank: item.rank, showsSeparator: !last) {
-                    RowGetButton(build: build)
-                }
+    // MARK: Top this week
+
+    /// This week's real download count in Mono instead of a Get: Get stays on the cover rows and the Best Pick
+    /// banner, and the number is the reason the app is on this list.
+    private func topRow(_ item: TrendingItem, last: Bool) -> some View {
+        let build = item.build!
+        return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
+            AppRow(iconURL: model.catalogue.iconURL(for: build),
+                   title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
+                   subtitle: model.catalogue.variant(of: build) ?? build.version,
+                   rank: item.rank, showsSeparator: !last) {
+                Text(Fmt.count(item.trend.downloads))
+                    .font(.custom(Mono.regular, size: 15, relativeTo: .subheadline))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(item.trend.downloads) downloads this week")
             }
-            .buttonStyle(.plain)
-        } else {
-            // Not resolved yet (the full catalogue is still loading): name and rank only.
-            AppRow(iconURL: nil, title: NameCleaner.base(item.trend.name),
-                   subtitle: item.trend.name == NameCleaner.base(item.trend.name) ? nil : item.trend.name,
-                   rank: item.rank, showsSeparator: !last) { EmptyView() }
-                .redacted(reason: .placeholder)
         }
+        .buttonStyle(.plain)
     }
 
-    /// Latest: the build's own name and version (so two Spotify builds read differently), else the app's version.
+    /// Latest: the build's own name and version, and a quiet chevron: the row opens the app page, where Get is.
     private func latestRow(_ build: CatalogueBuild, last: Bool) -> some View {
         NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
             AppRow(iconURL: model.catalogue.iconURL(for: build),
                    title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
                    subtitle: model.catalogue.variant(of: build) ?? build.version,
                    showsSeparator: !last) {
-                RowGetButton(build: build)
+                Image(systemName: "chevron.forward")
+                    .font(.system(.footnote, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
         }
         .buttonStyle(.plain)
+    }
+
+    #if DEBUG
+    /// DEBUG lens: `-FSLens browse-<slug>` shows that category on Browse; `browse-page-<slug>` opens its page;
+    /// `browse-end-<slug>` opens the page scrolled to Up next.
+    private func lens() async {
+        guard let lens = UserDefaults.standard.string(forKey: "FSLens"), lens.hasPrefix("browse-") else { return }
+        model.showOnboarding = false
+        var rest = String(lens.dropFirst("browse-".count))
+        var push = false
+        if rest.hasPrefix("page-") { rest = String(rest.dropFirst(5)); push = true }
+        if rest.hasPrefix("end-") { rest = String(rest.dropFirst(4)); push = true; BrowseLens.scrollToEnd = true }
+        category = rest
+        guard push else { return }
+        for _ in 0..<300 where !model.catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
+        path.append(CategoryRoute(slug: rest))
+    }
+    #endif
+}
+
+#if DEBUG
+enum BrowseLens { @MainActor static var scrollToEnd = false }
+#endif
+
+/// Best Pick as a compact banner: icon, name, build, Get, lit by the icon's colour from the left.
+struct BestPickBanner: View {
+    @Environment(AppModel.self) private var model
+    let build: CatalogueBuild
+
+    var body: some View {
+        let name = model.catalogue.displayName(for: build.bundleID, fallback: build.rawName)
+        let variant = model.catalogue.variant(of: build)
+        let icon = model.catalogue.iconURL(for: build)
+        PaletteReader(url: icon) { palette in
+            HStack(spacing: Theme.margin) {
+                AppIcon(url: icon, size: 80)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.title3.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                    if let variant {
+                        Text(variant).font(.subheadline).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                CardGetButton(build: build)
+            }
+            .padding(Theme.margin)
+            .frame(height: 112)
+            .background {
+                ZStack {
+                    Theme.pickCard
+                    SoftGlow(palette: palette, center: UnitPoint(x: 0.12, y: 0.5), radius: 260)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .environment(\.colorScheme, .dark)
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 

@@ -73,7 +73,7 @@ struct LibraryView: View {
             return [app.variant, app.version].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
         }()
         return NavigationLink(value: AppRoute(groupKey: app.originalBundleID.lowercased(), buildID: update?.id)) {
-            AppRow(iconURL: app.iconURL, iconData: app.iconPNG, title: app.name + (app.secondCopy ? " 2" : ""),
+            AppRow(iconURL: app.iconURL, iconData: app.iconPNG, title: app.name,
                    subtitle: subtitle, showsSeparator: !last) {
                 if let s = model.session(for: app.originalBundleID), s.isRunning {
                     ProgressRing(progress: s.progress).frame(width: 74)

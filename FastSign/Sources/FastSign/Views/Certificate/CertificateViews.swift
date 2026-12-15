@@ -171,7 +171,7 @@ struct CertificateImportView: View {
             }
         }
         .sensoryFeedback(.success, trigger: imported)
-        .sensoryFeedback(.error, trigger: message)
+        .sensoryFeedback(trigger: message) { _, new in new == nil ? nil : .error }
     }
 
     private var intro: some View {

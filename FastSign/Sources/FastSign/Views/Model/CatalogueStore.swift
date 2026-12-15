@@ -199,16 +199,18 @@ final class CatalogueStore {
     /// Sends only catalogue bundle IDs (never anything about this device or what's installed).
     private func resolveStoreNames() async {
         var wanted: [String] = []
+        var bundleFor: [String: String] = [:]
         let visible = picks + latest + trending.compactMap(\.build)
-        for b in visible { wanted.append(b.groupKey) }
-        let popular = groups.values.sorted { $0.builds.count > $1.builds.count }.prefix(150).map(\.id)
-        wanted += popular
+        for b in visible { wanted.append(b.groupKey); bundleFor[b.groupKey] = b.bundleID }
+        for g in groups.values.sorted(by: { $0.builds.count > $1.builds.count }).prefix(150) {
+            wanted.append(g.id); bundleFor[g.id] = g.newest.bundleID
+        }
         var seen = Set<String>()
         let todo = wanted.filter { storeNames[$0] == nil && !lookedUp.contains($0) && seen.insert($0).inserted }
         guard !todo.isEmpty else { return }
         for chunk in stride(from: 0, to: todo.count, by: 50).map({ Array(todo[$0..<min($0 + 50, todo.count)]) }) {
             chunk.forEach { lookedUp.insert($0) }
-            let ids = chunk.compactMap { groups[$0]?.newest.bundleID }.joined(separator: ",")
+            let ids = chunk.compactMap { bundleFor[$0] }.joined(separator: ",")
             guard var c = URLComponents(string: "https://itunes.apple.com/lookup") else { continue }
             c.queryItems = [.init(name: "bundleId", value: ids), .init(name: "entity", value: "software")]
             guard let url = c.url, let data = try? await Net.get(url),

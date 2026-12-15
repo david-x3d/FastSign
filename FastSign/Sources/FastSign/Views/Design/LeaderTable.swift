@@ -125,6 +125,7 @@ struct FactStrip: View {
         var mono = true
     }
     let facts: [Fact]
+    var fill: Color = Theme.card
 
     var body: some View {
         HStack(spacing: 0) {
@@ -154,6 +155,6 @@ struct FactStrip: View {
             }
         }
         .padding(.horizontal, 4)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }

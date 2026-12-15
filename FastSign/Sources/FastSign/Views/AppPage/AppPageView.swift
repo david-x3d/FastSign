@@ -24,6 +24,9 @@ struct AppPageView: View {
         Group {
             if let group, let build {
                 page(group: group, build: build)
+            } else if model.catalogue.fullyLoaded {
+                EmptyState(title: "Not in your sources", message: "This app isn't in FastSign or any source you've added.")
+                    .frame(maxHeight: .infinity)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -143,7 +146,7 @@ struct AppPageView: View {
                     .frame(maxWidth: .infinity, minHeight: 88)
             }
         }
-        .sensoryFeedback(.warning, trigger: checks.worst == .blocker && checked)
+        .sensoryFeedback(trigger: checks.worst == .blocker && checked) { _, blocked in blocked ? .warning : nil }
     }
 
     private var preflightTitle: String {

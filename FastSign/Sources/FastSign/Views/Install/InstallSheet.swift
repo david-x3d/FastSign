@@ -54,6 +54,10 @@ private struct RunningView: View {
     }
 
     private var topBar: some View {
+        GlassGroup { topBarContent }
+    }
+
+    private var topBarContent: some View {
         HStack {
             GlassIconButton(systemImage: "chevron.down", label: "Hide") { model.showInstallSheet = false }
             Spacer()

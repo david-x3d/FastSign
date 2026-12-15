@@ -19,7 +19,7 @@ struct InspectorSheet: View {
                     .init(label: "Needs iOS", value: inspection.minimumOS),
                     .init(label: "Size", value: Fmt.size(inspection.sizeBytes)),
                     .init(label: "Encrypted", value: inspection.encrypted ? "Yes" : "No", mono: false),
-                ])
+                ], fill: Theme.raised)
                 .padding(.top, 20)
 
                 if !inspection.injectedLibraries.isEmpty {

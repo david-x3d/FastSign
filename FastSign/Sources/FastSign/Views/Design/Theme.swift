@@ -59,7 +59,7 @@ enum Theme {
 // MARK: - IBM Plex Mono (machine data only)
 
 enum Mono {
-    static let regular = "IBMPlexMono"
+    static let regular = "IBMPlexMono-Regular"
     static let medium = "IBMPlexMono-Medium"
 
     /// Registers the bundled Plex Mono files for this process. Call once at launch.
@@ -189,6 +189,19 @@ struct GlassCircle: ViewModifier {
 extension View {
     func glassCapsule(interactive: Bool = true) -> some View { modifier(GlassCapsule(interactive: interactive)) }
     func glassCircle() -> some View { modifier(GlassCircle()) }
+}
+
+/// Glass controls that sit together merge and morph as one layer on iOS 26.
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: spacing) { content() }
+        } else {
+            content()
+        }
+    }
 }
 
 /// A round glass icon button (close, back, share) for full-screen surfaces without a navigation bar.

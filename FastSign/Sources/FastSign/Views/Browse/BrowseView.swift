@@ -144,12 +144,14 @@ struct BrowseView: View {
         }
     }
 
+    /// Latest: the variant when there is one (so two Spotify builds read differently), else version and size.
     private func latestRow(_ build: CatalogueBuild, last: Bool) -> some View {
-        NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
+        let variant = model.catalogue.variant(of: build)
+        return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
             AppRow(iconURL: build.iconURL,
                    title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
-                   subtitle: [build.version, Fmt.size(build.size)].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
-                   monoSubtitle: true, showsSeparator: !last) {
+                   subtitle: variant ?? [build.version, Fmt.size(build.size)].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
+                   monoSubtitle: variant == nil, showsSeparator: !last) {
                 RowGetButton(build: build)
             }
         }

@@ -23,6 +23,7 @@ enum {
     ZS_ERR_ZIP = 7,
     ZS_ERR_VERIFY = 8,
     ZS_ERR_PARSE = 9,
+    ZS_ERR_NOSPACE = 10,     // the disk filled up while unzipping, signing or zipping (FASTSIGN B22)
 };
 
 /// Error detail. `file` is relative to the app when it can be worked out.

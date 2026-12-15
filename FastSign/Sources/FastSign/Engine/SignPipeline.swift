@@ -40,6 +40,13 @@ enum SignPipeline {
         InstallFailure(title: title, reason: reason, action: action, log: detail)
     }
 
+    /// B22: the disk filled up part way (zsign says so with ZS_ERR_NOSPACE). Never "damaged" or "try again".
+    static func outOfSpace(_ doing: String, _ space: SpacePlan, _ work: URL, _ e: ZSignFailure) -> InstallFailure {
+        let free = freeSpace(work).map { " \(SpacePlan.format($0)) is free now." } ?? ""
+        return fail("Not enough space", "The device ran out of storage while FastSign was \(doing) the app. It needs about \(SpacePlan.format(space.needFree(onDisk: space.ipa))) free.\(free)",
+                    "Free up space", e.description)
+    }
+
     static func run(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
         let fm = FileManager.default
         let root = input.work.appendingPathComponent("root", isDirectory: true)
@@ -66,6 +73,7 @@ enum SignPipeline {
         report(.preparing)
         let t0 = Date()
         do { try ZS.unzip(input.ipa, to: root, ipa: true) } catch let e as ZSignFailure {
+            if e.noSpace { throw outOfSpace("unpacking", space, input.work, e) }
             throw fail("Couldn't open the app", "The IPA is damaged or incomplete.", "Download it again", e.description)
         }
         if input.deleteIPAAfterUnzip {
@@ -176,6 +184,7 @@ enum SignPipeline {
                 if level <= 2 { log((level == 1 ? "zsign error: " : "zsign: ") + msg) }
             })
         } catch let e as ZSignFailure {
+            if e.noSpace { throw outOfSpace("signing", space, input.work, e) }
             throw fail("Signing failed", e.file.isEmpty ? e.reason : "\(e.reason) File: \(e.file).", "Try Again", e.description)
         }
         let signSeconds = Date().timeIntervalSince(t1)
@@ -213,6 +222,7 @@ enum SignPipeline {
         }
         let out = outDir.appendingPathComponent("app.ipa")
         do { try ZS.zip(folder: root, to: out, level: 0) } catch let e as ZSignFailure {
+            if e.noSpace { throw outOfSpace("packaging", space, input.work, e) }
             let free = freeSpace(input.work).map { " \(SpacePlan.format($0)) is free." } ?? ""
             throw fail("Couldn't package the app", "Writing the signed app failed. It needs about \(SpacePlan.format(space.needBeforePackaging)) free.\(free)", "Free up space", e.description)
         }

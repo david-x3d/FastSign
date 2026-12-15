@@ -102,8 +102,16 @@ bool ZFile::WriteFile(const char* szFile, const char* szData, size_t sLen)
 				written += ret;
 			}
 		}
-		fclose(fp);
-		return (written == to_write);
+		// FASTSIGN (B22): a full disk often shows only when the buffer is flushed, so fclose counts too.
+		int nErr = (written == to_write) ? 0 : errno;
+		if (0 != fclose(fp) && 0 == nErr) {
+			nErr = errno ? errno : EIO;
+		}
+		if (written != to_write || 0 != nErr) {
+			ZLog::ErrorV("WriteFile: couldn't write %s (%s)\n", szFile, strerror(nErr ? nErr : EIO));
+			return false;
+		}
+		return true;
 	} else {
 		ZLog::ErrorV("WriteFile: Failed in fopen! %s, %s\n", szFile, strerror(errno));
 	}
@@ -174,8 +182,16 @@ bool ZFile::AppendFile(const char* szFile, const char* szData, size_t sLen)
 			towrite -= nwrite;
 		}
 
-		fclose(fp);
-		return (towrite > 0) ? false : true;
+		// FASTSIGN (B22): as WriteFile, a failed flush on fclose is a failed write.
+		int nErr = (towrite > 0) ? errno : 0;
+		if (0 != fclose(fp) && 0 == nErr) {
+			nErr = errno ? errno : EIO;
+		}
+		if (towrite > 0 || 0 != nErr) {
+			ZLog::ErrorV("AppendFile: couldn't write %s (%s)\n", szFile, strerror(nErr ? nErr : EIO));
+			return false;
+		}
+		return true;
 	} else {
 		ZLog::ErrorV("AppendFile: Failed in fopen! %s, %s\n", szFile, strerror(errno));
 	}

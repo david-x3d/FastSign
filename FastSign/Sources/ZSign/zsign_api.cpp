@@ -19,6 +19,8 @@
 #include <openssl/sha.h>
 #include <openssl/x509v3.h>
 
+#include <cerrno>
+#include <cstring>
 #include <mutex>
 #include <zlib.h>
 #include <sys/mman.h>
@@ -34,6 +36,7 @@ struct LogCapture {
     string lastError;
     int errors = 0;
     int warnings = 0;
+    bool noSpace = false;   // B22: an error said the disk is full (zsign logs strerror on every failed write)
 };
 
 string Clean(const char* msg)
@@ -56,6 +59,7 @@ void Sink(int level, const char* msg, void* ctx)
     if (level == ZLog::E_ERROR) {
         cap->errors++;
         cap->lastError = s;
+        if (s.find(strerror(ENOSPC)) != string::npos || s.find(strerror(EDQUOT)) != string::npos) cap->noSpace = true;
     } else if (level == ZLog::E_WARN) {
         cap->warnings++;
     }
@@ -80,6 +84,14 @@ void SetErr(zs_error* err, const string& reason, const string& file = "")
     if (!err) return;
     snprintf(err->reason, sizeof(err->reason), "%s", reason.c_str());
     snprintf(err->file, sizeof(err->file), "%s", file.c_str());
+}
+
+// B22: a full disk is its own error, whatever failed first, so the app can say "free up space" and not "damaged".
+bool NoSpace(zs_error* err, const LogCapture& cap)
+{
+    if (!cap.noSpace) return false;
+    SetErr(err, "The device ran out of storage space.", "");
+    return true;
 }
 
 // Splits a zsign message into reason + file relative to appFolder.
@@ -404,6 +416,7 @@ extern "C" int zs_sign(const zs_sign_request* req, zs_error* err)
                            req->bundle_version ? req->bundle_version : "",
                            req->display_name ? req->display_name : "",
                            noDylibs, noDylibs, true, false, false, false);
+    if ((!ok || scope.cap.errors > 0) && NoSpace(err, scope.cap)) return ZS_ERR_NOSPACE;
     if (!ok) {
         SetErrFromLog(err, scope.cap.lastError, bundle.m_strAppFolder, "Signing failed.");
         return ZS_ERR_SIGN;
@@ -422,7 +435,9 @@ extern "C" int zs_unzip(const char* zip_path, const char* dest_dir, int flags, z
     bool strict = (flags & ZS_UNZIP_STRICT) != 0;
     std::lock_guard<std::mutex> guard(g_lock);
     Scope scope;
-    if (!Zip::Extract(zip_path, dest_dir, (flags & ZS_UNZIP_IPA) != 0)) {
+    bool extracted = Zip::Extract(zip_path, dest_dir, (flags & ZS_UNZIP_IPA) != 0);
+    if ((!extracted || scope.cap.errors > 0) && NoSpace(err, scope.cap)) return ZS_ERR_NOSPACE;
+    if (!extracted) {
         SetErrFromLog(err, scope.cap.lastError, dest_dir, "The file isn't a readable zip archive.");
         return ZS_ERR_ZIP;
     }
@@ -442,6 +457,8 @@ extern "C" int zs_zip(const char* folder, const char* zip_path, int level, zs_er
     Scope scope;
     ZFile::RemoveFile(zip_path);
     if (!Zip::Archive(folder, zip_path, level, true)) {
+        ZFile::RemoveFile(zip_path);   // B22: never leave a partial IPA behind
+        if (NoSpace(err, scope.cap)) return ZS_ERR_NOSPACE;
         SetErrFromLog(err, scope.cap.lastError, folder, "Couldn't write the signed app archive.");
         return ZS_ERR_ZIP;
     }

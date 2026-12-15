@@ -727,6 +727,7 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 	pcslc->datasize = BO(uNewLength - m_uCodeLength);
 
 	if (!ZFile::AppendFile(strNewFile.c_str(), (const char*)m_pBase, m_uLength)) {
+		ZFile::RemoveFile(strNewFile.c_str());   // FASTSIGN (B22): no partial file left behind
 		return 0;
 	}
 

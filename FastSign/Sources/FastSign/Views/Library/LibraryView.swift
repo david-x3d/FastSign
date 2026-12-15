@@ -64,15 +64,17 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 16) {
                 PassStack(certificate: c, count: model.certificates.count) { model.librarySheet = .certificates }
                 if let advice = status.advice {
-                    HStack(spacing: 12) {
-                        Text(advice)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        Button("Replace") { model.showCertificateSheet = true }
-                            .buttonStyle(RowButtonStyle(lime: true))
-                            .accessibilityHint("Add a new certificate")
+                    // Side by side; stacked once large text would squeeze the sentence.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            adviceText(advice).fixedSize()
+                            Spacer(minLength: 8)
+                            replaceButton
+                        }
+                        VStack(alignment: .leading, spacing: 12) {
+                            adviceText(advice)
+                            replaceButton
+                        }
                     }
                     .frame(minHeight: 44)
                     .transition(.opacity)
@@ -81,6 +83,19 @@ struct LibraryView: View {
         } else {
             EmptyPass { model.showCertificateSheet = true }
         }
+    }
+
+    private func adviceText(_ advice: String) -> some View {
+        Text(advice)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var replaceButton: some View {
+        Button("Replace") { model.showCertificateSheet = true }
+            .buttonStyle(RowButtonStyle(lime: true))
+            .accessibilityHint("Add a new certificate")
     }
 
     // MARK: Apps

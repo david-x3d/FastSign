@@ -52,8 +52,8 @@ extension AppModel {
                 // Clean names with Apple's artwork only, so the fixture reads like a real library.
                 let extra = catalogue.groups.values.sorted { $0.builds.count > $1.builds.count }
                     .filter { g in !groups.contains { $0.id == g.id } }
-                    .filter { g in g.name.count <= 14 && !g.name.contains { "()[]-".contains($0) }
-                        && g.iconURL.map { AppGroup.iconTier($0) == 0 } == true }
+                    .filter { g in g.name.count <= 16 && !g.name.contains { "()[]-".contains($0) }
+                        && g.iconURL.map { AppGroup.iconTier($0) <= 1 } == true }
                 groups += extra.prefix(8 - groups.count)
             }
             if groups.count > 8 { groups = Array(groups.prefix(8)) }

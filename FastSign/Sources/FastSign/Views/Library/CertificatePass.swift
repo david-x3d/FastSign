@@ -250,6 +250,7 @@ struct PassStack: View {
     private func edge(_ c: Color) -> some View {
         RoundedRectangle(cornerRadius: Pass.radius, style: .continuous)
             .fill(c)
+            .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
             .frame(height: 40)
             .accessibilityHidden(true)
     }

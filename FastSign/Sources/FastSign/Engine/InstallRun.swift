@@ -1,0 +1,393 @@
+import Foundation
+import UIKit
+
+/// One Get, from the tap to .done / .failed.
+///
+/// Watchdog, after iOS has been asked to open the itms-services link:
+///   opened      -> no resign-active and no request in 20 s: the prompt never appeared (DNS, VPN, endpoint down)
+///   prompt      -> back to active with no request within 5 s: the user tapped Cancel; 180 s with no answer: timed out
+///   transfer    -> no bytes for 60 s: stalled
+///   installing  -> 60 s + 60 s per GB after the last byte: didn't finish; app lands: done
+@MainActor
+final class InstallRun {
+    enum Phase { case preparing, opened, prompt, transfer, installing, finished }
+
+    private let cont: AsyncStream<InstallStage>.Continuation
+    var task: Task<Void, Never>?
+    private var phase: Phase = .preparing
+    private var log: [String] = []
+    private let started = Date()
+    private let logLock = NSLock()
+
+    private var server: LocalServer?
+    private var downloader: Downloader?
+    private let keepAlive = KeepAlive()
+    private var work: URL?
+    private var observers: [NSObjectProtocol] = []
+    private var ticker: Task<Void, Never>?
+
+    // Watchdog state
+    private var phaseSince = Date()
+    private var requested = false
+    private var lastByte = Date()
+    private var resignedDuringInstall = false
+    private var activeAgainAt: Date?
+    private var transferFraction = 0.0
+    private var installFraction: Double?
+    private var installLimit: TimeInterval = 60
+
+    // Completion
+    private var bundleID = ""
+    private var buildVersion = ""
+    private var checkScheme: String?
+    private var before: Workspace.Installed?
+    private var sawProgress = false
+
+    init(cont: AsyncStream<InstallStage>.Continuation) { self.cont = cont }
+
+    // MARK: Plumbing
+
+    private func emit(_ s: InstallStage) {
+        guard phase != .finished else { return }
+        cont.yield(s)
+    }
+
+    func finish(_ s: InstallStage) {
+        guard phase != .finished else { return }
+        cont.yield(s)
+        phase = .finished
+        cont.finish()
+        teardown()
+    }
+
+    private func note(_ s: String) {
+        let t = String(format: "%6.1f", Date().timeIntervalSince(started))
+        log.append("[\(t)] \(s)")
+    }
+
+    private func fail(_ title: String, _ reason: String, _ action: String? = "Try Again", detail: String = "") {
+        if !detail.isEmpty { note(detail) }
+        note("Failed: \(title). \(reason)")
+        finish(.failed(InstallFailure(title: title, reason: reason, action: action, log: log.joined(separator: "\n"))))
+    }
+
+    func cancel() {
+        guard phase != .finished else { return }
+        downloader?.cancel()
+        task?.cancel()
+        fail("Install cancelled", "You cancelled the install.", nil)
+    }
+
+    private func teardown() {
+        ticker?.cancel()
+        ticker = nil
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers.removeAll()
+        server?.stop()
+        server = nil
+        keepAlive.stop()
+        if let work { DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: work) } }
+        work = nil
+    }
+
+    // MARK: Pipeline
+
+    func perform(source: AppSource, title: String, options: SignOptions, cert: Certificate,
+                 paths: CertificateStore.Paths, password: String) async {
+        emit(.queued)
+        note("FastSign engine \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"), iOS \(UIDevice.current.systemVersion)")
+        note("Certificate: \(cert.kind.rawValue), team \(cert.teamID), \(cert.applicationIdentifier)")
+
+        guard let profileData = try? Data(contentsOf: paths.profile),
+              let profile = try? ProvisioningProfile(data: profileData),
+              FileManager.default.fileExists(atPath: paths.p12.path) else {
+            fail("Certificate missing", "The certificate's files can't be read.", "Add the certificate again")
+            return
+        }
+
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("install-\(UUID().uuidString)", isDirectory: true)
+        self.work = work
+        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch {
+            fail("Not enough space", "FastSign couldn't create its work folder.", "Free up space")
+            return
+        }
+
+        // 1. Source
+        let ipa: URL
+        var deleteAfterUnzip = false
+        switch source {
+        case .local(let url):
+            ipa = url
+        case .remote(let url):
+            emit(.downloading(received: 0, total: nil))
+            let cont = self.cont
+            let throttle = Throttle(interval: 0.15)
+            let d = Downloader(destination: work.appendingPathComponent("download.ipa")) { got, total in
+                if throttle.ready() { cont.yield(.downloading(received: got, total: total)) }
+            }
+            downloader = d
+            do {
+                ipa = try await d.run(url)
+                deleteAfterUnzip = true
+                note("Downloaded \(ByteCountFormatter.string(fromByteCount: Self.size(ipa), countStyle: .file))")
+            } catch {
+                if phase == .finished { return }
+                switch error {
+                case Downloader.DownloadError.http(let code):
+                    fail("Download failed", "The server answered with error \(code).", detail: "\(url.host ?? "") \(code)")
+                case let e as URLError where e.code == .notConnectedToInternet:
+                    fail("Download failed", "You're offline.", "Try Again when you're connected")
+                default:
+                    fail("Download failed", "The download stopped before it finished.", detail: error.localizedDescription)
+                }
+                return
+            }
+            downloader = nil
+        }
+        if Task.isCancelled || phase == .finished { return }
+
+        // 2. Completion scheme: one from our pool that no installed app answers yet.
+        checkScheme = (0..<20).map { String(format: "fsck%02d", $0) }.first { s in
+            !UIApplication.shared.canOpenURL(URL(string: "\(s)://")!)
+        }
+
+        // 3. Unzip, plan, sign, verify, zip (off the main actor).
+        let input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: deleteAfterUnzip, work: work, certificate: cert,
+                                       p12: paths.p12, password: password, profileURL: paths.profile, profile: profile,
+                                       options: options, checkScheme: checkScheme)
+        let cont = self.cont
+        let lines = LineBuffer()
+        let result: Result<SignPipeline.Output, InstallFailure> = await Task.detached(priority: .userInitiated) {
+            do {
+                return .success(try SignPipeline.run(input, report: { cont.yield($0) }, log: { lines.append($0) }))
+            } catch let f as InstallFailure {
+                return .failure(f)
+            } catch {
+                return .failure(InstallFailure(title: "Signing failed", reason: "Something unexpected went wrong.", action: "Try Again", log: "\(error)"))
+            }
+        }.value
+        lines.drain().forEach(note)
+        if phase == .finished { return }
+        let out: SignPipeline.Output
+        switch result {
+        case .success(let o): out = o
+        case .failure(let f):
+            fail(f.title, f.reason, f.action, detail: f.log)
+            return
+        }
+        note("Signed \(out.name) \(out.version) (\(out.build)) as \(out.bundleID), \(ByteCountFormatter.string(fromByteCount: out.sizeBytes, countStyle: .file))")
+        bundleID = out.bundleID
+        buildVersion = out.build
+        before = Workspace.installed(out.bundleID)
+        installLimit = 60 + 60 * Double(out.sizeBytes) / 1_000_000_000
+
+        // 4. Serve on loopback and check it answers.
+        do {
+            let s = try LocalServer(file: out.signedIPA, name: "app.ipa") { [weak self] ev in
+                Task { @MainActor in self?.serverEvent(ev) }
+            }
+            try await s.start()
+            server = s
+        } catch {
+            fail("Install didn't start", "FastSign couldn't start its local server.", detail: "\(error)")
+            return
+        }
+        guard let server, await Self.selfCheck(server.url) else {
+            fail("Install didn't start", "FastSign's local server didn't answer.")
+            return
+        }
+        note("Serving on 127.0.0.1:\(server.port)")
+
+        // 5. Stay alive, watch the app state, open Apple's prompt.
+        keepAlive.start()
+        watchAppState()
+        let nonce = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        let itms = ManifestEndpoint.itmsURL(ipa: server.url, bundleID: out.bundleID, version: out.version, title: title, nonce: nonce)
+        setPhase(.opened)
+        let opened = await UIApplication.shared.open(itms)
+        if !opened {
+            fail("Install didn't start", "iOS didn't open the install link.")
+            return
+        }
+        note("Opened the install link")
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                self?.tick()
+            }
+        }
+    }
+
+    // MARK: Watchdog
+
+    private func setPhase(_ p: Phase) {
+        guard phase != .finished else { return }
+        phase = p
+        phaseSince = Date()
+        switch p {
+        case .prompt: emit(.waitingForApproval)
+        case .transfer: emit(.installing(fraction: 0))
+        case .installing: emit(.installing(fraction: 0.5))
+        default: break
+        }
+    }
+
+    private func watchAppState() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resigned() }
+        })
+        observers.append(nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.becameActive() }
+        })
+    }
+
+    private func resigned() {
+        switch phase {
+        case .opened:
+            note("Apple's prompt is up")
+            setPhase(.prompt)
+        case .installing:
+            // Usually the user leaving FastSign; sometimes iOS's "Unable to Install" alert.
+            resignedDuringInstall = true
+        default: break
+        }
+    }
+
+    private func becameActive() {
+        activeAgainAt = Date()
+        if phase == .prompt { note(requested ? "Back from the prompt (Install)" : "Back from the prompt") }
+    }
+
+    private func serverEvent(_ ev: LocalServer.Event) {
+        guard phase != .finished else { return }
+        switch ev {
+        case .request(let range, let head):
+            if !requested { note("iOS asked for the app (\(head ? "HEAD" : "GET")\(range.map { " " + $0 } ?? ""))") }
+            requested = true
+            lastByte = Date()
+            if phase == .opened || phase == .prompt { setPhase(.transfer) }
+        case .bytes(let sent, let total):
+            lastByte = Date()
+            if phase == .opened || phase == .prompt { setPhase(.transfer) }
+            if phase == .transfer, total > 0 {
+                let f = 0.5 * Double(sent) / Double(total)
+                if f - transferFraction >= 0.005 || f >= 0.5 {
+                    transferFraction = f
+                    emit(.installing(fraction: f))
+                }
+            }
+        case .finished:
+            note("iOS has the whole app")
+            if phase != .installing { setPhase(.installing) }
+        }
+    }
+
+    private func tick() {
+        guard phase != .finished else { ticker?.cancel(); return }
+        let inPhase = Date().timeIntervalSince(phaseSince)
+        switch phase {
+        case .opened:
+            if inPhase > 20 {
+                fail("Install didn't start", "Apple's install prompt didn't appear. fastsign.dev may be blocked by a VPN or DNS filter.",
+                     "Check your connection and Try Again")
+            }
+        case .prompt:
+            if let back = activeAgainAt, Date().timeIntervalSince(back) > 5, !requested {
+                fail("Install cancelled", "The install was cancelled in Apple's prompt.")
+            } else if inPhase > 180 {
+                fail("Install didn't start", "Apple's prompt wasn't answered in time.")
+            }
+        case .transfer:
+            if Date().timeIntervalSince(lastByte) > 60 {
+                fail("Install stalled", "iOS stopped fetching the app.", detail: "Sent \(Int(transferFraction * 200))%")
+            }
+        case .installing:
+            checkInstalled(elapsed: inPhase)
+        default: break
+        }
+    }
+
+    private func checkInstalled(elapsed: TimeInterval) {
+        if let scheme = checkScheme, UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!) {
+            note("Installed (\(scheme) answers)")
+            return done()
+        }
+        if let p = Workspace.installProgress(bundleID) {
+            sawProgress = true
+            let f = 0.5 + 0.5 * min(max(p, 0), 1)
+            if f > (installFraction ?? 0) + 0.005 { installFraction = f; emit(.installing(fraction: f)) }
+        }
+        let now = Workspace.installed(bundleID)
+        if let now, !now.isPlaceholder {
+            let changed = before == nil || before?.isPlaceholder == true || now.version != before?.version
+            if changed && now.version == buildVersion {
+                note("Installed (version \(now.version ?? "?"))")
+                return done()
+            }
+        }
+        // Nothing to confirm with: trust the finished transfer after a short grace.
+        if checkScheme == nil && !Workspace.available && elapsed > 5 {
+            note("Can't confirm the install on this iOS; assuming it worked")
+            return done()
+        }
+        if resignedDuringInstall, let back = activeAgainAt, Date().timeIntervalSince(back) > 8, now == nil || now?.isPlaceholder == true {
+            // We went inactive mid-install, came back, and the app isn't there: most likely iOS's "Unable to Install".
+            if !sawProgress || Workspace.installProgress(bundleID) == nil {
+                fail("iOS didn't install the app",
+                     "iOS refused it. The certificate may be revoked, this iPhone may not be in the profile, or a copy from another developer is installed.",
+                     "Check the certificate and Try Again")
+                return
+            }
+        }
+        if elapsed > installLimit {
+            fail("Install didn't finish", "iOS took too long to install the app.")
+        }
+    }
+
+    private func done() {
+        let s = Date().timeIntervalSince(started)
+        note(String(format: "Done in %.1f s", s))
+        finish(.done(seconds: s))
+    }
+
+    // MARK: Helpers
+
+    private static func size(_ url: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    private static func selfCheck(_ url: URL) async -> Bool {
+        var req = URLRequest(url: url, timeoutInterval: 3)
+        req.httpMethod = "HEAD"
+        req.setValue("1", forHTTPHeaderField: LocalServer.selfCheckHeader)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (_, resp) = try? await session.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+}
+
+/// Lets a callback fire at most every `interval` seconds (thread-safe).
+final class Throttle: @unchecked Sendable {
+    private let interval: TimeInterval
+    private var last = Date.distantPast
+    private let lock = NSLock()
+    init(interval: TimeInterval) { self.interval = interval }
+    func ready() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date()
+        if now.timeIntervalSince(last) >= interval { last = now; return true }
+        return false
+    }
+}
+
+/// Collects log lines from a background task.
+final class LineBuffer: @unchecked Sendable {
+    private var lines: [String] = []
+    private let lock = NSLock()
+    func append(_ s: String) { lock.lock(); lines.append(s); lock.unlock() }
+    func drain() -> [String] { lock.lock(); defer { lines = []; lock.unlock() }; return lines }
+}

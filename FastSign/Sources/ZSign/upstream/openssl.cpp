@@ -272,7 +272,13 @@ ZSignAsset::OpenSSLInit::OpenSSLInit()
 
 bool ZSignAsset::CMSError()
 {
-	ERR_print_errors_fp(stdout);
+	// FASTSIGN: report the OpenSSL error queue through ZLog (no stdout in the app).
+	unsigned long e = 0;
+	while (0 != (e = ERR_get_error())) {
+		char buf[256] = { 0 };
+		ERR_error_string_n(e, buf, sizeof(buf));
+		ZLog::WarnV("OpenSSL: %s\n", buf);
+	}
 	return false;
 }
 

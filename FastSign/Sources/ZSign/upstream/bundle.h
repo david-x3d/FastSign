@@ -74,4 +74,11 @@ public:
 	bool		m_bRemoveUISupportedDevices;
 	bool		m_bInjectExtensions;
 	string			m_strAppFolder;
+	// FASTSIGN: per-bundle entitlements (zsign #420 style). Key: bundle path relative to the app ("/" = the app
+	// itself, "PlugIns/X.appex", ...). Value: entitlements plist XML. Bundles not listed use the asset's.
+	map<string, string>	m_mapEntitlements;
+	// FASTSIGN: nested bundles to delete before signing, relative to the app ("PlugIns/X.appex").
+	set<string>		m_setRemoveBundles;
+	// FASTSIGN: strict mode turns tolerated problems (unparseable Mach-O, unwritable Info.plist) into failures.
+	bool			m_bStrict;
 };

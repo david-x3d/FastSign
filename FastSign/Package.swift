@@ -2,6 +2,9 @@
 
 import PackageDescription
 
+// Static OpenSSL libcrypto for iOS arm64, built by scripts/build-openssl.sh.
+let openssl = Context.packageDirectory + "/Vendor/openssl"
+
 let package = Package(
     name: "FastSign",
     platforms: [
@@ -19,7 +22,30 @@ let package = Package(
     targets: [
         .target(
             name: "FastSign",
+            dependencies: ["ZSign"],
             resources: [.process("Assets")]
         ),
-    ]
+        // Upstream zsign v1.1.3 (MIT) + FastSign's C API (include/zsign_api.h). Patches: Sources/ZSign/PATCHES.md.
+        .target(
+            name: "ZSign",
+            exclude: ["upstream/LICENSE", "PATCHES.md"],
+            cSettings: [
+                .headerSearchPath("upstream"),
+                .headerSearchPath("upstream/common"),
+                .unsafeFlags(["-I", openssl + "/include", "-w"]),
+            ],
+            cxxSettings: [
+                .headerSearchPath("upstream"),
+                .headerSearchPath("upstream/common"),
+                .define("ZSIGN_VERSION", to: "1.1.3-fastsign"),
+                .unsafeFlags(["-I", openssl + "/include", "-w"]),
+            ],
+            linkerSettings: [
+                .unsafeFlags(["-L", openssl + "/lib"]),
+                .linkedLibrary("crypto"),
+                .linkedLibrary("z"),
+            ]
+        ),
+    ],
+    cxxLanguageStandard: .cxx17
 )

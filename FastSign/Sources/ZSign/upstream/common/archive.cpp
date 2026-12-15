@@ -50,14 +50,28 @@ bool Zip::_WriteFileToZip(void* hZip, const string& strFile, const string& strRe
 
 	zip_fileinfo zi = { 0 };
 	GetModificationTime(strFile.c_str(), &zi);
-	if (ZIP_OK != zipOpenNewFileInZip3_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, Z_DEFLATED, zip_level, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0)) {
+	// FASTSIGN: level 0 means STORE (no deflate framing), and keep Unix modes so executables stay executable.
+	int nMethod = (0 == zip_level) ? 0 : Z_DEFLATED;
+	struct stat st = { 0 };
+	uint32_t uMode = (0 == stat(strFile.c_str(), &st)) ? (uint32_t)st.st_mode : (uint32_t)(S_IFREG | 0644);
+	{
+		// Mach-O files are executables or libraries: make sure they stay executable even when the source
+		// archive carried no Unix modes (zips made on Windows).
+		uint32_t magic = 0;
+		if (1 == fread(&magic, sizeof(magic), 1, fp) && (magic == 0xfeedfacf || magic == 0xfeedface || magic == 0xbebafeca || magic == 0xbfbafeca)) {
+			uMode |= 0755;
+		}
+		fseeko(fp, 0, SEEK_SET);
+	}
+	zi.external_fa = (uMode & 0xFFFF) << 16;
+	if (ZIP_OK != zipOpenNewFileInZip4_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, nMethod, zip_level, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0x0314, 0, (st.st_size >= 0xFFFFFFFFLL) ? 1 : 0)) {
 		fclose(fp);
 		ZLog::ErrorV(">>> Zip: Failed to add file to zip: %s\n", strRelativePath.c_str());
 		return false;
 	}
 
 	bool bRet = true;
-	char buffer[4096];
+	char buffer[256 * 1024]; // FASTSIGN: was 4 KB
 	size_t bytes_read = fread(buffer, 1, sizeof(buffer), fp);
 	while (bytes_read > 0) {
 		if (zipWriteInFileInZip(hZip, buffer, (uint32_t)bytes_read) < 0) {
@@ -76,7 +90,8 @@ bool Zip::_CreateFolderToZip(void* hZip, const string& strFolder, const string& 
 {
 	zip_fileinfo zi = { 0 };
 	GetModificationTime(strFolder.c_str(), &zi);
-	if (ZIP_OK != zipOpenNewFileInZip3_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, Z_DEFLATED, zip_level, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0)) {
+	zi.external_fa = ((uint32_t)(S_IFDIR | 0755) << 16) | 0x10;
+	if (ZIP_OK != zipOpenNewFileInZip4_64(hZip, strRelativePath.c_str(), &zi, NULL, 0, NULL, 0, NULL, 0, 0, 0, -MAX_WBITS, DEF_MEM_LEVEL, 0, NULL, 0, 0x0314, 0, 0)) {
 		ZLog::ErrorV(">>> Zip: Failed to create folder to zip: %s\n", strRelativePath.c_str());
 		return false;
 	}
@@ -200,6 +215,13 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 		return false;
 	}
 
+	// FASTSIGN: restore Unix permission bits (executables) when the archive was made on a Unix system.
+	unz_file_info64 fi = { 0 };
+	uint32_t uMode = 0;
+	if (UNZ_OK == unzGetCurrentFileInfo64(hZip, &fi, NULL, 0, NULL, 0, NULL, 0) && 3 == (fi.version >> 8)) {
+		uMode = (uint32_t)(fi.external_fa >> 16) & 0777;
+	}
+
 	if (UNZ_OK != unzOpenCurrentFile(hZip)) {
 		return false;
 	}
@@ -232,7 +254,15 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 	}
 
 	fclose(fp);
-	unzCloseCurrentFile(hZip);
+	if (UNZ_CRCERROR == unzCloseCurrentFile(hZip)) {
+		ZLog::ErrorV(">>> Zip: CRC mismatch: %s\n", strPath.c_str());
+		bRet = false;
+	}
+#ifndef _WIN32
+	if (bRet && 0 != uMode) {
+		chmod(strFile.c_str(), (mode_t)(uMode | 0600));
+	}
+#endif
 	return bRet;
 }
 

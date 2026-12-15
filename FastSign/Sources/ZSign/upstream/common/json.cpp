@@ -2531,7 +2531,66 @@ bool jpreader::_decode_string(ptoken& token, string& strdec)
 			++pcursor;
 		}
 	}
+	_xml_unescape(strdec);
 	return true;
+}
+
+// FASTSIGN (zsign #419): decode XML character references so values survive a read/write round trip.
+void jpreader::_xml_unescape(string& str)
+{
+	if (string::npos == str.find('&')) {
+		return;
+	}
+	string out;
+	out.reserve(str.size());
+	for (size_t i = 0; i < str.size(); i++) {
+		if ('&' != str[i]) {
+			out += str[i];
+			continue;
+		}
+		size_t semi = str.find(';', i);
+		if (string::npos == semi || semi - i > 10) {
+			out += str[i];
+			continue;
+		}
+		string ent = str.substr(i + 1, semi - i - 1);
+		uint32_t cp = 0;
+		bool ok = true;
+		if ("amp" == ent) cp = '&';
+		else if ("lt" == ent) cp = '<';
+		else if ("gt" == ent) cp = '>';
+		else if ("quot" == ent) cp = '"';
+		else if ("apos" == ent) cp = '\'';
+		else if (ent.size() > 1 && '#' == ent[0]) {
+			char* endp = NULL;
+			unsigned long v = ('x' == ent[1] || 'X' == ent[1]) ? strtoul(ent.c_str() + 2, &endp, 16) : strtoul(ent.c_str() + 1, &endp, 10);
+			ok = (NULL != endp && 0 == *endp && v > 0 && v <= 0x10FFFF);
+			cp = (uint32_t)v;
+		} else {
+			ok = false;
+		}
+		if (!ok) {
+			out += str[i];
+			continue;
+		}
+		if (cp < 0x80) {
+			out += (char)cp;
+		} else if (cp < 0x800) {
+			out += (char)(0xC0 | (cp >> 6));
+			out += (char)(0x80 | (cp & 0x3F));
+		} else if (cp < 0x10000) {
+			out += (char)(0xE0 | (cp >> 12));
+			out += (char)(0x80 | ((cp >> 6) & 0x3F));
+			out += (char)(0x80 | (cp & 0x3F));
+		} else {
+			out += (char)(0xF0 | (cp >> 18));
+			out += (char)(0x80 | ((cp >> 12) & 0x3F));
+			out += (char)(0x80 | ((cp >> 6) & 0x3F));
+			out += (char)(0x80 | (cp & 0x3F));
+		}
+		i = semi;
+	}
+	str.swap(out);
 }
 
 bool jpreader::_add_error(const string& message, const char* ploc)

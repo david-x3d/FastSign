@@ -652,6 +652,7 @@ private:
 
 	bool	_decode_number(ptoken& token, jvalue& jval);
 	bool	_decode_string(ptoken& token, string& decoded);
+	static void	_xml_unescape(string& str);
 	bool	_decode_double(ptoken& token, jvalue& jval);
 
 	void	_skip_spaces();

@@ -16,6 +16,7 @@ ZBundle::ZBundle()
 	m_bRemoveWatchApp = false;
 	m_bRemoveUISupportedDevices = false;
 	m_bInjectExtensions = false;
+	m_bStrict = false;
 }
 
 bool ZBundle::FindAppFolder(const string& strFolder, string& strAppFolder)
@@ -320,6 +321,9 @@ bool ZBundle::SignNode(jvalue& jvNode)
 				if (!macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "")) {
 					return false;
 				}
+			} else if (m_bStrict) {
+				ZLog::ErrorV(">>> Can't parse Mach-O file: %s\n", strFile.c_str());
+				return false;
 			} else {
 				ZLog::WarnV(">>> Warning: Skipping non-Mach-O file: \t%s\n", strFile.c_str());
 			}
@@ -469,7 +473,19 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		return false;
 	}
 
-	if (!macho.Sign(m_pSignAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
+	// FASTSIGN: per-bundle entitlements.
+	ZSignAsset* pAsset = m_pSignAsset;
+	ZSignAsset assetOverride;
+	map<string, string>::const_iterator itEnt = m_mapEntitlements.find(strFolder);
+	if (itEnt != m_mapEntitlements.end()) {
+		assetOverride = *m_pSignAsset;
+		assetOverride.m_strEntitleData = itEnt->second;
+		pAsset = &assetOverride;
+		ZLog::PrintV(">>> Entitlements: \t%s (per bundle)\n", strFolder.c_str());
+	}
+
+	if (!macho.Sign(pAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
+		ZLog::ErrorV(">>> Signing failed! %s\n", strExePath.c_str());
 		return false;
 	}
 
@@ -491,6 +507,10 @@ bool ZBundle::ModifyPluginsBundleId(const string& strOldBundleId, const string& 
 	for (const string& strFolder: arrFolders) {
 		jvalue jvInfo;
 		if (!jvInfo.read_plist_from_file("%s/Info.plist", strFolder.c_str())) {
+			if (m_bStrict) {
+				ZLog::ErrorV(">>> Can't read Info.plist! %s\n", strFolder.c_str());
+				return false;
+			}
 			ZLog::WarnV(">>> Can't find Plugin's Info.plist! %s\n", strFolder.c_str());
 			continue;
 		}
@@ -521,7 +541,10 @@ bool ZBundle::ModifyPluginsBundleId(const string& strOldBundleId, const string& 
 			}
 		}
 
-		jvInfo.style_write_plist_to_file("%s/Info.plist", strFolder.c_str());
+		if (!jvInfo.style_write_plist_to_file("%s/Info.plist", strFolder.c_str())) {
+			ZLog::ErrorV(">>> Can't write Info.plist! %s\n", strFolder.c_str());
+			return false;
+		}
 	}
 
 	return true;
@@ -665,7 +688,9 @@ bool ZBundle::ModifyBundleInfo(const string& strBundleId, const string& strBundl
 		string strOldBundleId = jvInfo["CFBundleIdentifier"];
 		jvInfo["CFBundleIdentifier"] = strBundleId;
 		ZLog::PrintV(">>> BundleId: \t%s -> %s\n", strOldBundleId.c_str(), strBundleId.c_str());
-		ModifyPluginsBundleId(strOldBundleId, strBundleId);
+		if (!ModifyPluginsBundleId(strOldBundleId, strBundleId)) {
+			return false;
+		}
 	}
 
 	if (!strDisplayName.empty()) {
@@ -714,12 +739,29 @@ bool ZBundle::ModifyBundleInfo(const string& strBundleId, const string& strBundl
 		ZLog::PrintV(">>> BundleVersion: %s -> %s\n", strOldBundleVersion.c_str(), strBundleVersion.c_str());
 	}
 
-	jvInfo.style_write_plist_to_file("%s/Info.plist", m_strAppFolder.c_str());
+	if (!jvInfo.style_write_plist_to_file("%s/Info.plist", m_strAppFolder.c_str())) {
+		ZLog::ErrorV(">>> Can't write app's Info.plist! %s\n", m_strAppFolder.c_str());
+		return false;
+	}
 	return true;
 }
 
 void ZBundle::ApplyAppModifications()
 {
+	// FASTSIGN: remove chosen nested bundles (extensions the profile can't support, App Clips, ...).
+	for (const string& strRel : m_setRemoveBundles) {
+		if (strRel.empty() || '/' == strRel[0] || string::npos != strRel.find("..")) {
+			ZLog::WarnV(">>> Ignoring unsafe bundle path: %s\n", strRel.c_str());
+			continue;
+		}
+		string strPath = m_strAppFolder + "/" + strRel;
+		if (ZFile::IsFolder(strPath.c_str())) {
+			ZFile::RemoveFolder(strPath.c_str());
+			ZLog::PrintV(">>> Removed %s\n", strRel.c_str());
+			m_bForceSign = true;
+		}
+	}
+
 
 	if (m_bEnableDocuments) {
 		jvalue jvInfo;

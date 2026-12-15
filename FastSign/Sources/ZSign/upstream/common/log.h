@@ -30,8 +30,13 @@ public:
 	static void Print(int nLevel, const char* szLog);
 	static void PrintV(int nLevel, const char* szFormat, ...);
 	static void SetLogLever(int nLogLevel) { g_nLogLevel = nLogLevel; }
+	// FASTSIGN: route every message to a sink instead of stdout (library use). nLevel is an eLogType.
+	typedef void (*LogSink)(int nLevel, const char* szLog, void* pCtx);
+	static void SetSink(LogSink pSink, void* pCtx) { g_pSink = pSink; g_pSinkCtx = pCtx; }
 
 private:
 	static void _Print(const char* szLog, int nColor = 0);
 	static int g_nLogLevel;
+	static LogSink g_pSink;
+	static void* g_pSinkCtx;
 };

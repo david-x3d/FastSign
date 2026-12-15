@@ -2,9 +2,17 @@
 
 
 int ZLog::g_nLogLevel = ZLog::E_INFO;
+ZLog::LogSink ZLog::g_pSink = NULL;
+void* ZLog::g_pSinkCtx = NULL;
 
 void ZLog::_Print(const char* szLog, int nColor)
 {
+	// FASTSIGN: library sink. Errors and warnings always reach it, whatever the level.
+	if (NULL != g_pSink) {
+		int nLevel = (12 == nColor) ? E_ERROR : ((6 == nColor) ? E_WARN : E_INFO);
+		g_pSink(nLevel, szLog, g_pSinkCtx);
+		return;
+	}
 	if (g_nLogLevel <= E_NONE) {
 		return;
 	}

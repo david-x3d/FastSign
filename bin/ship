@@ -1,8 +1,11 @@
 #!/bin/sh
-# Build, sign with the local test cert, install over Wi-Fi and launch. Usage: bin/ship [--no-build]
+# Build, sign with the local test cert, install over Wi-Fi and launch. Usage: bin/ship [--no-build] [--no-launch]
+# --no-launch installs without bringing FastSign to the front (the phone is in use).
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
-[ "${1:-}" = --no-build ] || IOS_TIMEOUT=900 bin/build >/dev/null
+build=1 launch=1
+for a in "$@"; do case $a in --no-build) build=0;; --no-launch) launch=0;; esac; done
+[ $build = 0 ] || IOS_TIMEOUT=900 bin/build >/dev/null
 cert=$HOME/.local/share/fastsign-signer/test-cert
 bid=$(openssl smime -inform der -verify -noverify -in "$cert/cert.mobileprovision" 2>/dev/null \
   | awk '/<key>application-identifier<\/key>/{getline; gsub(/.*<string>[A-Z0-9]+\.|<\/string>.*/,""); print; exit}')
@@ -26,5 +29,5 @@ U=$FS_UDID
 # iOS 26+ stages an update to a running app until it exits, so quit it first (or the install hangs).
 DEV_TIMEOUT=40 bin/dev developer dvt pkill --remotepairing --udid "$U" FastSign >/dev/null 2>&1 || true
 DEV_TIMEOUT=120 bin/dev apps install --remotepairing --udid "$U" build/FastSign-signed.ipa >/dev/null
-bin/dev developer dvt launch --remotepairing --udid "$U" "$bid" >/dev/null
+[ $launch = 0 ] || bin/dev developer dvt launch --remotepairing --udid "$U" "$bid" >/dev/null
 echo "shipped $bid $(git rev-parse --short HEAD)"

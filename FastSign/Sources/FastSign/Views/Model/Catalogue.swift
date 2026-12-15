@@ -70,6 +70,9 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     private let newestOnLine: [String: CatalogueBuild]
     /// Variant text as rows show it (and as InstalledApp.variant records it) to its line.
     private let lineOfVariant: [String: String]
+    /// Build lines as people name them, the plain app ("") first, then by how many builds each line has:
+    /// "Taurus", "Chroma". Search shows them as one row's quiet second line, never as rows of their own.
+    let lineNames: [(line: String, name: String)]
 
     init(id: String, name: String, builds: [CatalogueBuild]) {
         self.id = id
@@ -80,12 +83,14 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         l.reserveCapacity(builds.count)
         var top: [String: CatalogueBuild] = [:]
         var lines: [String: String] = [:]
+        var named: [String: (name: String, count: Int)] = [:]
         var best = builds[0]
         for b in builds {
             let key = Self.variantKey(b)
             if l[key] == nil { l[key] = .some(NameCleaner.label(rawName: b.rawName, groupName: name, source: b.sourceName)) }
             let label = l[key] ?? nil
             let line = Self.line(label)
+            named[line, default: (label?.name ?? "", 0)].count += 1
             if let have = top[line] {
                 if Self.fresher(b, than: have) { top[line] = b }
             } else {
@@ -99,6 +104,24 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         newestOnLine = top
         lineOfVariant = lines
         newest = best
+        lineNames = named.map { (line: $0.key, name: $0.value.name, count: $0.value.count) }
+            .sorted { a, b in
+                if a.line.isEmpty != b.line.isEmpty { return a.line.isEmpty }
+                return a.count != b.count ? a.count > b.count : a.name < b.name
+            }
+            .map { (line: $0.line, name: $0.name) }
+    }
+
+    static func == (a: AppGroup, b: AppGroup) -> Bool { a.id == b.id && a.builds == b.builds && a.name == b.name }
+    func hash(into h: inout Hasher) { h.combine(id); h.combine(builds.count) }
+
+    /// The newest build on one line ("" = the plain app), from any source.
+    func newest(onLine line: String) -> CatalogueBuild? { newestOnLine[line] }
+
+    /// The line an installed copy is on, from its recorded variant text (InstalledApp.variant).
+    func line(ofVariant variant: String?) -> String {
+        guard let v = variant else { return "" }
+        return lineOfVariant[v] ?? Self.line(NameCleaner.label(rawName: v, groupName: "", source: ""))
     }
 
     // MARK: Which build a Get installs
@@ -132,9 +155,7 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     /// The update check: the newest build on the installed copy's line when it's newer than `version`. Only
     /// when that line has left the catalogue altogether does the newest build overall stand in.
     func update(from version: String, variant: String?) -> CatalogueBuild? {
-        let line = variant.map { v in
-            lineOfVariant[v] ?? Self.line(NameCleaner.label(rawName: v, groupName: "", source: ""))
-        } ?? ""
+        let line = line(ofVariant: variant)
         let candidate = newestOnLine[line] ?? newest
         return VersionOrder.newer(candidate.version, than: version) ? candidate : nil
     }
@@ -190,19 +211,44 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Search over the catalogue, built off the main actor with the groups. Names, raw build names and tweak names
-/// are lower-cased and diacritic-folded once, so a keystroke only does plain substring checks.
+/// One search result: an app (its group, every source and build line in one), and the build line the query
+/// named when it matched a tweak rather than the app ("taurus" finds YouTube on its Taurus line).
+struct SearchHit: Identifiable, Hashable, Sendable {
+    var group: AppGroup
+    /// The matched build line ("taurus"), or nil when the app itself matched.
+    var line: String?
+    var score: Int
+    var id: String { group.id }
+}
+
+/// Search over the catalogue, built off the main actor with the groups. Every text is lower-cased and
+/// diacritic-folded once ("Pokémon" matches "pokemon"), and split into words, so a keystroke does plain prefix
+/// and substring checks, with a small typo allowance ("spotfy", "youtueb") only when nothing matched exactly.
+/// Matches the app's name, its developers, its tweak and build names and its bundle ID.
 struct SearchIndex: Sendable {
     struct Entry: Sendable {
-        var name: String           // folded group name
-        var raws: [String]         // folded raw build names and tweak names, unique
-        var bundleID: String       // lowercased
+        var name: String             // folded group name
+        var nameWords: [String]
+        var developers: [String]     // folded, unique
+        /// Folded raw build names and tweak names, unique, each with the build line it belongs to.
+        var raws: [(text: String, line: String)]
+        /// Words of the developers, tweaks and build names (not the app name), unique, for word and typo matches.
+        var otherWords: [(word: String, line: String?)]
+        /// UTF-8 of nameWords and otherWords, made once for the typo check.
+        var nameBytes: [[UInt8]]
+        var otherBytes: [[UInt8]]
+        var bundleID: String         // lowercased
         var group: AppGroup
     }
     var entries: [Entry] = []
 
     static func fold(_ s: String) -> String {
-        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    /// Letters and digits only, split at everything else: "YTKACE (1.2.2) - Bonus" -> ["ytkace", "1", "2", "2", "bonus"].
+    static func words(_ folded: String) -> [String] {
+        folded.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
     }
 
     static func build(_ groups: [String: AppGroup]) -> SearchIndex {
@@ -210,36 +256,150 @@ struct SearchIndex: Sendable {
         out.reserveCapacity(groups.count)
         for g in groups.values {
             var seen = Set<String>()
-            var raws: [String] = []
+            var raws: [(text: String, line: String)] = []
+            var devSeen = Set<String>()
+            var devs: [String] = []
+            var wordSeen = Set<String>()
+            var others: [(word: String, line: String?)] = []
+            let nameFolded = fold(g.name)
+            let nameWords = words(nameFolded)
             for b in g.builds {
+                let line = g.line(of: b)
                 for text in [b.rawName] + (b.facts?.tweaks ?? []) {
                     let f = fold(text)
-                    if !f.isEmpty, seen.insert(f).inserted { raws.append(f) }
+                    guard !f.isEmpty, seen.insert(f).inserted else { continue }
+                    raws.append((f, line))
+                    // Cap the words per app: a bundle ID with hundreds of different build names (com.karbinstoree)
+                    // shouldn't make every keystroke slow or match everything.
+                    for w in words(f) where w.count > 1 && others.count < 96 && !nameWords.contains(w) && wordSeen.insert(w).inserted {
+                        others.append((w, line))
+                    }
+                }
+                let d = fold(NameCleaner.sourceLabel(b.developer))
+                if !d.isEmpty, devSeen.insert(d).inserted {
+                    devs.append(d)
+                    for w in words(d) where w.count > 1 && others.count < 96 && wordSeen.insert(w).inserted { others.append((w, nil)) }
                 }
             }
-            out.append(Entry(name: fold(g.name), raws: raws, bundleID: g.id, group: g))
+            out.append(Entry(name: nameFolded, nameWords: nameWords, developers: devs, raws: raws, otherWords: others,
+                             nameBytes: nameWords.map { Array($0.utf8) }, otherBytes: others.map { Array($0.word.utf8) },
+                             bundleID: g.id, group: g))
         }
         return SearchIndex(entries: out)
     }
 
-    /// Name prefix, then name anywhere, then a build or tweak name (or a bundle ID, when the query has a dot).
-    /// More builds rank higher within a tier. Stops early when the task is cancelled (a newer keystroke).
-    func search(_ query: String, limit: Int) -> [AppGroup] {
+    /// Tiers, best first: the name exactly, the name's start, a word in the name starting with the query, the name
+    /// anywhere, every query word starting a word of the app (name, tweak, developer), a tweak or build name, a
+    /// developer, the bundle ID, then near misses (one typo in 4 to 7 letters, two from 8). Apps with more builds
+    /// rank higher within a tier. Stops early when the task is cancelled (a newer keystroke).
+    func search(_ query: String, limit: Int) -> [SearchHit] {
         let q = Self.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !q.isEmpty else { return [] }
-        let dotted = q.contains(".")
-        var scored: [(Int, AppGroup)] = []
+        let qWords = Self.words(q)
+        let qBytes = qWords.map { Array($0.utf8) }
+        var hits: [SearchHit] = []
         for (i, e) in entries.enumerated() {
             if i & 511 == 0, Task.isCancelled { return [] }
-            var score = 0
-            if e.name.hasPrefix(q) { score = 300 }
-            else if e.name.contains(q) { score = 200 }
-            else if e.raws.contains(where: { $0.contains(q) }) || (dotted && e.bundleID.contains(q)) { score = 100 }
-            guard score > 0 else { continue }
-            scored.append((score + min(e.group.builds.count, 99), e.group))
+            guard let (score, line) = Self.score(e, q: q, qWords: qWords, qBytes: qBytes) else { continue }
+            hits.append(SearchHit(group: e.group, line: line, score: score + min(e.group.builds.count, 99)))
         }
         if Task.isCancelled { return [] }
-        return scored.sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1.name < $1.1.name }.prefix(limit).map(\.1)
+        return hits.sorted { $0.score != $1.score ? $0.score > $1.score : $0.group.name < $1.group.name }
+            .prefix(limit).map { $0 }
+    }
+
+    private static func score(_ e: Entry, q: String, qWords: [String], qBytes: [[UInt8]]) -> (Int, String?)? {
+        if e.name == q { return (1000, nil) }
+        if e.name.hasPrefix(q) { return (900, nil) }
+        if e.nameWords.contains(where: { $0.hasPrefix(q) }) { return (800, nil) }
+        if e.name.contains(q) { return (700, nil) }
+        guard !qWords.isEmpty else { return nil }
+        // Every query word starts a word somewhere in the app: "youtube taurus", "spotify eevee".
+        var allInName = true
+        var line: String?
+        var allWords = true
+        for w in qWords {
+            if e.nameWords.contains(where: { $0.hasPrefix(w) }) { continue }
+            allInName = false
+            if let hit = e.otherWords.first(where: { $0.word.hasPrefix(w) }) {
+                if line == nil { line = hit.line }
+            } else {
+                allWords = false
+                break
+            }
+        }
+        if allWords { return (allInName ? 650 : 600, nonPlain(line)) }
+        if let raw = e.raws.first(where: { $0.text.contains(q) }) { return (500, nonPlain(raw.line)) }
+        if e.developers.contains(where: { $0.contains(q) }) { return (450, nil) }
+        if q.count >= 4, e.bundleID.contains(q) { return (q.contains(".") ? 550 : 400, nil) }
+        // Near misses: each query word of 4+ letters within its allowance of the start of some word.
+        var fuzzyLine: String?
+        var inName = true
+        for (w, bytes) in zip(qWords, qBytes) {
+            let allowance = bytes.count >= 8 ? 2 : bytes.count >= 4 ? 1 : 0
+            if allowance == 0 {
+                // Short words must match exactly (a prefix), or every three letters would match half the catalogue.
+                if e.nameWords.contains(where: { $0.hasPrefix(w) }) { continue }
+                inName = false
+                guard let hit = e.otherWords.first(where: { $0.word.hasPrefix(w) }) else { return nil }
+                if fuzzyLine == nil { fuzzyLine = hit.line }
+                continue
+            }
+            if e.nameBytes.contains(where: { Fuzzy.near(bytes, $0, limit: allowance) }) { continue }
+            inName = false
+            guard let k = e.otherBytes.firstIndex(where: { Fuzzy.near(bytes, $0, limit: allowance) }) else { return nil }
+            if fuzzyLine == nil { fuzzyLine = e.otherWords[k].line }
+        }
+        return (inName ? 300 : 200, nonPlain(fuzzyLine))
+    }
+
+    private static func nonPlain(_ line: String?) -> String? {
+        guard let line, !line.isEmpty else { return nil }
+        return line
+    }
+}
+
+/// Typo tolerance for search: optimal string alignment distance (insert, delete, substitute, swap two
+/// neighbours) between a query word and the start of a word, so "spotfy" is 1 from "spotify" and "yuotube" 1
+/// from "youtube". Bytes, not Characters: folded catalogue names are almost all ASCII and this runs per keystroke.
+enum Fuzzy {
+    /// Within `limit` of the word's start. A cheap first-letter check skips most words before any table is
+    /// built: a typo in the very first letter is rare, a swap of the first two is allowed.
+    static func near(_ query: [UInt8], _ word: [UInt8], limit: Int) -> Bool {
+        guard let q0 = query.first, let w0 = word.first else { return false }
+        let firstFits = q0 == w0 || (query.count > 1 && word.count > 1 && query[1] == w0 && q0 == word[1])
+        return firstFits && prefixDistance(query, word, limit: limit) <= limit
+    }
+
+    /// The smallest distance from `query` to any prefix of `word` that is at least `query.count - limit` long.
+    /// Returns `limit + 1` as soon as every alignment is over the limit.
+    static func prefixDistance(_ query: [UInt8], _ word: [UInt8], limit: Int) -> Int {
+        let n = query.count
+        let m = min(word.count, n + limit)
+        guard n > 0 else { return 0 }
+        if m < n - limit { return limit + 1 }
+        var prev2 = [Int](repeating: 0, count: m + 1)
+        var prev = Array(0...m)
+        var cur = [Int](repeating: 0, count: m + 1)
+        for i in 1...n {
+            cur[0] = i
+            var rowMin = cur[0]
+            if m > 0 {
+                for j in 1...m {
+                    let cost = query[i - 1] == word[j - 1] ? 0 : 1
+                    var v = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                    if i > 1, j > 1, query[i - 1] == word[j - 2], query[i - 2] == word[j - 1] { v = min(v, prev2[j - 2] + 1) }
+                    cur[j] = v
+                    rowMin = min(rowMin, v)
+                }
+            }
+            if rowMin > limit { return limit + 1 }
+            (prev2, prev, cur) = (prev, cur, prev2)
+        }
+        // `prev` holds the last row: the query against every prefix of the word.
+        let from = max(0, n - limit)
+        guard from <= m else { return limit + 1 }
+        return prev[from...m].min() ?? limit + 1
     }
 }
 

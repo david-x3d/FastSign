@@ -371,7 +371,7 @@ final class InstallRun {
         if !opened {
             let v = InstallDiagnosis.verdict(.init(moment: .notFetched, iOS: UIDevice.current.systemVersion))
             if v.cause == .unexplained {
-                fail("Install didn't start", "iOS didn't open the install link.", "Try Again; if it happens twice, restart this iPhone")
+                fail("Install didn't start", "iOS didn't open the install link.", "Try Again; if it happens twice, restart this \(Device.name)")
             } else {
                 fail(v.title, v.reason, v.action, detail: InstallDiagnosis.logLines(v).joined(separator: "\n"))
             }

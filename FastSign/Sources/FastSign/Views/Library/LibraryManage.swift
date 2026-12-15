@@ -43,9 +43,11 @@ struct LibrarySummary: View {
     private var lines: [Text] {
         let activeID = model.activeCertificate?.id
         let groups = triage.groups.sorted { a, b in (a.signer.key == activeID) && (b.signer.key != activeID) }
+        let gone = triage.gone.count
+        let goneLine = gone == 0 ? [] : [Text("\(gone) \(Self.noun(gone)) no longer on this \(Device.name)")]
         guard !groups.isEmpty else {
-            // Every app is in Needs you: the list is still worth a way in.
-            return [Text("See all \(model.library.count) \(Self.noun(model.library.count))")]
+            // Every app is in Needs you or deleted: the list is still worth a way in.
+            return [Text("See all \(model.library.count) \(Self.noun(model.library.count))")] + goneLine
         }
         let alone = groups.count == 1 && triage.needs.isEmpty
         return groups.map { g in
@@ -61,7 +63,7 @@ struct LibrarySummary: View {
             }
             let holder = g.signer.holder ?? "another certificate"
             return Text("\(count) \(noun) signed by \(holder), until \(date)")
-        }
+        } + goneLine
     }
 
     static func noun(_ n: Int) -> String { n == 1 ? "app" : "apps" }
@@ -287,15 +289,20 @@ private struct ManageRow: View {
 
     var body: some View {
         let signer = model.signer(for: app)
+        let here = model.isInstalled(record: app)
         NavigationLink(value: AppRoute(groupKey: app.originalBundleID.lowercased())) {
             HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
                 AppIcon(url: app.iconURL, data: app.iconPNG, size: 44)
-                    .opacity(signer.state().isDead ? 0.45 : 1)
+                    .opacity(signer.state().isDead || !here ? 0.45 : 1)
                     .overlay { progress }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.name).font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     versionLine
-                    signerLine(signer)
+                    if here {
+                        signerLine(signer)
+                    } else {
+                        Text("Not on this \(Device.name)").font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(.vertical, 4)
@@ -373,7 +380,7 @@ struct LibraryEmpty: View {
             Text("Apps you get appear here.")
                 .font(.body)
                 .foregroundStyle(.secondary)
-            Button("Browse") { model.tab = .browse }
+            Button("Discover") { model.tab = .browse }
                 .font(.body.weight(.semibold))
                 .controlSize(.large)
                 .glassAction()

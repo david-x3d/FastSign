@@ -139,7 +139,7 @@ struct RootView: View {
             PadTabView()
         } else if #available(iOS 18, *) {
             TabView(selection: $model.tab) {
-                Tab("Browse", systemImage: "square.grid.2x2.fill", value: AppTab.browse) { BrowseView() }
+                Tab("Discover", systemImage: "square.grid.2x2.fill", value: AppTab.browse) { BrowseView() }
                 Tab("Library", systemImage: "square.stack.3d.up.fill", value: AppTab.library) { LibraryView() }
                 Tab(value: AppTab.search, role: .search) { SearchView() }
             }
@@ -148,7 +148,7 @@ struct RootView: View {
         } else {
             TabView(selection: $model.tab) {
                 BrowseView()
-                    .tabItem { Label("Browse", systemImage: "square.grid.2x2.fill") }
+                    .tabItem { Label("Discover", systemImage: "square.grid.2x2.fill") }
                     .tag(AppTab.browse)
                 LibraryView()
                     .tabItem { Label("Library", systemImage: "square.stack.3d.up.fill") }
@@ -267,7 +267,7 @@ private struct PadTabView: View {
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.tab) {
-            Tab("Browse", systemImage: "square.grid.2x2.fill", value: AppTab.browse) {
+            Tab("Discover", systemImage: "square.grid.2x2.fill", value: AppTab.browse) {
                 BrowseView().modifier(PadTabContent(sidebarShown: $sidebarShown))
             }
             Tab("Library", systemImage: "square.stack.3d.up.fill", value: AppTab.library) {

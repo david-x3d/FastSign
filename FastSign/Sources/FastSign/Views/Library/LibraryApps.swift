@@ -126,7 +126,7 @@ struct LibraryAppMenu: View {
                 .disabled(model.isBusy)
         }
         if model.catalogue.group(for: app.originalBundleID) != nil {
-            Button("Show in Browse", systemImage: "square.grid.2x2") { model.showInBrowse(app) }
+            Button("Show in Discover", systemImage: "square.grid.2x2") { model.showInBrowse(app) }
         }
         Divider()
         Button("Remove from Library", systemImage: "minus.circle", role: .destructive, action: remove)

@@ -612,26 +612,26 @@ enum Copy {
             ("Enter the password",
              canSkip ? "\(f) is locked. It may be a better certificate than the one that opened."
                      : "\(f) is locked and no password in the files opened it.",
-             "Type the .p12 password from your seller.")
+             "Type the .p12 password.")
         case .wrongPassword:
             ("Wrong password", "That password doesn't open \(f).", "Check it and try again. Passwords are case-sensitive.")
         case .mismatch:
             ("Certificate and profile don't match",
              detail.renewed ? "The profile was made for an older or newer copy of this certificate."
                             : "The profile was made for a different certificate.",
-             "Ask your seller for the matching profile.")
+             "Use the profile that came with this certificate.")
         case .deviceNotIncluded:
             ("This certificate isn't for this \(deviceName)",
              "It was made for other devices, so apps signed with it won't install here.",
              "Use a certificate made for this \(deviceName).")
         case .revoked:
             ("Certificate revoked", "Apple revoked this certificate\(on). Apps signed with it won't open.",
-             "Get a new certificate from your seller.")
+             "You'll need a new certificate.")
         case .certificateExpired:
-            ("Certificate expired", "This certificate expired\(on).", "Get a new certificate from your seller.")
+            ("Certificate expired", "This certificate expired\(on).", "You'll need a new certificate.")
         case .profileExpired:
             ("Profile expired", "The profile expired\(on). The certificate itself is still valid.",
-             "Ask your seller for a new profile.")
+             "You'll need a new profile for it.")
         case .notYetValid:
             ("Not valid yet", "This certificate only starts working\(on).",
              "Check the date and time on this \(deviceName), or wait until then.")
@@ -644,15 +644,15 @@ enum Copy {
              "Use the iOS profile that came with the certificate.")
         case .notACertificate:
             ("No certificate found", "There's no .p12 or .mobileprovision in \(f).",
-             "Choose the .zip, or the .p12 and .mobileprovision, from your seller.")
+             "Choose the .zip, or the .p12 and .mobileprovision.")
         case .certificateWithoutKey:
             ("Private key missing", "\(f) has the certificate but not its private key, so it can't sign.",
-             "Use the .p12 file instead. If you only have a .cer, ask your seller for the .p12.")
+             "Use the .p12 file instead. A .cer can't sign.")
         case .damagedP12:
-            ("Certificate damaged", "\(f) isn't a working .p12.", "Download it again, or ask your seller for a new copy.")
+            ("Certificate damaged", "\(f) isn't a working .p12.", "Download it again.")
         case .unsupportedP12:
             ("Can't open this .p12", "\(f) uses an encryption FastSign can't read.",
-             "Export it again as .p12, or ask your seller for a new copy.")
+             "Export it again as a .p12.")
         case .damagedProfile:
             ("Profile damaged", "\(f) can't be read.", "Download the .mobileprovision again.")
         case .profileNotFromApple:

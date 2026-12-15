@@ -181,8 +181,8 @@ enum InstallDiagnosis {
             return ("Certificate expired", "This certificate has expired, so iOS refused the app.",
                     "Add a new certificate in Library")
         case .deviceNotInProfile:
-            return ("This iPhone isn't in the profile", "The certificate's profile doesn't list this iPhone, so iOS refused the app.",
-                    "Ask for this iPhone to be added, then add the new profile")
+            return ("This certificate isn't for this iPhone", "It was made for other devices, so iOS refused the app.",
+                    "Use a certificate made for this iPhone")
         case .otherTeam:
             return ("Another copy is in the way", "A copy of this app from another developer is installed, and iOS won't replace it.",
                     "Delete the old copy first; that clears its data")

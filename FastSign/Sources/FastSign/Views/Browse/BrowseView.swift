@@ -11,12 +11,12 @@ struct BrowseView: View {
         @Bindable var model = model
         NavigationStack(path: $model.browsePath) {
             ScrollView {
-                PageHeader(title: "Browse")
+                PageHeader(title: "Discover")
                 content
                     .animation(Theme.smooth, value: model.catalogue.home == nil)
             }
             .background(Theme.canvas)
-            .navigationTitle("Browse")
+            .navigationTitle("Discover")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { route in
                 AppPageView(route: route)

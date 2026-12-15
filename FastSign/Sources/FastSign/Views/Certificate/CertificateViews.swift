@@ -150,7 +150,7 @@ struct WelcomeView: View {
                         .padding(.top, 12)
                     Spacer()
                     PrimaryButton(title: "Add Certificate") { withAnimation(Theme.smooth) { importing = true } }
-                    Button("Browse First") { model.skipCertificate() }
+                    Button("Look Around First") { model.skipCertificate() }
                         .font(.body.weight(.medium))
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .padding(.top, 4)

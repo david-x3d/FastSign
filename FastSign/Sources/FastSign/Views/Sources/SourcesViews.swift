@@ -29,7 +29,7 @@ struct SourcesView: View {
             }
             Section {
                 if c.sources.isEmpty {
-                    Text("Add any AltStore source and its apps join Browse and Search.")
+                    Text("Add any AltStore source and its apps join Discover and Search.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
@@ -227,7 +227,7 @@ struct SourceAppsView: View {
                 c.removeSource(s)
             }
         } message: {
-            Text("Its apps leave Browse and Search. Apps you've installed stay.")
+            Text("Its apps leave Discover and Search. Apps you've installed stay.")
         }
     }
 
@@ -517,7 +517,7 @@ struct AddSourceSheet: View {
                         .foregroundStyle(.secondary)
                         .padding(.top, 16)
                 }
-                Text("Its apps join Browse and Search, marked with the source's name. Only add sources you trust.")
+                Text("Its apps join Discover and Search, marked with the source's name. Only add sources you trust.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.top, 16)

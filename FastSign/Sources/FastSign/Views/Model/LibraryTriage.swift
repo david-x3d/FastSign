@@ -92,6 +92,8 @@ struct LibraryTriage {
 
     var needs: [Need] = []
     var groups: [Group] = []
+    /// Records whose app isn't on this device any more (deleted from the Home Screen): counted apart, never "working".
+    var gone: [InstalledApp] = []
     /// Apps per signing certificate id, every app (Needs you included), for the fan's "Ad hoc, 5 apps".
     var counts: [String: Int] = [:]
     /// Lower-cased display names held by more than one app: those tiles add their version as a second line.
@@ -99,7 +101,7 @@ struct LibraryTriage {
     /// Headers only when they tell you something: more than one group, or one not signed by the active pass.
     var showsGroupHeaders = false
 
-    var isEmpty: Bool { needs.isEmpty && groups.isEmpty }
+    var isEmpty: Bool { needs.isEmpty && groups.isEmpty && gone.isEmpty }
 }
 
 extension AppModel {
@@ -147,6 +149,7 @@ extension AppModel {
         var byKey: [String: LibraryTriage.Group] = [:]
         // Newest install first inside a group, as today's list.
         for app in library.sorted(by: { $0.installedAt > $1.installedAt }) {
+            if !isInstalled(record: app) { t.gone.append(app); continue }
             let signer = self.signer(for: app)
             t.counts[signer.key, default: 0] += 1
             names[app.name.lowercased(), default: 0] += 1

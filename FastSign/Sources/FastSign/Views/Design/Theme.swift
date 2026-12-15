@@ -224,13 +224,14 @@ struct GlassCapsule: ViewModifier {
 
 extension View {
     func glassCapsule(interactive: Bool = true) -> some View { modifier(GlassCapsule(interactive: interactive)) }
-    func glassCircle() -> some View { modifier(GlassCircle()) }
+    func glassCircle(interactive: Bool = true) -> some View { modifier(GlassCircle(interactive: interactive)) }
 }
 
 struct GlassCircle: ViewModifier {
+    var interactive = true
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            content.glassEffect(.regular.interactive(), in: .circle)
+            content.glassEffect(interactive ? .regular.interactive() : .regular, in: .circle)
         } else {
             content.background(.ultraThinMaterial, in: Circle())
         }
@@ -318,9 +319,11 @@ struct HeaderCircleButton: View {
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
-                .glassCircle()
+                // Not interactive: interactive glass inside a Button can swallow the first tap (the gear needed two).
+                .glassCircle(interactive: false)
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScale())
         .accessibilityLabel(label)
     }
 }

@@ -138,7 +138,9 @@ final class AppModel {
 
     func importCertificate(files: [URL], password: String?) async throws -> Certificate {
         let cert = try await engine.importCertificate(files: files, password: password)
-        if engine.activeCertificate == nil { engine.setActive(cert) }
+        // Replace means replace: a new certificate takes over from one that's ending, ended, revoked or missing
+        // this iPhone. A healthy active one stays; switching is a tap in the certificates sheet.
+        if let active = engine.activeCertificate, !PassStatus(active).isProblem {} else { engine.setActive(cert) }
         refreshEngine()
         return cert
     }

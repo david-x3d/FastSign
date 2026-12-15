@@ -1,0 +1,7 @@
+#!/bin/sh
+# Build FastSign and stamp the real SDK (iOS 27.1) into LC_BUILD_VERSION.
+# xtool's link step writes sdk = deployment target (17.0); iOS 26+ then runs the app in compatibility mode
+# with the pre-26 look (no Liquid Glass). The code is compiled against the 27.1 SDK, so 27.1 is the truth.
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
+bin/ios 'app-build FastSign -o build/FastSign.ipa >/dev/null && rm -rf build/stamp && mkdir -p build/stamp && cd build/stamp && unzip -q ../FastSign.ipa && b=Payload/FastSign.app/FastSign && vtool -set-build-version ios 17.0 27.1 -replace -output $b.new $b && mv $b.new $b && chmod +x $b && rm ../FastSign.ipa && zip -qry ../FastSign.ipa Payload && cd .. && rm -rf stamp && ipa-info FastSign.ipa | head -3'

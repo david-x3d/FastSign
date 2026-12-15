@@ -299,15 +299,16 @@ final class AppModel {
         if showInstallSheet { showInstallSheet = false } else { session = nil }
     }
 
-    /// The install screen has gone: a failed or cancelled session goes with it. A running one stays in the bottom
-    /// bar (Hide), and so does a finished one.
+    /// The install screen has gone. Once its result has been seen (done, failed or cancelled) the session goes
+    /// with it, so the bottom bar only ever shows an install in the background, or one that ended while hidden
+    /// and hasn't been looked at yet.
     func endedSessionClosed() {
-        if let s = session, !s.isRunning, !s.isDone { session = nil }
+        if let s = session, !s.isRunning { session = nil }
     }
 
     func dismissSession() {
         showInstallSheet = false
-        if let s = session, !s.isRunning, !s.isDone { session = nil }
+        endedSessionClosed()
     }
 
     #if DEBUG

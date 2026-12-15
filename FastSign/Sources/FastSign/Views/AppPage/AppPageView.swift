@@ -94,8 +94,9 @@ struct AppPageView: View {
         .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") {
             checked = false
             // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads.
-            let result = await model.engine.preflight(build.inspection, sizeBytes: build.size, minimumOS: build.minOS,
-                                                      bundleID: build.bundleID)
+            let result = model.withLibraryChecks(await model.engine.preflight(build.inspection, sizeBytes: build.size,
+                                                      minimumOS: build.minOS, bundleID: build.bundleID),
+                                                 bundleID: build.bundleID)
             withAnimation(Theme.smooth) {
                 checks = result
                 checked = true

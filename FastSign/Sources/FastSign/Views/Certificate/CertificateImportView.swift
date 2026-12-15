@@ -85,8 +85,8 @@ struct CertificateImportView: View {
         .onChange(of: flow.asksPassword) { _, asks in if asks { passwordFocused = true } }
         .onChange(of: flow.password) { _, _ in flow.passwordRefused = false }
         .sensoryFeedback(.success, trigger: mint.stamps)
-        .sensoryFeedback(trigger: flow.problem?.kind) { _, new in
-            guard let new, ![.needsProfile, .needsP12, .needsPassword].contains(new) else { return nil }
+        .sensoryFeedback(trigger: flow.problemCount) { _, _ in
+            guard let kind = flow.problem?.kind, ![.needsProfile, .needsP12, .needsPassword].contains(kind) else { return nil }
             return .error
         }
         .sensoryFeedback(.impact(weight: .light), trigger: copiedID) { _, new in new }

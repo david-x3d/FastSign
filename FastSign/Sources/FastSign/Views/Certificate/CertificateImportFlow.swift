@@ -93,6 +93,8 @@ final class CertImportFlow {
     typealias Importer = @MainActor (CertificateImportRequest) async -> CertificateImportResult
 
     var phase: Phase = .empty
+    /// Bumps on every problem shown, so a repeated wrong password still buzzes.
+    private(set) var problemCount = 0
     private(set) var files: [StagedFile] = []
     /// The engine asked for a password at least once, so it's sent from now on.
     private(set) var passwordAsked = false
@@ -252,6 +254,7 @@ final class CertImportFlow {
                 choice = nil
                 skipLocked = false
             }
+            problemCount += 1
             withAnimation(Theme.smooth) { phase = .problem(p) }
         }
     }

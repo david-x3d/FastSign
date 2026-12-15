@@ -140,6 +140,9 @@ struct ThumbIndex: View {
     @Environment(AppModel.self) private var model
     @Binding var selected: String
     @State private var drag: CGFloat = 0
+    /// Lifts the menu chevron so its middle sits on the middle of the title's capitals (Title bold 28: caps
+    /// about 19.7 pt, so their middle is 9.9 pt up; the bold footnote chevron's middle is about 3.9 pt up).
+    @ScaledMetric(relativeTo: .title) private var chevronLift: CGFloat = 6
 
     var body: some View {
         let c = model.catalogue
@@ -246,7 +249,7 @@ struct ThumbIndex: View {
         let chevron = Text(Image(systemName: "chevron.down"))
             .font(.system(.footnote, weight: .bold))
             .foregroundStyle(Color.white.opacity(0.5))
-            .baselineOffset(-1)   // the glyph's own bottom sits 1 pt above the baseline (measured on device)
+            .baselineOffset(chevronLift)
         // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
         return Text("\(shelf.label)\u{00A0}\(chevron)")
             .font(.title.bold())

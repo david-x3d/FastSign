@@ -115,7 +115,7 @@ enum AppInspector {
         guard let bundleID = info["CFBundleIdentifier"] as? String, let exe = info["CFBundleExecutable"] as? String else {
             throw InspectError.notAnApp("The app's Info.plist has no bundle ID or executable.")
         }
-        let name = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? exe
+        let name = InstallTitle.fromInfo(info)   // A16: empty strings skipped
         let total = source.files.reduce(UInt64(0)) { $0 + $1.size }
 
         // Executables to check: the app's, each nested bundle's, and every loose dylib.

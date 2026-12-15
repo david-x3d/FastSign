@@ -31,6 +31,8 @@ enum SignPipeline {
         var signSeconds: Double
         /// One-line notes for the user (B26: encrypted extensions removed). Calm news, not errors.
         var notes: [String] = []
+        /// A14: blocklisted entitlements kept because the profile grants them (a refusal may point at them).
+        var riskyEntitlements: [String] = []
     }
 
     typealias Report = @Sendable (InstallStage) -> Void
@@ -183,10 +185,11 @@ enum SignPipeline {
                 bundleID: info["CFBundleIdentifier"] as? String ?? plan.finalBundleID,
                 version: info["CFBundleShortVersionString"] as? String ?? "1.0",
                 build: info["CFBundleVersion"] as? String ?? "1",
-                name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "App",
+                name: InstallTitle.fromInfo(info),
                 sizeBytes: space.zipped,
                 signSeconds: signSeconds,
-                notes: notes
+                notes: notes,
+                riskyEntitlements: EntitlementPlanner.riskyKept(plan)
             )
         }
         if let free = freeSpace(input.work), free < space.needBeforePackaging {
@@ -207,10 +210,11 @@ enum SignPipeline {
             bundleID: info["CFBundleIdentifier"] as? String ?? plan.finalBundleID,
             version: info["CFBundleShortVersionString"] as? String ?? "1.0",
             build: info["CFBundleVersion"] as? String ?? "1",
-            name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "App",
+            name: InstallTitle.fromInfo(info),
             sizeBytes: size,
             signSeconds: signSeconds,
-            notes: notes
+            notes: notes,
+            riskyEntitlements: EntitlementPlanner.riskyKept(plan)
         )
     }
 

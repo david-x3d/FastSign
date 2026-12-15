@@ -23,6 +23,18 @@ enum EntitlementPlanner {
         "com.apple.security.application-groups",
     ]
 
+    /// A14: entitlements iOS has refused to install with when the profile doesn't grant them, with where we saw it.
+    /// Any key the profile lacks is dropped anyway; these are named in the log, and one the profile does grant is
+    /// kept but flagged (`riskyKept`) so a refusal can point at it. Grow this list from installd logs.
+    static let installBlocklist: [String: String] = [
+        "com.apple.developer.media-device-discovery-extension": "F#481",
+    ]
+
+    /// Blocklisted keys that survived into the plan because the profile grants them.
+    static func riskyKept(_ plan: SigningPlan) -> [String] {
+        Array(Set(plan.bundles.flatMap { $0.entitlements.keys.filter { installBlocklist[$0] != nil } })).sorted()
+    }
+
     /// Extension points that can't work without entitlements a profile may lack.
     static let needs: [String: String] = [
         "com.apple.networkextension.packet-tunnel": "com.apple.developer.networking.networkextension",
@@ -173,7 +185,11 @@ enum EntitlementPlanner {
 
         for (k, v) in original where !managed.contains(k) {
             guard let granted = p[k] else {
-                log.append("\(label): dropped \(k) (not in the profile).")
+                if let seen = installBlocklist[k] {
+                    log.append("\(label): removed \(k): the profile doesn't grant it and iOS refuses the install with it (A14, \(seen)).")
+                } else {
+                    log.append("\(label): dropped \(k) (not in the profile).")
+                }
                 continue
             }
             switch (v, granted) {

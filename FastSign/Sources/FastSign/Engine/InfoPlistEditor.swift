@@ -78,6 +78,11 @@ enum InfoPlistEditor {
                     info["CFBundleIdentifier"] = b.finalID
                 }
                 if b.relativePath == "/" {
+                    // A16: an empty display name leaves the Home Screen label blank; iOS falls back to CFBundleName.
+                    if let dn = info["CFBundleDisplayName"] as? String, dn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        log.append("\(rel): removed the empty CFBundleDisplayName")
+                        info.removeValue(forKey: "CFBundleDisplayName")
+                    }
                     if let name = options.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
                        (info["CFBundleDisplayName"] as? String) != name {
                         log.append("\(rel): CFBundleDisplayName \(info["CFBundleDisplayName"] as? String ?? "none") -> \(name)")

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Observation
 import UIKit
 
@@ -199,8 +200,10 @@ final class LiveEngine: SigningEngine {
             add("cert.type", "Type", typeName, .ok)
         }
 
-        // This device
-        switch cert.includesThisDevice {
+        // This device: worked out live from the stored profile, not the value saved at import.
+        let includes = profile?.includesThisDevice() ?? cert.includesThisDevice
+        FSLog.engine.notice("device check: own=\(ProvisioningProfile.own?.devices.count ?? -1, privacy: .public) ownAll=\(ProvisioningProfile.own?.provisionsAllDevices ?? false, privacy: .public) cert=\(profile?.devices.count ?? -1, privacy: .public) saved=\(String(describing: cert.includesThisDevice), privacy: .public) live=\(String(describing: includes), privacy: .public) overlap=\(Set(ProvisioningProfile.own?.devices ?? []).intersection(profile?.devices ?? []).count, privacy: .public)")
+        switch includes {
         case true?: add("cert.device", "This iPhone", "Included", .ok)
         case false?: add("cert.device", "This iPhone", "Not included", .blocker,
                          "This iPhone isn't in the certificate's profile, so iOS will refuse the app. Ask for this iPhone to be added.")
@@ -337,4 +340,9 @@ final class LiveEngine: SigningEngine {
             try? FileManager.default.removeItem(at: u)
         }
     }
+}
+
+
+enum FSLog {
+    static let engine = Logger(subsystem: "dev.fastsign", category: "engine")
 }

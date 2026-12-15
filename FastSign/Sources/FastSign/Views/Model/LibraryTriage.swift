@@ -249,15 +249,23 @@ extension AppModel {
                 return r
             }
         }
-        guard let url = app.downloadURL else { return nil }
         if opts.displayName != app.name { opts.displayName = sameID && !app.secondCopy ? nil : app.name }
-        return InstallRequest(source: .remote(url), title: app.name, subtitle: app.variant, bundleID: app.originalBundleID,
+        let source: AppSource
+        if let url = app.downloadURL {
+            source = .remote(url)
+        } else if let kept = ImportedIPA.file(app.importedIPA) {
+            source = .local(kept)      // imported from Files, and the original IPA is still kept
+        } else {
+            return nil
+        }
+        return InstallRequest(source: source, title: app.name, subtitle: app.variant, bundleID: app.originalBundleID,
                               version: app.version, sizeBytes: app.sizeBytes, iconURL: app.iconURL, iconPNG: app.iconPNG,
-                              sourceName: app.sourceName, downloadURL: url, options: opts)
+                              sourceName: app.sourceName, downloadURL: app.downloadURL, options: opts)
     }
 
     func canReinstall(_ app: InstalledApp) -> Bool {
-        app.downloadURL != nil || catalogue.group(for: app.originalBundleID)?.builds.contains { $0.version == app.version } == true
+        app.downloadURL != nil || ImportedIPA.file(app.importedIPA) != nil
+            || catalogue.group(for: app.originalBundleID)?.builds.contains { $0.version == app.version } == true
     }
 
     func reinstall(_ app: InstalledApp) {

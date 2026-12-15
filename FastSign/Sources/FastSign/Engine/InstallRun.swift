@@ -51,6 +51,9 @@ final class InstallRun {
     private var sawProgress = false
     private var notes: [String] = []      // SignPipeline.Output.notes, said on the done screen
 
+    /// Told what landed (bundle ID and check scheme) just before `.done` goes out.
+    var onDone: ((InstallReceipt) -> Void)?
+
     init(cont: AsyncStream<InstallStage>.Continuation) { self.cont = cont }
 
     // MARK: Plumbing
@@ -481,6 +484,7 @@ final class InstallRun {
     private func done() {
         let s = Date().timeIntervalSince(started)
         note(String(format: "Done in %.1f s", s))
+        if phase != .finished { onDone?(InstallReceipt(bundleID: bundleID, checkScheme: checkScheme)) }
         finish(.done(seconds: s, notes: notes))
     }
 

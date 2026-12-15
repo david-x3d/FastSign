@@ -33,13 +33,17 @@ struct RootView: View {
             #endif
             .onChange(of: scenePhase) { _, phase in
                 // Back in the foreground: revalidate the feed (it checks at most every few minutes).
-                if phase == .active { Task { await model.catalogue.revalidate() } }
+                if phase == .active {
+                    model.refreshEngine()   // apps deleted or installed while away, certificates checked
+                    Task { await model.catalogue.revalidate() }
+                }
             }
             .fullScreenCover(isPresented: Binding(get: { model.showInstallSheet && !installAsSheet },
                                                   set: { model.showInstallSheet = $0 }),
                              onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
-                    InstallSheet(session: session)
+                    // Reinstall all hands the screen from one app to the next: a fresh view per session.
+                    InstallSheet(session: session).id(session.id)
                 }
             }
             .modifier(PadInstallSheet(isPresented: Binding(get: { model.showInstallSheet && installAsSheet },
@@ -330,7 +334,7 @@ private struct PadInstallSheet: ViewModifier {
         if Device.isPad {
             content.sheet(isPresented: $isPresented, onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
-                    InstallSheet(session: session).padSheet()
+                    InstallSheet(session: session).id(session.id).padSheet()
                 }
             }
         } else {

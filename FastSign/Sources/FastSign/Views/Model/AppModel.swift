@@ -586,10 +586,9 @@ final class AppModel {
             // fastsign://source?url=..., altstore://source?url=..., feather://source/<url>
             if host == "import-certificate", CertificateLink.schemes.contains(scheme) {
                 openCertificateLink(url)
-            } else if host == "source" || host == "add-source" {
-                let target = query["url"] ?? String(url.path().dropFirst())
-                tab = .library
-                Task { try? await catalogue.addSource(target) }
+            } else if ["source", "add-source", "addsource", "addrepo"].contains(host) || host.hasPrefix("addrepo=") {
+                // Add Source checks the link and asks before adding anything (SourceLink reads every form).
+                sourceLink = SourceLinkRequest(text: url.absoluteString)
             } else if host == "app", let id = query["bundleID"] ?? query["id"] {
                 pendingAppBundleID = id
                 tab = .browse

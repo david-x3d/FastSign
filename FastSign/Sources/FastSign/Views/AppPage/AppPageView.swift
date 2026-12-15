@@ -3,6 +3,7 @@ import SwiftUI
 /// TestFlight-style app page: icon-tinted hero, one Get, fact strip, pre-flight table, other builds.
 struct AppPageView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
     let route: AppRoute
 
     @State private var selectedID: String?
@@ -62,30 +63,24 @@ struct AppPageView: View {
     private func page(group: AppGroup, build: CatalogueBuild) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 0) {
-                    hero(group: group, build: build)
-                        .id("top")
-                    PrimaryGetButton(build: build, blocked: checks.worst == .blocker)
-                        .padding(.horizontal, Theme.margin + 8)
-                        .padding(.top, 20)
-
-                    preflight
-                        .padding(.horizontal, Theme.margin + 8)
-                        .padding(.top, 12)
-
-                    FactStrip(facts: facts(build, group: group))
-                        .padding(.horizontal, Theme.margin)
-                        .padding(.top, 24)
-
-                    let others = group.distinctBuilds(excluding: build)
-                    if !others.isEmpty {
-                        otherBuilds(others, group: group) { picked in
-                            withAnimation(Theme.smooth) {
-                                selectedID = picked.id
-                                proxy.scrollTo("top", anchor: .top)
+                let pick: (CatalogueBuild) -> Void = { picked in
+                    withAnimation(Theme.smooth) {
+                        selectedID = picked.id
+                        proxy.scrollTo("top", anchor: .top)
+                    }
+                }
+                Group {
+                    if layout.columns {
+                        columns(group: group, build: build, pick: pick)
+                    } else {
+                        VStack(spacing: 0) {
+                            lead(group: group, build: build, preflightHere: true)
+                            let others = group.distinctBuilds(excluding: build)
+                            if !others.isEmpty {
+                                otherBuilds(others, group: group, select: pick)
+                                    .padding(.top, Theme.groupGap)
                             }
                         }
-                        .padding(.top, Theme.groupGap)
                     }
                 }
                 .padding(.bottom, 40)
@@ -105,6 +100,51 @@ struct AppPageView: View {
         }
     }
 
+    /// The page's lead: hero, Get, (pre-flight,) facts. One column on the phone. In the iPad's two columns it is the
+    /// left column on its own, so a later in-place Customise can morph this
+    /// column without touching the details beside it.
+    @ViewBuilder private func lead(group: AppGroup, build: CatalogueBuild, preflightHere: Bool) -> some View {
+        hero(group: group, build: build)
+            .id("top")
+        PrimaryGetButton(build: build, blocked: checks.worst == .blocker)
+            .padding(.horizontal, layout.margin + 8)
+            .padding(.top, 20)
+
+        if preflightHere {
+            preflight
+                .padding(.horizontal, layout.margin + 8)
+                .padding(.top, 12)
+        }
+
+        FactStrip(facts: facts(build, group: group))
+            .padding(.horizontal, layout.margin)
+            .padding(.top, 24)
+    }
+
+    /// iPad, wide: hero and Get on the left (400), the details on the right, 48 apart (round 2, decision 2;
+    private func columns(group: AppGroup, build: CatalogueBuild, pick: @escaping (CatalogueBuild) -> Void) -> some View {
+        let inColumn = PageLayout(margin: 0, width: layout.width, regular: true)
+        let others = group.distinctBuilds(excluding: build)
+        return HStack(alignment: .top, spacing: PageLayout.panelGap) {
+            VStack(spacing: 0) {
+                lead(group: group, build: build, preflightHere: false)
+            }
+            .frame(width: PageLayout.leadColumn)
+
+            VStack(alignment: .leading, spacing: Theme.groupGap) {
+                preflight
+                if !others.isEmpty {
+                    otherBuilds(others, group: group, select: pick)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            // Level with the hero's icon, under the bar.
+            .padding(.top, 8)
+        }
+        .environment(\.pageLayout, inColumn)
+        .padding(.horizontal, layout.margin)
+    }
+
     // MARK: Hero
 
     private func hero(group: AppGroup, build: CatalogueBuild) -> some View {
@@ -121,7 +161,7 @@ struct AppPageView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .padding(.horizontal, Theme.margin)
+        .padding(.horizontal, layout.margin)
         .padding(.top, 8)
         .frame(maxWidth: .infinity)
         .contentTransition(.opacity)
@@ -174,7 +214,7 @@ struct AppPageView: View {
                 .padding(.top, 20)
             Spacer()
         }
-        .padding(.horizontal, Theme.margin)
+        .padding(.horizontal, layout.margin)
         .padding(.top, 8)
         .redacted(reason: .placeholder)
         .accessibilityLabel("Loading")
@@ -216,12 +256,12 @@ struct AppPageView: View {
                 }
             }
             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .padding(.horizontal, Theme.margin)
+            .padding(.horizontal, layout.margin)
             if others.count > shown.count {
                 Button("Show all \(others.count)") { withAnimation(Theme.smooth) { showAllBuilds = true } }
                     .font(.body)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, Theme.margin + 20)
+                    .padding(.horizontal, layout.margin + 20)
                     .padding(.top, 4)
             }
         }

@@ -1,8 +1,13 @@
-# Install screen spec (F13, concept B "Ring", default)
+# Install screen spec
+
+Concept B "Ring" is the default. Concept C "Full colour" is the alternative, chosen under Library >
+Appearance > Install screen.
 
 Written 2026-12-15 before any code. Numbers are points on iPhone 17 Pro Max (440 x 956, safe area 62 to 922)
-unless a formula says otherwise. The code (`Views/Install/InstallLayout.swift`) computes every position from
-these formulas, so other iPhones keep the same relationships.
+unless a formula says otherwise. The code (`InstallMetrics` in `Views/Install/InstallSheet.swift`) computes every
+position from these formulas, so other iPhones keep the same relationships. Revised the same day after measuring
+on device: the toolbar row ends at 116, not 106, so the home ring centre is 392 and the wait gap under the
+toolbar is 8.
 
 ## Grid
 
@@ -16,7 +21,7 @@ these formulas, so other iPhones keep the same relationships.
 | Name | Formula | 440 x 956 |
 |---|---|---|
 | Safe area | St, Sb | 62, 922 |
-| Content top T | St + 44 (toolbar row) | 106 |
+| Content top T | bottom of the toolbar row, St + 54 (measured on iOS 26 and 27) | 116 |
 | Alert centre C | (St + Sb) / 2 (measured: Apple centres the alert in the safe area, not the screen) | 492 |
 | Alert keep-out K | C - 96 to C + 96 (a 4-line alert title; a 2-line one measured 418 to 566) | 396 to 588 |
 | Bottom button edge | Sb - 8 | 914 |
@@ -42,8 +47,8 @@ Group height 354. The icon to ring gap is 34 at the edge midpoints and 17 at the
 **Home position** (signing, downloading, installing, done, failed). The ring centre never moves between these
 states, so nothing jumps when an install finishes or fails.
 
-- Ring centre Yh = round8(middle of T and stack top - 354 / 2 + 112) = **384** (C - 108).
-- Group spans 272 to 626. It sits optically high: the 2-button stack fills the bottom on done and failed, and
+- Ring centre Yh = round8(middle of T and stack top - 354 / 2 + 112) = **392** (C - 100).
+- Group spans 280 to 634 (measured: title 534 to 559, status line 615 to 627). It sits optically high: the 2-button stack fills the bottom on done and failed, and
   running states leave that band empty on purpose (calm, nothing to press).
 - Extra subtitle lines (failure reasons) grow downwards; up to 3 lines still clear the stack by 96+.
 
@@ -53,12 +58,12 @@ so the hero makes room before it lands:
 - Ring scale 0.75 (ring 168, icon 114, stroke 4.5).
 - Subtitle hides; the status line ("Tap Install in Apple's prompt") moves up to 8 under the title.
 - Group height 168 + 24 + 34 + 8 + 22 = 256, bottom at K top - 16 = **380**, ring centre Yw = **208**
-  (C - 284). Top 124, 18 under the toolbar row.
-- Measured clearance to a real 2-line alert: 38 above it. The icon and the status line are never covered.
+  (C - 284). Top 124, 8 under the toolbar row.
+- Measured clearance to a real 2-line alert: 40 above it (status line ends at 378, alert starts at 418). The icon and the status line are never covered.
 - First install only: one footnote line pair under the alert, top at K bottom + 24 = **612**, max 320 wide.
 - After 8 s, "Show Apple's Prompt Again" fades into the bottom button slot (862 to 914), secondary style.
 
-Smaller phones: if the wait group would cross T + 16, the ring scale drops until it fits (minimum 0.5).
+Smaller phones: if the wait group would cross T + 8, the ring scale drops until it fits (minimum 0.5).
 The home group scales by the same rule against the stack top.
 
 ## Type scale (SF only; Plex Mono only for numbers)
@@ -68,7 +73,7 @@ The home group scales by the same rule against the stack top.
 | Title | SF Bold 28 (`.title`), 34 line, up to 2 lines, centred | primary |
 | Subtitle | SF Regular 17 (`.body`), 22 line, up to 3 lines | secondary |
 | Status label | SF Regular 17 (`.body`) | primary |
-| Status number | Plex Mono Regular 16, 8 after the label | secondary |
+| Status number | Plex Mono for digits only, units and words in SF ("88 of 146 MB"), 8 after the label | secondary |
 | Status chevron | SF Symbol chevron.forward, 13 semibold, 6 after | tertiary |
 | First-install note | SF Regular 13 (`.footnote`), 18 line | secondary |
 | Buttons | SF Semibold 17 (`.headline`) | black on lime, primary on glass |
@@ -111,21 +116,34 @@ Same height (52), same width (408), same capsule, both measured on device:
 
 Medium and large detents, title "Steps", Copy Log in the toolbar. Rows: Download, Prepare, Sign on this
 iPhone, Verify, Apple's prompt, Install, each with a mark (lime tick done, spinner active, empty waiting,
-cross where it failed), SF label, Plex timing right-aligned in a fixed column. Download shows its size
-when done. Footer row: Total.
+cross where it failed), SF label, one value per row right-aligned: the live figure while a step runs, its
+duration once done. Footer row: Total.
 
 ## Transitions (morph, never cut)
 
 - Ring arc: animates every progress change (smooth, 0.5 s).
-- Status label: cross-fade; numbers roll (`numericText`).
+- Status label: blur replace between steps (the old and new labels never overlap or truncate); numbers roll
+  (`numericText`). The chevron hangs off the trailing edge so the words stay centred (measured 220 of 440).
 - Home to wait: the whole hero moves and scales in one spring (smooth 0.55 s), the subtitle fades out in the
   first 0.2 s, the first-install note fades in after 0.3 s. Wait to installing reverses it.
 - Done: arc fills to 1, the title cross-fades to "YouTube is ready", the icon settles with one small bounce,
   buttons rise 16 and fade in.
 - Failed: the icon and arc drain to grey over 0.4 s, title and subtitle cross-fade, buttons rise in.
 
+## Full colour (concept C)
+
+Same grid, landmarks, hero, type, buttons and transitions as Ring; measured identical to the pixel on device.
+Only the colour changes:
+
+- The whole screen is the icon's dominant colour, brightness capped at 0.6 at the top, falling to 38% of it at
+  the bottom so white type and the glass buttons keep contrast. Type is white in either appearance.
+- Lime never sits on the app colour: the arc is white on a white 20% track, Open is white with black text.
+- Failed: the field drains to graphite (white 16% to 6%) over 0.5 s, the icon greys as in Ring, and Try Again
+  goes back to lime because it now sits on grey.
+- The Steps sheet and the toolbar keep the app's normal materials.
+
 ## Lens (DEBUG only)
 
 `-FSLens install-download | install-sign | install-wait | install-installing | install-done | install-fail |
-install-steps`, frozen states of a real catalogue build (YouTube, YTKACE) with real-looking timings. Release
+install-steps`, plus `-FSInstallStyle ring | fullColour`, frozen states of a real catalogue build (YouTube, YTKACE) with real-looking timings. Release
 builds compile the lens out.

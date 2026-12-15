@@ -2,6 +2,7 @@
 # Generates fixtures (host openssl + python), then builds and runs certcheck in the iOS toolkit container.
 # usage: tools/cert-linux/run            all fixture cases
 #        tools/cert-linux/run --real DIR  also one real pair (mounted read-only, facts only)
+#        tools/cert-linux/run --ocsp DIR  also one real OCSP answer saved from Apple (leaf.der, issuer.der, resp.der)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -11,6 +12,11 @@ mount=""
 if [ "$1" = "--real" ]; then
   mount="-v $(cd "$2" && pwd):/real:ro"
   real="--real /real"
+fi
+# H1: a saved answer from Apple's responder (leaf.der, issuer.der, resp.der) must pass the same check.
+if [ "$1" = "--ocsp" ]; then
+  mount="-v $(cd "$2" && pwd):/ocsp:ro"
+  real="--ocsp /ocsp"
 fi
 echo | exec timeout ${IOS_TIMEOUT:-900} docker run -i --rm -u 1000:1000 -e HOME=/tmp --memory 6g --network none \
   -v /opt/ios-toolkit:/opt/ios:ro -v "$repo":/work $mount -w /work/tools/cert-linux ios-toolkit \

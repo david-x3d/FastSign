@@ -638,7 +638,20 @@ extern "C" int zs_ocsp_parse(const void* resp, size_t resp_len, const void* leaf
             OCSP_CERTID* id = OCSP_cert_to_id(EVP_sha1(), l, i);
             int st = 0, reason = 0;
             ASN1_GENERALIZEDTIME *rev = NULL, *thisupd = NULL, *nextupd = NULL;
-            if (id && OCSP_resp_find_status(bs, id, &st, &reason, &rev, &thisupd, &nextupd)) {
+            // FASTSIGN H1: believe the answer only when the issuer signed it (directly, or through a responder
+            // certificate it issued for OCSP signing) and it is current, so a network can't forge "good" or
+            // "revoked", or replay an old "good". Anything else stays unknown.
+            X509_STORE* store = X509_STORE_new();
+            STACK_OF(X509)* extra = sk_X509_new_null();
+            bool trusted = false;
+            if (store && extra && X509_STORE_add_cert(store, i) == 1 && sk_X509_push(extra, i) > 0) {
+                X509_STORE_set_flags(store, X509_V_FLAG_PARTIAL_CHAIN);
+                trusted = OCSP_basic_verify(bs, extra, store, 0) == 1;
+            }
+            sk_X509_free(extra);
+            X509_STORE_free(store);
+            if (trusted && id && OCSP_resp_find_status(bs, id, &st, &reason, &rev, &thisupd, &nextupd)
+                && OCSP_check_validity(thisupd, nextupd, 5 * 60, -1) == 1) {
                 *status = (st == V_OCSP_CERTSTATUS_GOOD) ? 0 : (st == V_OCSP_CERTSTATUS_REVOKED ? 1 : 2);
                 if (revoked_at && rev) *revoked_at = AsnTimeToUnix(rev);
                 rc = ZS_OK;

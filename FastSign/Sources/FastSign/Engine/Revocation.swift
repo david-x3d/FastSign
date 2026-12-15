@@ -1,10 +1,22 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// OCSP straight to Apple. Best effort and never throws: any failure is "unknown" (revoked nil), which
-/// never blocks an import. The response signature isn't verified yet, so a forged "good" is possible on a
-/// hostile network; a forged "revoked" only stops an import.
+/// never blocks an import. zs_ocsp_parse believes only a response the issuer signed (directly or through its OCSP
+/// responder certificate) that is still current, so a hostile network can't forge "good" or "revoked" or replay
+/// an old "good"; all it can do is block the request, which reads as unknown.
 enum RevocationCheck {
     static let fallbackResponder = URL(string: "http://ocsp.apple.com/ocsp03-wwdrg3")!
+    static let interval: TimeInterval = 3600
+
+    /// C10: whether an automatic check (the Get screen's preflight) should ask Apple again. At most once an hour per
+    /// certificate, whether the last try got an answer (`checkedAt`) or not (`triedAt`), so opening app pages while
+    /// offline never queues a request each time. Asking from Library is always allowed.
+    static func due(checkedAt: Date?, triedAt: Date?, now: Date = Date()) -> Bool {
+        [checkedAt, triedAt].allSatisfy { d in d.map { now.timeIntervalSince($0) >= interval } ?? true }
+    }
 
     static func check(leaf: Data, issuer: Data?, timeout: TimeInterval = 6) async -> CertificateIntake.Revocation {
         guard let info = ZS.certInfo(leaf), let issuer = issuer ?? info.issuerDER,

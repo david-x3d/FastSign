@@ -146,6 +146,9 @@ final class LiveEngine: SigningEngine {
         }
     }
 
+    /// When preflight last asked Apple about each certificate, answered or not.
+    @ObservationIgnored private var revocationTried: [String: Date] = [:]
+
     /// OCSP straight to Apple. Best effort: nil means unknown (Engine/Revocation.swift).
     func checkRevocation(_ certificate: Certificate) async -> Certificate {
         var cert = certificates.first { $0.id == certificate.id } ?? certificate
@@ -233,7 +236,8 @@ final class LiveEngine: SigningEngine {
         // Start the network checks now, read them at the end.
         async let reachable = Self.manifestReachable()
         var cert = activeCertificate
-        if let c = cert, c.checkedAt == nil || c.checkedAt! < Date().addingTimeInterval(-3600) {
+        if let c = cert, RevocationCheck.due(checkedAt: c.checkedAt, triedAt: revocationTried[c.id]) {
+            revocationTried[c.id] = Date()
             cert = await checkRevocation(c)
         }
 

@@ -136,6 +136,64 @@ def zip_(out, entries, password=None):
             z.writestr(n, data)
 
 
+def ocsp_responder(name, cn, eku):
+    """A responder certificate issued by the test WWDR, with or without id-kp-OCSPSigning."""
+    leaf(name, cn, "wwdr")
+    ext = os.path.join(OUT, f"{name}.ext")
+    with open(ext, "w") as f:
+        f.write("basicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\n"
+                + ("extendedKeyUsage=OCSPSigning\n" if eku else "extendedKeyUsage=codeSigning\n"))
+    run("openssl", "req", "-new", "-key", f"{name}.key", "-subj", f"/CN={cn}/O=FastSign Test", "-out", f"{name}.csr")
+    run("openssl", "x509", "-req", "-in", f"{name}.csr", "-CA", "wwdr.pem", "-CAkey", "wwdr.key", "-CAcreateserial",
+        "-days", "30", "-extfile", f"{name}.ext", "-out", f"{name}.pem")
+
+
+def ocsp_fixtures():
+    """C10/H1: OCSP responses for distA, honest and hostile. Built with cryptography (throwaway keys only)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509 import ocsp
+    def cert(n):
+        return x509.load_pem_x509_certificate(open(os.path.join(OUT, f"{n}.pem"), "rb").read())
+    def pkey(n):
+        return serialization.load_pem_private_key(open(os.path.join(OUT, f"{n}.key"), "rb").read(), None)
+    ocsp_responder("ocspresp", "FastSign Test OCSP Responder", eku=True)
+    ocsp_responder("ocspnoeku", "FastSign Test Not A Responder", eku=False)
+    run("openssl", "req", "-x509", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", "evil.key", "-subj",
+        "/CN=FastSign Test WWDR/O=FastSign Test", "-days", "30", "-out", "evil.pem")
+    subject, issuer = cert("distA"), cert("wwdr")
+    revoked_at = datetime(2026, 5, 29, 12, 0, tzinfo=timezone.utc)
+    def resp(out, signer, status="good", this=None, nxt=None, about=None):
+        """nxt: None means a day from now, False means no nextUpdate at all."""
+        b = ocsp.OCSPResponseBuilder().add_response(
+            cert=about or subject, issuer=issuer, algorithm=hashes.SHA1(),
+            cert_status={"good": ocsp.OCSPCertStatus.GOOD, "revoked": ocsp.OCSPCertStatus.REVOKED,
+                         "unknown": ocsp.OCSPCertStatus.UNKNOWN}[status],
+            this_update=this or NOW - timedelta(hours=1),
+            next_update=None if nxt is False else (nxt or NOW + timedelta(days=1)),
+            revocation_time=revoked_at if status == "revoked" else None,
+            revocation_reason=x509.ReasonFlags.key_compromise if status == "revoked" else None)
+        b = b.responder_id(ocsp.OCSPResponderEncoding.HASH, cert(signer))
+        if signer != "wwdr":
+            b = b.certificates([cert(signer)])
+        r = b.sign(pkey(signer), hashes.SHA256())
+        open(os.path.join(OUT, out), "wb").write(r.public_bytes(serialization.Encoding.DER))
+    resp("ocsp_good.der", "wwdr")                                   # signed by the issuer itself
+    resp("ocsp_revoked.der", "wwdr", "revoked")
+    resp("ocsp_unknown.der", "wwdr", "unknown")
+    resp("ocsp_delegated.der", "ocspresp")                          # Apple's way: a responder cert the issuer made
+    resp("ocsp_delegated_revoked.der", "ocspresp", "revoked")
+    resp("ocsp_noeku.der", "ocspnoeku")                             # issued by WWDR but not for OCSP
+    resp("ocsp_forged_good.der", "evil")                            # same name as WWDR, different key
+    resp("ocsp_forged_revoked.der", "evil", "revoked")
+    resp("ocsp_stale.der", "wwdr", this=NOW - timedelta(days=10), nxt=NOW - timedelta(days=3))
+    resp("ocsp_future.der", "wwdr", this=NOW + timedelta(days=2), nxt=NOW + timedelta(days=3))
+    resp("ocsp_no_next.der", "wwdr", nxt=False)                     # no nextUpdate: current by definition
+    resp("ocsp_other_cert.der", "wwdr", about=cert("distB"))        # honest, but about someone else
+    open(os.path.join(OUT, "ocsp_unauthorized.der"), "wb").write(
+        ocsp.OCSPResponseBuilder.build_unsuccessful(ocsp.OCSPResponseStatus.UNAUTHORIZED).public_bytes(serialization.Encoding.DER))
+
+
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
@@ -252,6 +310,8 @@ def main():
                             ("a.mobileprovision", "adhocA.mobileprovision"), ("copy/a.mobileprovision", "adhocA.mobileprovision")])
     # An .esigncert is (reportedly) a ZIP.
     shutil.copy(os.path.join(OUT, "rc2_pack.zip"), os.path.join(OUT, "pack.esigncert"))
+
+    ocsp_fixtures()
 
     for f in os.listdir(OUT):
         if f.endswith((".csr", ".ext", ".srl")):

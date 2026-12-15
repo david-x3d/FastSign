@@ -95,7 +95,8 @@ void zs_identity_free(zs_identity *id);
 int zs_cert_info(const void *der, size_t len, zs_identity *out);
 
 /// OCSP: build a DER request for leaf+issuer; parse a DER response.
-/// status: 0 good, 1 revoked, 2 unknown. revoked_at: unix seconds or 0.
+/// status: 0 good, 1 revoked, 2 unknown. revoked_at: unix seconds or 0. A response the issuer didn't sign (directly or
+/// through an OCSP-signing responder it issued), or one outside its thisUpdate..nextUpdate window, is ZS_ERR_PARSE.
 int zs_ocsp_request(const void *leaf, size_t leaf_len, const void *issuer, size_t issuer_len, void **out, size_t *out_len);
 int zs_ocsp_parse(const void *resp, size_t resp_len, const void *leaf, size_t leaf_len, const void *issuer, size_t issuer_len,
                   int *status, int64_t *revoked_at);

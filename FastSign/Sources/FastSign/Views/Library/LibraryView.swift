@@ -12,7 +12,7 @@ struct LibraryView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
+        NavigationStack(path: $model.libraryPath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     PageHeader(title: "Library") {
@@ -47,6 +47,11 @@ struct LibraryView: View {
             .navigationTitle("Library")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
+            .navigationDestination(for: LibraryRoute.self) { route in
+                switch route {
+                case .manage: LibraryManageView()
+                }
+            }
             .navigationDestination(for: ListRoute.self) { list in
                 switch list {
                 case .sources: SourcesView()
@@ -75,7 +80,8 @@ struct LibraryView: View {
         }
     }
 
-    /// The certificate needs doing something about, so its Replace takes the screen's one lime.
+    /// The certificate needs doing something about, so its Replace takes the screen's one lime (unless Reinstall all
+    /// is up: moving the apps to a healthy certificate is the thing to do then).
     private var certificateNeedsAction: Bool {
         guard let c = model.activeCertificate else { return true }
         return PassStatus(c).isProblem
@@ -130,43 +136,52 @@ struct LibraryView: View {
 
     private var replaceButton: some View {
         Button("Replace") { model.showCertificateSheet = true }
-            .buttonStyle(RowButtonStyle(lime: true))
+            .buttonStyle(RowButtonStyle(lime: !reinstallHoldsLime))
             .accessibilityHint("Add a new certificate")
     }
 
     // MARK: Apps
 
-    /// Direction D "Triage": Needs you only when something does, then a Home Screen
-    /// grid grouped by the day those apps stop opening. `margin` is the page's, or 0 inside the iPad's right column.
+    /// Reinstall all is up (an offer or a run): it holds the screen's lime, so Replace and Needs you go without.
+    private var reinstallHoldsLime: Bool {
+        if let run = model.reinstallRun { return run.isActive || run.paused != nil }
+        return model.reinstallOffer() != nil
+    }
+
+    /// Reinstall all when it applies, Needs you only when something does, then one summary line that opens the
+    /// manage list. `margin` is the page's, or 0 inside the iPad's right column.
     @ViewBuilder private func apps(margin: CGFloat) -> some View {
-        if model.library.isEmpty {
-            SectionHeader(title: "Apps")
-            LibraryEmpty()
-                .padding(.horizontal, margin)
-                .padding(.top, 16)
-        } else {
-            let triage = model.libraryTriage()
-            if !triage.needs.isEmpty {
-                // At most one lime fill per screen: the first update that keeps data, unless Replace has it.
-                let limeID = certificateNeedsAction ? nil : triage.needs.first { $0.isUpdateKeepingData }?.id
-                SectionHeader(title: "Needs you")
-                NeedsYouCard(needs: triage.needs, limeID: limeID, confirmForget: $confirmForget)
+        VStack(alignment: .leading, spacing: Theme.groupGap) {
+            if let run = model.reinstallRun {
+                ReinstallProgressCard(run: run)
                     .padding(.horizontal, margin)
-                    .padding(.top, 16)
-                    .padding(.bottom, triage.groups.isEmpty ? 0 : Theme.groupGap)
+                    .transition(.opacity)
+            } else if let offer = model.reinstallOffer() {
+                ReinstallOfferCard(offer: offer)
+                    .padding(.horizontal, margin)
+                    .transition(.opacity)
             }
-            if !triage.groups.isEmpty {
-                SectionHeader(title: "Apps")
-                VStack(alignment: .leading, spacing: Theme.groupGap) {
-                    ForEach(triage.groups) { group in
-                        AppGridGroup(group: group, showsHeader: triage.showsGroupHeaders,
-                                     sharedNames: triage.sharedNames, confirmForget: $confirmForget)
+            if model.library.isEmpty {
+                LibraryEmpty()
+                    .padding(.horizontal, margin)
+            } else {
+                let triage = model.libraryTriage()
+                if !triage.needs.isEmpty {
+                    // At most one lime fill per screen: the first update that keeps data, unless Replace or
+                    // Reinstall all has it.
+                    let limeID = certificateNeedsAction || reinstallHoldsLime
+                        ? nil : triage.needs.first { $0.isUpdateKeepingData }?.id
+                    VStack(alignment: .leading, spacing: 16) {
+                        SectionHeader(title: "Needs you")
+                        NeedsYouCard(needs: triage.needs, limeID: limeID, confirmForget: $confirmForget)
+                            .padding(.horizontal, margin)
                     }
                 }
-                .padding(.horizontal, margin)
-                .padding(.top, 16)
+                LibrarySummary(triage: triage)
+                    .padding(.horizontal, margin)
             }
         }
+        .animation(Theme.smooth, value: model.reinstallRun == nil)
     }
 }
 

@@ -109,6 +109,8 @@ final class AppModel {
     /// Browse's navigation, kept here so the iPad can hand a sidebar category's page to Browse when the window
     /// narrows to compact (RootView).
     var browsePath = NavigationPath()
+    /// Library's navigation (the manage list, app pages), here so a lens can open the manage list.
+    var libraryPath = NavigationPath()
     /// Each iPad sidebar category's own stack of app pages, by slug.
     var categoryPaths: [String: [AppRoute]] = [:]
     private(set) var certificates: [Certificate] = []

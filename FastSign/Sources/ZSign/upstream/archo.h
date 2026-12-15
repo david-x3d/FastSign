@@ -57,5 +57,7 @@ public:
 	uint32_t		m_uHeaderSize;
 
 private:
-	static uint64_t s_uExecSegLimit;
+	// FASTSIGN (B31): per slice. Upstream kept this static, so every slice of a fat file got the last slice's
+	// __TEXT size, and concurrent signing raced on it.
+	uint64_t		m_uExecSegLimit;
 };

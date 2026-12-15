@@ -14,6 +14,7 @@ fc53194; every change since is marked `FASTSIGN` in the source.
 
 | openssl.cpp | `CMSError` reports the OpenSSL error queue through ZLog warnings | Was printed to stdout |
 | common/archive.cpp | Mach-O entries are always zipped with 0755 | Source zips without Unix modes (Windows) must not produce non-executable binaries |
+| archo.{h,cpp} | `s_uExecSegLimit` (static) is now the member `m_uExecSegLimit` | B31: every slice of a fat file got the last slice's __TEXT size as execSegLimit, and concurrent signing raced on it |
 
 Not ported yet: zsign #418 (leaks: ZSignAsset never frees its key/cert; one leak per signing run), #415
 (ExtensionKit points: upstream's plugin rename already walks Extensions/*.appex; the remaining part is unclear without

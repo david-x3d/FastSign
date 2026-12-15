@@ -2,7 +2,11 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmForget: InstalledApp?
+    /// A new certificate landing from Add Certificate: its pass starts where the sheet's pass was.
+    @State private var passOffset: CGFloat = 0
+    @State private var stackTop: CGFloat = 0
 
     var body: some View {
         @Bindable var model = model
@@ -16,6 +20,7 @@ struct LibraryView: View {
                         .padding(.horizontal, Theme.margin)
                         .padding(.top, 8)   // Browse's first block sits 22 under the header too
                         .padding(.bottom, Theme.groupGap)
+                        .zIndex(1)          // a landing pass flies over the apps
                     apps
                 }
                 .padding(.bottom, 24)
@@ -34,6 +39,7 @@ struct LibraryView: View {
                 }
             }
             .onAppear { model.refreshEngine() }
+            .onChange(of: model.landing) { _, landing in land(landing) }
             .sheet(item: $model.librarySheet) { sheet in
                 switch sheet {
                 case .certificates: CertificatesSheet()
@@ -62,7 +68,10 @@ struct LibraryView: View {
         if let c = model.activeCertificate {
             let status = PassStatus(c)
             VStack(alignment: .leading, spacing: 16) {
-                PassStack(certificate: c, count: model.certificates.count) { model.librarySheet = .certificates }
+                PassStack(certificate: c, count: model.certificates.count, passOffset: passOffset) {
+                    model.librarySheet = .certificates
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stackTop = $0 }
                 if let advice = status.advice {
                     // Side by side; stacked once large text would squeeze the sentence.
                     ViewThatFits(in: .horizontal) {
@@ -83,6 +92,15 @@ struct LibraryView: View {
         } else {
             EmptyPass { model.showCertificateSheet = true }
         }
+    }
+    /// becomes the stack's edges. Reduce Motion keeps the plain cross-fade.
+    private func land(_ landing: AppModel.Landing?) {
+        guard let from = landing?.from, !reduceMotion, from.height > 0 else { return }
+        let edges = CGFloat(min(max(model.certificates.count - 1, 0), 2))
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { passOffset = from.minY - (stackTop + edges * 8) }
+        withAnimation(.spring(duration: 0.65, bounce: 0.12)) { passOffset = 0 }
     }
 
     private func adviceText(_ advice: String) -> some View {

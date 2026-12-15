@@ -80,6 +80,10 @@ enum Pass {
 /// Always dark (it's an object, like a Wallet pass), so light appearance keeps the same card.
 struct CertificatePass: View {
     let certificate: Certificate
+    /// A second clause on the type line ("Notifications work"), for the import sheet's choice.
+    var detail: String? = nil
+    /// The import sheet's print (Add Certificate): days counting up and the seal not yet stamped. nil in Library.
+    var printing: PassPrinting? = nil
     @ScaledMetric(relativeTo: .largeTitle) private var figure: CGFloat = 56
 
     var body: some View {
@@ -90,16 +94,12 @@ struct CertificatePass: View {
                     Text(Pass.holder(certificate))
                         .font(.title2.bold())
                         .lineLimit(2)
-                    Text(certificate.kind.title)
+                    Text(detail.map { certificate.kind.title + " \u{00B7} " + $0 } ?? certificate.kind.title)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: status.symbol)
-                    .font(.system(size: 24))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(status.glyph, status.accent)
-                    .frame(width: 28, height: 28)
+                seal(status)
             }
             Spacer(minLength: 24)
             ViewThatFits(in: .horizontal) {
@@ -125,6 +125,24 @@ struct CertificatePass: View {
         .accessibilityLabel(accessibilityText(status))
     }
 
+    /// The seal. While printing it is the blank pass's outline until it stamps on: filled, 1.5 to 1 with overshoot.
+    @ViewBuilder private func seal(_ status: PassStatus) -> some View {
+        let stamped = printing?.stamped ?? true
+        Image(systemName: stamped ? status.symbol : "checkmark.seal")
+            .font(.system(size: 24))
+            .symbolRenderingMode(stamped ? .palette : .monochrome)
+            .foregroundStyle(stamped ? AnyShapeStyle(status.glyph) : AnyShapeStyle(.tertiary),
+                             stamped ? AnyShapeStyle(status.accent) : AnyShapeStyle(.tertiary))
+            .frame(width: 28, height: 28)
+            .keyframeAnimator(initialValue: 1.0, trigger: stamped) { content, scale in
+                content.scaleEffect(scale)
+            } keyframes: { _ in
+                // Runs only when `stamped` flips, which happens only mid-print.
+                CubicKeyframe(1.5, duration: 0.001)
+                SpringKeyframe(1.0, duration: 0.25, spring: .bouncy(duration: 0.25, extraBounce: 0.25))
+            }
+    }
+
     @ViewBuilder private func figureView(_ status: PassStatus) -> some View {
         switch status {
         case .revoked, .ended:
@@ -132,7 +150,7 @@ struct CertificatePass: View {
                 .font(.largeTitle.bold())
                 .foregroundStyle(status.accent)
         default:
-            let days = Fmt.days(until: certificate.expires)
+            let days = printing?.days ?? Fmt.days(until: certificate.expires)
             HStack(alignment: .lastTextBaseline, spacing: 8) {
                 Text("\(days)")
                     .font(.custom(Mono.regular, size: figure))
@@ -171,6 +189,12 @@ struct CertificatePass: View {
                 + (status == .notThisPhone ? ", this iPhone isn't in its profile" : "")
         }
     }
+}
+
+/// The pass mid-print on the Add Certificate sheet.
+struct PassPrinting: Equatable {
+    var days: Int?
+    var stamped: Bool
 }
 
 /// #18181a, a 7 % white light from the top-left, an optional status tint, the guilloche and a hairline rim.
@@ -225,6 +249,8 @@ struct Guilloche: View {
 struct PassStack: View {
     let certificate: Certificate
     let count: Int
+    /// A new certificate flying in from the Add Certificate sheet: the front pass only, the edges stay put.
+    var passOffset: CGFloat = 0
     let action: () -> Void
 
     var body: some View {
@@ -241,6 +267,7 @@ struct PassStack: View {
                 }
                 CertificatePass(certificate: certificate)
                     .padding(.top, CGFloat(edges) * 8)
+                    .offset(y: passOffset)
             }
         }
         .buttonStyle(PressScale())

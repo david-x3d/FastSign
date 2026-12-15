@@ -136,16 +136,29 @@ final class AppModel {
         installedBundles = Set(library.map(\.installedBundleID).filter { engine.isInstalled(bundleID: $0) })
     }
 
-    /// The import. On `.ready` the new certificate becomes active when the current one has a problem.
+    /// The import. A `.ready` certificate is saved by the engine, but Library keeps showing the old
+    /// pass until the sheet's Done lands the new one on top (`land`), so the print happens in front of the old card.
     func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult {
-        let result = await engine.importCertificate(request)
-        if case .ready(let cert, _) = result {
-            if let active = engine.activeCertificate, active.id != cert.id, !PassStatus(active).isProblem {} else {
-                engine.setActive(cert)
-            }
-            refreshEngine()
-        }
-        return result
+        await engine.importCertificate(request)
+    }
+
+    /// A certificate that just printed on the Add Certificate sheet. Library flies its pass up from `from`
+    /// (the sheet's pass, in global coordinates) onto the stack.
+    struct Landing: Equatable {
+        var id: String
+        var from: CGRect?
+        var stamp = UUID()
+    }
+    private(set) var landing: Landing?
+    /// The Add Certificate sheet is up: files shared into FastSign join it instead of opening another sheet.
+    var certificateImportOpen = false
+    var incomingCertificateFiles: [URL] = []
+
+    /// Done on Add Certificate: the new pass becomes active and sits on top of the stack.
+    func land(_ cert: Certificate, from frame: CGRect?) {
+        engine.setActive(cert)
+        refreshEngine()
+        landing = Landing(id: cert.id, from: frame)
     }
 
     func importCertificate(files: [URL], password: String?) async throws -> Certificate {
@@ -389,6 +402,17 @@ final class AppModel {
     /// installs, opens apps or writes to disk while it's on.
     @ObservationIgnored private(set) var lensFixture = false
 
+    /// `-FSLens cert-*`: the Add Certificate sheet's flow, handed over when the sheet appears.
+    var importLens: CertImportFlow?
+
+    /// A lens certificate landing: in memory only, the engine never sees it.
+    func landLens(_ cert: Certificate, from frame: CGRect?) {
+        certificates.removeAll { $0.id == cert.id }
+        certificates.append(cert)
+        activeCertificate = cert
+        landing = Landing(id: cert.id, from: frame)
+    }
+
     func applyLibraryFixture(certificates: [Certificate], active: Certificate?, library: [InstalledApp]) {
         lensFixture = true
         self.certificates = certificates
@@ -403,6 +427,7 @@ final class AppModel {
     func openLens(_ name: String) async {
         if name.hasPrefix("bg-") { return await openBackgroundLens(name) }
         if name.hasPrefix("library-") { return await openLibraryLens(name) }
+        if name.hasPrefix("cert-") { return await openCertificateLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?
@@ -496,8 +521,8 @@ final class AppModel {
             switch ext {
             case "ipa", "tipa":
                 Task { await importIPA(url) }
-            case "zip", "p12", "pfx", "mobileprovision", "esigncert":
-                inbound = .certificate(files: [url])
+            case "zip", "p12", "pfx", "mobileprovision", "esigncert", "pem", "cer":
+                if certificateImportOpen { incomingCertificateFiles.append(url) } else { inbound = .certificate(files: [url]) }
             default:
                 importError = "FastSign opens .ipa apps and certificate files (.zip, .p12, .mobileprovision)."
             }

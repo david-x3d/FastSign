@@ -1,0 +1,293 @@
+import Foundation
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// One picked, dropped or shared file, copied into our own temporary folder so later passes (password, choice)
+/// can read it again: the engine removes Inbox copies once read, and picker URLs can go stale (F#196).
+struct StagedFile: Hashable, Sendable {
+    var url: URL
+    var name: String
+    var ext: String { (name as NSString).pathExtension.lowercased() }
+    var isZip: Bool { ext == "zip" || ext == "esigncert" }
+    var isIdentity: Bool { ["p12", "pfx", "pem", "key"].contains(ext) }
+    var isProfile: Bool { ext == "mobileprovision" || ext == "provisionprofile" }
+}
+
+enum CertStaging {
+    static var root: URL {
+        FileManager.default.temporaryDirectory.appending(path: "CertificateImport", directoryHint: .isDirectory)
+    }
+
+    /// Copies each file under its own name (names can carry the password: "pass 1234.p12"). A file we can't copy,
+    /// or one too large to be a certificate, is passed through so the engine names the problem.
+    nonisolated static func stage(_ urls: [URL]) -> [StagedFile] {
+        var out: [StagedFile] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var staged: URL?
+            var error: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { readURL in
+                let size = (try? readURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                guard size <= CertificateIntake.maxInputBytes else { return }
+                staged = copy(readURL, name: url.lastPathComponent)
+            }
+            if staged != nil, url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+            out.append(StagedFile(url: staged ?? url, name: url.lastPathComponent))
+        }
+        return out
+    }
+
+    nonisolated static func copy(_ url: URL, name: String) -> URL? {
+        let dir = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let dest = dir.appending(path: name.isEmpty ? "file" : name)
+            try FileManager.default.copyItem(at: url, to: dest)
+            return dest
+        } catch { return nil }
+    }
+
+    /// Files dragged onto the sheet: the provider's file is only valid inside its callback, so copy it there.
+    nonisolated static func stage(_ provider: NSItemProvider, then done: @escaping @Sendable (StagedFile?) -> Void) {
+        let types = provider.registeredTypeIdentifiers
+        let type = types.first { UTType($0)?.conforms(to: .data) == true } ?? UTType.data.identifier
+        let suggested = provider.suggestedName
+        _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+            guard let url else { done(nil); return }
+            var name = url.lastPathComponent
+            if let suggested, !suggested.isEmpty, (name as NSString).pathExtension.isEmpty || name.hasPrefix(".") {
+                name = suggested + (url.pathExtension.isEmpty ? "" : "." + url.pathExtension)
+            }
+            done(copy(url, name: name).map { StagedFile(url: $0, name: name) })
+        }
+    }
+
+    /// Only the given copies: files staged for the next pass may already sit beside them.
+    nonisolated static func remove(_ files: [StagedFile]) {
+        for f in files where f.url.path.hasPrefix(root.path) {
+            try? FileManager.default.removeItem(at: f.url.deletingLastPathComponent())
+        }
+    }
+
+    /// Our copies hold private keys: gone as soon as the sheet closes.
+    nonisolated static func clear() {
+        try? FileManager.default.removeItem(at: root)
+    }
+}
+
+/// The Add Certificate sheet's state. The engine answers in one call, so the four checks are shown
+/// running while it works and resolve from its answer; nothing here pretends to know more than the engine said.
+@MainActor
+@Observable
+final class CertImportFlow {
+    enum Phase: Equatable {
+        case empty
+        case checking
+        case choosing([CertificateCandidate], CertificateImportFound)
+        case problem(CertificateImportProblem)
+        case minted(Certificate, CertificateImportReport)
+    }
+
+    typealias Importer = @MainActor (CertificateImportRequest) async -> CertificateImportResult
+
+    var phase: Phase = .empty
+    private(set) var files: [StagedFile] = []
+    /// The engine asked for a password at least once, so it's sent from now on.
+    private(set) var passwordAsked = false
+    var password = ""
+    /// The typed password was refused and hasn't been edited since (red rim, dots kept).
+    var passwordRefused = false
+    /// Unlocking in place: the password screen stays while the engine checks.
+    private(set) var unlocking = false
+    /// The candidate in front of the choose deck.
+    var selected: String?
+    private(set) var choice: String?
+    /// The candidate picked from the deck, so its name stays on the pass while the engine saves it.
+    private(set) var chosen: CertificateCandidate?
+    private(set) var skipLocked = false
+
+    /// Whose answers we use. The live sheet sets AppModel.importCertificate; lenses set a script.
+    var importer: Importer?
+    #if DEBUG
+    /// Lens fixtures: no engine, no files on disk, never a real certificate.
+    var isLens = false
+    var lensUDID: String?? = nil
+    /// Run the script as soon as the sheet appears (cert-minted plays the print).
+    var lensAutoRun = false
+
+    func setLens(files names: [String], phase: Phase, password: String = "", asked: Bool = false) {
+        isLens = true
+        files = names.map { StagedFile(url: URL(fileURLWithPath: "/lens").appending(path: $0), name: $0) }
+        self.phase = phase
+        self.password = password
+        passwordAsked = asked
+        passwordRefused = { if case .problem(let p) = phase { p.kind == .wrongPassword } else { false } }()
+        if case .choosing(let c, _) = phase { selected = c.first(where: \.recommended)?.id ?? c.first?.id }
+    }
+    #endif
+
+    private var generation = 0
+
+    init(phase: Phase = .empty) { self.phase = phase }
+
+    // MARK: Derived
+
+    var isMinted: Bool { if case .minted = phase { true } else { false } }
+    var isChecking: Bool { phase == .checking }
+    var problem: CertificateImportProblem? { if case .problem(let p) = phase { p } else { nil } }
+    var asksPassword: Bool { [.needsPassword, .wrongPassword].contains(problem?.kind) }
+    var hasZip: Bool { files.contains(where: \.isZip) }
+
+    /// This iPhone's ID, only when certain (CERT-IMPORT.md "This iPhone's ID").
+    var udid: String? {
+        #if DEBUG
+        if let lensUDID { return lensUDID }
+        #endif
+        return DeviceContext.current.udid
+    }
+
+    /// What the engine found so far, for the Certificate and Profile fields.
+    var found: CertificateImportFound {
+        switch phase {
+        case .problem(let p): p.found
+        case .choosing(_, let f): f
+        case .minted(_, let r): r.found
+        default: CertificateImportFound()
+        }
+    }
+
+    // MARK: Actions
+
+    /// New files join what's already picked (a .p12 now, its profile later), then the engine looks again.
+    func add(_ new: [StagedFile]) async {
+        guard !new.isEmpty else { return }
+        if let p = problem, !p.keepsFiles { resetFiles() }
+        if isMinted { return }
+        for f in new where !files.contains(where: { $0.url == f.url }) { files.append(f) }
+        skipLocked = false
+        choice = nil
+        await run()
+    }
+
+    func unlock() async {
+        guard !password.isEmpty else { return }
+        passwordRefused = false
+        await run(inPlace: true)
+    }
+
+    func skipLockedCertificate() async {
+        skipLocked = true
+        await run()
+    }
+
+    func useSelected() async {
+        guard let selected else { return }
+        if case .choosing(let candidates, _) = phase { chosen = candidates.first { $0.id == selected } }
+        choice = selected
+        await run()
+    }
+
+    func retry() async { await run() }
+
+    func cancel() {
+        generation += 1
+        unlocking = false
+        resetFiles()
+        phase = .empty
+    }
+
+    func startAgain() {
+        generation += 1
+        unlocking = false
+        resetFiles()
+        withAnimation(Theme.smooth) { phase = .empty }
+    }
+
+    private func resetFiles() {
+        let old = files
+        files = []
+        chosen = nil
+        password = ""
+        passwordAsked = false
+        passwordRefused = false
+        selected = nil
+        choice = nil
+        skipLocked = false
+        #if DEBUG
+        if isLens { return }
+        #endif
+        CertStaging.remove(old)
+    }
+
+    private func run(inPlace: Bool = false) async {
+        guard let importer, !files.isEmpty else { return }
+        generation += 1
+        let g = generation
+        if inPlace { unlocking = true } else { withAnimation(Theme.smooth) { phase = .checking } }
+        let request = CertificateImportRequest(files: files.map(\.url), password: passwordAsked ? password : nil,
+                                               choice: choice, skipLocked: skipLocked)
+        let result = await importer(request)
+        guard g == generation else { return }
+        unlocking = false
+        apply(result)
+    }
+
+    private func apply(_ result: CertificateImportResult) {
+        switch result {
+        case .ready(let cert, let report):
+            phase = .minted(cert, report)   // the sheet runs the print on this change
+        case .choose(let candidates, let found):
+            selected = candidates.first(where: \.recommended)?.id ?? candidates.first?.id
+            withAnimation(Theme.smooth) { phase = .choosing(candidates, found) }
+        case .problem(let p):
+            if p.kind == .needsPassword || p.kind == .wrongPassword { passwordAsked = true }
+            passwordRefused = p.kind == .wrongPassword
+            if p.kind == .needsPassword { password = "" }
+            if !p.keepsFiles && p.kind != .couldNotSave && p.kind != .linkUnreachable {
+                // Start again from the next pick, but keep showing which file it was until then.
+                files = []
+                passwordAsked = false
+                choice = nil
+                skipLocked = false
+            }
+            withAnimation(Theme.smooth) { phase = .problem(p) }
+        }
+    }
+}
+
+// MARK: - Words
+
+extension Certificate.Kind {
+    /// Why you'd pick this kind, in words.
+    var pickReason: String? {
+        switch self {
+        case .adHoc, .enterprise, .appStore: "Notifications work"
+        case .development: "Allows JIT, no notifications"
+        case .unknown: nil
+        }
+    }
+}
+
+extension CertificateCandidate {
+    /// A Certificate to show this candidate on a pass. Nothing is saved.
+    var passCertificate: Certificate {
+        Certificate(id: id, name: commonName, teamID: teamID, teamName: teamName.isEmpty ? name : teamName, kind: kind,
+                    applicationIdentifier: "", expires: expires, deviceCount: deviceCount ?? 0,
+                    includesThisDevice: includesThisDevice, grantedEntitlements: [], appGroups: [], revoked: revoked,
+                    checkedAt: nil)
+    }
+}
+
+enum CountWord {
+    static func of(_ n: Int) -> String {
+        switch n {
+        case 2: "Two"
+        case 3: "Three"
+        case 4: "Four"
+        case 5: "Five"
+        default: "\(n)"
+        }
+    }
+}

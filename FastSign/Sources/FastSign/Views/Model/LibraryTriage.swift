@@ -237,7 +237,8 @@ extension AppModel {
     /// bundle ID, second copy and display name). The catalogue's matching build when it has one (so the feed's
     /// hash is checked), else the saved download link. nil for an app imported from a file.
     func reinstallRequest(for app: InstalledApp) -> InstallRequest? {
-        var opts = rememberedOptions(for: app.originalBundleID)
+        // Its own remembered customisation: the original's under its ID, a copy's under the copy's.
+        var opts = customisation(for: app.installedBundleID)
         opts.secondCopy = app.secondCopy
         let sameID = app.installedBundleID.caseInsensitiveCompare(app.originalBundleID) == .orderedSame
         opts.bundleID = sameID ? nil : app.installedBundleID
@@ -254,6 +255,17 @@ extension AppModel {
         return InstallRequest(source: .remote(url), title: app.name, subtitle: app.variant, bundleID: app.originalBundleID,
                               version: app.version, sizeBytes: app.sizeBytes, iconURL: app.iconURL, iconPNG: app.iconPNG,
                               sourceName: app.sourceName, downloadURL: url, options: opts)
+    }
+
+    /// Update from Library: the newer build into the same slot, so a copy updates the copy, not the original.
+    func update(_ app: InstalledApp, to build: CatalogueBuild) {
+        guard app.secondCopy else { return get(build) }
+        var opts = customisation(for: app.installedBundleID)
+        opts.bundleID = app.installedBundleID
+        opts.secondCopy = true
+        opts.notifications = false
+        if opts.displayName == nil { opts.displayName = app.name }
+        start(request(for: build, options: opts))
     }
 
     func canReinstall(_ app: InstalledApp) -> Bool {

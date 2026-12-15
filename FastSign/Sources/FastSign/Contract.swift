@@ -49,7 +49,8 @@ public struct PreflightCheck: Codable, Hashable, Identifiable, Sendable {
     public var detail: String?           // one sentence when level != ok
 }
 
-/// Options the user can choose per app (remembered by original bundle ID).
+/// Options the user can choose per app (remembered by the installed bundle ID: the original's for Customise,
+/// the copy's own for Install a Copy). Every Info.plist edit they ask for happens in InfoPlistEditor.apply.
 public struct SignOptions: Codable, Hashable, Sendable {
     public var bundleID: String?         // nil = keep original
     public var displayName: String?      // nil = keep original
@@ -58,7 +59,51 @@ public struct SignOptions: Codable, Hashable, Sendable {
     /// Lower-case hex SHA-256 the downloaded IPA must match (from the app feed), checked before signing.
     /// nil = not known. Set per Get, never remembered.
     public var expectedSHA256: String? = nil
+
+    // Customise (F21, I4-I9). Defaults change nothing.
+    public var version: String? = nil    // CFBundleShortVersionString, nil = keep
+    /// A folder of loose PNGs under CustomIcon.root, nil = the app's own icon.
+    public var iconID: String? = nil
+    public var fileSharing = false       // UIFileSharingEnabled + UISupportsDocumentBrowser
+    public var proMotion = false         // CADisableMinimumFrameDurationOnPhone
+    public var gameMode = false          // GCSupportsGameMode
+    public var liquidGlassOff = false    // UIDesignRequiresCompatibility, experimental
+    /// false removes the app's CFBundleURLTypes (offered for copies, I4). FastSign's own check scheme is added after.
+    public var keepURLSchemes = true
+    /// false strips aps-environment from every bundle. A changed bundle ID can't get notifications anyway.
+    public var notifications = true
+
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case bundleID, displayName, secondCopy, removeExtensions, expectedSHA256
+        case version, iconID, fileSharing, proMotion, gameMode, liquidGlassOff, keepURLSchemes, notifications
+    }
+
+    /// Every key optional, so options remembered by an older build still decode.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try c.decodeIfPresent(String.self, forKey: .bundleID)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        secondCopy = try c.decodeIfPresent(Bool.self, forKey: .secondCopy) ?? false
+        removeExtensions = try c.decodeIfPresent([String].self, forKey: .removeExtensions) ?? []
+        expectedSHA256 = try c.decodeIfPresent(String.self, forKey: .expectedSHA256)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        iconID = try c.decodeIfPresent(String.self, forKey: .iconID)
+        fileSharing = try c.decodeIfPresent(Bool.self, forKey: .fileSharing) ?? false
+        proMotion = try c.decodeIfPresent(Bool.self, forKey: .proMotion) ?? false
+        gameMode = try c.decodeIfPresent(Bool.self, forKey: .gameMode) ?? false
+        liquidGlassOff = try c.decodeIfPresent(Bool.self, forKey: .liquidGlassOff) ?? false
+        keepURLSchemes = try c.decodeIfPresent(Bool.self, forKey: .keepURLSchemes) ?? true
+        notifications = try c.decodeIfPresent(Bool.self, forKey: .notifications) ?? true
+    }
+
+    /// Anything the user changed (the hash is per Get and doesn't count).
+    public var isCustomised: Bool {
+        var plain = SignOptions()
+        plain.expectedSHA256 = expectedSHA256
+        return self != plain
+    }
 }
 
 /// Where an IPA comes from.

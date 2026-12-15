@@ -15,6 +15,10 @@ enum SignPipeline {
         var checkScheme: String?
         /// B26: the app uses EncryptedPolicy.current; the Linux harness sets it to build device proof DP8.
         var encryptedPolicy: EncryptedPolicy = .current
+        /// F21: the picked icon's CustomIcon folder, nil = the app's own.
+        var icon: URL? = nil
+        /// I2: App Groups already handed out on this device; the plan adds this app's.
+        var groupLedger = AppGroupLedger()
     }
 
     /// The signed app: a STORE zip on disk, or the signed folder (holding Payload/) to serve as a virtual zip.
@@ -31,6 +35,8 @@ enum SignPipeline {
         var signSeconds: Double
         /// One-line notes for the user (B26: encrypted extensions removed). Calm news, not errors.
         var notes: [String] = []
+        /// I2: the ledger with this app's App Groups recorded, for the caller to save.
+        var groupLedger = AppGroupLedger()
     }
 
     typealias Report = @Sendable (InstallStage) -> Void
@@ -96,14 +102,14 @@ enum SignPipeline {
         }
 
         // 2. Plan (B3-B6), then every Info.plist change in one step (B28, B15, B4 groups, A8 check scheme).
-        var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options)
+        var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
         // B26: Watch apps, App Clips and (explicit profiles) every extension go anyway, so only the encrypted
         // extensions the plan would have kept are added, planned again and told to the user.
         var notes: [String] = []
         let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
         if !extra.isEmpty {
             options.removeExtensions += extra
-            plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options)
+            plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
             let note = EncryptedPolicy.removalNote(bundles: extra, points: points)
             notes.append(note)
             log(note)
@@ -112,8 +118,14 @@ enum SignPipeline {
             throw fail("Signing failed", "FastSign couldn't remove an encrypted extension.", "Try Again", "still planned: \(kept)")
         }
         plan.log.forEach(log)
+        if !plan.sharesGroupsWith.isEmpty {
+            notes.append("Shares storage with \(plan.sharesGroupsWith.joined(separator: " and ")): the certificate has no free App Group left.")
+        }
+        if let icon = input.icon, !CustomIcon.isComplete(icon) {
+            throw fail("Couldn't prepare the app", "The new icon is missing. Choose it again in Customise.", "Customise", icon.path)
+        }
         do {
-            try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme).forEach(log)
+            try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon).forEach(log)
         } catch let e as InfoPlistEditor.Failure {
             throw fail("Couldn't prepare the app", "\(e.reason): \(e.file).", "Try Again", e.description)
         }
@@ -186,7 +198,8 @@ enum SignPipeline {
                 name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "App",
                 sizeBytes: space.zipped,
                 signSeconds: signSeconds,
-                notes: notes
+                notes: notes,
+                groupLedger: plan.groupLedger
             )
         }
         if let free = freeSpace(input.work), free < space.needBeforePackaging {
@@ -210,7 +223,8 @@ enum SignPipeline {
             name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "App",
             sizeBytes: size,
             signSeconds: signSeconds,
-            notes: notes
+            notes: notes,
+            groupLedger: plan.groupLedger
         )
     }
 

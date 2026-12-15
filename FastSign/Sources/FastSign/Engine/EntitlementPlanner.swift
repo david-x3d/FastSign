@@ -85,8 +85,15 @@ enum EntitlementPlanner {
         }
 
         // B6: removals.
+        // By path, folder name ("Share.appex"), the feed's name ("Share") or bundle ID (F21 lists the feed's names).
         var remove = Set(options.removeExtensions.map { name in
-            name.contains("/") ? name : (bundles.first { $0.relativePath.hasSuffix("/" + name) }?.relativePath ?? "PlugIns/" + name)
+            if name.contains("/") { return name }
+            let hit = bundles.first { b in
+                b.relativePath != "/" && (b.relativePath.hasSuffix("/" + name)
+                    || ((b.relativePath as NSString).lastPathComponent as NSString).deletingPathExtension == name
+                    || (b.info["CFBundleIdentifier"] as? String) == name)
+            }
+            return hit?.relativePath ?? "PlugIns/" + name
         })
         for b in bundles where b.relativePath != "/" {
             let rel = b.relativePath

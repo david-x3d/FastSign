@@ -209,6 +209,21 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         try fm.createDirectory(at: app.appendingPathComponent("de.lproj"), withIntermediateDirectories: true)
         try Data("\"CFBundleDisplayName\" = \"YouTube\";\n".utf8).write(to: app.appendingPathComponent("de.lproj/InfoPlist.strings"))
 
+        // F21: the editor lists extensions by the feed's name; removal matches that, the folder or the bundle ID.
+        let wildR = try profile("*", push: true)
+        for (asked, gone) in [("Share", "PlugIns/Share.appex"), ("Files.appex", "PlugIns/Files.appex"),
+                              ("com.google.ios.youtube.ek", "Extensions/EK.appex"), ("PlugIns/Share.appex", "PlugIns/Share.appex")] {
+            var r = SignOptions()
+            r.removeExtensions = [asked]
+            let p = EntitlementPlanner.plan(app: app, profile: wildR, options: r)
+            t.check(p.remove.contains(gone) && !p.bundles.contains { $0.relativePath == gone } && p.bundles.count == 3,
+                    "F21: removing \"\(asked)\" removes \(gone) only", "remove \(p.remove), kept \(p.bundles.map(\.relativePath))")
+        }
+        var none = SignOptions()
+        none.removeExtensions = ["YouTube", "Nope"]
+        let pn = EntitlementPlanner.plan(app: app, profile: wildR, options: none)
+        t.check(pn.bundles.count == 4, "F21: a name matching nothing (or the app itself) removes nothing", "\(pn.remove)")
+
         let copy = CopyNaming.next(bundleID: "com.google.ios.youtube", name: "YouTube", taken: [])
         var o = SignOptions()
         o.bundleID = copy.bundleID

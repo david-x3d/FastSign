@@ -1,0 +1,282 @@
+import SwiftUI
+
+/// TestFlight-style app page: icon-tinted hero, one Get, fact strip, pre-flight table, other builds.
+struct AppPageView: View {
+    @Environment(AppModel.self) private var model
+    let route: AppRoute
+
+    @State private var selectedID: String?
+    @State private var checks: [PreflightCheck] = []
+    @State private var checked = false
+    @State private var showAllBuilds = false
+
+    private var group: AppGroup? { model.catalogue.group(for: route.groupKey) }
+
+    private var build: CatalogueBuild? {
+        guard let group else { return nil }
+        let wanted = selectedID ?? route.buildID
+        return group.builds.first { $0.id == wanted }
+            ?? group.builds.first { $0.pickNote != nil }
+            ?? group.builds.first
+    }
+
+    var body: some View {
+        Group {
+            if let group, let build {
+                page(group: group, build: build)
+            } else if model.catalogue.fullyLoaded {
+                EmptyState(title: "Not in your sources", message: "This app isn't in FastSign or any source you've added.")
+                    .frame(maxHeight: .infinity)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background {
+            PaletteReader(url: build?.iconURL ?? group?.iconURL) { palette in
+                IconGlow(palette: palette)
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let url = build?.appURL {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("Share")
+                }
+            }
+        }
+    }
+
+    private func page(group: AppGroup, build: CatalogueBuild) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    hero(group: group, build: build)
+                        .id("top")
+                    PrimaryGetButton(build: build, blocked: checks.worst == .blocker)
+                        .padding(.horizontal, Theme.margin + 8)
+                        .padding(.top, 20)
+
+                    FactStrip(facts: facts(build))
+                        .padding(.horizontal, Theme.margin)
+                        .padding(.top, 24)
+
+                    preflight
+                        .padding(.horizontal, Theme.margin)
+                        .padding(.top, Theme.groupGap)
+
+                    let others = group.builds.filter { $0.id != build.id }
+                    if !others.isEmpty {
+                        otherBuilds(others, groupName: group.name) { picked in
+                            withAnimation(Theme.smooth) {
+                                selectedID = picked.id
+                                proxy.scrollTo("top", anchor: .top)
+                            }
+                        }
+                        .padding(.top, Theme.groupGap)
+                    }
+                }
+                .padding(.bottom, 40)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") {
+            checked = false
+            let result = await model.engine.preflight(nil, sizeBytes: build.size, minimumOS: build.minOS, bundleID: build.bundleID)
+            withAnimation(Theme.smooth) {
+                checks = result
+                checked = true
+            }
+        }
+    }
+
+    // MARK: Hero
+
+    private func hero(group: AppGroup, build: CatalogueBuild) -> some View {
+        VStack(spacing: 6) {
+            AppIcon(url: build.iconURL ?? group.iconURL, size: 112)
+                .padding(.bottom, 10)
+            Text(group.name)
+                .font(.title.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            subtitle(build: build, groupName: group.name)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity)
+        .contentTransition(.opacity)
+    }
+
+    @ViewBuilder private func subtitle(build: CatalogueBuild, groupName: String) -> some View {
+        let variant = NameCleaner.variant(build, groupName: groupName)
+        if build.pickNote != nil {
+            let suffix = variant.map { " \u{00B7} " + $0 } ?? ""
+            Text("\(Image(systemName: "asterisk")) Best Pick\(suffix)")
+        } else {
+            Text(variant ?? build.sourceName)
+        }
+    }
+
+    private func facts(_ b: CatalogueBuild) -> [FactStrip.Fact] {
+        var f: [FactStrip.Fact] = []
+        if !b.version.isEmpty { f.append(.init(label: "Version", value: b.version)) }
+        if let s = b.size, s > 0 { f.append(.init(label: "Size", value: Fmt.size(s))) }
+        if let m = b.minOS, !m.isEmpty { f.append(.init(label: "Needs iOS", value: m)) }
+        if !b.sourceName.isEmpty { f.append(.init(label: "Source", value: b.sourceName, mono: false)) }
+        return f
+    }
+
+    // MARK: Pre-flight (Instrument table)
+
+    @ViewBuilder private var preflight: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(preflightTitle)
+                .font(.title2.bold())
+                .contentTransition(.opacity)
+            if checked {
+                PreflightTable(checks: checks)
+                    .transition(.opacity)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 88)
+            }
+        }
+        .sensoryFeedback(trigger: checks.worst == .blocker && checked) { _, blocked in blocked ? .warning : nil }
+    }
+
+    private var preflightTitle: String {
+        guard checked else { return "Checking" }
+        switch checks.worst {
+        case .blocker: return "Can't install yet"
+        case .warning: return "Before you install"
+        default: return "Ready to install"
+        }
+    }
+
+    // MARK: Other builds
+
+    private func otherBuilds(_ others: [CatalogueBuild], groupName: String, select: @escaping (CatalogueBuild) -> Void) -> some View {
+        let shown = showAllBuilds ? others : Array(others.prefix(8))
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: "Other builds")
+            VStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, b in
+                    Button { select(b) } label: {
+                        HStack(spacing: 12) {
+                            Text(NameCleaner.variant(b, groupName: groupName) ?? groupName)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 8)
+                            Text(b.version)
+                                .font(Mono.font(.body))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 52)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .bottom) {
+                        if i < shown.count - 1 {
+                            Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 20)
+                        }
+                    }
+                }
+            }
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .padding(.horizontal, Theme.margin)
+            if others.count > shown.count {
+                Button("Show all \(others.count)") { withAnimation(Theme.smooth) { showAllBuilds = true } }
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, Theme.margin + 20)
+                    .padding(.top, 4)
+            }
+        }
+    }
+}
+
+/// The page's one lime action. Get becomes live progress in place, then Open.
+struct PrimaryGetButton: View {
+    @Environment(AppModel.self) private var model
+    let build: CatalogueBuild
+    var blocked = false
+
+    var body: some View {
+        let state = model.getState(bundleID: build.bundleID, version: build.version)
+        ZStack {
+            switch state {
+            case .progress(let p):
+                ProgressCapsule(progress: p, label: progressLabel)
+                    .onTapGesture { model.showInstallSheet = true }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            case .open:
+                PrimaryButton(title: "Open") { model.open(build.bundleID) }
+            case .update:
+                PrimaryButton(title: "Update", enabled: !blocked) { model.get(build) }
+            case .get:
+                PrimaryButton(title: "Get", enabled: !blocked) { model.get(build) }
+            case .blocked:
+                VStack(spacing: 8) {
+                    PrimaryButton(title: "Get", enabled: false) {}
+                    Text("Another app is installing.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .animation(Theme.morph, value: state)
+    }
+
+    private var progressLabel: String {
+        guard let s = model.session(for: build.bundleID) else { return "" }
+        for step in InstallSession.Step.allCases where s.state(of: step) == .active {
+            return s.label(for: step)
+        }
+        return s.label(for: .sign)
+    }
+}
+
+/// A 50pt capsule that fills with lime. Text is black over lime and primary over the track.
+struct ProgressCapsule: View {
+    var progress: Double
+    var label: String
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(50, geo.size.width * progress)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.raised)
+                content.foregroundStyle(.primary)
+                Capsule().fill(Theme.lime).frame(width: w)
+                content.foregroundStyle(.black)
+                    .mask(alignment: .leading) { Capsule().frame(width: w) }
+            }
+            .animation(.linear(duration: 0.25), value: progress)
+        }
+        .frame(height: 50)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(Int(progress * 100)) percent")
+    }
+
+    private var content: some View {
+        HStack(spacing: 8) {
+            Text(label).font(.headline)
+            Text("\(Int((progress * 100).rounded()))%")
+                .font(Mono.font(.headline, weight: .medium))
+                .contentTransition(.numericText(value: progress))
+        }
+        .frame(maxWidth: .infinity)
+    }
+}

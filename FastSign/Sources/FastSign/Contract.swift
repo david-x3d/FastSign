@@ -131,6 +131,8 @@ public enum ManifestEndpoint {
             .init(name: "t", value: title),
             .init(name: "n", value: nonce),
         ]
+        // URLComponents leaves "+" alone, which the Worker would read as a space.
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         // The manifest URL itself must be percent-encoded inside the itms-services query.
         let manifest = c.url!.absoluteString
         let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-._~"))

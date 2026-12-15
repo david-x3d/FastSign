@@ -1,0 +1,13 @@
+#!/bin/sh
+# Build, sign with the local test cert, install over Wi-Fi and launch. Usage: bin/ship [--no-build]
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
+[ "${1:-}" = --no-build ] || IOS_TIMEOUT=900 bin/build >/dev/null
+cert=$HOME/.local/share/fastsign-signer/test-cert
+bid=$(openssl smime -inform der -verify -noverify -in "$cert/cert.mobileprovision" 2>/dev/null \
+  | awk '/<key>application-identifier<\/key>/{getline; gsub(/.*<string>[A-Z0-9]+\.|<\/string>.*/,""); print; exit}')
+zsign -q -k "$cert/cert.p12" -p "$(cat "$cert/password.txt")" -m "$cert/cert.mobileprovision" -b "$bid" -o build/FastSign-signed.ipa build/FastSign.ipa >/dev/null
+U=$FS_UDID
+DEV_TIMEOUT=600 bin/dev apps install --remotepairing --udid "$U" build/FastSign-signed.ipa >/dev/null
+bin/dev developer dvt launch --remotepairing --udid "$U" "$bid" >/dev/null
+echo "shipped $bid $(git rev-parse --short HEAD)"

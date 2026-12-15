@@ -1,0 +1,8 @@
+#!/bin/sh
+# Screenshot the phone to build/shots/<name>.png and a 1/3-scale JPG for quick viewing. Usage: bin/look [name]
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd); n=${1:-now}; d="$repo/build/shots"; mkdir -p "$d"
+"$repo/bin/dev" developer core-device screen-capture screenshot --remotepairing --udid "$FS_UDID" "$d/$n.png" >/dev/null 2>&1 \
+  || "$repo/bin/dev" developer core-device screen-capture screenshot --remotepairing --udid "$FS_UDID" "$d/$n.png"
+python3 -c "import sys;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');im.resize((im.width//3,im.height//3)).save(sys.argv[2],quality=82)" "$d/$n.png" "$d/$n-small.jpg"
+echo "$d/$n-small.jpg"

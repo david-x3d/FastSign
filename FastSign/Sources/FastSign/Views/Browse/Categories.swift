@@ -30,7 +30,9 @@ struct CategoryShelf: Identifiable, Hashable, Sendable {
     nonisolated static func shelves(labels: [[String]], groups: [String: AppGroup]) -> [CategoryShelf] {
         guard !labels.isEmpty else { return [] }
         var bySlug: [String: [AppGroup]] = [:]
+        var weight: [String: Int] = [:]
         for g in groups.values {
+            weight[g.id] = popularity(g)
             // The category most of the app's builds carry (feed builds only; other sources have none).
             var votes: [String: Int] = [:]
             for b in g.builds { if let c = b.facts?.category { votes[c, default: 0] += 1 } }
@@ -40,10 +42,28 @@ struct CategoryShelf: Identifiable, Hashable, Sendable {
         return labels.compactMap { pair in
             guard pair.count >= 2 else { return nil }
             let apps = (bySlug[pair[0]] ?? []).sorted {
-                $0.builds.count != $1.builds.count ? $0.builds.count > $1.builds.count : $0.name < $1.name
+                let a = weight[$0.id] ?? 0, b = weight[$1.id] ?? 0
+                return a != b ? a > b : $0.name < $1.name
             }
             return CategoryShelf(id: pair[0], label: pair[1], ranked: apps.map(\.id))
         }
+    }
+}
+
+extension CategoryShelf {
+    /// How many builds the app has, counting only builds under its most common name. Some uploaders reuse one
+    /// bundle ID for hundreds of unrelated games (com.karbinstoree: 291 builds, a different game in nearly
+    /// every one); those must not rank as one hugely popular app.
+    nonisolated static func popularity(_ g: AppGroup) -> Int {
+        var names: [String: Int] = [:]
+        var named = 0
+        for b in g.builds {
+            guard let n = b.displayName, !n.isEmpty else { continue }
+            names[n.lowercased(), default: 0] += 1
+            named += 1
+        }
+        guard named >= 4, let top = names.values.max(), top * 2 < named else { return g.builds.count }
+        return top
     }
 }
 

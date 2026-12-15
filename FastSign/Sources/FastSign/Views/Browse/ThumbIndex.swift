@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct CategoryRoute: Hashable { var slug: String }
 
@@ -138,7 +139,7 @@ struct CoverSurface: View, Animatable {
 struct ThumbIndex: View {
     @Environment(AppModel.self) private var model
     @Binding var selected: String
-    @GestureState private var drag: CGFloat = 0
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         let c = model.catalogue
@@ -196,8 +197,8 @@ struct ThumbIndex: View {
         let loading = !model.catalogue.fullyLoaded
         return VStack(alignment: .leading, spacing: 0) {
             titleRow(shelf, all: all)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
             ZStack(alignment: .top) {
                 rows(shelf)
                     .id(shelf.id)
@@ -210,7 +211,7 @@ struct ThumbIndex: View {
         .padding(.bottom, 8)
         .environment(\.colorScheme, .dark)
         .contentShape(Rectangle())
-        .simultaneousGesture(swipe(all: model.catalogue.tabShelves))
+        .modifier(SideSwipe(drag: $drag) { step in move(step, in: model.catalogue.tabShelves) })
     }
 
     /// Title, chevron and count on one baseline. Every category's title is laid out hidden underneath, so the
@@ -325,21 +326,9 @@ struct ThumbIndex: View {
 
     // MARK: Swipe
 
-    private func swipe(all tabs: [CategoryShelf]) -> some Gesture {
-        DragGesture(minimumDistance: 16)
-            .updating($drag) { v, state, _ in
-                let dx = v.translation.width
-                if abs(dx) > abs(v.translation.height) * 1.2 { state = dx }
-            }
-            .onEnded { v in
-                let dx = v.translation.width, dy = v.translation.height
-                let flick = v.predictedEndTranslation.width
-                guard abs(dx) > abs(dy) * 1.2, abs(dx) > 48 || abs(flick) > 160 else { return }
-                guard let i = tabs.firstIndex(where: { $0.id == selected }) else { return }
-                let j = dx < 0 ? i + 1 : i - 1
-                guard tabs.indices.contains(j) else { return }
-                withAnimation(Theme.smooth) { selected = tabs[j].id }
-            }
+    private func move(_ step: Int, in tabs: [CategoryShelf]) {
+        guard let i = tabs.firstIndex(where: { $0.id == selected }), tabs.indices.contains(i + step) else { return }
+        withAnimation(Theme.smooth) { selected = tabs[i + step].id }
     }
 
     // MARK: Moods
@@ -355,6 +344,63 @@ struct ThumbIndex: View {
         for s in c.categories {
             let icons = c.apps(in: s, limit: 3).compactMap(\.iconURL)
             await MoodStore.shared.update(slug: s.id, icons: icons)
+        }
+    }
+}
+
+/// Sideways swipes on the cover move to the neighbouring category. On iOS 18+ a UIKit pan that only begins
+/// when the finger moves more sideways than up or down, so the page's vertical scroll is never held up and
+/// a vertical drag never changes category. iOS 17 falls back to a simultaneous SwiftUI drag.
+private struct SideSwipe: ViewModifier {
+    @Binding var drag: CGFloat
+    let step: (Int) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.gesture(HorizontalPan { dx in
+                drag = dx
+            } ended: { dx, vx in
+                withAnimation(Theme.smooth) { drag = 0 }
+                if dx < -48 || vx < -500 { step(1) } else if dx > 48 || vx > 500 { step(-1) }
+            })
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { v in
+                let dx = v.translation.width
+                guard abs(dx) > abs(v.translation.height) * 1.2, abs(dx) > 48 else { return }
+                step(dx < 0 ? 1 : -1)
+            })
+        }
+    }
+}
+
+@available(iOS 18, *)
+private struct HorizontalPan: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let dx = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .changed: changed(dx)
+        case .ended: ended(dx, pan.velocity(in: pan.view).x)
+        case .cancelled, .failed: ended(0, 0)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return false }
+            let v = pan.velocity(in: pan.view)
+            return abs(v.x) > abs(v.y) * 1.2
         }
     }
 }

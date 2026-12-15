@@ -225,16 +225,17 @@ final class AppModel {
         return engine.isInstalled(bundleID: app.installedBundleID)
     }
 
-    /// One record from before schemes were saved that the engine can't see, and exactly one check scheme that
-    /// answers with no record holding it: that scheme is this app's (only FastSign adds fsck schemes, one per
-    /// installed copy). Anything less clear-cut is left alone.
+    /// Records from before schemes were saved that the engine can't see, and exactly one check scheme that answers
+    /// with no record holding it (only FastSign adds fsck schemes, one per installed copy). The scheme goes to the
+    /// newest such record: an older one is the likelier to have been deleted (Piano, gone from my iPhone, kept
+    /// WQ Files on Get, 2026-12-15). A wrong guess undoes itself once that scheme stops answering.
     private func adoptLegacyScheme() {
         let unseen = library.indices.filter { library[$0].checkScheme == nil && !engine.isInstalled(bundleID: library[$0].installedBundleID) }
-        guard unseen.count == 1 else { return }
+        guard let newest = unseen.max(by: { library[$0].installedAt < library[$1].installedAt }) else { return }
         let held = Set(library.compactMap(\.checkScheme))
         let free = CheckScheme.pool.filter { !held.contains($0) && CheckScheme.answers($0) }
         guard free.count == 1 else { return }
-        library[unseen[0]].checkScheme = free[0]
+        library[newest].checkScheme = free[0]
         saveLibrary()
     }
 

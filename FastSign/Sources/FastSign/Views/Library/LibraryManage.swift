@@ -45,16 +45,16 @@ struct LibrarySummary: View {
         let groups = triage.groups.sorted { a, b in (a.signer.key == activeID) && (b.signer.key != activeID) }
         guard !groups.isEmpty else {
             // Every app is in Needs you: the list is still worth a way in.
-            return [Text("See all \(mono(model.library.count, .body)) \(Self.noun(model.library.count))")]
+            return [Text("See all \(model.library.count) \(Self.noun(model.library.count))")]
         }
         let alone = groups.count == 1 && triage.needs.isEmpty
-        return groups.enumerated().map { i, g in
-            let style: Font.TextStyle = i == 0 ? .body : .subheadline
+        return groups.map { g in
             let n = g.apps.count
-            let count = mono(n, style)
+            // Plain SF: Mono digits and dates inside a sentence read as gappy (device check, 2026-12-15).
+            let count = Text("\(n)")
             let noun = Self.noun(n)
             guard let end = g.signer.expires else { return Text("\(count) \(noun), end date unknown") }
-            let date = Text(Pass.date(end)).font(Mono.font(style))
+            let date = Text(Pass.date(end))
             if g.signer.key == activeID {
                 return alone ? Text("\(count) \(noun), all working until \(date)")
                              : Text("\(count) \(noun) working until \(date)")
@@ -64,7 +64,6 @@ struct LibrarySummary: View {
         }
     }
 
-    private func mono(_ n: Int, _ style: Font.TextStyle) -> Text { Text("\(n)").font(Mono.font(style)) }
     static func noun(_ n: Int) -> String { n == 1 ? "app" : "apps" }
 }
 
@@ -338,10 +337,10 @@ private struct ManageRow: View {
         let text: Text
         switch signer.state() {
         case .revoked: text = Text("\(who), revoked")
-        case .ended(let on): text = Text("\(who), ended \(Text(Pass.shortDate(on)).font(Mono.font(.subheadline)))")
+        case .ended(let on): text = Text("\(who), ended \(Pass.shortDate(on))")
         default:
             if let end = signer.expires {
-                text = Text("\(who), until \(Text(Pass.date(end)).font(Mono.font(.subheadline)))")
+                text = Text("\(who), until \(Pass.date(end))")
             } else {
                 text = Text(who)
             }

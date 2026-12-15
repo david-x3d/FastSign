@@ -11,6 +11,10 @@ import UIKit
 ///   installing  -> InstallWatch decides: the check scheme answering is done; progress that vanished or a
 ///                  return from iOS's alert with nothing landing is a refusal, explained by InstallDiagnosis;
 ///                  60 s + 60 s per GB after the last byte: didn't finish
+///
+/// Self-update: no check scheme and no InstallWatch, since success is the new build running after FastSign
+/// closes. A pending record is written before Apple's prompt; once iOS has every byte FastSign hands off
+/// (SelfUpdate.HandOff: Home Screen, then exit); the next launch compares versions (AppModel).
 @MainActor
 final class InstallRun {
     enum Phase { case preparing, opened, prompt, transfer, installing, finished }
@@ -62,6 +66,16 @@ final class InstallRun {
     private var certPaths: CertificateStore.Paths?
     private var downloadSpaceChecked = false
 
+    // Self-update
+    private var selfUpdate: SelfUpdate.Target?
+    private var handOff = SelfUpdate.HandOff()
+    private var updateVersion: SelfUpdate.Version?
+    private var pending: SelfUpdate.Pending?
+    private var handedOff = false
+    private var suspendedForStall = false
+    private var installdProgress: Double?
+    private var installdSeenAt: Date?
+
     /// Told what landed (bundle ID and check scheme) just before `.done` goes out.
     var onDone: ((InstallReceipt) -> Void)?
 
@@ -80,6 +94,8 @@ final class InstallRun {
         cont.yield(s)
         phase = .finished
         cont.finish()
+        // A self-update that failed or was cancelled leaves nothing for the next launch to report.
+        if selfUpdate != nil, case .failed = s { SelfUpdateLive.store.clear() }
         // Apple's prompt can't open in the background, so a failure there is the user's only news.
         if case .failed(let f) = s, !f.isCancellation, UIApplication.shared.applicationState == .background {
             Notify.post(appTitle.isEmpty ? f.title : "\(appTitle) didn't install", f.reason)
@@ -151,8 +167,9 @@ final class InstallRun {
     // MARK: Pipeline
 
     func perform(source: AppSource, title: String, options: SignOptions, cert: Certificate,
-                 paths: CertificateStore.Paths, password: String) async {
+                 paths: CertificateStore.Paths, password: String, selfUpdate: SelfUpdate.Target? = nil) async {
         appTitle = title
+        self.selfUpdate = selfUpdate
         certificate = cert
         certPaths = paths
         emit(.queued)
@@ -169,6 +186,10 @@ final class InstallRun {
         }
         note("FastSign engine \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"), iOS \(UIDevice.current.systemVersion)")
         note("Certificate: \(cert.kind.rawValue), team \(cert.teamID), \(cert.applicationIdentifier)")
+        if let su = selfUpdate {
+            handOff = SelfUpdateLive.handOff()
+            note("Self-update over FastSign \(su.running) (\(su.bundleID), team \(su.teamID ?? "?")); hand-off \(handOff.action.rawValue), settle \(handOff.settle) s, exit after \(handOff.exitDelay) s")
+        }
 
         guard let profileData = try? Data(contentsOf: paths.profile),
               let profile = try? ProvisioningProfile(data: profileData),
@@ -254,7 +275,8 @@ final class InstallRun {
         if Task.isCancelled || phase == .finished { return }
 
         // 2. Completion scheme: one from our pool that no installed app answers yet.
-        checkScheme = (0..<20).map { String(format: "fsck%02d", $0) }.first { s in
+        // Never for FastSign itself: it would answer its own check scheme and hold one of the 20 for good.
+        checkScheme = selfUpdate != nil ? nil : (0..<20).map { String(format: "fsck%02d", $0) }.first { s in
             !UIApplication.shared.canOpenURL(URL(string: "\(s)://")!)
         }
 
@@ -264,6 +286,7 @@ final class InstallRun {
                                        options: options, checkScheme: checkScheme)
         signInput.icon = options.iconID.map(CustomIcon.folder)
         signInput.groupLedger = AppGroupLedger.load()
+        signInput.selfUpdate = selfUpdate
         let input = signInput
         let cont = self.cont
         let bg = background
@@ -287,9 +310,15 @@ final class InstallRun {
             return
         }
         // I2: the groups this app was given stay its own on the next sign (update, reinstall).
-        if out.groupLedger != input.groupLedger { out.groupLedger.save() }
+        if out.groupLedger != input.groupLedger, selfUpdate == nil { out.groupLedger.save() }
         note("Signed \(out.name) \(out.version) (\(out.build)) as \(out.bundleID), \(ByteCountFormatter.string(fromByteCount: out.sizeBytes, countStyle: .file))")
-        if out.bundleID.caseInsensitiveCompare(Bundle.main.bundleIdentifier ?? "") == .orderedSame {
+        if let su = selfUpdate {
+            guard out.bundleID == su.bundleID else {
+                fail("Signing failed", "The update wasn't signed as this FastSign.", detail: "signed \(out.bundleID), running \(su.bundleID)")
+                return
+            }
+            updateVersion = SelfUpdate.Version(short: out.version, build: out.build)
+        } else if out.bundleID.caseInsensitiveCompare(Bundle.main.bundleIdentifier ?? "") == .orderedSame {
             fail("Can't install this", "It would replace FastSign itself: this certificate only covers FastSign's app ID.",
                  detail: "signed bundle ID \(out.bundleID) equals FastSign's")
             return
@@ -366,6 +395,8 @@ final class InstallRun {
                                                                     version: out.version, title: appTitle, nonce: nonce)
         note("Manifest host: \(host)")
         itmsURL = itms
+        // E11: from here FastSign may be closed by iOS at any moment, so the next launch must know what to check.
+        if selfUpdate != nil { savePending(.prompt) }
         setPhase(.opened)
         let opened = await UIApplication.shared.open(itms)
         if !opened {
@@ -446,6 +477,7 @@ final class InstallRun {
     /// Before iOS 27, tapping Install can send FastSign to the Home Screen before the first request arrives
     /// (ForgeSign README). That's Install, not Cancel, so the cancel rule below must not fire.
     private func enteredBackground() {
+        if selfUpdate != nil, phase == .transfer || phase == .installing { note("FastSign is in the background") }
         if phase == .prompt && promptResigned { enteredBackgroundFromPrompt = true; note("Left for the Home Screen from the prompt") }
     }
 
@@ -475,6 +507,10 @@ final class InstallRun {
         case .finished:
             note("iOS has the whole app")
             if phase != .installing { setPhase(.installing) }
+            if selfUpdate != nil {
+                savePending(.sent)
+                scheduleHandOff("iOS has every byte")
+            }
         case .failed(let why):
             fail("Install failed", "A file in the signed app couldn't be read while iOS was copying it.", detail: why)
         }
@@ -493,6 +529,8 @@ final class InstallRun {
                      "Check your connection, VPN or DNS filter, then Try Again", detail: "open() never returned")
             }
         case .prompt:
+            // E11: iOS working on FastSign with no request yet is Install, not Cancel (it may wait for FastSign to leave).
+            if selfUpdate != nil, selfUpdatePromptTick(inPhase: inPhase) { break }
             // Before iOS 27 the alert makes FastSign inactive; back with no request and no trip to the Home Screen
             // means Cancel. 15 s, not 5, so a slow first request after Install isn't taken for Cancel.
             if promptResigned, !enteredBackgroundFromPrompt, let back = activeAgainAt, Date().timeIntervalSince(back) > 15, !requested {
@@ -506,7 +544,9 @@ final class InstallRun {
                 }
             }
         case .transfer:
-            if Date().timeIntervalSince(lastByte) > 60 {
+            if selfUpdate != nil { selfUpdateTransferTick() }
+            // A self-update may have gone to the Home Screen for iOS to carry on: give it longer.
+            if Date().timeIntervalSince(lastByte) > (selfUpdate != nil ? 120 : 60) {
                 let free = LiveEngine.freeSpace()
                 if let free, Double(free) < Double(signedBytes) * 1.1 + 200_000_000 {
                     let (title, reason, action) = InstallDiagnosis.copy(.storage, .init(moment: .refused, freeBytes: free, appBytes: signedBytes))
@@ -517,9 +557,112 @@ final class InstallRun {
                 }
             }
         case .installing:
-            checkInstalled(elapsed: inPhase)
+            if selfUpdate != nil { selfUpdateInstallingTick(elapsed: inPhase) } else { checkInstalled(elapsed: inPhase) }
         default: break
         }
+    }
+
+    // MARK: Self-update
+
+    /// The record the next launch reads. Saved at each stage with the log so far (Copy Log after the relaunch).
+    private func savePending(_ stage: SelfUpdate.Pending.Stage?) {
+        guard let su = selfUpdate else { return }
+        if pending == nil, let to = updateVersion {
+            pending = SelfUpdate.Pending(bundleID: su.bundleID, from: su.running, to: to, startedAt: Date())
+        }
+        guard var p = pending else { return }
+        if let stage { p.stage = stage }
+        p.log = log
+        pending = p
+        do { try SelfUpdateLive.store.save(p) } catch { note("Couldn't save the update record: \(error)") }
+    }
+
+    /// iOS's own progress for FastSign (private API, best effort), logged as device evidence for the hand-off.
+    private func noteInstalldProgress() {
+        guard let p = Workspace.installProgress(bundleID) else { return }
+        if installdSeenAt == nil { installdSeenAt = Date() }
+        if installdProgress == nil || abs(p - (installdProgress ?? 0)) >= 0.1 || (p >= 1 && (installdProgress ?? 0) < 1) {
+            note("iOS install progress \(Int((p * 100).rounded()))%")
+            installdProgress = p
+        }
+    }
+
+    /// Bytes still missing and none for a while: iOS may be holding the download until FastSign leaves. Go to the
+    /// Home Screen (never exit: the server has to keep serving) and keep watching; `.finished` hands off as usual.
+    private func selfUpdateTransferTick() {
+        noteInstalldProgress()
+        guard !suspendedForStall, requested, handOff.action != .stay,
+              Date().timeIntervalSince(lastByte) > handOff.stallBeforeSuspend,
+              UIApplication.shared.applicationState == .active else { return }
+        suspendedForStall = true
+        note("No bytes for \(Int(handOff.stallBeforeSuspend)) s at \(Int(transferFraction * 200))%: going to the Home Screen and still serving")
+        savePending(nil)
+        SelfUpdateLive.suspendToHomeScreen()
+    }
+
+    /// Apple's prompt is up or answered and iOS hasn't asked for the file. If iOS shows progress for FastSign, Install
+    /// was tapped: hold off the Cancel rule and, after a while, go to the Home Screen (still serving) in case iOS waits
+    /// for FastSign to leave before it fetches. True = handled, skip the normal prompt rules.
+    private func selfUpdatePromptTick(inPhase: TimeInterval) -> Bool {
+        noteInstalldProgress()
+        guard !requested, let seen = installdSeenAt, inPhase < 300 else { return false }
+        if !suspendedForStall, handOff.action != .stay, Date().timeIntervalSince(seen) > handOff.stallBeforeSuspend,
+           UIApplication.shared.applicationState == .active {
+            suspendedForStall = true
+            note("iOS shows progress for FastSign but hasn't asked for the file: going to the Home Screen and still serving")
+            savePending(nil)
+            SelfUpdateLive.suspendToHomeScreen()
+        }
+        return true
+    }
+
+    private func selfUpdateInstallingTick(elapsed: TimeInterval) {
+        noteInstalldProgress()
+        if elapsed > 600 {
+            fail("FastSign didn't update", "iOS has the update but didn't finish it.",
+                 "Close FastSign from the app switcher, or Try Again", detail: "\(Int(elapsed)) s after the last byte, hand-off \(handOff.action.rawValue)")
+        }
+    }
+
+    /// FastSign gets out of the way so iOS applies the update (it holds an update to a running app on iOS 26+).
+    /// What happens is SelfUpdate.HandOff's to decide; change it there, or with the DEBUG launch arguments.
+    private func scheduleHandOff(_ why: String) {
+        guard selfUpdate != nil, !handedOff, phase != .finished else { return }
+        handedOff = true
+        let h = handOff
+        note("Hand-off: \(h.action.rawValue) in \(h.settle) s (\(why))")
+        savePending(.handedOff)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(h.settle))
+            guard let self, self.phase != .finished else { return }
+            switch h.action {
+            case .stay:
+                self.note("Hand-off: staying open; close FastSign to finish")
+                self.savePending(nil)
+            case .suspend:
+                self.goHome()
+            case .exit:
+                self.exitForUpdate()
+            case .suspendThenExit:
+                self.goHome()
+                try? await Task.sleep(for: .seconds(h.exitDelay))
+                self.exitForUpdate()
+            }
+        }
+    }
+
+    private func goHome() {
+        note("Going to the Home Screen")
+        savePending(nil)
+        SelfUpdateLive.suspendToHomeScreen()
+    }
+
+    private func exitForUpdate() {
+        guard phase != .finished else { return }
+        note("Closing FastSign so iOS can finish the update")
+        savePending(nil)
+        UserDefaults.standard.synchronize()
+        exit(0)
     }
 
     /// D11: a confirmed install proves this iPhone is in the profile. Never called on the assumed path.

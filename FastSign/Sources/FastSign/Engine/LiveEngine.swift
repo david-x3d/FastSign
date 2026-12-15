@@ -306,6 +306,17 @@ final class LiveEngine: SigningEngine {
         }
         let paths = store.paths(cert.id)
         let password = store.password(cert.id)
+        // From the tap, while FastSign is in the foreground: continued processing on iOS 26+, else a grace
+        // period. Notification permission is asked here, at the first Get, for "ready to install" while away.
+        var hasDownload = false
+        if case .remote = source { hasDownload = true }
+        let bg = BackgroundWork(title: title, hasDownload: hasDownload) { [weak run] line in
+            Task { @MainActor in run?.log(line) }
+        }
+        bg.onExpire = { [weak run] in run?.backgroundExpired() }
+        run.background = bg
+        bg.start()
+        Notify.askOnce()
         run.task = Task { [weak self] in
             await run.perform(source: source, title: title, options: options, cert: cert, paths: paths, password: password)
             if self?.current === run { self?.current = nil }

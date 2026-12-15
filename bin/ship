@@ -6,7 +6,22 @@ repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
 cert=$HOME/.local/share/fastsign-signer/test-cert
 bid=$(openssl smime -inform der -verify -noverify -in "$cert/cert.mobileprovision" 2>/dev/null \
   | awk '/<key>application-identifier<\/key>/{getline; gsub(/.*<string>[A-Z0-9]+\.|<\/string>.*/,""); print; exit}')
-zsign -q -k "$cert/cert.p12" -p "$(cat "$cert/password.txt")" -m "$cert/cert.mobileprovision" -b "$bid" -o build/FastSign-signed.ipa build/FastSign.ipa >/dev/null
+# BGContinuedProcessingTask identifiers must start with the running bundle ID (iOS refuses to register
+# dev.fastsign.app.install.* under another ID), so they follow the re-sign. zsign -b only changes CFBundleIdentifier.
+python3 - build/FastSign.ipa build/FastSign-ship.ipa "$bid" <<'PY'
+import plistlib, sys, zipfile
+src, dst, bid = sys.argv[1:4]
+with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
+    for info in zi.infolist():
+        data = zi.read(info)
+        if info.filename.count("/") == 2 and info.filename.endswith(".app/Info.plist"):
+            p = plistlib.loads(data)
+            ids = p.get("BGTaskSchedulerPermittedIdentifiers", [])
+            p["BGTaskSchedulerPermittedIdentifiers"] = [bid + i[len("dev.fastsign.app"):] if i.startswith("dev.fastsign.app.") else i for i in ids]
+            data = plistlib.dumps(p, fmt=plistlib.FMT_BINARY)
+        zo.writestr(info, data)
+PY
+zsign -q -k "$cert/cert.p12" -p "$(cat "$cert/password.txt")" -m "$cert/cert.mobileprovision" -b "$bid" -o build/FastSign-signed.ipa build/FastSign-ship.ipa >/dev/null
 U=$FS_UDID
 # iOS 26+ stages an update to a running app until it exits, so quit it first (or the install hangs).
 DEV_TIMEOUT=40 bin/dev developer dvt pkill --remotepairing --udid "$U" FastSign >/dev/null 2>&1 || true

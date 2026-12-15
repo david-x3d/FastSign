@@ -231,7 +231,11 @@ final class LiveEngine: SigningEngine {
         var finalID = inspection?.bundleID ?? bundleID
         if let explicit = profile?.explicitBundleID {
             finalID = explicit
-            if Workspace.installed(explicit) != nil && explicit != (inspection?.bundleID ?? bundleID) {
+            if explicit.caseInsensitiveCompare(Bundle.main.bundleIdentifier ?? "") == .orderedSame {
+                // FastSign itself was signed with this one-app profile: installing would overwrite FastSign.
+                add("app.bundleID", "Bundle ID", explicit, .blocker,
+                    "This certificate's only app ID is FastSign's own, so this would replace FastSign. Use a wildcard certificate.")
+            } else if Workspace.installed(explicit) != nil && explicit != (inspection?.bundleID ?? bundleID) {
                 add("app.bundleID", "Bundle ID", explicit, .warning,
                     "This certificate signs every app as \(explicit), so this replaces the app you last installed with it.")
             } else {
@@ -326,6 +330,8 @@ final class LiveEngine: SigningEngine {
         current?.cancel()
         current = nil
     }
+
+    func reopenPrompt() { current?.reopenPrompt() }
 
     func isInstalled(bundleID: String) -> Bool { Workspace.isInstalled(bundleID) }
 

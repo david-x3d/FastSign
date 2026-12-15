@@ -53,6 +53,7 @@ private extension InstallSession {
 private struct RunningView: View {
     @Environment(AppModel.self) private var model
     let session: InstallSession
+    @State private var promptHint = false
 
     var body: some View {
         GeometryReader { geo in
@@ -63,6 +64,19 @@ private struct RunningView: View {
                 // Apple's alert sits around the vertical centre: leave it alone, point nothing at it.
                 Color.clear.frame(height: max(190, geo.size.height * 0.27))
                 steps
+                if session.stage == .waitingForApproval {
+                    // iOS 27 can't tell us if the alert was dismissed, so offer it again after a beat.
+                    Button("Show Apple's Prompt Again") { model.engine.reopenPrompt() }
+                        .font(.body.weight(.medium))
+                        .padding(.top, 20)
+                        .opacity(promptHint ? 1 : 0)
+                        .allowsHitTesting(promptHint)
+                        .task {
+                            promptHint = false
+                            try? await Task.sleep(for: .seconds(8))
+                            withAnimation(Theme.smooth) { promptHint = true }
+                        }
+                }
                 if session.isFirstInstall {
                     Text("\u{201C}fastsign.dev\u{201D} in Apple's prompt is FastSign.")
                         .font(.footnote)

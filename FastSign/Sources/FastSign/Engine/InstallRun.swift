@@ -36,6 +36,8 @@ final class InstallRun {
     private var transferFraction = 0.0
     private var installFraction: Double?
     private var installLimit: TimeInterval = 60
+    private var itmsURL: URL?
+    private var promptResigned = false   // the alert made us inactive (pre-27 behaviour)
 
     // Completion
     private var bundleID = ""
@@ -192,6 +194,11 @@ final class InstallRun {
             return
         }
         note("Signed \(out.name) \(out.version) (\(out.build)) as \(out.bundleID), \(ByteCountFormatter.string(fromByteCount: out.sizeBytes, countStyle: .file))")
+        if out.bundleID.caseInsensitiveCompare(Bundle.main.bundleIdentifier ?? "") == .orderedSame {
+            fail("Can't install this", "It would replace FastSign itself: this certificate only covers FastSign's app ID.",
+                 detail: "signed bundle ID \(out.bundleID) equals FastSign's")
+            return
+        }
         bundleID = out.bundleID
         buildVersion = out.build
         before = Workspace.installed(out.bundleID)
@@ -219,6 +226,7 @@ final class InstallRun {
         watchAppState()
         let nonce = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
         let itms = ManifestEndpoint.itmsURL(ipa: server.url, bundleID: out.bundleID, version: out.version, title: title, nonce: nonce)
+        itmsURL = itms
         setPhase(.opened)
         let opened = await UIApplication.shared.open(itms)
         if !opened {
@@ -226,6 +234,10 @@ final class InstallRun {
             return
         }
         note("Opened the install link")
+        // iOS 27 shows Apple's alert over FastSign without making it inactive, so resign can't be the signal.
+        // Opening succeeded: treat the prompt as up (or about to be) and wait for iOS to ask for the app.
+        activeAgainAt = nil
+        if phase == .opened { setPhase(.prompt) }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -235,6 +247,16 @@ final class InstallRun {
     }
 
     // MARK: Watchdog
+
+    /// The user dismissed or missed Apple's alert: show it again. Only before iOS starts fetching.
+    func reopenPrompt() {
+        guard phase == .prompt || phase == .opened, !requested, let itmsURL else { return }
+        note("Showing Apple's prompt again")
+        activeAgainAt = nil
+        promptResigned = false
+        setPhase(.prompt)
+        Task { _ = await UIApplication.shared.open(itmsURL) }
+    }
 
     private func setPhase(_ p: Phase) {
         guard phase != .finished else { return }
@@ -260,9 +282,12 @@ final class InstallRun {
 
     private func resigned() {
         switch phase {
-        case .opened:
-            note("Apple's prompt is up")
-            setPhase(.prompt)
+        case .opened, .prompt:
+            if !requested {
+                if phase == .opened { note("Apple's prompt is up") }
+                promptResigned = true
+                setPhase(.prompt)
+            }
         case .installing:
             // Usually the user leaving FastSign; sometimes iOS's "Unable to Install" alert.
             resignedDuringInstall = true
@@ -305,14 +330,14 @@ final class InstallRun {
         switch phase {
         case .opened:
             if inPhase > 20 {
-                fail("Install didn't start", "Apple's install prompt didn't appear. fastsign.dev may be blocked by a VPN or DNS filter.",
-                     "Check your connection and Try Again")
+                fail("Install didn't start", "iOS didn't show Apple's install prompt.", detail: "open() never returned")
             }
         case .prompt:
-            if let back = activeAgainAt, Date().timeIntervalSince(back) > 5, !requested {
-                fail("Install cancelled", "The install was cancelled in Apple's prompt.")
-            } else if inPhase > 180 {
-                fail("Install didn't start", "Apple's prompt wasn't answered in time.")
+            // Older iOS: the alert makes FastSign inactive, and coming back without a request means Cancel.
+            if promptResigned, let back = activeAgainAt, Date().timeIntervalSince(back) > 5, !requested {
+                fail("Install cancelled", "Cancelled in Apple's prompt.")
+            } else if inPhase > 300 {
+                fail("Install didn't start", "Apple's prompt wasn't answered.")
             }
         case .transfer:
             if Date().timeIntervalSince(lastByte) > 60 {

@@ -107,6 +107,8 @@ public protocol SigningEngine: AnyObject {
     /// Returns a stream of stages; the last element is .done or .failed.
     func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage>
     func cancel()
+    /// Open Apple's install prompt again (it was dismissed or never noticed). No-op once iOS is fetching the app.
+    func reopenPrompt()
 
     /// Is this bundle ID installed (best effort, private API with fallbacks)?
     func isInstalled(bundleID: String) -> Bool
@@ -142,4 +144,8 @@ public enum ManifestEndpoint {
         let encoded = manifest.addingPercentEncoding(withAllowedCharacters: allowed)!
         return URL(string: "itms-services://?action=download-manifest&url=\(encoded)")!
     }
+}
+
+public extension SigningEngine {
+    func reopenPrompt() {}
 }

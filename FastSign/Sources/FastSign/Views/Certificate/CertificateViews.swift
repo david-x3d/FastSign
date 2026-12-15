@@ -138,45 +138,45 @@ struct CertificateImportView: View {
     @State private var message: String?
     @State private var imported: Certificate?
     @FocusState private var passwordFocused: Bool
+    @State private var detent: PresentationDetent = .medium
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        VStack(spacing: 0) {
+            Spacer(minLength: 8)
+            hero
+            VStack(spacing: 12) {
                 if let imported {
                     CertificateCard(certificate: imported)
+                        .transition(.opacity.combined(with: .scale(0.96)))
                 } else {
-                    intro
-                    if !files.isEmpty { fileList }
-                    if needsPassword { passwordField }
+                    if !files.isEmpty { fileList.transition(.opacity) }
+                    if needsPassword { passwordField.transition(.opacity) }
                     if let message {
                         Text(message).font(.subheadline).foregroundStyle(Theme.failure)
+                            .multilineTextAlignment(.center)
                             .transition(.opacity)
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .animation(Theme.smooth, value: needsPassword)
-            .animation(Theme.smooth, value: imported)
-        }
-        .background(Theme.canvas)
-        .safeAreaInset(edge: .bottom) {
-            Group {
-                if imported != nil {
-                    PrimaryButton(title: "Done") { finish() }
-                } else if files.isEmpty || !needsPassword {
-                    PrimaryButton(title: files.isEmpty ? "Choose Files" : "Add Files") { picking = true }
-                } else {
-                    PrimaryButton(title: working ? "Checking" : "Unlock", enabled: !password.isEmpty && !working) {
-                        Task { await run() }
-                    }
-                }
+            .padding(.top, 28)
+            Spacer(minLength: 24)
+            if imported == nil && files.isEmpty {
+                Label("Stays on this iPhone", systemImage: "lock.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 14)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
+            bottomButton
         }
-        .navigationTitle(imported == nil ? "Add Certificate" : "Certificate Added")
-        .navigationBarTitleDisplayMode(.large)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .presentationDetents([.medium, .large], selection: $detent)
+        .animation(Theme.smooth, value: needsPassword)
+        .animation(Theme.smooth, value: imported)
+        .animation(Theme.smooth, value: files)
+        .animation(Theme.smooth, value: message)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 if imported == nil { Button("Cancel") { finish() } }
@@ -199,22 +199,58 @@ struct CertificateImportView: View {
         .sensoryFeedback(trigger: message) { _, new in new == nil ? nil : .error }
     }
 
-    private var intro: some View {
-        Text("A .zip, or a .p12 and its .mobileprovision. It stays on this iPhone.")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+    /// One calm mark and two lines; the symbol settles into a filled seal once the certificate is in.
+    private var hero: some View {
+        VStack(spacing: 14) {
+            Image(systemName: imported == nil ? "checkmark.seal" : "checkmark.seal.fill")
+                .font(.system(size: 40, weight: .regular))
+                .foregroundStyle(imported == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.limeText))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 84, height: 84)
+                .background(Theme.card, in: Circle())
+                .padding(.bottom, 6)
+            Text(imported == nil ? (needsPassword ? "Unlock Certificate" : "Add Certificate") : "Certificate Added")
+                .font(.title2.bold())
+                .contentTransition(.opacity)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+        }
+        .frame(maxWidth: 320)
+    }
+
+    private var subtitle: String {
+        if imported != nil { return "Ready to sign apps." }
+        if needsPassword { return "Enter the .p12 password." }
+        return "A .zip, or a .p12 with its .mobileprovision."
+    }
+
+    @ViewBuilder private var bottomButton: some View {
+        if imported != nil {
+            PrimaryButton(title: "Done") { finish() }
+        } else if files.isEmpty || !needsPassword {
+            PrimaryButton(title: files.isEmpty ? "Choose Files" : "Add Files") { picking = true }
+        } else {
+            PrimaryButton(title: working ? "Checking" : "Unlock", enabled: !password.isEmpty && !working) {
+                Task { await run() }
+            }
+        }
     }
 
     private var fileList: some View {
         VStack(spacing: 0) {
-            ForEach(files, id: \.self) { url in
-                HStack {
+            ForEach(Array(files.enumerated()), id: \.element) { i, url in
+                if i > 0 { Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.leading, 52) }
+                HStack(spacing: 12) {
                     Image(systemName: icon(for: url)).foregroundStyle(.secondary).frame(width: 24)
-                    Text(url.lastPathComponent).font(Mono.font(.body)).lineLimit(1).truncationMode(.middle)
-                    Spacer()
+                    Text(url.lastPathComponent).font(.body).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
                     if working { ProgressView().controlSize(.small) }
                 }
-                .frame(minHeight: 48)
+                .frame(minHeight: 52)
                 .padding(.horizontal, 16)
             }
         }
@@ -222,17 +258,15 @@ struct CertificateImportView: View {
     }
 
     private var passwordField: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SecureField("Password", text: $password)
-                .textContentType(.password)
-                .focused($passwordFocused)
-                .submitLabel(.go)
-                .onSubmit { Task { await run() } }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 50)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .onAppear { passwordFocused = true }
+        SecureField("Password", text: $password)
+            .textContentType(.password)
+            .focused($passwordFocused)
+            .submitLabel(.go)
+            .onSubmit { Task { await run() } }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .onAppear { passwordFocused = true }
     }
 
     private func icon(for url: URL) -> String {
@@ -258,7 +292,7 @@ struct CertificateImportView: View {
         }
         do {
             let cert = try await model.importCertificate(files: files, password: needsPassword ? password : nil)
-            withAnimation(Theme.smooth) { imported = cert }
+            withAnimation(Theme.smooth) { imported = cert; detent = .large }
         } catch let e as CertificateImportError {
             switch e {
             case .needsPassword:

@@ -45,6 +45,8 @@ struct BlankPass<Foot: View>: View {
     var alert = false
     /// Files are being dragged over the sheet.
     var targeted = false
+    /// The title block's height (the empty sheet's sleeve leaves it showing).
+    var onHeader: ((CGFloat) -> Void)? = nil
     @ViewBuilder var foot: () -> Foot
 
     var body: some View {
@@ -71,6 +73,7 @@ struct BlankPass<Foot: View>: View {
                     .frame(width: 28, height: 28)
                     .accessibilityHidden(true)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeader?($0) }
             Spacer(minLength: 24)
             foot()
         }

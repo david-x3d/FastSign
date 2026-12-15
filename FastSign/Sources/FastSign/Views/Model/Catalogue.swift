@@ -583,7 +583,12 @@ enum NameCleaner {
     /// The app part of a raw build name: "Instagram (Sparkle 1.7.0)" -> "Instagram",
     /// "Astral Slim 0.15.1 (Discord ...)" -> "Astral Slim".
     static func base(_ raw: String) -> String {
-        var s = raw
+        // Underscores are spaces in uploaders' names ("Fall_Guys_1.2"); a version glued on with a dash goes:
+        // "Stremio-1.3.6", "Stremio_1.0.1-17", "App-v2.0" -> the app's name.
+        var s = raw.replacingOccurrences(of: "_", with: " ")
+        if let r = s.range(of: #"(?:-|\s)+v?\d+(?:\.\d+)+(?:-\d+)?$"#, options: .regularExpression), r.lowerBound > s.startIndex {
+            s = String(s[..<r.lowerBound])
+        }
         for sep in [" (", " - ", " + ", " | ", " ["] {
             if let r = s.range(of: sep) { s = String(s[..<r.lowerBound]) }
         }
@@ -690,7 +695,8 @@ enum NameCleaner {
         var version: String?
         if let m = Rx.version.firstMatch(s) {
             var v = m.group
-            s = tidy(m.before + " " + Rx.stray.replace(m.after, with: " "))
+            // "Stremio_1.0.1-17": the -17 after the version is its build number, not part of the name.
+            s = tidy(m.before + " " + Rx.stray.replace(Rx.buildTail.replace(m.after, with: ""), with: " "))
             v = Rx.prerelease.replace(v, with: " $1 ").lowercased()
             v = Rx.buildSuffix.replace(v, with: " b$1")
             version = v.split(separator: " ").joined(separator: " ")
@@ -747,6 +753,8 @@ private enum Rx {
     static let version = make("(?<![\\w.])v?(\\d+(?:\\.\\d+)+(?:\\s?-?b\\d+|b|[-. ]?(?:beta|alpha|rc)(?:[ .]?\\d+)?)?)(?![\\w.])")
     /// A second version after the build's own is the base app's ("EeveeSpotify-5.8.8-9.0.26"): dropped.
     static let stray = make("-?(?<![\\w.])\\d+(?:\\.\\d+)+(?![\\w.])")
+    /// A build number glued to the version: "1.0.1-17".
+    static let buildTail = make("^-\\d+(?![\\w.])")
     static let prerelease = make("[-. ]?(beta|alpha|rc)[ .]?")
     static let buildSuffix = make("\\s?-?b(\\d+)$")
     static let openSep = make("\\(\\s*[-+|\u{00B7}:,\\s]*")
@@ -826,10 +834,14 @@ enum VersionOrder {
 // MARK: - Grouping
 
 enum Grouping {
+    /// One file once: by build id, and by download link, since the feed carries other repos' builds under its own
+    /// ids (a source's copy of a file the catalogue has adds nothing). Earlier builds win, so callers put the
+    /// catalogue's first.
     static func groups(_ builds: [CatalogueBuild]) -> [String: AppGroup] {
         var byKey: [String: [CatalogueBuild]] = [:]
         var seen = Set<String>()
-        for b in builds where seen.insert(b.id).inserted {
+        var links = Set<String>()
+        for b in builds where seen.insert(b.id).inserted && links.insert(b.downloadURL.absoluteString).inserted {
             byKey[b.groupKey, default: []].append(b)
         }
         var out: [String: AppGroup] = [:]

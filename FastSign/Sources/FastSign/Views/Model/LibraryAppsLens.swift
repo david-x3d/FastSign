@@ -87,7 +87,7 @@ extension AppModel {
     }
 
     /// Real catalogue apps with clean names and Apple's artwork, the familiar ones first.
-    private func lensGroups(_ n: Int) -> [AppGroup] {
+    func lensGroups(_ n: Int) -> [AppGroup] {
         let wanted = ["com.spotify.client", "com.google.ios.youtube", "ph.telegra.Telegraph", "com.reddit.Reddit",
                       "com.burbn.instagram", "net.whatsapp.WhatsApp", "com.zhiliaoapp.musically", "com.atebits.Tweetie2",
                       "com.toyopagroup.picaboo", "com.facebook.Facebook", "com.hammerandchisel.discord"]

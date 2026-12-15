@@ -507,6 +507,7 @@ final class AppModel {
         if name.hasPrefix("bg-") { return await openBackgroundLens(name) }
         if name.hasPrefix("library-") { return await openLibraryLens(name) }
         if name.hasPrefix("cert-") { return await openCertificateLens(name) }
+        if name.hasPrefix("search-") { return await openSearchLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?

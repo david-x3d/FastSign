@@ -2,12 +2,17 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         @Bindable var model = model
         tabs
             .background(Theme.canvas.ignoresSafeArea())
             .task { await model.catalogue.load() }
+            .onChange(of: scenePhase) { _, phase in
+                // Back in the foreground: revalidate the feed (it checks at most every few minutes).
+                if phase == .active { Task { await model.catalogue.revalidate() } }
+            }
             .fullScreenCover(isPresented: $model.showInstallSheet) {
                 if let session = model.session {
                     InstallSheet(session: session)

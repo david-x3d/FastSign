@@ -189,6 +189,11 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         do {
             try? FileManager.default.removeItem(at: dest)
             try FileManager.default.moveItem(at: location, to: dest)
+            // D6: shorter than the server said is a failed download, never a damaged app.
+            if let short = DownloadCheck.problem(fileSize: Self.size(dest), response: downloadTask.response) {
+                try? FileManager.default.removeItem(at: dest)
+                lock.withLock { moveErrors[id] = short }
+            }
         } catch {
             lock.withLock { moveErrors[id] = error }
         }

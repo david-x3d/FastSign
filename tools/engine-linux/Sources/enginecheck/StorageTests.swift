@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// B25, D7, E10: LibraryStorage (Engine/LibraryStorage.swift).
 private final class Box<T>: @unchecked Sendable {
@@ -126,4 +129,16 @@ func runStorageTests(_ t: TestRun, work: URL) throws {
         t.check(LibraryStorage.quarantine(file) == nil, "E10: nothing to set aside is fine")
     }
     try? fm.removeItem(at: root)
+}
+
+/// D6: a download shorter than its Content-Length is refused before unzipping.
+func runDownloadCheckTests(_ t: TestRun) {
+    let url = URL(string: "https://example.invalid/a.ipa")!
+    func resp(_ headers: [String: String]) -> HTTPURLResponse { HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)! }
+    t.check(DownloadCheck.problem(fileSize: 900, response: resp(["Content-Length": "1000"]))?.expected == 1000, "D6: short download refused")
+    t.check(DownloadCheck.problem(fileSize: 1000, response: resp(["Content-Length": "1000"])) == nil, "D6: whole download passes")
+    t.check(DownloadCheck.problem(fileSize: 900, response: resp([:])) == nil, "D6: no Content-Length, nothing to compare")
+    t.check(DownloadCheck.problem(fileSize: 900, response: resp(["Content-Length": "1000", "Content-Encoding": "gzip"])) == nil,
+            "D6: compressed transfer not compared")
+    t.check(DownloadCheck.problem(fileSize: 900, response: nil) == nil, "D6: no response, nothing to compare")
 }

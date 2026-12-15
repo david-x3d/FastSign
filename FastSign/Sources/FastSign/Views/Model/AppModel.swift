@@ -19,6 +19,13 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
     var teamID: String?
     var secondCopy: Bool
     var installedAt: Date
+    /// The signing certificate (leaf SHA-256), its holder and its end, saved at install (library apps r1, D).
+    /// Optional, so records written before these fields decode unchanged; those fall back to the team
+    /// (AppModel.signer(for:)). The holder and end are cached so an app still groups and dates correctly after
+    /// its certificate is removed from FastSign.
+    var certificateID: String? = nil
+    var signerName: String? = nil
+    var signerExpires: Date? = nil
 }
 
 struct Preferences: Codable, Sendable {
@@ -342,6 +349,7 @@ final class AppModel {
         }
         getTaps += 1
         let s = InstallSession(request: request, isFirstInstall: !prefs.hasInstalledOnce)
+        s.signer = activeCertificate     // a switch mid-install mustn't change whose app it is
         session = s
         showInstallSheet = true
         var remembered = request.options
@@ -516,10 +524,12 @@ final class AppModel {
         updatePrefs { $0.hasInstalledOnce = true }
         let r = s.request
         let installedID = r.options.bundleID ?? r.bundleID
+        let signer = s.signer ?? activeCertificate
         let rec = InstalledApp(installedBundleID: installedID, originalBundleID: r.bundleID, name: r.options.displayName ?? r.title,
                                variant: r.subtitle, version: r.version, sizeBytes: r.sizeBytes ?? s.downloadTotal,
                                iconURL: r.iconURL, iconPNG: r.iconPNG, sourceName: r.sourceName, downloadURL: r.downloadURL,
-                               teamID: activeCertificate?.teamID, secondCopy: r.options.secondCopy, installedAt: .now)
+                               teamID: signer?.teamID, secondCopy: r.options.secondCopy, installedAt: .now,
+                               certificateID: signer?.id, signerName: signer.map(Pass.holder), signerExpires: signer?.expires)
         library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
         library.insert(rec, at: 0)
         Disk.save(library, "library.json")

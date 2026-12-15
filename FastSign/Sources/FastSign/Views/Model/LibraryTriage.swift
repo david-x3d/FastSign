@@ -1,0 +1,242 @@
+import Foundation
+
+/// The certificate that signed an installed app, as far as FastSign can tell (library apps r1, D "Triage").
+/// Every app stops opening when its own signer ends or is revoked, whichever certificate is active now.
+struct AppSigner: Hashable {
+    /// The certificate's id, or "unknown" when nothing fits (a legacy record whose team matches no certificate).
+    var key: String
+    /// The live certificate when FastSign still has it (revocation is only known then).
+    var certificate: Certificate?
+    var holder: String?
+    var expires: Date?
+
+    static let unknownKey = "unknown"
+
+    init(_ c: Certificate) {
+        key = c.id
+        certificate = c
+        holder = Pass.holder(c)
+        expires = c.expires
+    }
+
+    init(key: String, holder: String?, expires: Date?) {
+        self.key = key
+        certificate = nil
+        self.holder = holder
+        self.expires = expires
+    }
+
+    static let unknown = AppSigner(key: unknownKey, holder: nil, expires: nil)
+
+    enum State: Equatable {
+        case fine
+        /// Ends within PassStatus.endingDays.
+        case ending(Date)
+        case ended(Date)
+        /// When FastSign learned of it (the certificate's last check), if known.
+        case revoked(Date?)
+
+        var isDead: Bool {
+            switch self { case .ended, .revoked: true; default: false }
+        }
+    }
+
+    func state(now: Date = .now) -> State {
+        if let c = certificate, c.revoked == true { return .revoked(c.checkedAt) }
+        guard let expires else { return .fine }
+        if expires <= now { return .ended(expires) }
+        if Fmt.days(until: expires, from: now) < PassStatus.endingDays { return .ending(expires) }
+        return .fine
+    }
+}
+
+/// Library's apps sorted into what needs you and the calm grid, grouped by the day they stop opening.
+struct LibraryTriage {
+    struct Need: Identifiable {
+        enum Kind: Int, Comparable {
+            case updateKeepsData, updateClearsData, revoked, ended, ending
+            static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
+        }
+        enum Action: Equatable {
+            case update(CatalogueBuild, keepsData: Bool)
+            case reinstall
+        }
+        var app: InstalledApp
+        var kind: Kind
+        var reason: String
+        var action: Action?
+        var signer: AppSigner
+        var id: String { app.id }
+    }
+
+    struct Group: Identifiable {
+        var signer: AppSigner
+        var apps: [InstalledApp]
+        var id: String { signer.key }
+    }
+
+    var needs: [Need] = []
+    var groups: [Group] = []
+    /// Apps per signing certificate id, every app (Needs you included), for the fan's "Ad hoc, 5 apps".
+    var counts: [String: Int] = [:]
+    /// Lower-cased display names held by more than one app: those tiles add their version as a second line.
+    var sharedNames: Set<String> = []
+    /// Headers only when they tell you something: more than one group, or one not signed by the active pass.
+    var showsGroupHeaders = false
+
+    var isEmpty: Bool { needs.isEmpty && groups.isEmpty }
+}
+
+extension AppModel {
+    /// Who signed `app`: its saved certificate (live if FastSign still has it, else the cached holder and end),
+    /// else, for records from before certificateID, the best certificate of its team. Among several of one team,
+    /// the fit is one that was still valid at install, preferring a usable one (no false "stopped opening" for an
+    /// app that was really signed by the healthy one), the active one first, else the one ending soonest after
+    /// the install. Nothing of its team: unknown.
+    func signer(for app: InstalledApp) -> AppSigner {
+        if let id = app.certificateID {
+            if let c = certificates.first(where: { $0.id == id }) { return AppSigner(c) }
+            if app.signerExpires != nil || app.signerName != nil {
+                return AppSigner(key: id, holder: app.signerName, expires: app.signerExpires)
+            }
+        }
+        guard let team = app.teamID else { return .unknown }
+        let same = certificates.filter { $0.teamID == team }
+        guard !same.isEmpty else { return .unknown }
+        let valid = same.filter { $0.expires > app.installedAt }
+        let pool = valid.isEmpty ? same : valid
+        let usable = pool.filter(CertificateFan.usable)
+        if let active = activeCertificate, usable.contains(where: { $0.id == active.id }) { return AppSigner(active) }
+        let pick = (usable.isEmpty ? pool : usable).min { $0.expires < $1.expires }!
+        return AppSigner(pick)
+    }
+
+    /// The active certificate can sign right now.
+    var activeCanSign: Bool {
+        activeCertificate.map(CertificateFan.usable) ?? false
+    }
+
+    /// The whole Library, triaged (direction D). Needs you, in order: updates that keep data, updates that don't,
+    /// revoked, ended, then ending within two weeks; those apps leave the grid. The rest group by signer,
+    /// soonest end first; two certificates ending the same day stay separate.
+    func libraryTriage(now: Date = .now) -> LibraryTriage {
+        var t = LibraryTriage()
+        let active = activeCertificate
+        let canSign = activeCanSign
+        var names: [String: Int] = [:]
+        var byKey: [String: LibraryTriage.Group] = [:]
+        // Newest install first inside a group, as today's list.
+        for app in library.sorted(by: { $0.installedAt > $1.installedAt }) {
+            let signer = self.signer(for: app)
+            t.counts[signer.key, default: 0] += 1
+            names[app.name.lowercased(), default: 0] += 1
+            let state = signer.state(now: now)
+            let newer = canSign ? self.update(for: app) : nil
+            let keeps = updateKeepsData(app)
+            let need: LibraryTriage.Need? = {
+                switch state {
+                case .revoked(let on):
+                    let when = on.map { " on " + Pass.shortDate($0) } ?? ""
+                    return .init(app: app, kind: .revoked, reason: "Stopped opening\(when). Its certificate was revoked",
+                                 action: deadAction(app, update: newer, keeps: keeps, signer: signer), signer: signer)
+                case .ended(let on):
+                    return .init(app: app, kind: .ended,
+                                 reason: "Stopped opening on \(Pass.shortDate(on)). Its certificate ended",
+                                 action: deadAction(app, update: newer, keeps: keeps, signer: signer), signer: signer)
+                default: break
+                }
+                if let newer {
+                    return .init(app: app, kind: keeps ? .updateKeepsData : .updateClearsData,
+                                 reason: keeps ? "Update ready, keeps your data"
+                                               : "Update ready. Delete it first; that clears its data",
+                                 action: .update(newer, keepsData: keeps), signer: signer)
+                }
+                if case .ending(let end) = state {
+                    // Reinstall only helps when the active certificate outlasts the app's own.
+                    let outlasts = canSign && active.map { $0.id != signer.key && $0.expires > end } == true
+                    return .init(app: app, kind: .ending, reason: Self.stopsOpening(end, now: now),
+                                 action: outlasts && canReinstall(app) ? .reinstall : nil, signer: signer)
+                }
+                return nil
+            }()
+            if let need {
+                t.needs.append(need)
+            } else {
+                byKey[signer.key, default: .init(signer: signer, apps: [])].apps.append(app)
+            }
+        }
+        t.needs.sort { a, b in
+            if a.kind != b.kind { return a.kind < b.kind }
+            let ea = a.signer.expires ?? .distantFuture, eb = b.signer.expires ?? .distantFuture
+            return ea != eb ? ea < eb : a.app.installedAt > b.app.installedAt
+        }
+        t.groups = byKey.values.sorted { a, b in
+            let ea = a.signer.expires ?? .distantFuture, eb = b.signer.expires ?? .distantFuture
+            if ea != eb { return ea < eb }
+            return (a.signer.holder ?? "", a.signer.key) < (b.signer.holder ?? "", b.signer.key)
+        }
+        t.sharedNames = Set(names.filter { $0.value > 1 }.keys)
+        t.showsGroupHeaders = t.groups.count > 1 || (t.groups.first.map { $0.signer.key != active?.id } ?? false)
+        return t
+    }
+
+    /// A dead app: Update when there is one (it re-signs with the active certificate and brings the newer
+    /// build), else Reinstall. Nothing when the active certificate can't sign or is the one that died.
+    private func deadAction(_ app: InstalledApp, update: CatalogueBuild?, keeps: Bool,
+                            signer: AppSigner) -> LibraryTriage.Need.Action? {
+        guard activeCanSign, activeCertificate?.id != signer.key else { return nil }
+        if let update { return .update(update, keepsData: keeps) }
+        return canReinstall(app) ? .reinstall : nil
+    }
+
+    /// "Stops opening today", "tomorrow", "in 6 days" (calendar days, so 11 pm tomorrow is still tomorrow).
+    static func stopsOpening(_ end: Date, now: Date = .now) -> String {
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: end)).day ?? 0
+        switch days {
+        case ...0: return "Stops opening today"
+        case 1: return "Stops opening tomorrow"
+        default: return "Stops opening in \(days) days"
+        }
+    }
+
+    // MARK: Reinstall
+
+    /// A fresh Get of the same build, signed with the active certificate, into the same slot (its installed
+    /// bundle ID, second copy and display name). The catalogue's matching build when it has one (so the feed's
+    /// hash is checked), else the saved download link. nil for an app imported from a file.
+    func reinstallRequest(for app: InstalledApp) -> InstallRequest? {
+        var opts = rememberedOptions(for: app.originalBundleID)
+        opts.secondCopy = app.secondCopy
+        let sameID = app.installedBundleID.caseInsensitiveCompare(app.originalBundleID) == .orderedSame
+        opts.bundleID = sameID ? nil : app.installedBundleID
+        if let g = catalogue.group(for: app.originalBundleID) {
+            let sameVersion = g.builds.filter { $0.version == app.version }
+            if let b = sameVersion.first(where: { catalogue.variant(of: $0) == app.variant }) ?? sameVersion.first {
+                var r = request(for: b, options: opts)
+                r.options.displayName = app.name == r.title ? nil : app.name
+                return r
+            }
+        }
+        guard let url = app.downloadURL else { return nil }
+        if opts.displayName != app.name { opts.displayName = sameID && !app.secondCopy ? nil : app.name }
+        return InstallRequest(source: .remote(url), title: app.name, subtitle: app.variant, bundleID: app.originalBundleID,
+                              version: app.version, sizeBytes: app.sizeBytes, iconURL: app.iconURL, iconPNG: app.iconPNG,
+                              sourceName: app.sourceName, downloadURL: url, options: opts)
+    }
+
+    func canReinstall(_ app: InstalledApp) -> Bool {
+        app.downloadURL != nil || catalogue.group(for: app.originalBundleID)?.builds.contains { $0.version == app.version } == true
+    }
+
+    func reinstall(_ app: InstalledApp) {
+        guard let r = reinstallRequest(for: app) else { return }
+        start(r)
+    }
+
+    /// The app's page in Browse (catalogue apps only).
+    func showInBrowse(_ app: InstalledApp) {
+        tab = .browse
+        pendingAppBundleID = app.originalBundleID
+    }
+}

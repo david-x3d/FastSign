@@ -29,6 +29,8 @@ final class InstallSession: Identifiable {
     let request: InstallRequest
     let isFirstInstall: Bool
     let startedAt: Date
+    /// The certificate that was active when this Get started: the one that signs it, saved on the record.
+    @ObservationIgnored var signer: Certificate?
 
     private(set) var stage: InstallStage = .queued
     /// Stage-weighted progress (see `computeProgress`), stored so it's worked out once per tick.

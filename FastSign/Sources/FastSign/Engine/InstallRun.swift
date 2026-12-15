@@ -49,6 +49,7 @@ final class InstallRun {
     private var signedProfile: ProvisioningProfile?
     private var before: Workspace.Installed?
     private var sawProgress = false
+    private var notes: [String] = []      // SignPipeline.Output.notes, said on the done screen
 
     init(cont: AsyncStream<InstallStage>.Continuation) { self.cont = cont }
 
@@ -254,6 +255,7 @@ final class InstallRun {
         }
         bundleID = out.bundleID
         buildVersion = out.build
+        notes = out.notes
         before = Workspace.installed(out.bundleID)
         installLimit = 60 + 60 * Double(out.sizeBytes) / 1_000_000_000
 
@@ -479,7 +481,7 @@ final class InstallRun {
     private func done() {
         let s = Date().timeIntervalSince(started)
         note(String(format: "Done in %.1f s", s))
-        finish(.done(seconds: s))
+        finish(.done(seconds: s, notes: notes))
     }
 
     // MARK: Helpers

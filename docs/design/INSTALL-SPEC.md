@@ -51,6 +51,8 @@ states, so nothing jumps when an install finishes or fails.
 - Group spans 280 to 634 (measured: title 534 to 559, status line 615 to 627). It sits optically high: the 2-button stack fills the bottom on done and failed, and
   running states leave that band empty on purpose (calm, nothing to press).
 - Extra subtitle lines (failure reasons) grow downwards; up to 3 lines still clear the stack by 96+.
+- Done with a note (B26: "Removed the share extension: ..." replaces the build line) allows a 4th line, which
+  still clears the stack by 74+.
 
 **Waiting for Apple's prompt** (`.waitingForApproval`). Apple's alert floats over FastSign in the keep-out band,
 so the hero makes room before it lands:

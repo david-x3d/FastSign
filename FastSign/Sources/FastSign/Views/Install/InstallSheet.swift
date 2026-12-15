@@ -224,7 +224,7 @@ private struct RingInstallView: View {
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .lineLimit(3)
+                    .lineLimit(phase == .done ? 4 : 3)
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
                     .padding(.top, 4)
@@ -283,6 +283,8 @@ private struct RingInstallView: View {
             let fix = action.prefix(1).uppercased() + action.dropFirst()
             return f.reason + " " + fix + (fix.hasSuffix(".") ? "" : ".")
         }
+        // B26: what FastSign left out (encrypted extensions) replaces the build line once the app is in.
+        if phase == .done, !session.notes.isEmpty { return session.notes.joined(separator: " ") }
         return session.request.subtitle ?? session.request.version
     }
 

@@ -27,6 +27,7 @@ fc53194; every change since is marked `FASTSIGN` in the source.
 | bundle.cpp | Symlinks are sealed in files2 as `{symlink: target}` (left out of v1 `files`) and never treated as Mach-O; .xpc, and .bundle with a CFBundleExecutable, are bundles; a bundle-looking folder with no flat Info.plist, ID or executable is refused in strict mode (resource-only frameworks skipped); a bundle the entitlement plan doesn't name is signed with none | B27, B36 (.xpc shipped unsigned, macOS-style frameworks), B41 |
 | zsign_api.cpp | `zs_unzip` flags (`ZS_UNZIP_STRICT`, `ZS_UNZIP_IPA`); `zs_zip` writes only Payload/ | B27, B35 |
 | zsign_api.cpp | `zs_sign` refuses `bundle_id`, `display_name` and `bundle_version`: Info.plist edits happen in Swift (InfoPlistEditor) before signing; `zs_sha256_file` for verify()'s seal check | B28: zsign's plist writer turned emoji into CESU-8, shifted dates 8 h, overwrote CFBundleName; B34 |
+| bundle.cpp | CodeResources hashing (`GenerateCodeResources`) runs on up to 4 threads into per-file slots; the plist is still built serially in sorted order | B23 stage 1: signing time on big resource sets. Output is byte-identical to the serial build (tools/corpus-check/b23_determinism.sh) |
 
 Not ported yet: zsign #418 (leaks: ZSignAsset never frees its key/cert; one leak per signing run), #415
 (ExtensionKit points: upstream's plugin rename already walks Extensions/*.appex; the remaining part is unclear without

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# B23 oracle (clock frozen with .ios-cache/fixtime.so, built from fixtime/fixtime.c): the parallel-hash signer must produce the same signed tree as the serial one, at every thread count.
-#   tools/corpus-check/b23_determinism.sh NAME [THREADS...]     (default threads: 1 2 6 16)
+# B23 oracle (clock frozen with .ios-cache/fixtime.so, built from fixtime/fixtime.c): the parallel-hash signer
+# (fszsign, 4 threads since B23 stage 1 shipped) must produce the same signed tree, byte for byte, as a serial build.
+#   tools/corpus-check/b23_determinism.sh NAME [RUNS]     (default 3 parallel runs)
+# SERIAL_BIN (default fszsign-serial) is a build from before B23 stage 1; PAR_BIN defaults to fszsign.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CERT=${FASTSIGN_TEST_CERT:-$HOME/.local/share/fastsign-signer/test-cert}
-n=$1; shift; th=("$@"); [ ${#th[@]} -gt 0 ] || th=(1 2 6 16)
+n=$1; runs=${2:-3}; SERIAL_BIN=${SERIAL_BIN:-fszsign-serial}; PAR_BIN=${PAR_BIN:-fszsign}
 ipa=$ROOT/build/corpus/ipa/$n.ipa; [ -f "$ipa" ] || ipa=$ROOT/build/synthetic/$n.ipa
 W=$ROOT/build/corpus-check/b23/$n; rm -rf "$W"; mkdir -p "$W"
 PW=$(cat "$CERT/password.txt")
@@ -15,13 +17,13 @@ s() { # signer tag env
   echo "$tag: $(grep -o 'sign [0-9.]*s' "$W/$tag.log"), peak RSS $(cat "$W/$tag.rss") KB"
   rm -f "$W/$tag.ipa"
 }
-s fszsign serial-a
-s fszsign serial-b
+s "$SERIAL_BIN" serial-a
+s "$SERIAL_BIN" serial-b
 python3 -I "$ROOT/tools/corpus-check/cmp_trees.py" "$W/serial-a" "$W/serial-b" | tail -1 | sed 's/^/serial vs serial: /'
-for t in "${th[@]}"; do
-  s fszsign-b23 "b23-t$t" ZS_THREADS=$t
-  python3 -I "$ROOT/tools/corpus-check/cmp_trees.py" "$W/serial-a" "$W/b23-t$t" | tail -3 | sed "s/^/serial vs b23 t=$t: /"
-  diff -rq --no-dereference "$W/serial-a" "$W/b23-t$t" > /dev/null && echo "serial vs b23 t=$t: raw bytes identical (CMS included)" || echo "serial vs b23 t=$t: RAW DIFF"
-  rm -rf "$W/b23-t$t"
+for r in $(seq 1 "$runs"); do
+  s "$PAR_BIN" "par-$r"
+  python3 -I "$ROOT/tools/corpus-check/cmp_trees.py" "$W/serial-a" "$W/par-$r" | tail -3 | sed "s/^/serial vs parallel run $r: /"
+  diff -rq --no-dereference "$W/serial-a" "$W/par-$r" > /dev/null && echo "serial vs parallel run $r: raw bytes identical (CMS included)" || echo "serial vs parallel run $r: RAW DIFF"
+  rm -rf "$W/par-$r"
 done
 rm -rf "$W"

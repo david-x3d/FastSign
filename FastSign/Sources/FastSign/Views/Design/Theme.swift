@@ -32,6 +32,18 @@ enum Theme {
     /// Best Pick cards: a step above the canvas so the glow has somewhere to fade (#141414), in both appearances.
     static let pickCard = Color(white: 20 / 255)
 
+    /// Quiet blocks on the canvas (Library's empty card): #141414 in dark, white in light.
+    static var quietCard: Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(white: 20 / 255, alpha: 1)
+            : UIColor.secondarySystemGroupedBackground })
+    }
+
+    /// Sheets (settings, certificates): grouped background, which iOS lifts to #1c1c1e in a dark sheet.
+    static var sheet: Color { Color(UIColor.systemGroupedBackground) }
+    /// Rows on a sheet: #2c2c2e in a dark sheet, white in light.
+    static var sheetRow: Color { Color(UIColor.secondarySystemGroupedBackground) }
+
     /// Raised controls on cards (#2c2c2e).
     static var raised: Color {
         Color(UIColor { $0.userInterfaceStyle == .dark
@@ -181,13 +193,18 @@ struct LimeCapsuleStyle: ButtonStyle {
 struct RowButtonStyle: ButtonStyle {
     /// On a tinted surface (a category cover) the capsule is 13 % white, so it takes the tint instead of greying it.
     var onTint = false
+    /// The screen's one lime fill (Library's first Update, or Replace): solid lime, black text.
+    var lime = false
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
+        let fill: AnyShapeStyle = lime && isEnabled ? AnyShapeStyle(Theme.lime)
+            : onTint ? AnyShapeStyle(Color.white.opacity(0.13)) : AnyShapeStyle(Theme.raised)
         configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(lime && isEnabled ? AnyShapeStyle(Color.black) : AnyShapeStyle(.primary))
             .frame(minWidth: 74, minHeight: 30)
             .padding(.horizontal, 4)
-            .background(onTint ? AnyShapeStyle(Color.white.opacity(0.13)) : AnyShapeStyle(Theme.raised), in: Capsule())
+            .background(fill, in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(Theme.snappy, value: configuration.isPressed)
     }
@@ -264,19 +281,46 @@ struct CloseButton: View {
 // MARK: - Page header
 
 /// Tab root header: the large title and the + share one row, so there's no empty bar above the title.
-struct PageHeader: View {
+/// `extra` sits before the + as another 44 pt glass circle (Library's settings gear), 8 pt apart.
+struct PageHeader<Extra: View>: View {
     let title: String
+    @ViewBuilder var extra: () -> Extra
     var body: some View {
         HStack(alignment: .center) {
             Text(title)
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 12)
-            AddMenu(style: .floating)
+            HStack(spacing: 8) {
+                extra()
+                AddMenu(style: .floating)
+            }
         }
         .padding(.horizontal, Theme.margin)
         .padding(.top, 16)
         .padding(.bottom, 14)
+    }
+}
+
+extension PageHeader where Extra == EmptyView {
+    init(title: String) { self.init(title: title) { EmptyView() } }
+}
+
+/// A 44 pt glass circle with one symbol, the same as the header's +.
+struct HeaderCircleButton: View {
+    let systemImage: String
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .glassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 

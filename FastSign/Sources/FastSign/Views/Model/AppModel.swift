@@ -72,6 +72,12 @@ enum Inbound: Identifiable {
 
 enum AppTab: Hashable { case browse, library, search }
 
+/// Library's own sheets: the certificates stack and settings.
+enum LibrarySheet: String, Identifiable {
+    case certificates, settings
+    var id: String { rawValue }
+}
+
 /// The app's single source of truth. Wraps the engine (obtained only via EngineFactory.make()).
 @MainActor
 @Observable
@@ -93,6 +99,7 @@ final class AppModel {
     var showInstallSheet = false
     var inbound: Inbound?
     var showCertificateSheet = false
+    var librarySheet: LibrarySheet?
     var showOnboarding = false
     var importError: String?
     var installedBundles: Set<String> = []
@@ -121,6 +128,9 @@ final class AppModel {
     // MARK: Engine mirrors
 
     func refreshEngine() {
+        #if DEBUG
+        if lensFixture { return }
+        #endif
         certificates = engine.certificates
         activeCertificate = engine.activeCertificate
         installedBundles = Set(library.map(\.installedBundleID).filter { engine.isInstalled(bundleID: $0) })
@@ -133,8 +143,23 @@ final class AppModel {
         return cert
     }
 
-    func setActive(_ c: Certificate) { engine.setActive(c); refreshEngine() }
-    func remove(_ c: Certificate) { engine.remove(c); refreshEngine() }
+    func setActive(_ c: Certificate) {
+        #if DEBUG
+        if lensFixture { activeCertificate = c; return }
+        #endif
+        engine.setActive(c); refreshEngine()
+    }
+
+    func remove(_ c: Certificate) {
+        #if DEBUG
+        if lensFixture {
+            certificates.removeAll { $0.id == c.id }
+            if activeCertificate?.id == c.id { activeCertificate = certificates.first }
+            return
+        }
+        #endif
+        engine.remove(c); refreshEngine()
+    }
 
     func checkRevocation() async {
         guard let c = activeCertificate else { return }
@@ -146,6 +171,9 @@ final class AppModel {
 
     func updatePrefs(_ change: (inout Preferences) -> Void) {
         change(&prefs)
+        #if DEBUG
+        if lensFixture { return }
+        #endif
         Disk.save(prefs, "preferences.json")
     }
 
@@ -197,10 +225,32 @@ final class AppModel {
 
     func removeRecord(_ app: InstalledApp) {
         library.removeAll { $0.id == app.id }
+        #if DEBUG
+        if lensFixture { return }
+        #endif
         Disk.save(library, "library.json")
     }
 
+    /// Library order: apps with an update first, then the newest install first.
+    var libraryOrdered: [InstalledApp] {
+        let withUpdate = Set(library.filter { update(for: $0) != nil }.map(\.id))
+        return library.sorted { a, b in
+            let ua = withUpdate.contains(a.id), ub = withUpdate.contains(b.id)
+            return ua != ub ? ua : a.installedAt > b.installedAt
+        }
+    }
+
+    func open(_ app: InstalledApp) {
+        #if DEBUG
+        if lensFixture { return }
+        #endif
+        _ = engine.open(bundleID: app.installedBundleID)
+    }
+
     func open(_ bundleID: String) {
+        #if DEBUG
+        if lensFixture { return }
+        #endif
         let installed = record(for: bundleID)?.installedBundleID ?? bundleID
         _ = engine.open(bundleID: installed)
     }
@@ -239,6 +289,9 @@ final class AppModel {
     }
 
     func start(_ request: InstallRequest) {
+        #if DEBUG
+        if lensFixture { return }   // a lens never installs anything
+        #endif
         if let s = session, s.isRunning {
             showInstallSheet = true      // one at a time: show the one in flight
             return
@@ -318,6 +371,16 @@ final class AppModel {
 
     #if DEBUG
     @ObservationIgnored var lensStarted = false
+    /// Set by `-FSLens library-*`: certificates and library are fake and in memory only. Nothing reads the engine,
+    /// installs, opens apps or writes to disk while it's on.
+    @ObservationIgnored private(set) var lensFixture = false
+
+    func applyLibraryFixture(certificates: [Certificate], active: Certificate?, library: [InstalledApp]) {
+        lensFixture = true
+        self.certificates = certificates
+        activeCertificate = active
+        self.library = library
+    }
     /// The running background lens (`-FSLens bg-*`), shown as a panel over Browse.
     var backgroundLens: BackgroundLens?
 
@@ -325,6 +388,7 @@ final class AppModel {
     /// catalogue build (YouTube's Best Pick when the feed has it). No engine runs. Release builds have no lens.
     func openLens(_ name: String) async {
         if name.hasPrefix("bg-") { return await openBackgroundLens(name) }
+        if name.hasPrefix("library-") { return await openLibraryLens(name) }
         guard name.hasPrefix("install-") else { return }
         showOnboarding = false
         var build: CatalogueBuild?

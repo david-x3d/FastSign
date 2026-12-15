@@ -5,17 +5,22 @@ struct LibraryView: View {
     @State private var confirmForget: InstalledApp?
 
     var body: some View {
+        @Bindable var model = model
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    PageHeader(title: "Library")
-                    apps
-                        .padding(.bottom, Theme.groupGap)
+                    PageHeader(title: "Library") {
+                        HeaderCircleButton(systemImage: "gearshape", label: "Settings") { model.librarySheet = .settings }
+                    }
                     certificate
+                        .padding(.horizontal, Theme.margin)
+                        .padding(.top, 8)   // Browse's first block sits 22 under the header too
                         .padding(.bottom, Theme.groupGap)
-                    settings
+                    apps
                 }
                 .padding(.bottom, 24)
+                .animation(Theme.smooth, value: model.activeCertificate)
+                .animation(Theme.smooth, value: model.certificates.count)
             }
             .background(Theme.canvas)
             .navigationTitle("Library")
@@ -28,10 +33,13 @@ struct LibraryView: View {
                 case .latest: LatestListView()
                 }
             }
-            .navigationDestination(for: String.self) { key in
-                if key == "certificate" { CertificateScreen() }
-            }
             .onAppear { model.refreshEngine() }
+            .sheet(item: $model.librarySheet) { sheet in
+                switch sheet {
+                case .certificates: CertificatesSheet()
+                case .settings: SettingsSheet()
+                }
+            }
             .confirmationDialog("Remove from Library?", isPresented: Binding(get: { confirmForget != nil },
                                                                               set: { if !$0 { confirmForget = nil } }),
                                 titleVisibility: .visible, presenting: confirmForget) { app in
@@ -39,6 +47,39 @@ struct LibraryView: View {
             } message: { _ in
                 Text("The app stays on your Home Screen.")
             }
+        }
+    }
+
+    /// The certificate needs doing something about, so its Replace takes the screen's one lime.
+    private var certificateNeedsAction: Bool {
+        guard let c = model.activeCertificate else { return true }
+        return PassStatus(c).isProblem
+    }
+
+    // MARK: Certificate
+
+    @ViewBuilder private var certificate: some View {
+        if let c = model.activeCertificate {
+            let status = PassStatus(c)
+            VStack(alignment: .leading, spacing: 16) {
+                PassStack(certificate: c, count: model.certificates.count) { model.librarySheet = .certificates }
+                if let advice = status.advice {
+                    HStack(spacing: 12) {
+                        Text(advice)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Replace") { model.showCertificateSheet = true }
+                            .buttonStyle(RowButtonStyle(lime: true))
+                            .accessibilityHint("Add a new certificate")
+                    }
+                    .frame(minHeight: 44)
+                    .transition(.opacity)
+                }
+            }
+        } else {
+            EmptyPass { model.showCertificateSheet = true }
         }
     }
 
@@ -51,16 +92,19 @@ struct LibraryView: View {
                 .padding(.horizontal, Theme.margin)
                 .padding(.top, 8)
         } else {
+            let ordered = model.libraryOrdered
+            // At most one lime fill per screen: the first update, unless the certificate's Replace has it.
+            let limeID = certificateNeedsAction ? nil : ordered.first { model.update(for: $0) != nil }?.id
             LazyVStack(spacing: 0) {
-                ForEach(Array(model.library.enumerated()), id: \.element.id) { i, app in
-                    libraryRow(app, last: i == model.library.count - 1)
+                ForEach(Array(ordered.enumerated()), id: \.element.id) { i, app in
+                    libraryRow(app, last: i == ordered.count - 1, lime: app.id == limeID)
                 }
             }
             .padding(.horizontal, Theme.margin)
         }
     }
 
-    private func libraryRow(_ app: InstalledApp, last: Bool) -> some View {
+    private func libraryRow(_ app: InstalledApp, last: Bool, lime: Bool) -> some View {
         let update = model.update(for: app)
         let subtitle: String = {
             if let update {
@@ -75,11 +119,13 @@ struct LibraryView: View {
                     LiveRing(session: s).frame(width: 74)
                 } else if let update {
                     Button("Update") { model.get(update) }
-                        .buttonStyle(RowButtonStyle())
+                        .buttonStyle(RowButtonStyle(lime: lime))
                         .disabled(model.isBusy)
+                        .accessibilityLabel("Update \(app.name)")
                 } else {
-                    Button("Open") { _ = model.engine.open(bundleID: app.installedBundleID) }
+                    Button("Open") { model.open(app) }
                         .buttonStyle(RowButtonStyle())
+                        .accessibilityLabel("Open \(app.name)")
                 }
             }
         }
@@ -88,106 +134,34 @@ struct LibraryView: View {
             Button("Remove from Library", systemImage: "minus.circle", role: .destructive) { confirmForget = app }
         }
     }
-
-    // MARK: Certificate
-
-    @ViewBuilder private var certificate: some View {
-        SectionHeader(title: "Certificate").padding(.bottom, 8)
-        Group {
-            if let c = model.activeCertificate {
-                NavigationLink(value: "certificate") { CertificateCard(certificate: c, compact: true) }
-                    .buttonStyle(PressScale())
-            } else {
-                HStack {
-                    Text("None yet").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Add") { model.showCertificateSheet = true }
-                        .buttonStyle(RowButtonStyle())
-                }
-                .padding(.horizontal, 20)
-                .frame(minHeight: 64)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            }
-        }
-        .padding(.horizontal, Theme.margin)
-    }
-
-    // MARK: Settings (sources and appearance in one group)
-
-    private var settings: some View {
-        VStack(spacing: 0) {
-            NavigationLink(value: ListRoute.sources) {
-                HStack {
-                    Text("Sources")
-                    Spacer()
-                    Text(Fmt.count(model.catalogue.sources.count + 1))
-                        .font(Mono.font(.body))
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.forward")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 20)
-                .frame(minHeight: 50)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 20)
-            HStack {
-                Text("Appearance")
-                Spacer()
-                Picker("Appearance", selection: Binding(get: { model.prefs.appearance },
-                                                        set: { v in model.updatePrefs { $0.appearance = v } })) {
-                    ForEach(Preferences.Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .tint(.secondary)
-            }
-            .padding(.leading, 20)
-            .padding(.trailing, 8)
-            .frame(minHeight: 50)
-            Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 20)
-            HStack {
-                Text("Install screen")
-                Spacer()
-                Picker("Install screen", selection: Binding(get: { model.prefs.installStyle },
-                                                            set: { v in model.updatePrefs { $0.installStyle = v } })) {
-                    ForEach(Preferences.InstallStyle.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .tint(.secondary)
-            }
-            .padding(.leading, 20)
-            .padding(.trailing, 8)
-            .frame(minHeight: 50)
-        }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .padding(.horizontal, Theme.margin)
-    }
 }
 
-/// No apps yet: a quiet card with the mark, one line and the way to Browse. Same footprint as a short list,
-/// so the page doesn't jump when the first app lands.
+/// No apps yet: four empty icon slots, one line and the way to Browse.
 private struct LibraryEmpty: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "square.stack.3d.up")
-                .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                ForEach(0..<4, id: \.self) { _ in
+                    Squircle().fill(Color.primary.opacity(0.06)).frame(width: 48, height: 48)
+                }
+            }
+            .accessibilityHidden(true)
             Text("Apps you get appear here")
                 .font(.headline)
+                .multilineTextAlignment(.center)
+                .padding(.top, 16)
             Button("Browse") { model.tab = .browse }
-                .font(.subheadline.weight(.semibold))
+                .font(.body.weight(.semibold))
+                .controlSize(.large)
                 .glassAction()
+                .padding(.top, 24)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .padding(.vertical, 32)
+        .padding(.horizontal, Theme.margin)
+        .background(Theme.quietCard, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

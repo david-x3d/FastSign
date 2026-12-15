@@ -55,7 +55,7 @@ struct InspectorSheet: View {
 
     private var attentionChecks: [PreflightCheck] {
         var a = checks.filter { $0.level == .warning || $0.level == .blocker }
-        if inspection.encrypted, !a.contains(where: { $0.id == "app.encrypted" }) {
+        if inspection.blockedByEncryption, !a.contains(where: { $0.id == "app.encrypted" }) {
             a.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
                                     level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
         }
@@ -110,7 +110,7 @@ struct InspectorSheet: View {
     }
 
     private var actions: some View {
-        let blocked = checks.worst == .blocker || inspection.encrypted
+        let blocked = checks.worst == .blocker || inspection.blockedByEncryption
         return VStack(spacing: 8) {
             PrimaryButton(title: "Install", enabled: checked && !blocked) {
                 model.installImported(local: local, inspection: inspection, secondCopy: false)

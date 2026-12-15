@@ -152,6 +152,9 @@ def plist_diff(signer, out, work):
     out2 = out + ".id.ipa"
     rc, msg = sign(signer, src, out2, work + ".id", ("--id", "com.fastsign.renamed", "--name", "Renamed"))
     if rc:
+        # Since B28 zs_sign refuses Info.plist changes; renames are tested through the Swift engine (enginetests).
+        if "InfoPlistEditor" in msg:
+            return "rename refused by zs_sign as it should be"
         return "rename sign failed: %s" % msg
     zi = zipfile.ZipFile(src)
     zo = zipfile.ZipFile(out2)

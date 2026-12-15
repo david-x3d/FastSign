@@ -35,6 +35,8 @@ public struct AppInspection: Codable, Hashable, Sendable {
     public var injectedLibraries: [String]   // dylib / framework names added by tweaks
     public var extensions: [String]          // appex names
     public var iconPNG: Data?
+    /// Mach-O files still App Store encrypted, relative to the .app. nil when unknown (feed or preview data).
+    public var encryptedParts: [String]? = nil
 }
 
 /// One plain-language check shown before installing.

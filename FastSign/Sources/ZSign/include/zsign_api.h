@@ -39,9 +39,9 @@ typedef struct zs_sign_request {
     const char *p12_path;
     const char *password;            // NULL = ""
     const char *profile_path;
-    const char *bundle_id;           // NULL = keep
-    const char *display_name;        // NULL = keep
-    const char *bundle_version;      // NULL = keep
+    const char *bundle_id;           // must be NULL: Info.plist edits happen in Swift before signing
+    const char *display_name;        // must be NULL
+    const char *bundle_version;      // must be NULL
     const char *default_entitlements_path; // NULL = the profile's entitlements
     const char *const *entitlement_bundles; // bundle paths relative to the app ("/" = the app)
     const char *const *entitlement_paths;   // entitlements plist per bundle (same count)
@@ -119,6 +119,8 @@ int zs_macho_inspect(const char *path, zs_macho_info *out);
 /// 0 not a Mach-O (including CA FE BA BE files whose fat header doesn't hold up, such as Java classes),
 /// 1 a Mach-O it signs, 2 a FAT_MAGIC_64 file it refuses.
 int zs_macho_kind(const char *path);
+/// SHA-256 of a whole file into out (verify()'s seal check, B34). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
+int zs_sha256_file(const char *path, unsigned char out[32]);
 void zs_macho_info_free(zs_macho_info *info);
 
 /// Verifies one signed Mach-O: every slice has a CodeDirectory whose page hashes match the file, special slot

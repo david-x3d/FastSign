@@ -131,7 +131,7 @@ enum AppInspector {
             }
             if path.hasSuffix(".dylib") { dylibFiles.append(path) }
         }
-        var encrypted = false
+        var encryptedParts: [String] = []
         var minOS = info["MinimumOSVersion"] as? String ?? ""
         var injected: [String] = []
 
@@ -140,7 +140,7 @@ enum AppInspector {
             defer { if temp { try? FileManager.default.removeItem(at: url) } }
             let f = ZS.inspectMachO(url)
             guard f.isMachO else { return }
-            if f.encrypted { encrypted = true }
+            if f.encrypted { encryptedParts.append(rel) }
             if main {
                 if !f.minimumOS.isEmpty, compareVersions(f.minimumOS, minOS) > 0 { minOS = f.minimumOS }
                 for d in f.dylibs where isTweakLoad(d) { injected.append((d as NSString).lastPathComponent) }
@@ -165,10 +165,11 @@ enum AppInspector {
             build: info["CFBundleVersion"] as? String ?? "",
             minimumOS: minOS,
             sizeBytes: Int64(total),
-            encrypted: encrypted,
+            encrypted: !encryptedParts.isEmpty,
             injectedLibraries: Array(Set(injected)).sorted(),
             extensions: extensions.sorted(),
-            iconPNG: icon(info: info, source: source)
+            iconPNG: icon(info: info, source: source),
+            encryptedParts: Array(Set(encryptedParts)).sorted()
         )
     }
 

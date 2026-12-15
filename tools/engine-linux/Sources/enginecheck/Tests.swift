@@ -1,0 +1,184 @@
+import Foundation
+
+// enginecheck tests WORKDIR: unit tests for the Swift engine pieces that need no certificate.
+// InfoPlistEditor, EncryptedPolicy, the seal check. Prints one line per check.
+
+final class TestRun {
+    var failures = 0
+    var count = 0
+    func check(_ ok: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
+        count += 1
+        if ok { print("ok   \(name)") } else { failures += 1; print("FAIL \(name) \(detail())") }
+    }
+}
+
+func writePlist(_ obj: [String: Any], _ url: URL, _ format: PropertyListSerialization.PropertyListFormat) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try PropertyListSerialization.data(fromPropertyList: obj, format: format, options: 0).write(to: url)
+}
+
+func readPlist(_ url: URL) throws -> (dict: [String: Any], binary: Bool) {
+    let data = try Data(contentsOf: url)
+    let obj = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+    return (obj, data.starts(with: Array("bplist00".utf8)))
+}
+
+func eq(_ a: Any?, _ b: Any?) -> Bool {
+    guard let a, let b else { return a == nil && b == nil }
+    return NSDictionary(dictionary: ["v": a]).isEqual(to: ["v": b])
+}
+
+func runTests(work: URL) throws -> Int32 {
+    let t = TestRun()
+    let fm = FileManager.default
+    try? fm.removeItem(at: work)
+    try fm.createDirectory(at: work, withIntermediateDirectories: true)
+
+    // MARK: InfoPlistEditor fidelity: the synthetic plist_fidelity data, binary and XML.
+    let date = Date(timeIntervalSince1970: 1_577_934_245) // 2020-01-02 03:04:05 UTC
+    func fidelityInfo(_ id: String) -> [String: Any] {
+        ["CFBundleIdentifier": id, "CFBundleExecutable": "Syn", "CFBundleName": "Syn", "Date": date,
+         "Data": Data([0, 1, 0xff]), "Real": 1.5, "RealWhole": 2.0, "Big": 1 << 40, "Neg": -7,
+         "Uni": "café \u{1F600}", "Esc": "a & b < c > d \" '", "Empty": [String: Any](), "EmptyArr": [Any](),
+         "Bool": false, "Nested": ["a": [1, ["b": "c"]]], "CFBundleURLTypes": [["CFBundleURLSchemes": ["syn"]]]]
+    }
+    for format in [PropertyListSerialization.PropertyListFormat.binary, .xml] {
+        let tag = format == .binary ? "binary" : "xml"
+        let app = work.appendingPathComponent("fid-\(tag)/Syn.app")
+        let info = fidelityInfo("com.fastsign.syn")
+        try writePlist(info, app.appendingPathComponent("Info.plist"), format)
+        try writePlist(["CFBundleIdentifier": "com.fastsign.syn.share", "CFBundleExecutable": "Share",
+                        "Ref": "com.fastsign.syn.share and com.fastsign.synthetic",
+                        "NSExtension": ["NSExtensionPointIdentifier": "com.apple.share-services"]],
+                       app.appendingPathComponent("PlugIns/Share.appex/Info.plist"), format)
+        let before = try Data(contentsOf: app.appendingPathComponent("Info.plist"))
+        let shareBefore = try Data(contentsOf: app.appendingPathComponent("PlugIns/Share.appex/Info.plist"))
+
+        // No change asked: both files stay byte for byte.
+        var same = SigningPlan(finalBundleID: "com.fastsign.syn")
+        same.bundles = [.init(relativePath: "/", originalID: "com.fastsign.syn", finalID: "com.fastsign.syn", entitlements: [:]),
+                        .init(relativePath: "PlugIns/Share.appex", originalID: "com.fastsign.syn.share", finalID: "com.fastsign.syn.share", entitlements: [:])]
+        let noLog = try InfoPlistEditor.apply(app: app, options: SignOptions(), plan: same, checkScheme: nil)
+        let after = try Data(contentsOf: app.appendingPathComponent("Info.plist"))
+        let shareAfter = try Data(contentsOf: app.appendingPathComponent("PlugIns/Share.appex/Info.plist"))
+        t.check(noLog.isEmpty && after == before && shareAfter == shareBefore,
+                "\(tag): nothing asked, nothing written (byte-identical)", "\(noLog)")
+
+        // New ID and display name.
+        var plan = SigningPlan(finalBundleID: "com.fastsign.renamed")
+        plan.bundles = [.init(relativePath: "/", originalID: "com.fastsign.syn", finalID: "com.fastsign.renamed", entitlements: [:]),
+                        .init(relativePath: "PlugIns/Share.appex", originalID: "com.fastsign.syn.share", finalID: "com.fastsign.renamed.share", entitlements: [:])]
+        var opts = SignOptions()
+        opts.bundleID = "com.fastsign.renamed"
+        opts.displayName = "  Renamed \u{1F680}  "
+        let log = try InfoPlistEditor.apply(app: app, options: opts, plan: plan, checkScheme: "fsck07")
+        let (got, binary) = try readPlist(app.appendingPathComponent("Info.plist"))
+        t.check(binary == (format == .binary), "\(tag): format kept")
+        t.check(got["CFBundleIdentifier"] as? String == "com.fastsign.renamed", "\(tag): CFBundleIdentifier set")
+        t.check(got["CFBundleDisplayName"] as? String == "Renamed \u{1F680}", "\(tag): display name set and trimmed, emoji intact",
+                "\(got["CFBundleDisplayName"] ?? "nil")")
+        t.check(got["CFBundleName"] as? String == "Syn", "\(tag): CFBundleName untouched")
+        let schemes = (got["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        t.check(schemes == ["syn", "fsck07"], "\(tag): check scheme appended, app's own kept", "\(schemes)")
+        var changedKeys: [String] = []
+        for (k, v) in info where !["CFBundleIdentifier", "CFBundleURLTypes"].contains(k) && !eq(v, got[k]) { changedKeys.append(k) }
+        t.check(changedKeys.isEmpty, "\(tag): every other value identical (dates, data, reals, big ints, unicode)", "\(changedKeys)")
+        t.check((got["Date"] as? Date) == date, "\(tag): date not shifted", "\(got["Date"] ?? "nil")")
+        let (share, _) = try readPlist(app.appendingPathComponent("PlugIns/Share.appex/Info.plist"))
+        t.check(share["CFBundleIdentifier"] as? String == "com.fastsign.renamed.share", "\(tag): nested CFBundleIdentifier")
+        t.check(share["Ref"] as? String == "com.fastsign.syn.share and com.fastsign.synthetic", "\(tag): free text not rewritten")
+        t.check(log.count >= 3, "\(tag): changes logged", "\(log)")
+    }
+
+    // MARK: B15 references, App Groups, .appexpt, prefix rule.
+    do {
+        let app = work.appendingPathComponent("b15/App.app")
+        try writePlist(["CFBundleIdentifier": "com.orig", "CFBundleExecutable": "App",
+                        "BGTaskSchedulerPermittedIdentifiers": ["com.orig.refresh", "com.other.task"],
+                        "AppGroup": "group.com.orig"], app.appendingPathComponent("Info.plist"), .binary)
+        try writePlist(["CFBundleIdentifier": "com.orig.watchext", "CFBundleExecutable": "W",
+                        "NSExtension": ["NSExtensionAttributes": ["WKAppBundleIdentifier": "com.orig.watchkitapp"],
+                                        "NSExtensionFileProviderDocumentGroup": "group.com.orig"]],
+                       app.appendingPathComponent("PlugIns/W.appex/Info.plist"), .xml)
+        try writePlist(["CFBundleIdentifier": "com.original.other", "CFBundleExecutable": "O",
+                        "EXAppExtensionAttributes": ["EXExtensionPointIdentifier": "com.orig.point"],
+                        "WKCompanionAppBundleIdentifier": "com.origx"],
+                       app.appendingPathComponent("Extensions/O.appex/Info.plist"), .xml)
+        try writePlist(["EXExtensionPointIdentifier": "com.orig.point", "EXExtensionPointSDK": [String: Any]()],
+                       app.appendingPathComponent("Extensions/P.appexpt/Info.plist"), .xml)
+        var plan = SigningPlan(finalBundleID: "com.new")
+        plan.bundles = [.init(relativePath: "/", originalID: "com.orig", finalID: "com.new", entitlements: [:]),
+                        .init(relativePath: "PlugIns/W.appex", originalID: "com.orig.watchext", finalID: "com.new.watchext", entitlements: [:]),
+                        .init(relativePath: "Extensions/O.appex", originalID: "com.original.other", finalID: "com.original.other", entitlements: [:])]
+        plan.groupMap = ["group.com.orig": "group.com.new"]
+        var opts = SignOptions()
+        opts.bundleID = "com.new"
+        _ = try InfoPlistEditor.apply(app: app, options: opts, plan: plan, checkScheme: nil)
+        let main = try readPlist(app.appendingPathComponent("Info.plist")).dict
+        t.check(main["BGTaskSchedulerPermittedIdentifiers"] as? [String] == ["com.new.refresh", "com.other.task"],
+                "B15: BGTaskSchedulerPermittedIdentifiers re-prefixed, others kept", "\(main["BGTaskSchedulerPermittedIdentifiers"] ?? "nil")")
+        t.check(main["AppGroup"] as? String == "group.com.new", "B4: App Group string mapped")
+        let w = try readPlist(app.appendingPathComponent("PlugIns/W.appex/Info.plist"))
+        let ext = w.dict["NSExtension"] as? [String: Any]
+        t.check((ext?["NSExtensionAttributes"] as? [String: Any])?["WKAppBundleIdentifier"] as? String == "com.new.watchkitapp",
+                "B15: WKAppBundleIdentifier (nested deep) re-prefixed")
+        t.check(ext?["NSExtensionFileProviderDocumentGroup"] as? String == "group.com.new", "B15: FileProvider document group mapped")
+        t.check(w.dict["CFBundleIdentifier"] as? String == "com.new.watchext" && !w.binary, "B15: nested ID set, XML kept")
+        let o = try readPlist(app.appendingPathComponent("Extensions/O.appex/Info.plist")).dict
+        t.check((o["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String == "com.new.point",
+                "B15: EXExtensionPointIdentifier re-prefixed")
+        t.check(o["WKCompanionAppBundleIdentifier"] as? String == "com.origx", "B15: com.origx is not under com.orig (prefix + dot)")
+        t.check(o["CFBundleIdentifier"] as? String == "com.original.other", "unprefixed nested ID kept")
+        let pt = try readPlist(app.appendingPathComponent("Extensions/P.appexpt/Info.plist")).dict
+        t.check(pt["EXExtensionPointIdentifier"] as? String == "com.new.point", "B15: .appexpt point re-prefixed")
+    }
+
+    // MARK: Failures name the file.
+    do {
+        let app = work.appendingPathComponent("bad/App.app")
+        try fm.createDirectory(at: app.appendingPathComponent("PlugIns/X.appex"), withIntermediateDirectories: true)
+        try writePlist(["CFBundleIdentifier": "com.a", "CFBundleExecutable": "A"], app.appendingPathComponent("Info.plist"), .xml)
+        try Data("not a plist".utf8).write(to: app.appendingPathComponent("PlugIns/X.appex/Info.plist"))
+        var plan = SigningPlan(finalBundleID: "com.b")
+        plan.bundles = [.init(relativePath: "/", originalID: "com.a", finalID: "com.b", entitlements: [:]),
+                        .init(relativePath: "PlugIns/X.appex", originalID: "com.a.x", finalID: "com.b.x", entitlements: [:])]
+        do {
+            _ = try InfoPlistEditor.apply(app: app, options: SignOptions(), plan: plan, checkScheme: nil)
+            t.check(false, "broken nested Info.plist refused")
+        } catch let f as InfoPlistEditor.Failure {
+            t.check(f.file == "PlugIns/X.appex/Info.plist", "broken nested Info.plist refused, file named", f.description)
+        }
+    }
+
+    // MARK: EncryptedPolicy: both policies, one switch point.
+    do {
+        typealias P = EncryptedPolicy
+        t.check(P.decide(encryptedParts: []) == .fine, "B26: nothing encrypted is fine")
+        if case let .refuse(title, _, _, _) = P.decide(encryptedParts: ["App"], policy: .removeEncryptedExtensions) {
+            t.check(title == "App is encrypted", "B26: encrypted main executable refuses under either policy")
+        } else { t.check(false, "B26: encrypted main executable refuses under either policy") }
+        if case let .refuse(title, _, _, _) = P.decide(encryptedParts: ["Frameworks/F.framework/F", "PlugIns/S.appex/S"], policy: .removeEncryptedExtensions) {
+            t.check(title == "App is encrypted", "B26: encrypted framework refuses even with remove policy")
+        } else { t.check(false, "B26: encrypted framework refuses even with remove policy") }
+        if case let .refuse(title, reason, _, _) = P.decide(encryptedParts: ["PlugIns/Share.appex/Share"], policy: .refuseApp) {
+            t.check(title == "Extension is encrypted" && reason.contains("Share extension"), "B26 refuseApp: names the extension", reason)
+        } else { t.check(false, "B26 refuseApp: names the extension") }
+        let d = P.decide(encryptedParts: ["PlugIns/B.appex/B", "PlugIns/A.appex/Frameworks/X.framework/X", "Watch/W.app/W"],
+                         policy: .removeEncryptedExtensions)
+        if case let .remove(bundles, names, note, _) = d {
+            t.check(bundles == ["PlugIns/A.appex", "PlugIns/B.appex", "Watch"], "B26 remove: bundles to drop", "\(bundles)")
+            t.check(note == "Removed A, B and Apple Watch app: still encrypted from the App Store. The app works without them.",
+                    "B26 remove: user note", note)
+            _ = names
+        } else { t.check(false, "B26 remove policy returns .remove", "\(d)") }
+        t.check(P.current == .refuseApp, "B26: shipped policy is still refuseApp")
+        var insp = AppInspection(name: "a", bundleID: "b", version: "", build: "", minimumOS: "", sizeBytes: 0, encrypted: true,
+                                 injectedLibraries: [], extensions: [], iconPNG: nil)
+        t.check(insp.blockedByEncryption, "B26: no part detail (feed data) blocks")
+        insp.encryptedParts = ["PlugIns/S.appex/S"]
+        t.check(insp.blockedByEncryption == (P.current == .refuseApp), "B26: extension-only follows the switch")
+    }
+
+    print("\(t.count - t.failures)/\(t.count) passed")
+    return t.failures == 0 ? 0 : 1
+}

@@ -372,6 +372,12 @@ extern "C" int zs_sign(const zs_sign_request* req, zs_error* err)
         return ZS_ERR_IDENTITY;
     }
 
+    // FASTSIGN: zsign's plist writer corrupts binary Info.plists (CESU-8 emoji, dates shifted 8 h,
+    // CFBundleName overwritten). Every Info.plist edit happens in Swift (InfoPlistEditor) before signing.
+    if ((req->bundle_id && *req->bundle_id) || (req->display_name && *req->display_name) || (req->bundle_version && *req->bundle_version)) {
+        SetErr(err, "Info.plist changes go through InfoPlistEditor, not zs_sign.");
+        return ZS_ERR_INPUT;
+    }
     ZBundle bundle;
     bundle.m_bStrict = req->strict != 0;
     bundle.m_bRemoveExtensions = req->remove_all_extensions != 0;
@@ -676,6 +682,27 @@ extern "C" int zs_macho_kind(const char* path)
 {
     if (!path) return 0;
     return (int)ZMachO::ProbeFile(path);
+}
+
+// FASTSIGN: SHA-256 of a whole file for verify()'s seal check (Linux Swift has no CryptoKit).
+extern "C" int zs_sha256_file(const char* path, unsigned char out[32])
+{
+    if (!path || !out) return ZS_ERR_INPUT;
+    FILE* f = fopen(path, "rb");
+    if (!f) return ZS_ERR_INPUT;
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    int rc = (ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1) ? ZS_OK : ZS_ERR_VERIFY;
+    std::vector<unsigned char> buf(1 << 20);
+    while (rc == ZS_OK) {
+        size_t n = fread(buf.data(), 1, buf.size(), f);
+        if (n > 0 && EVP_DigestUpdate(ctx, buf.data(), n) != 1) rc = ZS_ERR_VERIFY;
+        if (n < buf.size()) { if (ferror(f)) rc = ZS_ERR_INPUT; break; }
+    }
+    unsigned int len = 0;
+    if (rc == ZS_OK && (EVP_DigestFinal_ex(ctx, out, &len) != 1 || len != 32)) rc = ZS_ERR_VERIFY;
+    EVP_MD_CTX_free(ctx);
+    fclose(f);
+    return rc;
 }
 
 extern "C" void zs_macho_info_free(zs_macho_info* info)

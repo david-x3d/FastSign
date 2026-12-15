@@ -60,8 +60,7 @@ enum ZS {
         var p12: URL
         var password: String
         var profile: URL
-        var bundleID: String?
-        var displayName: String?
+        // No bundle ID or display name here: Info.plist edits go through InfoPlistEditor before signing.
         var defaultEntitlements: URL?
         var entitlements: [String: URL] = [:]   // bundle path relative to the app ("/" = app) -> plist
         var removeBundles: [String] = []
@@ -97,8 +96,6 @@ enum ZS {
         req.p12_path = c(r.p12.path)
         req.password = c(r.password)
         req.profile_path = c(r.profile.path)
-        req.bundle_id = c(r.bundleID)
-        req.display_name = c(r.displayName)
         req.default_entitlements_path = c(r.defaultEntitlements?.path)
         req.entitlement_count = Int32(keys.count)
         req.remove_count = Int32(removes.count)
@@ -247,6 +244,12 @@ enum ZS {
     /// Whether the signer treats this file as code: the same bounds-checked probe zs_sign uses, so a Java class
     /// or a broken fat header (CA FE BA BE) is a resource here too. FAT_MAGIC_64 counts as code: the
     /// signer refuses it by name.
+    /// SHA-256 of a whole file, or nil when it can't be read (B34 seal check).
+    static func sha256(_ url: URL) -> Data? {
+        var out = [UInt8](repeating: 0, count: 32)
+        return zs_sha256_file(url.path, &out) == ok ? Data(out) : nil
+    }
+
     static func isMachO(_ url: URL) -> Bool {
         zs_macho_kind(url.path) != 0
     }

@@ -1,15 +1,21 @@
 import Foundation
 
-// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--tamper]
+// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--tamper]
+// enginecheck tests WORKDIR
 let a = CommandLine.arguments
+if a.count == 3, a[1] == "tests" { exit(try runTests(work: URL(fileURLWithPath: a[2]))) }
 guard a.count >= 6 else {
-    print("usage: enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--tamper]")
+    print("usage: enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--tamper]")
     exit(2)
 }
 let ipa = URL(fileURLWithPath: a[1]), p12 = URL(fileURLWithPath: a[2]), password = a[3]
 let profileURL = URL(fileURLWithPath: a[4]), work = URL(fileURLWithPath: a[5])
 let expectID = a.firstIndex(of: "--expect-id").map { a[$0 + 1] }
 let tamper = a.contains("--tamper")
+var options = SignOptions()
+options.bundleID = a.firstIndex(of: "--id").map { a[$0 + 1] }
+options.displayName = a.firstIndex(of: "--name").map { a[$0 + 1] }
+options.secondCopy = a.contains("--copy")
 
 try? FileManager.default.removeItem(at: work)
 try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -28,7 +34,7 @@ let t = Date()
 do {
     let out = try SignPipeline.run(
         .init(ipa: ipa, deleteIPAAfterUnzip: false, work: work, certificate: cert, p12: p12, password: password,
-              profileURL: profileURL, profile: profile, options: SignOptions(), checkScheme: "fsck07"),
+              profileURL: profileURL, profile: profile, options: options, checkScheme: "fsck07"),
         report: { print("stage: \($0)") },
         log: { print("log: \($0)") })
     print(String(format: "OK %@ %@ (%@) %lld bytes, sign %.2f s, total %.2f s", out.bundleID, out.version, out.build,
@@ -46,6 +52,34 @@ do {
     print("inspect: \(insp.name) \(insp.bundleID) min \(insp.minimumOS) encrypted=\(insp.encrypted) ext=\(insp.extensions) injected=\(insp.injectedLibraries) icon=\(insp.iconPNG?.count ?? 0)B")
     try SignPipeline.verify(app: app, expected: [:], profile: profile, log: { print("reverify: \($0)") })
     if tamper {
+        // B34: a changed resource, then an unsealed extra file, must each fail; restored, the app verifies again.
+        let fm = FileManager.default
+        var resource: URL?
+        if let e = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) {
+            for case let u as URL in e where !u.path.contains("_CodeSignature") && !["Info.plist", "PkgInfo", ".DS_Store", "embedded.mobileprovision"].contains(u.lastPathComponent) {
+                let v = try u.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+                if v.isRegularFile == true, v.isSymbolicLink != true, (1...(1 << 20)).contains(v.fileSize ?? 0), !ZS.isMachO(u) { resource = u; break }
+            }
+        }
+        if let resource {
+            let original = try Data(contentsOf: resource)
+            var changed = original
+            changed[changed.count / 2] ^= 0x01
+            try changed.write(to: resource)
+            do {
+                try SignPipeline.verify(app: app, expected: [:], profile: profile, log: { _ in })
+                print("FAIL: changed resource passed verification"); exit(1)
+            } catch let f as InstallFailure { print("tamper caught (resource): \(f.reason)") }
+            try original.write(to: resource)
+        } else { print("tamper (resource): no plain sealed resource in this app, skipped") }
+        let extra = app.appendingPathComponent("unsealed.txt")
+        try Data("x".utf8).write(to: extra)
+        do {
+            try SignPipeline.verify(app: app, expected: [:], profile: profile, log: { _ in })
+            print("FAIL: unsealed file passed verification"); exit(1)
+        } catch let f as InstallFailure { print("tamper caught (extra file): \(f.reason)") }
+        try fm.removeItem(at: extra)
+        try SignPipeline.verify(app: app, expected: [:], profile: profile, log: { print("restored: \($0)") })
         let exe = app.appendingPathComponent(info["CFBundleExecutable"] as! String)
         let fh = try FileHandle(forUpdating: exe)
         try fh.seek(toOffset: 0x4000 + 17)
@@ -55,7 +89,7 @@ do {
             try SignPipeline.verify(app: app, expected: [:], profile: profile, log: { print($0) })
             print("FAIL: tampered binary passed verification"); exit(1)
         } catch let f as InstallFailure {
-            print("tamper caught: \(f.title): \(f.reason)")
+            print("tamper caught (executable): \(f.title): \(f.reason)")
         }
     }
 } catch let f as InstallFailure {

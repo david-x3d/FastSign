@@ -133,7 +133,7 @@ enum EntitlementPlanner {
             var final = original
             if b.relativePath == "/" {
                 final = finalMain
-            } else if original.hasPrefix(originalMain) {
+            } else if !originalMain.isEmpty, original.hasPrefix(originalMain + ".") {
                 final = finalMain + original.dropFirst(originalMain.count)
             }
             let ents = entitlements(for: final, original: originals[b.relativePath] ?? [:], profile: profile,
@@ -191,29 +191,5 @@ enum EntitlementPlanner {
             }
         }
         return e
-    }
-
-    /// Rewrites Info.plist string values that name an original App Group (apps often read their group from there).
-    static func rewriteGroupStrings(app: URL, map: [String: String]) {
-        let changes = map.filter { $0.key != $0.value }
-        guard !changes.isEmpty else { return }
-        for b in nestedBundles(app: app) {
-            let dir = b.relativePath == "/" ? app : app.appendingPathComponent(b.relativePath)
-            let url = dir.appendingPathComponent("Info.plist")
-            guard let d = try? Data(contentsOf: url),
-                  var fmt = Optional(PropertyListSerialization.PropertyListFormat.xml),
-                  let obj = try? PropertyListSerialization.propertyList(from: d, options: [.mutableContainersAndLeaves], format: &fmt) else { continue }
-            var changed = false
-            func walk(_ o: Any) -> Any {
-                if let s = o as? String, let m = changes[s] { changed = true; return m }
-                if let dict = o as? [String: Any] { return dict.mapValues(walk) }
-                if let arr = o as? [Any] { return arr.map(walk) }
-                return o
-            }
-            let out = walk(obj)
-            if changed, let data = try? PropertyListSerialization.data(fromPropertyList: out, format: fmt, options: 0) {
-                try? data.write(to: url, options: .atomic)
-            }
-        }
     }
 }

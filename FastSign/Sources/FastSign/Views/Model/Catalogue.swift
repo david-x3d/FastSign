@@ -84,28 +84,31 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         var l: [String: NameCleaner.Label?] = [:]
         l.reserveCapacity(builds.count)
         var top: [String: CatalogueBuild] = [:]
+        var topAny: [String: CatalogueBuild] = [:]   // ignoring whether this device can run it
         var lines: [String: String] = [:]
         var named: [String: (name: String, count: Int)] = [:]
-        var best = builds[0]
+        var best: CatalogueBuild?
+        var bestAny = builds[0]
         for b in builds {
             let key = Self.variantKey(b)
             if l[key] == nil { l[key] = .some(NameCleaner.label(rawName: b.rawName, groupName: name, source: b.sourceName)) }
             let label = l[key] ?? nil
             let line = Self.line(label)
             named[line, default: (label?.name ?? "", 0)].count += 1
-            if let have = top[line] {
-                if Self.fresher(b, than: have) { top[line] = b }
-            } else {
-                top[line] = b
+            if topAny[line].map({ Self.fresher(b, than: $0) }) ?? true { topAny[line] = b }
+            if Self.fresher(b, than: bestAny) { bestAny = b }
+            // Get takes the newest build this device can run: repos keep older builds for older iOS on the same line.
+            if Self.runsHere(b) {
+                if top[line].map({ Self.fresher(b, than: $0) }) ?? true { top[line] = b }
+                if best.map({ Self.fresher(b, than: $0) }) ?? true { best = b }
             }
-            if Self.fresher(b, than: best) { best = b }
             if let text = label?.text, lines[text] == nil { lines[text] = line }
             if let pick = NameCleaner.pickVariant(b), lines[pick] == nil { lines[pick] = line }
         }
         labels = l
-        newestOnLine = top
+        newestOnLine = topAny.merging(top) { _, runnable in runnable }
         lineOfVariant = lines
-        newest = best
+        newest = best ?? bestAny
         lineNames = named.map { (line: $0.key, name: $0.value.name, count: $0.value.count) }
             .sorted { a, b in
                 if a.line.isEmpty != b.line.isEmpty { return a.line.isEmpty }
@@ -133,6 +136,22 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     static func fresher(_ a: CatalogueBuild, than b: CatalogueBuild) -> Bool {
         VersionOrder.compare(version: a.version, build: a.facts?.build, date: "",
                              version: b.version, build: b.facts?.build, date: "") > 0
+    }
+
+    /// This device's iOS, as "major.minor.patch". Tests may set it.
+    nonisolated(unsafe) static var deviceOS: String = {
+        #if os(iOS)
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+        #else
+        return "99"   // Linux checks: the kernel's version isn't an iOS version
+        #endif
+    }()
+
+    /// No stated minimum, or one this device meets.
+    static func runsHere(_ b: CatalogueBuild) -> Bool {
+        guard let m = b.minOS?.trimmingCharacters(in: .whitespaces), !m.isEmpty else { return true }
+        return !VersionOrder.newer(m, than: deviceOS)
     }
 
     private static func line(_ label: NameCleaner.Label?) -> String { label?.name.lowercased() ?? "" }

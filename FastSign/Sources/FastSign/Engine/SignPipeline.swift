@@ -74,6 +74,15 @@ enum SignPipeline {
         let t0 = Date()
         do { try ZS.unzip(input.ipa, to: root, ipa: true) } catch let e as ZSignFailure {
             if e.noSpace { throw outOfSpace("unpacking", space, input.work, e) }
+            // D8: a zip-slip entry or the same file twice is refused for what it is, not as a bad download.
+            if e.reason.contains("unsafe path") {
+                throw fail("This IPA isn't safe to open", "It contains a file that would be written outside the app, so FastSign won't unpack it.",
+                           "Choose another file", e.description)
+            }
+            if e.reason.contains("this file twice") {
+                throw fail("Couldn't open the app", "The IPA contains the same file twice, so there's no way to tell which one is right.",
+                           "Choose another file", e.description)
+            }
             throw fail("Couldn't open the app", "The IPA is damaged or incomplete.", "Download it again", e.description)
         }
         if input.deleteIPAAfterUnzip {

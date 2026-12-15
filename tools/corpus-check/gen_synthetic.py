@@ -461,6 +461,23 @@ def c_symesc(p):
     write(p, base_files(), symlinks={APP + "Resources/evil": "../../../outside.txt"})
 
 
+def raw_entry(name, data):
+    zi = zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0))
+    zi.create_system = 3
+    zi.external_attr = 0o100644 << 16
+    return zi, data
+
+
+@case("zipslip_dotdot", "D8: an entry named Payload/Syn.app/../../../fs-zipslip.txt (zip slip) must be refused, naming it; nothing lands outside")
+def c_slip(p):
+    write(p, base_files(), extra_entries=[raw_entry("Payload/Syn.app/../../../fs-zipslip.txt", b"slip")])
+
+
+@case("zipslip_abs", "D8: an entry with an absolute name (/tmp/fs-zipslip-abs.txt) is never written anywhere")
+def c_slipabs(p):
+    write(p, base_files(), extra_entries=[raw_entry("/tmp/fs-zipslip-abs.txt", b"slip")])
+
+
 @case("fat_bad", "a CA FE BA BE file whose fat header points past the end of the file is a resource, not a crash")
 def c_fatbad(p):
     f = base_files()

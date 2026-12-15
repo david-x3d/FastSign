@@ -141,6 +141,12 @@ def assess(name, rc, msg, out, work, rep, signer):
         z, m = zmodes(out)
         names = [n[len(APP):] for n in m if n.startswith(APP + "Resources/") or n.startswith(APP + "Pk")]
         return "out names: " + ", ".join(repr(n) + ("[NFD]" if unicodedata.normalize("NFC", n) != n else "") for n in sorted(names))
+    if name.startswith("zipslip"):
+        base = os.path.dirname(os.path.dirname(os.path.abspath(out)))
+        hits = [h for h in (os.path.join(base, "fs-zipslip.txt"), os.path.join(os.path.dirname(base), "fs-zipslip.txt"),
+                            "/tmp/fs-zipslip-abs.txt") if os.path.exists(h)]
+        hits += [os.path.join(d, f) for d, _, fs in os.walk(os.path.dirname(os.path.abspath(out))) for f in fs if f.startswith("fs-zipslip")]
+        return "outside: " + (", ".join(hits) or "none")
     if name == "duplicates":
         p = os.path.join(app, "dup.txt")
         z, m = zmodes(out)
@@ -231,6 +237,9 @@ EXPECT = {
     "entries_70k": ("signs; zip64 end records", lambda r: _ok(r) and "zip64 EOCD=True; unzip -t rc=0" in r["finding"]),
     "plist_fidelity": ("signs without touching plists (rewrites are Swift's job, B28)", lambda r: _ok(r) and r["finding"].startswith("unchanged")),
     "encrypted_appex": ("the signer refuses an encrypted binary by name (policy is Swift's, B26)", lambda r: _refused(r, "Share")),
+    "zipslip_dotdot": ("refused, naming the entry; nothing written outside the work folder",
+                       lambda r: _refused(r, "fs-zipslip.txt") and "outside: none" in r["finding"]),
+    "zipslip_abs": ("never written (outside Payload/, so ignored: B35)", lambda r: "outside: none" in r["finding"]),
     "symlink_abs": ("refused, naming the link", lambda r: _refused(r, "Resources/evil")),
     "symlink_escape": ("refused, naming the link", lambda r: _refused(r, "Resources/evil")),
     "fat_bad": ("a broken fat header is a resource, no crash", _ok),

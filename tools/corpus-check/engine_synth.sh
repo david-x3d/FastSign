@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The synthetic cases that FastSign fixes in Swift before zsign runs (TweakFixer B7, BundleHygiene B13/B14, B17
-# names), through the app's real pipeline (engine_run.sh) and then verify.py on what it produced.
+# The synthetic cases FastSign handles in Swift around zsign (TweakFixer B7, BundleHygiene B13/B14, B17 names, D8 refusals)
+# through the app's real pipeline (engine_run.sh) and then verify.py on what it produced.
 # Prints PASS/FAIL per case; exit 1 if any fails.
 #   python3 -I tools/corpus-check/gen_synthetic.py build/synthetic
 #   bin/ios 'cd /work/tools/engine-linux && swift build -c release --scratch-path /work/.ios-cache/engine-linux'
@@ -19,6 +19,8 @@ CASES=(
   "mixed_sig_dsym|^OK .*|^log: Removed Syn.app.dSYM: debug symbols|^FAIL"
   "unicode_app|^OK .*|^OK |^FAIL"
   "readonly_dirs|^OK .*|^OK |^FAIL"
+  "zipslip_dotdot|-|^FAILED: This IPA isn't safe to open: It contains a file that would be written outside the app|REFUSED"
+  "duplicates|-|^FAILED: Couldn't open the app: The IPA contains the same file twice|REFUSED"
 )
 bad=0
 for row in "${CASES[@]}"; do

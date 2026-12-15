@@ -33,7 +33,8 @@ for row in "${CASES[@]}"; do
     grep -q "^rc=1" "$log" || { ok=0; why="not refused"; }
   else
     grep -qE "$first" "$log" || { ok=0; why="pipeline failed: $(grep -m1 -E '^FAILED' "$log")"; }
-    ipa=$(find "$ROOT/build/corpus-check/work/$n.engine" -name '*.ipa' -size +1k 2>/dev/null | grep -v vzip | head -1)
+    ipa=$ROOT/build/corpus-check/work/$n.engine/out/app.ipa   # the signed output, never an IPA inside the app
+    [ -s "$ipa" ] || ipa=""
     if [ -n "$ipa" ]; then
       timeout 600 python3 -I "$ROOT/tools/corpus-check/verify.py" "$ipa" > "$OUT/$n.verify.txt" 2>&1
       for a in "$avoid1" ${avoid2:+"$avoid2"}; do

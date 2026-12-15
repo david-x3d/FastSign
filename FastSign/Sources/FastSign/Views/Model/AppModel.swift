@@ -272,6 +272,80 @@ final class AppModel {
         if let s = session, !s.isRunning, !s.isDone { session = nil }
     }
 
+    #if DEBUG
+    /// DEBUG lens: `-FSLens install-<state>` opens the install screen frozen at one state, using a real
+    /// catalogue build (YouTube's Best Pick when the feed has it). No engine runs. Release builds have no lens.
+    func openLens(_ name: String) async {
+        guard name.hasPrefix("install-") else { return }
+        showOnboarding = false
+        var build: CatalogueBuild?
+        // Wait for the grouped catalogue too, so the icon is the app's best artwork, as on the Best Pick card.
+        for _ in 0..<200 {
+            build = catalogue.picks.first { $0.bundleID.caseInsensitiveCompare("com.google.ios.youtube") == .orderedSame }
+                ?? catalogue.picks.first
+            if build != nil, catalogue.fullyLoaded { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        // Apple's artwork replaces the repo icon a moment after the catalogue loads: wait until the icon settles.
+        var icon = build.flatMap { catalogue.iconURL(for: $0) }
+        var steady = 0
+        for _ in 0..<60 where steady < 8 {
+            try? await Task.sleep(for: .milliseconds(250))
+            let now = build.flatMap { catalogue.iconURL(for: $0) }
+            steady = now == icon ? steady + 1 : 0
+            icon = now
+        }
+        guard let build else { return }
+        let request = request(for: build)
+        let total = request.sizeBytes ?? 146_182_910
+        // Real-feeling timings for a 146 MB app: download 4.6 s, prepare 1.3 s, sign 3.8 s, verify 0.3 s,
+        // Apple's prompt 4.2 s, install 5.2 s.
+        var script: [(Double, InstallStage)] = [(0, .queued)]
+        script += (0...10).map { (4.6 * Double($0) / 10, .downloading(received: total * Int64($0) / 10, total: total)) }
+        script += [(4.6, .preparing), (5.9, .signing(fraction: 0)), (7.4, .signing(fraction: 0.4)), (9.7, .verifying),
+                   (10.0, .waitingForApproval), (14.2, .installing(fraction: 0)), (17.4, .installing(fraction: 0.62)),
+                   (19.4, .done(seconds: 19.4))]
+        let stopAt: Double
+        var last: InstallStage?
+        switch name {
+        case "install-download": stopAt = 2.8; last = .downloading(received: total * 6 / 10, total: total)
+        case "install-sign": stopAt = 7.4
+        case "install-wait": stopAt = 10.0
+        case "install-installing": stopAt = 17.4
+        case "install-fail":
+            stopAt = 2.8
+            last = .downloading(received: total * 6 / 10, total: total)
+        default: stopAt = 19.4
+        }
+        let start = Date().addingTimeInterval(-stopAt)
+        let s = InstallSession(request: request, isFirstInstall: true, startedAt: start)
+        for (t, stage) in script where t < stopAt || (t == stopAt && last == nil) {
+            s.apply(stage, at: start.addingTimeInterval(t))
+        }
+        if let last { s.apply(last, at: start.addingTimeInterval(stopAt)) }
+        if name == "install-fail" {
+            s.apply(.failed(InstallFailure(title: "Download failed", reason: "The download stopped before it finished.",
+                                           action: "Try Again", log: "lens: download stopped at 60%")),
+                    at: start.addingTimeInterval(stopAt + 0.4))
+        }
+        session = s
+        showInstallSheet = true
+        // install-play: the same script in real time from the start, to watch the morphs between states.
+        guard name == "install-play" else { return }
+        let live = InstallSession(request: request, isFirstInstall: true)
+        session = live
+        var clock = 0.0
+        for (t, stage) in script {
+            var wait = t - clock
+            if case .installing(let f) = stage, f == 0 { wait += 4 }   // Apple's prompt stays up a little longer
+            try? await Task.sleep(for: .seconds(max(0, wait)))
+            clock = t
+            guard session === live else { return }
+            live.receive(stage)
+        }
+    }
+    #endif
+
     private func finished(_ s: InstallSession) {
         successes += 1
         updatePrefs { $0.hasInstalledOnce = true }

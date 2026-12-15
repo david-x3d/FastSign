@@ -310,6 +310,14 @@ enum Fmt {
         return String(format: "%.1f MB", mb)
     }
 
+    /// "88 of 146 MB": the unit once, at the end, in the total's unit.
+    static func part(_ received: Int64, of total: Int64) -> String {
+        let t = Double(total) / 1_000_000, r = Double(received) / 1_000_000
+        if t >= 1000 { return String(format: "%.2f of %.2f GB", r / 1000, t / 1000) }
+        if t >= 10 { return String(format: "%.0f of %.0f MB", r, t) }
+        return String(format: "%.1f of %.1f MB", r, t)
+    }
+
     static func seconds(_ s: Double) -> String {
         s < 10 ? String(format: "%.1f s", s) : String(format: "%.0f s", s)
     }

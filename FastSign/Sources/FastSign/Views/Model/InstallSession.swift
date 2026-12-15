@@ -28,7 +28,7 @@ final class InstallSession: Identifiable {
     let id = UUID()
     let request: InstallRequest
     let isFirstInstall: Bool
-    let startedAt = Date()
+    let startedAt: Date
 
     private(set) var stage: InstallStage = .queued
     /// Stage-weighted progress (see `computeProgress`), stored so it's worked out once per tick.
@@ -47,6 +47,8 @@ final class InstallSession: Identifiable {
     @ObservationIgnored private(set) var log: [String] = []
 
     @ObservationIgnored private var signStartedAt: Date?
+    /// The last stage before done or failed (the Steps sheet shows where a download stopped).
+    @ObservationIgnored private(set) var lastRunningStage: InstallStage = .queued
 
     // Progress ticks are applied at most ~15 times a second; the latest held-back tick lands at the end of the
     // window, so the figure never sticks on a stale value.
@@ -55,9 +57,17 @@ final class InstallSession: Identifiable {
     @ObservationIgnored private var pendingTick: InstallStage?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
 
-    init(request: InstallRequest, isFirstInstall: Bool) {
+    /// Start and end of each detail step (the Steps sheet). Written only when the step changes, not per tick.
+    private(set) var timings: [DetailStep: StepTiming] = [:]
+    /// The detail step that was running when the install failed.
+    private(set) var failedDetail: DetailStep?
+    /// When the session ended (done or failed).
+    private(set) var endedAt: Date?
+
+    init(request: InstallRequest, isFirstInstall: Bool, startedAt: Date = Date()) {
         self.request = request
         self.isFirstInstall = isFirstInstall
+        self.startedAt = startedAt
     }
 
     /// The engine's stream lands here. Stage changes and final stages apply at once (animated); repeated
@@ -84,14 +94,15 @@ final class InstallSession: Identifiable {
         withAnimation(Theme.smooth) { apply(next) }
     }
 
-    func apply(_ next: InstallStage) {
+    func apply(_ next: InstallStage, at now: Date = Date()) {
         if next.tickKind == nil || next.tickKind != stage.tickKind {
             // A newer stage supersedes any held-back tick.
             flushTask?.cancel()
             flushTask = nil
             pendingTick = nil
         }
-        let t = Date().timeIntervalSince(startedAt)
+        noteTiming(next, at: now)
+        let t = now.timeIntervalSince(startedAt)
         log.append(String(format: "%7.2f s  ", t) + describe(next))
         if case .failed = next {
             noteFailureProgress()
@@ -102,14 +113,15 @@ final class InstallSession: Identifiable {
             downloaded = true
             if let total { downloadTotal = total }
         case .preparing, .signing:
-            if signStartedAt == nil { signStartedAt = .now }
+            if signStartedAt == nil { signStartedAt = now }
         case .verifying, .waitingForApproval:
-            if signSeconds == nil, let s = signStartedAt { signSeconds = Date().timeIntervalSince(s) }
+            if signSeconds == nil, let s = signStartedAt { signSeconds = now.timeIntervalSince(s) }
         case .done(let seconds):
             totalSeconds = seconds
-            if signSeconds == nil, let s = signStartedAt { signSeconds = Date().timeIntervalSince(s) }
+            if signSeconds == nil, let s = signStartedAt { signSeconds = now.timeIntervalSince(s) }
         default: break
         }
+        if !next.isFinal { lastRunningStage = next }
         stage = next
         progress = computeProgress
         let running: Bool, done: Bool
@@ -126,6 +138,113 @@ final class InstallSession: Identifiable {
         default: early = false
         }
         if beforeApproval != early { beforeApproval = early }
+    }
+
+    // MARK: Steps sheet timings
+
+    /// The full step list (Steps sheet). The main screen shows one live line instead.
+    enum DetailStep: Int, CaseIterable, Sendable { case download, prepare, sign, verify, approve, install }
+    struct StepTiming: Equatable, Sendable { var start: Date; var end: Date? }
+
+    private func detailStep(_ s: InstallStage) -> DetailStep? {
+        switch s {
+        case .downloading: .download
+        case .preparing: .prepare
+        case .signing: .sign
+        case .verifying: .verify
+        case .waitingForApproval: .approve
+        case .installing: .install
+        case .queued, .done, .failed: nil
+        }
+    }
+
+    private func noteTiming(_ next: InstallStage, at now: Date) {
+        let current = detailStep(stage)
+        let upcoming = detailStep(next)
+        guard current != upcoming || next.isFinal else { return }
+        if let current, timings[current]?.end == nil { timings[current]?.end = now }
+        if let upcoming, timings[upcoming] == nil { timings[upcoming] = StepTiming(start: now) }
+        if case .failed = next { failedDetail = current }
+        if next.isFinal { endedAt = now }
+    }
+
+    /// Which detail steps this install has (Download only for remote sources).
+    var detailSteps: [DetailStep] {
+        if case .local = request.source, !downloaded { return DetailStep.allCases.filter { $0 != .download } }
+        return DetailStep.allCases
+    }
+
+    enum DetailState: Equatable { case waiting, active, done, failed }
+
+    func detailState(_ step: DetailStep) -> DetailState {
+        if failedDetail == step { return .failed }
+        guard let t = timings[step] else { return .waiting }
+        if t.end != nil { return .done }
+        return isRunning ? .active : .waiting
+    }
+
+    func detailLabel(_ step: DetailStep) -> String {
+        switch step {
+        case .download: "Download"
+        case .prepare: "Prepare"
+        case .sign: "Sign on this iPhone"
+        case .verify: "Verify"
+        case .approve: "Apple's prompt"
+        case .install: "Install"
+        }
+    }
+
+    /// The Plex value in the Steps sheet: a live figure while running, the step's time once done.
+    func detailValue(_ step: DetailStep) -> String {
+        if detailState(step) == .active {
+            switch stage {
+            case .downloading(let r, let t):
+                if let t, t > 0 { return Fmt.part(r, of: t) }
+                return Fmt.size(r)
+            case .signing(let f?): return "\(Int((f * 100).rounded()))%"
+            case .installing(let f?): return "\(Int((f * 100).rounded()))%"
+            default: return ""
+            }
+        }
+        guard let t = timings[step], let end = t.end else { return "" }
+        if detailState(step) == .failed, step == .download, case .downloading(let r, let total) = lastRunningStage, let total {
+            return Fmt.part(r, of: total)
+        }
+        return Fmt.seconds(end.timeIntervalSince(t.start))
+    }
+
+    /// Seconds from the tap to the end (done or failed), or so far.
+    var elapsed: Double { (endedAt ?? Date()).timeIntervalSince(startedAt) }
+
+    // MARK: The one live status line
+
+    /// SF label of the status line under the name.
+    var statusLabel: String {
+        switch stage {
+        case .queued: "Getting ready"
+        case .downloading: "Downloading"
+        case .preparing: "Preparing"
+        case .signing: "Signing on this iPhone"
+        case .verifying: "Checking the signature"
+        case .waitingForApproval: "Tap Install in Apple's prompt"
+        case .installing: "Installing to Home Screen"
+        case .done: "Installed in"
+        case .failed: "Stopped after"
+        }
+    }
+
+    /// Plex number after the label, or "" for none.
+    var statusValue: String {
+        switch stage {
+        case .downloading(let r, let t):
+            if let t, t > 0 { return Fmt.part(r, of: t) }
+            return Fmt.size(r)
+        case .signing(let f?): return "\(Int((f * 100).rounded()))%"
+        case .installing(let f?): return "\(Int((f * 100).rounded()))%"
+        case .done(let s): return Fmt.seconds(totalSeconds ?? s)
+        case .failed: return Fmt.seconds(elapsed)
+        default: return ""
+        }
     }
 
     // MARK: Honest progress
@@ -236,6 +355,13 @@ final class InstallSession: Identifiable {
 }
 
 extension InstallStage {
+    var isFinal: Bool {
+        switch self {
+        case .done, .failed: true
+        default: false
+        }
+    }
+
     /// Stages that repeat with a moving figure (throttled); nil for one-off stages.
     var tickKind: Int? {
         switch self {

@@ -9,6 +9,11 @@ struct RootView: View {
         tabs
             .background(Theme.canvas.ignoresSafeArea())
             .task { await model.catalogue.load() }
+            #if DEBUG
+            .task {
+                if let lens = UserDefaults.standard.string(forKey: "FSLens") { await model.openLens(lens) }
+            }
+            #endif
             .onChange(of: scenePhase) { _, phase in
                 // Back in the foreground: revalidate the feed (it checks at most every few minutes).
                 if phase == .active { Task { await model.catalogue.revalidate() } }

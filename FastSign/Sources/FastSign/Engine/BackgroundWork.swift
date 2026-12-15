@@ -24,6 +24,9 @@ final class BackgroundWork: @unchecked Sendable {
     @MainActor private var grace: UIBackgroundTaskIdentifier = .invalid
     /// Main actor: iOS took the continued task back (the user tapped Stop, or the system needed the resources).
     @MainActor var onExpire: (() -> Void)?
+    /// Main actor: the grace period ran out while no continued task was running, just before iOS suspends
+    /// FastSign. Called synchronously inside iOS's expiration handler: keep it short.
+    @MainActor var onGraceExpired: (() -> Void)?
 
     /// `log` gets one plain line per change, on any thread.
     init(title: String, hasDownload: Bool, log: @escaping @Sendable (String) -> Void) {
@@ -203,8 +206,16 @@ final class BackgroundWork: @unchecked Sendable {
 
     @MainActor private func beginGrace() {
         guard grace == .invalid else { return }
+        // iOS calls this on the main thread and wants the task ended before it returns, or it kills the app.
         grace = UIApplication.shared.beginBackgroundTask(withName: "FastSign Get") { [weak self] in
-            Task { @MainActor in self?.endGrace() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !self.isContinued && !self.lock.withLock({ self.ended }) {
+                    self.logLine("Background: grace period over")
+                    self.onGraceExpired?()
+                }
+                self.endGrace()
+            }
         }
     }
 

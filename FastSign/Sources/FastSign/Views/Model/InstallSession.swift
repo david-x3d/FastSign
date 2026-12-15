@@ -47,6 +47,20 @@ final class InstallSession: Identifiable {
     private(set) var totalSeconds: Double?
     /// The engine's notes for the done screen (B26: encrypted extensions removed).
     private(set) var notes: [String] = []
+    /// The "you can leave FastSign" line under a long job. Set by the background-progress lens; otherwise the
+    /// size decides (`mayLeaveHint`).
+    @ObservationIgnored var forceLeaveHint = false
+
+    /// B10, B19: big jobs keep going when the user leaves (continued processing on iOS 26+, keep-alive before), so
+    /// say so while downloading and signing anything over 100 MB.
+    var mayLeaveHint: Bool {
+        switch stage {
+        case .downloading, .preparing, .signing:
+            return forceLeaveHint || (request.sizeBytes ?? downloadTotal ?? 0) > 100_000_000
+        default: return false
+        }
+    }
+
     /// Only read when the log is copied, never in a view body.
     @ObservationIgnored private(set) var log: [String] = []
 
@@ -118,7 +132,7 @@ final class InstallSession: Identifiable {
             if let total { downloadTotal = total }
         case .preparing, .signing:
             if signStartedAt == nil { signStartedAt = now }
-        case .verifying, .waitingForApproval:
+        case .verifying, .openingPrompt, .waitingForApproval:
             if signSeconds == nil, let s = signStartedAt { signSeconds = now.timeIntervalSince(s) }
         case .done(let seconds, let n):
             totalSeconds = seconds
@@ -139,7 +153,7 @@ final class InstallSession: Identifiable {
         if isDone != done { isDone = done }
         let early: Bool
         switch next {
-        case .queued, .downloading, .preparing, .signing, .verifying: early = true
+        case .queued, .downloading, .preparing, .signing, .verifying, .openingPrompt: early = true
         default: early = false
         }
         if beforeApproval != early { beforeApproval = early }
@@ -157,7 +171,7 @@ final class InstallSession: Identifiable {
         case .preparing: .prepare
         case .signing: .sign
         case .verifying: .verify
-        case .waitingForApproval: .approve
+        case .openingPrompt, .waitingForApproval: .approve
         case .installing: .install
         case .queued, .done, .failed: nil
         }
@@ -231,6 +245,7 @@ final class InstallSession: Identifiable {
         case .preparing: "Preparing"
         case .signing: "Signing on this \(Device.name)"
         case .verifying: "Checking the signature"
+        case .openingPrompt: "Opening Apple's prompt"
         case .waitingForApproval: "Tap Install in Apple's prompt"
         case .installing: "Installing to Home Screen"
         case .done: "Installed in"
@@ -268,6 +283,7 @@ final class InstallSession: Identifiable {
         case .preparing: return pre + 0.02
         case .signing(let f): return pre + 0.05 + (signEnd - pre - 0.05) * (f ?? 0)
         case .verifying: return signEnd
+        case .openingPrompt: return signEnd + 0.025
         case .waitingForApproval: return approval
         case .installing(let f): return approval + (1 - approval) * min(1, f ?? 0)
         case .done: return 1
@@ -288,7 +304,7 @@ final class InstallSession: Identifiable {
         let current: Step
         switch stage {
         case .queued, .downloading, .preparing, .signing, .verifying: current = .sign
-        case .waitingForApproval: current = .approve
+        case .openingPrompt, .waitingForApproval: current = .approve
         case .installing: current = .install
         case .done: return .done
         case .failed: return step.rawValue < failedStep.rawValue ? .done : .waiting
@@ -300,7 +316,7 @@ final class InstallSession: Identifiable {
 
     func noteFailureStep() {
         switch stage {
-        case .waitingForApproval: failedStep = .approve
+        case .openingPrompt, .waitingForApproval: failedStep = .approve
         case .installing: failedStep = .install
         case .failed: break
         default: failedStep = .sign
@@ -316,7 +332,7 @@ final class InstallSession: Identifiable {
             case .preparing, .signing, .verifying: return "Signing on \(Device.name)"
             default: return "Signed on \(Device.name)"
             }
-        case .approve: return "Tap Install in Apple's prompt"
+        case .approve: return stage == .openingPrompt ? "Opening Apple's prompt" : "Tap Install in Apple's prompt"
         case .install:
             return isDone ? "Installed to Home Screen" : "Installing to Home Screen"
         }
@@ -347,6 +363,7 @@ final class InstallSession: Identifiable {
         case .preparing: "preparing"
         case .signing(let f): "signing \(f.map { String(format: "%.2f", $0) } ?? "-")"
         case .verifying: "verifying"
+        case .openingPrompt: "opening Apple's prompt"
         case .waitingForApproval: "waiting for approval"
         case .installing(let f): "installing \(f.map { String(format: "%.2f", $0) } ?? "-")"
         case .done(let s, let n): "done in \(s) s" + n.map { "\n" + $0 }.joined()

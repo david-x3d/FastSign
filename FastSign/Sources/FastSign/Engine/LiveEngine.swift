@@ -317,16 +317,29 @@ final class LiveEngine: SigningEngine {
             add("app.injected", "Tweaks", "\(inj.count)", .info, "Includes \(inj.prefix(3).joined(separator: ", "))\(inj.count > 3 ? " and more" : "").")
         }
 
-        // Installed copy
-        if let installed = Workspace.installed(finalID), !installed.isPlaceholder {
-            if let team = installed.teamID, !team.isEmpty, team != cert.teamID {
-                add("app.installed", "Installed", installed.shortVersion ?? "Yes", .warning,
-                    "A copy signed by someone else is installed and iOS will refuse to replace it. Delete it first (its data will be lost) or install a second copy.")
+        // Installed copy: the ledger's check scheme first, so iOS 27's proxy can't hide another team's copy.
+        let copy = Workspace.copy(finalID)
+        switch copy.installed {
+        case true?:
+            if let team = copy.teamID, !team.isEmpty, team != cert.teamID {
+                add("app.installed", "Installed", copy.version ?? "Yes", .warning, Self.otherTeamDetail)
             } else {
-                add("app.installed", "Installed", installed.shortVersion ?? "Yes", .ok)
+                add("app.installed", "Installed", copy.version ?? "Yes", .ok)
             }
-        } else {
-            add("app.installed", "Installed", "No", .ok)
+        case false?: add("app.installed", "Installed", "No", .ok)
+        case nil: break   // can't tell on this iOS; the UI adds what Library knows (AppModel.libraryChecks)
+        }
+
+        // C9: an explicit App ID gives every app signed with it one identity in iOS.
+        if let profile, !profile.isWildcard {
+            let others = InstallLedger.sharingIdentity(appID: profile.applicationIdentifier, except: finalID)
+            if others.isEmpty {
+                add("cert.appID", "App ID", "One app", .info,
+                    "This certificate has one App ID, so every app signed with it shares one identity in iOS. Sign one app with it.")
+            } else {
+                add("cert.appID", "App ID", "Shared", .warning,
+                    "Another app signed with this certificate is installed, and both share one identity in iOS: file pickers, Open in and Now Playing can reach the wrong app.")
+            }
         }
 
         // Space
@@ -352,6 +365,9 @@ final class LiveEngine: SigningEngine {
         }
         return out
     }
+
+    /// A11: said before Install when another developer's copy is on the iPhone.
+    static let otherTeamDetail = "A copy from another developer is installed, and iOS won't replace it. Delete the old copy first; that clears its data. Or install a second copy."
 
     nonisolated static func manifestReachable() async -> Bool {
         var req = URLRequest(url: ManifestEndpoint.base, timeoutInterval: 4)
@@ -389,6 +405,7 @@ final class LiveEngine: SigningEngine {
             Task { @MainActor in run?.log(line) }
         }
         bg.onExpire = { [weak run] in run?.backgroundExpired() }
+        bg.onGraceExpired = { [weak run] in run?.gracePeriodEnded() }
         run.background = bg
         bg.start()
         run.task = Task { [weak self] in
@@ -405,7 +422,11 @@ final class LiveEngine: SigningEngine {
 
     func reopenPrompt() { current?.reopenPrompt() }
 
-    func isInstalled(bundleID: String) -> Bool { Workspace.isInstalled(bundleID) }
+    /// The ledger's check scheme first (it answers on every iOS), then LaunchServices.
+    func isInstalled(bundleID: String) -> Bool {
+        if InstallLedger.answers(bundleID) == true { return true }
+        return Workspace.isInstalled(bundleID)
+    }
 
     func open(bundleID: String) -> Bool { Workspace.open(bundleID) }
 

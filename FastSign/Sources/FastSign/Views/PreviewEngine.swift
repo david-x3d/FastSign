@@ -140,6 +140,7 @@ final class PreviewEngine: SigningEngine {
                         action: "Try Again", log: "watchdog: no manifest request in 20 s\nendpoint https://fastsign.dev/local/manifest.plist")))
                     continuation.finish(); return
                 }
+                guard await step(.openingPrompt, 300) else { continuation.finish(); return }
                 guard await step(.waitingForApproval, 2600) else { continuation.finish(); return }
                 for f in stride(from: 0.0, through: 1.0, by: 0.05) {
                     guard await step(.installing(fraction: f), 160) else { continuation.finish(); return }

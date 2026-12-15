@@ -199,8 +199,8 @@ struct ThumbIndex: View {
         let loading = !model.catalogue.fullyLoaded
         return VStack(alignment: .leading, spacing: 0) {
             titleRow(shelf, all: all)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
+                .padding(.top, 14)
+                .padding(.bottom, 9)
             ZStack(alignment: .top) {
                 rows(shelf)
                     .id(shelf.id)
@@ -210,7 +210,7 @@ struct ThumbIndex: View {
             .redacted(reason: loading ? .placeholder : [])
         }
         .padding(.horizontal, Theme.margin)
-        .padding(.bottom, 8)
+        .padding(.bottom, 7)
         .environment(\.colorScheme, .dark)
         .contentShape(Rectangle())
         .modifier(SideSwipe(drag: $drag) { step in move(step, in: model.catalogue.tabShelves) })
@@ -246,6 +246,7 @@ struct ThumbIndex: View {
         let chevron = Text(Image(systemName: "chevron.down"))
             .font(.system(.footnote, weight: .bold))
             .foregroundStyle(Color.white.opacity(0.5))
+            .baselineOffset(-1)   // the glyph's own bottom sits 1 pt above the baseline (measured on device)
         // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
         return Text("\(shelf.label)\u{00A0}\(chevron)")
             .font(.title.bold())
@@ -256,8 +257,10 @@ struct ThumbIndex: View {
 
     private func count(_ shelf: CategoryShelf) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
+            // Plex Mono digits are 0.667 em tall against SF's 0.705 em caps: 18 pt digits stand as tall as
+            // 17 pt SF capitals (11.98 pt on device), so the count matches the title's cap height.
             Text(shelf.count, format: .number)
-                .font(.custom(Mono.regular, size: 17, relativeTo: .body))
+                .font(.custom(Mono.regular, size: 18, relativeTo: .body))
                 .contentTransition(.numericText(value: Double(shelf.count)))
                 .redacted(reason: model.catalogue.fullyLoaded ? [] : .placeholder)
             Text(shelf.count == 1 ? "app" : "apps").font(.body)

@@ -95,6 +95,24 @@ def assess(name, rc, msg, out, work, rep, signer):
     if name == "modes":
         z, m = zmodes(out)
         return "; ".join("%s %s" % (n, oct(m[APP + n][0] & 0o7777) if APP + n in m else "missing") for n in ("Syn", "ro.txt", "ro_exec.sh", "Frameworks/ro.dylib", "empty"))
+    if name.startswith("tweak_"):
+        notes = ["%s %s" % (w, m) for kind, w, m in rep.lines if kind == "WARN" and ("jailbreak" in m or "arm64e" in m or "unresolved" in m)]
+        return "; ".join(notes) or "no B7 warnings"
+    if name == "mixed_sig_dsym":
+        d, sls = macho.parse_file(os.path.join(app, "Frameworks/mixed.dylib"))
+        return "mixed.dylib slices signed %d/%d" % (sum(1 for s in sls if s.cs), len(sls))
+    if name == "readonly_dirs":
+        z, m = zmodes(out)
+        return "; ".join("%s %s" % (n, oct(m[APP + n][0] & 0o7777) if APP + n in m else "missing") for n in ("Frameworks/RO.framework/RO", "Frameworks/RO.framework/Info.plist"))
+    if name == "ent_escape":
+        import gen_synthetic as g
+        d, sls = macho.parse_file(os.path.join(app, "Syn"))
+        blobs = sls[0].superblob()
+        xml = blobs[5][8:] if 5 in blobs else b""
+        der = blobs[7][8:] if 7 in blobs else b""
+        got = plistlib.loads(xml).get("keychain-access-groups") if xml else None
+        return "xml round-trip=%s; double-escaped=%s; DER has raw string=%s" % (
+            got == [g.ESCAPE_GROUP], b"&amp;amp;amp;" in xml or b"&amp;lt;" in xml, g.ESCAPE_GROUP.encode() in der)
     if name == "fat_text_differs":
         bad = [l for l in rep.lines if "execSegLimit" in l[2]]
         return "%d execSegLimit mismatches: %s" % (len(bad), "; ".join("%s %s" % (w, m_) for _, w, m_ in bad[:4]))
@@ -217,6 +235,24 @@ EXPECT = {
     "symlink_escape": ("refused, naming the link", lambda r: _refused(r, "Resources/evil")),
     "fat_bad": ("a broken fat header is a resource, no crash", _ok),
     "fat64": ("FAT_MAGIC_64 refused by name", lambda r: _refused(r, "f64.dylib", "64-bit fat")),
+    # harden branch. The tweak, empty_exec, nested_no_plist and dSYM cases are fixed in Swift before zsign runs
+    # (TweakFixer, BundleHygiene): here the raw signer's output must show the problem to verify.py, and
+    # tools/corpus-check/engine_synth.sh checks FastSign's pipeline fixes or refuses it.
+    "tweak_jb_path": ("raw zsign keeps the jailbreak path; verify.py warns",
+                      lambda r: r["sign_rc"] == 0 and "Tweak.dylib jailbreak-only load /Library/Frameworks/CydiaSubstrate" in r["finding"]),
+    "tweak_missing_substrate": ("raw zsign keeps the jailbreak path; verify.py warns",
+                                lambda r: r["sign_rc"] == 0 and "jailbreak-only load" in r["finding"]),
+    "tweak_arm64e_old": ("raw zsign keeps the arm64e.old slice; verify.py warns", lambda r: r["sign_rc"] == 0 and "arm64e.old" in r["finding"]),
+    "tweak_no_rpath": ("raw zsign leaves @rpath unresolvable; verify.py warns", lambda r: r["sign_rc"] == 0 and "unresolved @rpath/Foo (no LC_RPATH)" in r["finding"]),
+    "readonly_dirs": ("0555 folders don't stop signing; files come out writable",
+                      lambda r: _ok(r) and r["finding"] == "Frameworks/RO.framework/RO 0o755; Frameworks/RO.framework/Info.plist 0o644"),
+    "empty_exec": ("raw zsign refuses an empty framework binary by name (BundleHygiene removes it first, B13)", lambda r: _refused(r, "Zero.framework")),
+    "mixed_sig_dsym": ("both slices of a half-signed fat dylib are signed; zsign skips .dSYM (BundleHygiene removes it, B13)",
+                       lambda r: r["sign_rc"] == 0 and r["finding"] == "mixed.dylib slices signed 2/2" and r["verify"].startswith("fail=1 Syn.app.dSYM/")),
+    "nested_no_plist": ("raw zsign refuses a plist-less appex by name (BundleHygiene removes it first, B14)", lambda r: _refused(r, "Broken.appex")),
+    "unicode_app": ("spaces, CJK, Arabic, emoji and & in bundle, executable and framework names sign and verify", _ok),
+    "ent_escape": ("& < > \" ' and a literal &amp; survive zsign's plist reader and writer (B2, zsign #419)",
+                   lambda r: _ok(r) and r["finding"] == "xml round-trip=True; double-escaped=False; DER has raw string=True"),
 }
 
 
@@ -236,7 +272,8 @@ def main():
         ipa = os.path.join(synth, name + ".ipa")
         out = os.path.join(work_root, name + ".signed.ipa")
         work = os.path.join(work_root, name + ".work")
-        rc, msg = sign(signer, ipa, out, work)
+        extra = ("--ent", "/=" + os.path.join(synth, name + ".entitlements.plist")) if os.path.exists(os.path.join(synth, name + ".entitlements.plist")) else ()
+        rc, msg = sign(signer, ipa, out, work, extra)
         vres = "-"
         rep = None
         if rc == 0:

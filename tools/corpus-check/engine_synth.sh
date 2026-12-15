@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# The synthetic cases that FastSign fixes in Swift before zsign runs (TweakFixer B7, BundleHygiene B13/B14, B17
+# names), through the app's real pipeline (engine_run.sh) and then verify.py on what it produced.
+# Prints PASS/FAIL per case; exit 1 if any fails.
+#   python3 -I tools/corpus-check/gen_synthetic.py build/synthetic
+#   bin/ios 'cd /work/tools/engine-linux && swift build -c release --scratch-path /work/.ios-cache/engine-linux'
+#   tools/corpus-check/engine_synth.sh
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+OUT=$ROOT/build/corpus-check/engine-synth; mkdir -p "$OUT"
+# case | what the pipeline log must say (grep -E) | verify.py must show none of these (grep -E), or REFUSED
+CASES=(
+  "tweak_jb_path|^OK .*|^log: Tweak fix: Tweak.dylib loads /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate; pointed it at the bundled Frameworks/CydiaSubstrate.framework/CydiaSubstrate|jailbreak-only|unresolved"
+  "tweak_missing_substrate|-|^FAILED: This app needs a jailbreak: Tweak needs CydiaSubstrate, which only exists on jailbroken devices|REFUSED"
+  "tweak_arm64e_old|^OK .*|^log: Tweak fix: marked the arm64e slice of Tweak.dylib as current ABI|arm64e.old"
+  "tweak_no_rpath|^OK .*|^log: Tweak fix: added the rpath @executable_path/Frameworks to Syn|unresolved"
+  "empty_exec|^OK .*|^log: Removed Frameworks/Script.framework: .*\$|^FAIL"
+  "nested_no_plist|^OK .*|^log: Removed PlugIns/Broken.appex: no Info.plist|^FAIL"
+  "mixed_sig_dsym|^OK .*|^log: Removed Syn.app.dSYM: debug symbols|^FAIL"
+  "unicode_app|^OK .*|^OK |^FAIL"
+  "readonly_dirs|^OK .*|^OK |^FAIL"
+)
+bad=0
+for row in "${CASES[@]}"; do
+  IFS='|' read -r n first want avoid1 avoid2 <<< "$row"
+  KEEP_WORK=1 IPA_DIR=build/synthetic "$ROOT/tools/corpus-check/engine_run.sh" "$n" > /dev/null 2>&1
+  log=$ROOT/build/corpus-check/engine/$n.log
+  ok=1; why=""
+  grep -qE "$want" "$log" || { ok=0; why="pipeline log lacks: $want"; }
+  if [ "$avoid1" = REFUSED ]; then
+    grep -q "^rc=1" "$log" || { ok=0; why="not refused"; }
+  else
+    grep -qE "$first" "$log" || { ok=0; why="pipeline failed: $(grep -m1 -E '^FAILED' "$log")"; }
+    ipa=$(find "$ROOT/build/corpus-check/work/$n.engine" -name '*.ipa' -size +1k 2>/dev/null | grep -v vzip | head -1)
+    if [ -n "$ipa" ]; then
+      timeout 600 python3 -I "$ROOT/tools/corpus-check/verify.py" "$ipa" > "$OUT/$n.verify.txt" 2>&1
+      for a in "$avoid1" ${avoid2:+"$avoid2"}; do
+        [ "$a" = "^OK " ] && continue
+        if grep -E "^(FAIL|WARN)" "$OUT/$n.verify.txt" | grep -qE "$a"; then ok=0; why="verify.py: $(grep -E "^(FAIL|WARN)" "$OUT/$n.verify.txt" | grep -m1 -E "$a")"; fi
+      done
+      grep -q "SUMMARY fail=0" "$OUT/$n.verify.txt" || { ok=0; why="verify.py: $(grep -m1 '^FAIL' "$OUT/$n.verify.txt")"; }
+    else ok=0; why="no signed IPA"; fi
+  fi
+  rm -rf "$ROOT/build/corpus-check/work/$n.engine"
+  if [ $ok = 1 ]; then echo "PASS $n"; else echo "FAIL $n: $why"; bad=$((bad + 1)); fi
+done
+echo "engine synth: $(( ${#CASES[@]} - bad ))/${#CASES[@]} PASS"
+[ $bad = 0 ]

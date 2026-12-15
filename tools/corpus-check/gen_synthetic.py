@@ -42,7 +42,7 @@ def dylib_cmd(cmd, name):
 
 
 def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200, sub=SUB_ALL, dylib_id=None,
-             loads=(), rpaths=(), text_section=True, linkedit=0x100, encrypted=False):
+             loads=(), rpaths=(), text_section=True, linkedit=0x100, encrypted=False, weak=(), signed=False):
     """One thin arm64 slice."""
     cmds = []
     base = 0x100000000 if filetype == MH_EXECUTE else 0
@@ -56,6 +56,11 @@ def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200
         cmds.append(dylib_cmd(0xD, dylib_id))
     for l in loads:
         cmds.append(dylib_cmd(0xC, l))
+    for l in weak:
+        cmds.append(dylib_cmd(0x80000018, l))
+    if signed:
+        # LC_CODE_SIGNATURE over the whole of __LINKEDIT, which then holds an empty SuperBlob (an old signature).
+        cmds.append(struct.pack("<IIII", 0x1D, 16, text_size, linkedit))
     for r in rpaths:
         cmds.append(strcmd(0x8000001C, r))
     if encrypted:
@@ -70,7 +75,7 @@ def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200
     hdr = struct.pack("<IiIIIIII", 0xFEEDFACF, CPU_ARM64, sub, filetype, len(cmds), sizeofcmds, 0x00200085, 0)
     body = hdr + lc + b"\0" * lc_pad
     body += (PATTERN * ((text_size - len(body)) // 256 + 1))[:text_size - len(body)]
-    body += b"\x11" * linkedit
+    body += (struct.pack(">III", 0xFADE0CC0, 12, 0) + b"\0" * (linkedit - 12)) if signed else b"\x11" * linkedit
     return body
 
 
@@ -117,8 +122,9 @@ def base_files():
     }
 
 
-def write(path, files, modes=None, method=zipfile.ZIP_DEFLATED, symlinks=None, made_by=3, stream=False, extra_entries=()):
+def write(path, files, modes=None, method=zipfile.ZIP_DEFLATED, symlinks=None, made_by=3, stream=False, extra_entries=(), dir_modes=None):
     modes = modes or {}
+    dir_modes = dir_modes or {}
     symlinks = symlinks or {}
     raw = io.BytesIO()
 
@@ -139,7 +145,7 @@ def write(path, files, modes=None, method=zipfile.ZIP_DEFLATED, symlinks=None, m
         for d in sorted(dirs):
             zi = zipfile.ZipInfo(d)
             zi.create_system = made_by
-            zi.external_attr = (0o40755 << 16) | 0x10
+            zi.external_attr = ((0o40000 | dir_modes.get(d, 0o755)) << 16) | 0x10
             z.writestr(zi, b"")
         for n, data in files.items():
             zi = zipfile.ZipInfo(n, (2024, 1, 1, 0, 0, 0))
@@ -479,6 +485,114 @@ def c_fat64(p):
     data = data.ljust(off2, b"\x00") + b
     f[APP + "Frameworks/f64.dylib"] = data
     write(p, f)
+
+
+def fw_plist(name, bid):
+    return plistlib.dumps(info(bid, name, CFBundlePackageType="FMWK"))
+
+
+SUBSTRATE_JB = "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
+
+
+def tweak_files(tweak_loads=(), substrate=True, exe_rpaths=("@executable_path/Frameworks",)):
+    f = base_files()
+    f[APP + "Syn"] = mk_macho(MH_EXECUTE, loads=["@rpath/Foo", "@executable_path/Tweak.dylib", "/usr/lib/libSystem.B.dylib"], rpaths=list(exe_rpaths))
+    f[APP + "Tweak.dylib"] = mk_macho(MH_DYLIB, dylib_id="/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib", loads=list(tweak_loads))
+    if substrate:
+        fw = APP + "Frameworks/CydiaSubstrate.framework/"
+        f[fw + "Info.plist"] = fw_plist("CydiaSubstrate", "com.fastsign.syn.substrate")
+        f[fw + "CydiaSubstrate"] = mk_macho(MH_DYLIB, dylib_id="@rpath/CydiaSubstrate.framework/CydiaSubstrate")
+    return f
+
+
+@case("tweak_jb_path", "B7: a tweak dylib loads CydiaSubstrate by its jailbreak path (/Library/Frameworks/...) while the IPA bundles it")
+def c_tweak_jb(p):
+    write(p, tweak_files([SUBSTRATE_JB, "/usr/lib/libobjc.A.dylib"]))
+
+
+@case("tweak_missing_substrate", "B7: a tweak dylib needs CydiaSubstrate at its jailbreak path and the IPA doesn't carry it (instagram-pp's RocketLoader)")
+def c_tweak_missing(p):
+    write(p, tweak_files([SUBSTRATE_JB], substrate=False))
+
+
+@case("tweak_arm64e_old", "B7: a fat tweak dylib with an arm64e.old slice (cpusubtype 2, no pointer-auth ABI bit)")
+def c_tweak_e(p):
+    f = tweak_files()
+    f[APP + "Tweak.dylib"] = mk_fat([mk_macho(MH_DYLIB, dylib_id="@rpath/Tweak.dylib"), mk_macho(MH_DYLIB, sub=SUB_E, dylib_id="@rpath/Tweak.dylib")])
+    write(p, f)
+
+
+@case("tweak_no_rpath", "B7: the main executable loads @rpath/Foo from Frameworks but has no LC_RPATH")
+def c_tweak_rpath(p):
+    write(p, tweak_files(exe_rpaths=()))
+
+
+@case("readonly_dirs", "B12: a 0555 framework folder holding a 0555 binary and a 0444 Info.plist (F#96): signing must write into it")
+def c_rodirs(p):
+    f = base_files()
+    fw = APP + "Frameworks/RO.framework/"
+    f[fw + "Info.plist"] = fw_plist("RO", BID + ".ro")
+    f[fw + "RO"] = mk_macho(MH_DYLIB, dylib_id="@rpath/RO.framework/RO")
+    write(p, f, modes={fw + "RO": 0o555, fw + "Info.plist": 0o444}, dir_modes={fw: 0o555, APP + "Frameworks/": 0o555})
+
+
+@case("empty_exec", "B13: a framework whose binary is 0 bytes and one whose 'binary' is a shell script (zsign refuses; Swift removes them first)")
+def c_emptyexec(p):
+    f = base_files()
+    z = APP + "Frameworks/Zero.framework/"
+    f[z + "Info.plist"] = fw_plist("Zero", BID + ".zero")
+    f[z + "Zero"] = b""
+    s = APP + "Frameworks/Script.framework/"
+    f[s + "Info.plist"] = fw_plist("Script", BID + ".script")
+    f[s + "Script"] = b"#!/bin/sh\necho not a binary\n"
+    write(p, f)
+
+
+@case("mixed_sig_dsym", "B13: a fat dylib with one old-signed and one unsigned slice, and a .dSYM bundle with an MH_DSYM file")
+def c_mixed(p):
+    f = base_files()
+    f[APP + "Frameworks/mixed.dylib"] = mk_fat([mk_macho(MH_DYLIB, dylib_id="@rpath/mixed.dylib", signed=True),
+                                               mk_macho(MH_DYLIB, sub=SUB_E, dylib_id="@rpath/mixed.dylib")])
+    d = APP + "Syn.app.dSYM/Contents/"
+    f[d + "Info.plist"] = plistlib.dumps({"CFBundleIdentifier": "com.apple.xcode.dsym.com.fastsign.syn", "CFBundlePackageType": "dSYM"})
+    f[d + "Resources/DWARF/Syn"] = mk_macho(0xA)
+    write(p, f)
+
+
+@case("nested_no_plist", "B14: an appex and a Watch app without Info.plist (F#414)")
+def c_noplist(p):
+    f = base_files()
+    f[APP + "PlugIns/Broken.appex/Broken"] = mk_macho(MH_EXECUTE)
+    f[APP + "Watch/W.app/W"] = mk_macho(MH_EXECUTE)
+    write(p, f)
+
+
+UNI_APP = "Payload/My App & 中文 العربية 😀.app/"
+
+
+@case("unicode_app", "B17: app folder and executable with spaces, CJK, Arabic, emoji and '&', a framework with a space, multi-line plist strings")
+def c_uni(p):
+    exe = "My App & 中文"
+    f = {
+        UNI_APP + "Info.plist": plistlib.dumps(info(BID, exe, CFBundleDisplayName="Tom & Jerry <中文> 😀",
+                                                    NSCameraUsageDescription="Line one\nLine two & \"three\"\n\tTabbed")),
+        UNI_APP + exe: mk_macho(MH_EXECUTE, loads=["@rpath/Space Kit.framework/Space Kit"], rpaths=["@executable_path/Frameworks"]),
+        UNI_APP + "Frameworks/Space Kit.framework/Info.plist": fw_plist("Space Kit", BID + ".space"),
+        UNI_APP + "Frameworks/Space Kit.framework/Space Kit": mk_macho(MH_DYLIB, dylib_id="@rpath/Space Kit.framework/Space Kit"),
+        UNI_APP + "Resources/Ünïcödé & spaces 😀.txt": "hello".encode(),
+        UNI_APP + "PkgInfo": b"APPL????",
+    }
+    write(p, f)
+
+
+ESCAPE_GROUP = "FSTEST.a&b <c> \"d\" 'e' &amp;"
+
+
+@case("ent_escape", "B2 (zsign #419): entitlement strings with & < > \" ' and a literal '&amp;' survive zsign's plist reader and writer, XML and DER")
+def c_ent_escape(p):
+    write(p, base_files())
+    with open(p[:-4] + ".entitlements.plist", "wb") as f:
+        plistlib.dump({"keychain-access-groups": [ESCAPE_GROUP], "get-task-allow": False}, f)
 
 
 def c_big(p):

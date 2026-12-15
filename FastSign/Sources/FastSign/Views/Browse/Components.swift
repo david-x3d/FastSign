@@ -196,18 +196,12 @@ struct BestPickCard: View {
                 IconField(palette: palette)
                 LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "asterisk").font(.system(size: 13, weight: .bold))
-                        Text("Best Pick")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    // The section is already titled Best Picks: the card carries only my line, if any.
                     if let note = BestPickNotes.byBundleID[build.bundleID.lowercased()] {
                         Text(note)
                             .font(.title2.bold())
                             .foregroundStyle(.white)
                             .lineLimit(2)
-                            .padding(.top, 4)
                     }
                     Spacer(minLength: 12)
                     AppIcon(url: build.iconURL, size: 96)
@@ -247,7 +241,7 @@ struct CardGetButton: View {
             Group {
                 switch state {
                 case .progress(let p):
-                    ProgressRing(progress: p, size: 26, lineWidth: 3)
+                    ProgressRing(progress: p, size: 24, lineWidth: 3)
                 case .update: Text("Update")
                 case .open: Text("Open")
                 default: Text("Get")
@@ -255,13 +249,43 @@ struct CardGetButton: View {
             }
             .font(.headline)
             .foregroundStyle(.white)
-            .frame(minWidth: 86, minHeight: 38)
-            .padding(.horizontal, 4)
-            .contentShape(Capsule())
+            .frame(minWidth: 56, minHeight: 24)
+            .contentTransition(.opacity)
         }
-        .buttonStyle(.plain)
-        .glassCapsule()
+        .glassAction()
         .disabled(state == .blocked)
         .animation(Theme.morph, value: state)
+    }
+}
+
+// MARK: - Skeletons (instead of spinners)
+
+/// A placeholder app row: same metrics as AppRow, redacted.
+struct SkeletonRow: View {
+    var body: some View {
+        AppRow(iconURL: nil, title: "Placeholder app", subtitle: "Build 1.0") { EmptyView() }
+            .redacted(reason: .placeholder)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Browse while the first feed is on its way: a card and a few rows in the real layout.
+struct BrowseSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: "Best Picks").unredacted().padding(.bottom, 12)
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .fill(Theme.card)
+                .frame(height: 312)
+                .padding(.trailing, 28)
+                .padding(.horizontal, Theme.margin)
+                .padding(.bottom, Theme.groupGap)
+            SectionHeader(title: "Trending").unredacted().padding(.bottom, 4)
+            VStack(spacing: 0) { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
+                .padding(.horizontal, Theme.margin)
+        }
+        .redacted(reason: .placeholder)
+        .padding(.top, 8)
+        .accessibilityLabel("Loading")
     }
 }

@@ -11,48 +11,68 @@ struct InspectorSheet: View {
     @State private var checked = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                FactStrip(facts: [
-                    .init(label: "Version", value: inspection.version),
-                    .init(label: "Needs iOS", value: inspection.minimumOS),
-                    .init(label: "Size", value: Fmt.size(inspection.sizeBytes)),
-                    .init(label: "Encrypted", value: inspection.encrypted ? "Yes" : "No", mono: false),
-                ], fill: Theme.raised)
-                .padding(.top, 20)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    FactStrip(facts: facts, fill: Theme.raised)
+                        .padding(.top, 20)
 
-                if !inspection.injectedLibraries.isEmpty {
-                    group(title: "Injected", items: inspection.injectedLibraries, mono: true)
-                }
-                if !inspection.extensions.isEmpty {
-                    group(title: "Extensions", items: inspection.extensions.map(Self.extensionName), mono: false)
-                }
+                    preflight.padding(.top, 16)
 
-                if checked, !checks.isEmpty {
-                    Text(checks.worst == .blocker ? "Can't install yet" : "Checks")
-                        .font(.headline)
-                        .padding(.top, 24)
-                    PreflightTable(checks: checks)
+                    if !inspection.injectedLibraries.isEmpty {
+                        group(title: "Injected", items: inspection.injectedLibraries, mono: true)
+                    }
+                    if !inspection.extensions.isEmpty {
+                        group(title: "Extensions", items: inspection.extensions.map(Self.extensionName), mono: false)
+                    }
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 12)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom) { actions }
-        .overlay(alignment: .topTrailing) {
-            GlassIconButton(systemImage: "xmark", label: "Close") { dismiss() }
-                .padding(16)
+            .scrollBounceBehavior(.basedOnSize)
+            .modifier(BottomBar { actions })
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { CloseButton { dismiss() } }
+            }
         }
         .presentationDetents([.large])
-        .presentationDragIndicator(.hidden)
-        .presentationBackground(Theme.card)
         .task {
             let r = await model.engine.preflight(inspection, sizeBytes: inspection.sizeBytes,
                                                  minimumOS: inspection.minimumOS, bundleID: inspection.bundleID)
             withAnimation(Theme.smooth) { checks = r; checked = true }
+        }
+    }
+
+    private var facts: [FactStrip.Fact] {
+        var f: [FactStrip.Fact] = [.init(label: "Version", value: inspection.version)]
+        if !inspection.minimumOS.isEmpty { f.append(.init(label: "Needs iOS", value: inspection.minimumOS)) }
+        if inspection.sizeBytes > 0 { f.append(.init(label: "Size", value: Fmt.size(inspection.sizeBytes))) }
+        return f
+    }
+
+    private var attentionChecks: [PreflightCheck] {
+        var a = checks.filter { $0.level == .warning || $0.level == .blocker }
+        if inspection.encrypted, !a.contains(where: { $0.id == "app.encrypted" }) {
+            a.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
+                                    level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
+        }
+        return a
+    }
+
+    /// Same rule as the app page: one line when all is well, rows only for what needs attention.
+    @ViewBuilder private var preflight: some View {
+        let attention = attentionChecks
+        if !attention.isEmpty {
+            PreflightTable(checks: attention)
+        } else {
+            Label("Ready to install", systemImage: "checkmark.circle.fill")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .redacted(reason: checked ? [] : .placeholder)
         }
     }
 
@@ -68,7 +88,7 @@ struct InspectorSheet: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
             }
-            Spacer(minLength: 52)
+            Spacer(minLength: 0)
         }
     }
 
@@ -97,24 +117,23 @@ struct InspectorSheet: View {
 
     private var actions: some View {
         let blocked = checks.worst == .blocker || inspection.encrypted
-        return VStack(spacing: 4) {
+        return VStack(spacing: 8) {
             PrimaryButton(title: "Install", enabled: checked && !blocked) {
                 model.installImported(local: local, inspection: inspection, secondCopy: false)
             }
             Button {
                 model.installImported(local: local, inspection: inspection, secondCopy: true)
             } label: {
-                Text("Install as Second Copy")
+                Text("Install Second Copy")
                     .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
+            .glassAction()
+            .controlSize(.large)
             .disabled(!checked || blocked)
-            .opacity(!checked || blocked ? 0.4 : 1)
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
-        .background(Theme.card)
     }
 
     /// "ShareExtension.appex" -> "Share Extension"
@@ -127,5 +146,18 @@ struct InspectorSheet: View {
             out.append(ch)
         }
         return out
+    }
+}
+
+/// A bottom action bar the content scrolls under: iOS 26's safe area bar (gets the scroll edge effect),
+/// a plain inset with a bar background before.
+struct BottomBar<Bar: View>: ViewModifier {
+    @ViewBuilder var bar: () -> Bar
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.safeAreaBar(edge: .bottom) { bar() }
+        } else {
+            content.safeAreaInset(edge: .bottom) { bar().background(.bar) }
+        }
     }
 }

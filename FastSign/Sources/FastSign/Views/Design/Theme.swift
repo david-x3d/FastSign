@@ -114,27 +114,36 @@ struct Squircle: Shape {
 
 // MARK: - Buttons
 
-/// The one lime action per screen: 50pt capsule, 17 semibold, black text.
+/// The one lime action per screen: full-width capsule, 17 semibold, black text.
+/// iOS 26: the system's prominent glass button tinted lime. 17 to 25: a solid lime capsule.
 struct PrimaryButton: View {
     let title: String
-    var systemImage: String? = nil
     var enabled = true
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Label {
+        if #available(iOS 26, *) {
+            Button(action: action) {
                 Text(title)
-            } icon: {
-                if let systemImage { Image(systemName: systemImage) }
+                    .font(.headline)
+                    .foregroundStyle(enabled ? Color.black : Color.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 30)
             }
-            .labelStyle(.titleOnly)
-            .font(.headline)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .contentShape(Capsule())
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(Theme.lime)
+            .disabled(!enabled)
+        } else {
+            Button(action: action) {
+                Text(title)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(LimeCapsuleStyle(enabled: enabled))
+            .disabled(!enabled)
         }
-        .buttonStyle(LimeCapsuleStyle(enabled: enabled))
-        .disabled(!enabled)
     }
 }
 
@@ -176,50 +185,48 @@ struct GlassCapsule: ViewModifier {
     }
 }
 
-struct GlassCircle: ViewModifier {
+extension View {
+    func glassCapsule(interactive: Bool = true) -> some View { modifier(GlassCapsule(interactive: interactive)) }
+}
+
+/// A secondary capsule action: system glass on iOS 26, a quiet capsule before.
+struct GlassAction: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            content.glassEffect(.regular.interactive(), in: .circle)
+            content.buttonStyle(.glass).buttonBorderShape(.capsule)
         } else {
-            content.background(.ultraThinMaterial, in: Circle())
+            content.buttonStyle(LegacyGlassStyle())
         }
+    }
+}
+
+private struct LegacyGlassStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 16)
+            .frame(minHeight: 36)
+            .background(.ultraThinMaterial, in: Capsule())
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(Theme.snappy, value: configuration.isPressed)
     }
 }
 
 extension View {
-    func glassCapsule(interactive: Bool = true) -> some View { modifier(GlassCapsule(interactive: interactive)) }
-    func glassCircle() -> some View { modifier(GlassCircle()) }
+    func glassAction() -> some View { modifier(GlassAction()) }
 }
 
-/// Glass controls that sit together merge and morph as one layer on iOS 26.
-struct GlassGroup<Content: View>: View {
-    var spacing: CGFloat = 12
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        if #available(iOS 26, *) {
-            GlassEffectContainer(spacing: spacing) { content() }
-        } else {
-            content()
-        }
-    }
-}
-
-/// A round glass icon button (close, back, share) for full-screen surfaces without a navigation bar.
-struct GlassIconButton: View {
-    let systemImage: String
-    var label: String
+/// Toolbar close: the system xmark glass button on iOS 26.
+struct CloseButton: View {
+    var systemImage = "xmark"
+    var label = "Close"
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+        if #available(iOS 26, *), systemImage == "xmark" {
+            Button(role: .close, action: action)
+        } else {
+            Button(action: action) { Image(systemName: systemImage) }
+                .accessibilityLabel(label)
         }
-        .buttonStyle(.plain)
-        .glassCircle()
-        .accessibilityLabel(label)
     }
 }
 

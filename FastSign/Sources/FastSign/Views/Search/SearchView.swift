@@ -5,23 +5,24 @@ struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var results: [AppGroup] = []
+    @State private var searched = ""
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    EmptyState(title: "Search every source",
-                               message: model.catalogue.groups.isEmpty
-                                   ? "Loading the catalogue."
-                                   : "\(Fmt.count(model.catalogue.groups.count)) apps, \(Fmt.count(model.catalogue.buildCount)) builds.")
-                        .padding(.top, 140)
+                if trimmed.isEmpty {
+                    suggestions
+                } else if results.isEmpty, searched == trimmed {
+                    ContentUnavailableView.search(text: trimmed)
+                        .padding(.top, 80)
                 } else if results.isEmpty {
-                    EmptyState(title: "No results", message: model.catalogue.fullyLoaded ? nil : "Still loading the full catalogue.")
-                        .padding(.top, 140)
+                    skeleton
                 } else {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(results.enumerated()), id: \.element.id) { i, group in
-                            row(group, last: i == results.count - 1)
+                        ForEach(results) { group in
+                            row(group, last: group.id == results.last?.id)
                         }
                     }
                     .padding(.horizontal, Theme.margin)
@@ -34,12 +35,50 @@ struct SearchView: View {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
-            .task(id: "\(query)|\(model.catalogue.buildCount)") {
+            .task(id: "\(trimmed)|\(model.catalogue.buildCount)") {
+                let q = trimmed
+                guard !q.isEmpty else { results = []; searched = ""; return }
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled else { return }
-                results = model.catalogue.search(query)
+                results = model.catalogue.search(q)
+                searched = q
             }
         }
+    }
+
+    /// Before typing: what people are getting right now, so the tab is never a blank page.
+    @ViewBuilder private var suggestions: some View {
+        let items = model.catalogue.trending.prefix(8).filter { $0.build != nil }
+        if items.isEmpty {
+            skeleton
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionHeader(title: "Trending").padding(.bottom, 4)
+                LazyVStack(spacing: 0) {
+                    ForEach(items) { item in
+                        if let build = item.build {
+                            NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
+                                AppRow(iconURL: build.iconURL,
+                                       title: model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
+                                       subtitle: model.catalogue.variant(of: build) ?? build.version,
+                                       showsSeparator: item.id != items.last?.id) {
+                                    RowGetButton(build: build)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.margin)
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private var skeleton: some View {
+        VStack(spacing: 0) { ForEach(0..<6, id: \.self) { _ in SkeletonRow() } }
+            .padding(.horizontal, Theme.margin)
+            .padding(.top, 8)
     }
 
     private func row(_ group: AppGroup, last: Bool) -> some View {

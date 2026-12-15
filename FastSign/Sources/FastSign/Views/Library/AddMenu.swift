@@ -8,7 +8,7 @@ struct AddMenu: View {
 
     var body: some View {
         Menu {
-            Button("Open an IPA", systemImage: "doc.badge.plus") { pickingIPA = true }
+            Button("Open IPA", systemImage: "doc.badge.plus") { pickingIPA = true }
             Button("Add Certificate", systemImage: "checkmark.seal") { model.showCertificateSheet = true }
             Button("Add Source", systemImage: "plus.circle") { addingSource = true }
         } label: {
@@ -51,7 +51,7 @@ struct AddSourceSheet: View {
                     if let error {
                         Text(error).foregroundStyle(Theme.failure)
                     } else {
-                        Text("Any AltStore-format source. Its apps show up in Search and in each app's builds.")
+                        Text("Any AltStore-format source.")
                     }
                 }
             }

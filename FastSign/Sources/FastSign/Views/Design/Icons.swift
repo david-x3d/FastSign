@@ -19,6 +19,30 @@ final class IconStore {
 
     func cached(_ url: URL) -> UIImage? { images.object(forKey: url as NSURL) }
 
+    // Icons that arrive as PNG data (library records, imported IPAs): decoded once, off the main thread.
+    private let dataImages = NSCache<NSNumber, UIImage>()
+    private var dataPalettes: [Int: IconPalette] = [:]
+
+    func cached(data: Data) -> UIImage? { dataImages.object(forKey: NSNumber(value: data.hashValue)) }
+
+    func image(data: Data) async -> UIImage? {
+        let key = data.hashValue
+        if let hit = dataImages.object(forKey: NSNumber(value: key)) { return hit }
+        guard let image = await Task.detached(priority: .utility, operation: { IconStore.decode(data) }).value
+        else { return nil }
+        dataImages.setObject(image, forKey: NSNumber(value: key))
+        return image
+    }
+
+    func palette(data: Data) async -> IconPalette? {
+        let key = data.hashValue
+        if let hit = dataPalettes[key] { return hit }
+        guard let image = await image(data: data) else { return nil }
+        let palette = IconPalette(image: image)
+        dataPalettes[key] = palette
+        return palette
+    }
+
     func image(_ url: URL) async -> UIImage? {
         if let hit = images.object(forKey: url as NSURL) { return hit }
         if let task = inflight[url] { return await task.value }
@@ -164,14 +188,18 @@ struct AppIcon: View {
         .accessibilityHidden(true)
         .task(id: url) { await load() }
         .onAppear {
-            if image == nil, let url, let hit = IconStore.shared.cached(url) { image = hit }
+            guard image == nil else { return }
+            if let data { image = IconStore.shared.cached(data: data) }
+            else if let url { image = IconStore.shared.cached(url) }
         }
     }
 
     private func load() async {
-        if let data, let img = UIImage(data: data) {
+        if let data {
+            guard let img = await IconStore.shared.image(data: data) else { return }
+            let pal = await IconStore.shared.palette(data: data)
             image = img
-            plate = IconPalette(image: img).hasTransparentCorners
+            plate = pal?.hasTransparentCorners ?? false
             return
         }
         guard let url else { return }
@@ -194,8 +222,9 @@ struct PaletteReader<Content: View>: View {
     var body: some View {
         content(palette)
             .task(id: url) {
-                if let data, let img = UIImage(data: data) {
-                    palette = IconPalette(image: img)
+                if let data {
+                    let p = await IconStore.shared.palette(data: data)
+                    withAnimation(Theme.smooth) { palette = p }
                 } else if let url {
                     let p = await IconStore.shared.palette(url)
                     withAnimation(Theme.smooth) { palette = p }
@@ -205,6 +234,7 @@ struct PaletteReader<Content: View>: View {
 }
 
 /// The icon colour as a soft glow into the canvas: radial, no hard gradient seams, never neon.
+/// Eased stops instead of a blur: a full-screen blur re-rasterises whenever the height animates.
 struct IconGlow: View {
     let palette: IconPalette?
     var height: CGFloat = 520
@@ -214,13 +244,15 @@ struct IconGlow: View {
         let c = (palette ?? .neutral).dominant.field(maxBrightness: scheme == .dark ? 0.62 : 0.9)
         ZStack(alignment: .top) {
             Theme.canvas
-            RadialGradient(colors: [c.color.opacity(scheme == .dark ? 0.85 : 0.35),
-                                    c.color.opacity(scheme == .dark ? 0.35 : 0.12),
-                                    .clear],
-                           center: .init(x: 0.5, y: 0.05),
-                           startRadius: 0, endRadius: height)
+            let k = scheme == .dark ? 1.0 : 0.4
+            RadialGradient(stops: [
+                .init(color: c.color.opacity(0.85 * k), location: 0),
+                .init(color: c.color.opacity(0.6 * k), location: 0.25),
+                .init(color: c.color.opacity(0.3 * k), location: 0.55),
+                .init(color: c.color.opacity(0.1 * k), location: 0.8),
+                .init(color: .clear, location: 1),
+            ], center: .init(x: 0.5, y: 0.05), startRadius: 0, endRadius: height)
                 .frame(height: height * 1.4)
-                .blur(radius: 30)
         }
         .ignoresSafeArea()
         .animation(Theme.smooth, value: palette)

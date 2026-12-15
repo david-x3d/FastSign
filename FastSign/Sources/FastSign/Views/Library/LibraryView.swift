@@ -12,8 +12,6 @@ struct LibraryView: View {
                         .padding(.bottom, Theme.groupGap)
                     certificate
                         .padding(.bottom, Theme.groupGap)
-                    sources
-                        .padding(.bottom, Theme.groupGap)
                     settings
                 }
                 .padding(.top, 8)
@@ -39,7 +37,7 @@ struct LibraryView: View {
                                 titleVisibility: .visible, presenting: confirmForget) { app in
                 Button("Remove", role: .destructive) { model.removeRecord(app) }
             } message: { _ in
-                Text("This only removes FastSign's record. Delete the app itself from the Home Screen.")
+                Text("The app stays on your Home Screen.")
             }
         }
     }
@@ -49,13 +47,13 @@ struct LibraryView: View {
     @ViewBuilder private var apps: some View {
         SectionHeader(title: "Apps").padding(.bottom, 4)
         if model.library.isEmpty {
-            Text("Apps you get with FastSign show up here, with updates from every source.")
+            Text("Apps you get show up here.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Theme.margin)
                 .padding(.top, 4)
         } else {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(model.library.enumerated()), id: \.element.id) { i, app in
                     libraryRow(app, last: i == model.library.count - 1)
                 }
@@ -68,7 +66,7 @@ struct LibraryView: View {
         let update = model.update(for: app)
         let subtitle: String = {
             if let update {
-                return model.updateKeepsData(app) ? "\(update.version) available, keeps your data" : "\(update.version) available"
+                return model.updateKeepsData(app) ? "\(update.version), keeps your data" : update.version
             }
             return [app.variant, app.version].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
         }()
@@ -96,67 +94,63 @@ struct LibraryView: View {
     // MARK: Certificate
 
     @ViewBuilder private var certificate: some View {
-        NavigationLink(value: "certificate") { SectionHeader(title: "Certificate", chevron: true) }
-            .buttonStyle(.plain)
-            .padding(.bottom, 8)
-        if let c = model.activeCertificate {
-            NavigationLink(value: "certificate") { CertificateCard(certificate: c) }
-                .buttonStyle(PressScale())
-                .padding(.horizontal, Theme.margin)
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Add your certificate to install apps. It stays on this iPhone.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button("Add Certificate") { model.showCertificateSheet = true }
-                    .buttonStyle(RowButtonStyle())
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .padding(.horizontal, Theme.margin)
-        }
-    }
-
-    // MARK: Sources
-
-    @ViewBuilder private var sources: some View {
-        NavigationLink(value: ListRoute.sources) { SectionHeader(title: "Sources", chevron: true) }
-            .buttonStyle(.plain)
-            .padding(.bottom, 8)
-        VStack(spacing: 0) {
-            sourceRow(name: "FastSign", detail: model.catalogue.fullyLoaded ? "\(Fmt.count(model.catalogue.fastSignAppCount)) apps" : "",
-                      last: model.catalogue.sources.isEmpty)
-            ForEach(Array(model.catalogue.sources.enumerated()), id: \.element.id) { i, s in
-                sourceRow(name: s.name, detail: "\(Fmt.count(s.appCount)) apps", last: i == model.catalogue.sources.count - 1)
+        SectionHeader(title: "Certificate").padding(.bottom, 8)
+        Group {
+            if let c = model.activeCertificate {
+                NavigationLink(value: "certificate") { CertificateCard(certificate: c, compact: true) }
+                    .buttonStyle(PressScale())
+            } else {
+                HStack {
+                    Text("None yet").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Add") { model.showCertificateSheet = true }
+                        .buttonStyle(RowButtonStyle())
+                }
+                .padding(.horizontal, 20)
+                .frame(minHeight: 64)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
         }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .padding(.horizontal, Theme.margin)
     }
 
-    private func sourceRow(name: String, detail: String, last: Bool) -> some View {
-        HStack {
-            Text(name).lineLimit(1)
-            Spacer()
-            Text(detail).font(Mono.font(.body)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 20)
-        .frame(minHeight: 50)
-        .overlay(alignment: .bottom) {
-            if !last { Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 20) }
-        }
-    }
+    // MARK: Settings (sources and appearance in one group)
 
-    // MARK: Settings
-
-    @ViewBuilder private var settings: some View {
-        SectionHeader(title: "Appearance").padding(.bottom, 8)
-        Picker("Appearance", selection: Binding(get: { model.prefs.appearance },
-                                                set: { v in model.updatePrefs { $0.appearance = v } })) {
-            ForEach(Preferences.Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
+    private var settings: some View {
+        VStack(spacing: 0) {
+            NavigationLink(value: ListRoute.sources) {
+                HStack {
+                    Text("Sources")
+                    Spacer()
+                    Text(Fmt.count(model.catalogue.sources.count + 1))
+                        .font(Mono.font(.body))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 20)
+                .frame(minHeight: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 20)
+            HStack {
+                Text("Appearance")
+                Spacer()
+                Picker("Appearance", selection: Binding(get: { model.prefs.appearance },
+                                                        set: { v in model.updatePrefs { $0.appearance = v } })) {
+                    ForEach(Preferences.Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .tint(.secondary)
+            }
+            .padding(.leading, 20)
+            .padding(.trailing, 8)
+            .frame(minHeight: 50)
         }
-        .pickerStyle(.segmented)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .padding(.horizontal, Theme.margin)
     }
 }
@@ -190,7 +184,7 @@ struct SourcesView: View {
                 }
                 Button("Add Source") { adding = true }
             } footer: {
-                Text("Any AltStore-format source. Builds are grouped with FastSign's by bundle ID, so updates come from wherever is newest.")
+                Text("Any AltStore-format source.")
             }
         }
         .scrollContentBackground(.hidden)

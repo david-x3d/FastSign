@@ -9,6 +9,7 @@ struct AppPageView: View {
     @State private var checks: [PreflightCheck] = []
     @State private var checked = false
     @State private var showAllBuilds = false
+    @State private var showTitle = false
 
     private var group: AppGroup? { model.catalogue.group(for: route.groupKey) }
 
@@ -25,10 +26,10 @@ struct AppPageView: View {
             if let group, let build {
                 page(group: group, build: build)
             } else if model.catalogue.fullyLoaded {
-                EmptyState(title: "Not in your sources", message: "This app isn't in FastSign or any source you've added.")
+                EmptyState(title: "Not in your sources")
                     .frame(maxHeight: .infinity)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                heroSkeleton
             }
         }
         .background {
@@ -38,6 +39,17 @@ struct AppPageView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // The name joins the bar once the hero has scrolled away (iOS 18+).
+            ToolbarItem(placement: .principal) {
+                if let group {
+                    HStack(spacing: 8) {
+                        AppIcon(url: build?.iconURL ?? group.iconURL, size: 24)
+                        Text(group.name).font(.headline).lineLimit(1)
+                    }
+                    .opacity(showTitle ? 1 : 0)
+                    .accessibilityHidden(!showTitle)
+                }
+            }
             if let url = build?.appURL {
                 ToolbarItem(placement: .topBarTrailing) {
                     ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
@@ -57,13 +69,13 @@ struct AppPageView: View {
                         .padding(.horizontal, Theme.margin + 8)
                         .padding(.top, 20)
 
+                    preflight
+                        .padding(.horizontal, Theme.margin + 8)
+                        .padding(.top, 12)
+
                     FactStrip(facts: facts(build))
                         .padding(.horizontal, Theme.margin)
                         .padding(.top, 24)
-
-                    preflight
-                        .padding(.horizontal, Theme.margin)
-                        .padding(.top, Theme.groupGap)
 
                     let others = group.builds.filter { $0.id != build.id }
                     if !others.isEmpty {
@@ -79,6 +91,7 @@ struct AppPageView: View {
                 .padding(.bottom, 40)
             }
             .scrollIndicators(.hidden)
+            .modifier(TitleOnScroll(show: $showTitle, threshold: 200))
         }
         .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") {
             checked = false
@@ -135,29 +148,42 @@ struct AppPageView: View {
 
     // MARK: Pre-flight (Instrument table)
 
+    /// Checks that need the user: warnings and blockers only. Everything fine collapses to one line.
+    private var attention: [PreflightCheck] {
+        checks.filter { $0.level == .warning || $0.level == .blocker }
+    }
+
     @ViewBuilder private var preflight: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(preflightTitle)
-                .font(.title2.bold())
-                .contentTransition(.opacity)
-            if checked {
-                PreflightTable(checks: checks)
+        Group {
+            if checked, !attention.isEmpty {
+                PreflightTable(checks: attention)
                     .transition(.opacity)
             } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 88)
+                Label("Ready to install", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .redacted(reason: checked ? [] : .placeholder)
+                    .transition(.opacity)
             }
         }
         .sensoryFeedback(trigger: checks.worst == .blocker && checked) { _, blocked in blocked ? .warning : nil }
     }
 
-    private var preflightTitle: String {
-        guard checked else { return "Checking" }
-        switch checks.worst {
-        case .blocker: return "Can't install yet"
-        case .warning: return "Before you install"
-        default: return "Ready to install"
+    private var heroSkeleton: some View {
+        VStack(spacing: 6) {
+            Squircle().fill(Theme.raised).frame(width: 112, height: 112).padding(.bottom, 10)
+            Text("App name").font(.title.bold())
+            Text("Build 1.0").font(.body).foregroundStyle(.secondary)
+            Capsule().fill(Theme.raised).frame(height: 50)
+                .padding(.horizontal, 8)
+                .padding(.top, 20)
+            Spacer()
         }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 8)
+        .redacted(reason: .placeholder)
+        .accessibilityLabel("Loading")
     }
 
     // MARK: Other builds
@@ -233,7 +259,7 @@ struct PrimaryGetButton: View {
             case .blocked:
                 VStack(spacing: 8) {
                     PrimaryButton(title: "Get", enabled: false) {}
-                    Text("Another app is installing.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Another install is running").font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -250,6 +276,7 @@ struct PrimaryGetButton: View {
 }
 
 /// A 50pt capsule that fills with lime. Text is black over lime and primary over the track.
+/// The track is the same glass as the Get button it replaces, so Get reads as filling up in place.
 struct ProgressCapsule: View {
     var progress: Double
     var label: String
@@ -258,7 +285,7 @@ struct ProgressCapsule: View {
         GeometryReader { geo in
             let w = max(50, geo.size.width * progress)
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.raised)
+                Color.clear.glassCapsule(interactive: false)
                 content.foregroundStyle(.primary)
                 Capsule().fill(Theme.lime).frame(width: w)
                 content.foregroundStyle(.black)
@@ -280,5 +307,23 @@ struct ProgressCapsule: View {
                 .contentTransition(.numericText(value: progress))
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Flips `show` once the scroll offset passes `threshold` (iOS 18+; earlier systems keep the bar empty).
+struct TitleOnScroll: ViewModifier {
+    @Binding var show: Bool
+    var threshold: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top > threshold
+            } action: { _, past in
+                withAnimation(.smooth(duration: 0.25)) { show = past }
+            }
+        } else {
+            content
+        }
     }
 }

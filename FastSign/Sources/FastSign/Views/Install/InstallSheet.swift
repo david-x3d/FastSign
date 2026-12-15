@@ -9,18 +9,47 @@ struct InstallSheet: View {
 
     var body: some View {
         let phase = session.isDone ? 2 : (session.failure != nil ? 1 : 0)
-        ZStack {
-            PaletteReader(url: session.request.iconURL, data: session.request.iconPNG) { palette in
-                IconGlow(palette: palette, height: phase == 2 ? 760 : 460)
+        NavigationStack {
+            ZStack {
+                PaletteReader(url: session.request.iconURL, data: session.request.iconPNG) { palette in
+                    IconGlow(palette: palette, height: phase == 2 ? 760 : 460)
+                }
+                switch phase {
+                case 2: DoneView(session: session).transition(.opacity)
+                case 1: FailureView(session: session).transition(.opacity)
+                default: RunningView(session: session).transition(.opacity)
+                }
             }
-            switch phase {
-            case 2: DoneView(session: session).transition(.opacity)
-            case 1: FailureView(session: session).transition(.opacity)
-            default: RunningView(session: session).transition(.opacity)
+            .animation(Theme.smooth, value: phase)
+            // System bar buttons: Liquid Glass on iOS 26, plain bar items before.
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if phase == 0 {
+                        CloseButton(systemImage: "chevron.down", label: "Hide") { model.showInstallSheet = false }
+                    } else {
+                        CloseButton { model.dismissSession() }
+                    }
+                }
+                if phase == 0, session.canCancel {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Cancel") { model.cancel() }
+                    }
+                }
             }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .animation(Theme.smooth, value: phase)
         .statusBarHidden(false)
+    }
+}
+
+private extension InstallSession {
+    /// Cancel only makes sense before Apple's prompt: after that iOS owns the install.
+    var canCancel: Bool {
+        switch stage {
+        case .queued, .downloading, .preparing, .signing, .verifying: true
+        default: false
+        }
     }
 }
 
@@ -33,15 +62,14 @@ private struct RunningView: View {
     var body: some View {
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: 0) {
-                topBar
-                header.padding(.top, 12)
+                header.padding(.top, 4)
                 figure.padding(.top, 8)
                 bar.padding(.top, 8)
                 // Apple's alert sits around the vertical centre: leave it alone, point nothing at it.
                 Color.clear.frame(height: max(190, geo.size.height * 0.27))
                 steps
                 if session.isFirstInstall {
-                    Text("Apple's prompt names \u{201C}fastsign.dev\u{201D}: that's where FastSign hands the app to iOS.")
+                    Text("\u{201C}fastsign.dev\u{201D} in Apple's prompt is FastSign.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.top, 16)
@@ -50,35 +78,6 @@ private struct RunningView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Theme.margin + 4)
-        }
-    }
-
-    private var topBar: some View {
-        GlassGroup { topBarContent }
-    }
-
-    private var topBarContent: some View {
-        HStack {
-            GlassIconButton(systemImage: "chevron.down", label: "Hide") { model.showInstallSheet = false }
-            Spacer()
-            if canCancel {
-                Button("Cancel") { model.cancel() }
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 16)
-                    .frame(height: 44)
-                    .glassCapsule()
-                    .transition(.opacity)
-            }
-        }
-        .padding(.top, 8)
-        .animation(Theme.smooth, value: canCancel)
-    }
-
-    private var canCancel: Bool {
-        switch session.stage {
-        case .queued, .downloading, .preparing, .signing, .verifying: true
-        default: false
         }
     }
 
@@ -187,12 +186,6 @@ private struct DoneView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                GlassIconButton(systemImage: "xmark", label: "Close") { model.dismissSession() }
-                Spacer()
-            }
-            .padding(.top, 8)
-
             Spacer()
             VStack(spacing: 8) {
                 AppIcon(url: session.request.iconURL, data: session.request.iconPNG, size: 120)
@@ -202,26 +195,17 @@ private struct DoneView: View {
                     .font(.title.bold())
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                Text("On your Home Screen")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, Theme.margin)
             Spacer()
 
-            VStack(spacing: 0) {
-                LeaderRow(label: "Signed on this iPhone", value: session.signSeconds.map(Fmt.seconds) ?? "") {
+            // One honest number: how long signing took on this iPhone.
+            if let seconds = session.signSeconds {
+                LeaderRow(label: "Signed on this iPhone", value: Fmt.seconds(seconds)) {
                     Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
                 }
-                Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5)
-                LeaderRow(label: session.downloaded ? "Downloaded and installed" : "Installed",
-                          value: Fmt.size(session.request.sizeBytes ?? session.downloadTotal)) {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
-                }
+                .padding(.horizontal, 4)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 4)
-            .background(Theme.card.opacity(0.9), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
 
             PrimaryButton(title: "Open") {
                 model.open(session.request.options.bundleID ?? session.request.bundleID)
@@ -245,12 +229,6 @@ private struct FailureView: View {
     var body: some View {
         let failure = session.failure ?? InstallFailure(title: "Something went wrong", reason: "", action: nil, log: "")
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                GlassIconButton(systemImage: "xmark", label: "Close") { model.dismissSession() }
-                Spacer()
-            }
-            .padding(.top, 8)
-
             Spacer()
             VStack(alignment: .leading, spacing: 10) {
                 AppIcon(url: session.request.iconURL, data: session.request.iconPNG, size: 64)
@@ -269,22 +247,6 @@ private struct FailureView: View {
                         .padding(.top, 4)
                 }
             }
-            .padding(.bottom, 28)
-
-            VStack(spacing: 0) {
-                ForEach(InstallSession.Step.allCases, id: \.self) { step in
-                    let state = session.state(of: step)
-                    let failedHere = step == session.failedStep
-                    LeaderRow(label: label(step, failedHere: failedHere), value: state == .done ? session.value(for: step) : "",
-                              emphasised: failedHere, dimmed: state == .waiting && !failedHere) {
-                        if state == .done {
-                            Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
-                        } else if failedHere {
-                            Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.failure)
-                        }
-                    }
-                }
-            }
             Spacer()
 
             PrimaryButton(title: buttonTitle(failure)) { model.retry() }
@@ -294,11 +256,12 @@ private struct FailureView: View {
             } label: {
                 Text(copied ? "Copied" : "Copy Log")
                     .font(.body.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .frame(maxWidth: .infinity)
                     .contentTransition(.opacity)
             }
-            .buttonStyle(.plain)
-            .padding(.top, 4)
+            .glassAction()
+            .controlSize(.large)
+            .padding(.top, 8)
             .padding(.bottom, 8)
             .sensoryFeedback(.success, trigger: copied)
         }
@@ -310,13 +273,5 @@ private struct FailureView: View {
     private func buttonTitle(_ f: InstallFailure) -> String {
         if let a = f.action, isRetry(a) { return a }
         return "Try Again"
-    }
-
-    private func label(_ step: InstallSession.Step, failedHere: Bool) -> String {
-        switch step {
-        case .sign: return failedHere ? "Signing on iPhone" : "Signed on iPhone"
-        case .approve: return "Tap Install in Apple's prompt"
-        case .install: return "Installing to Home Screen"
-        }
     }
 }

@@ -187,7 +187,7 @@ final class InstallSession: Identifiable {
         switch step {
         case .download: "Download"
         case .prepare: "Prepare"
-        case .sign: "Sign on this iPhone"
+        case .sign: "Sign on this \(Device.name)"
         case .verify: "Verify"
         case .approve: "Apple's prompt"
         case .install: "Install"
@@ -224,7 +224,7 @@ final class InstallSession: Identifiable {
         case .queued: "Getting ready"
         case .downloading: "Downloading"
         case .preparing: "Preparing"
-        case .signing: "Signing on this iPhone"
+        case .signing: "Signing on this \(Device.name)"
         case .verifying: "Checking the signature"
         case .waitingForApproval: "Tap Install in Apple's prompt"
         case .installing: "Installing to Home Screen"
@@ -308,8 +308,8 @@ final class InstallSession: Identifiable {
             switch stage {
             case .queued: return "Getting ready"
             case .downloading: return "Downloading"
-            case .preparing, .signing, .verifying: return "Signing on iPhone"
-            default: return "Signed on iPhone"
+            case .preparing, .signing, .verifying: return "Signing on \(Device.name)"
+            default: return "Signed on \(Device.name)"
             }
         case .approve: return "Tap Install in Apple's prompt"
         case .install:

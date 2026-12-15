@@ -60,7 +60,7 @@ struct CertificateCard: View {
             } else {
                 VStack(spacing: 0) {
                     LeaderRow(label: "Type", value: certificate.kind.title)
-                    LeaderRow(label: "This iPhone", value: deviceValue) {
+                    LeaderRow(label: "This \(Device.name)", value: deviceValue) {
                         if certificate.includesThisDevice == true {
                             Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
                         } else if certificate.includesThisDevice == false {
@@ -96,7 +96,7 @@ struct CertificateCard: View {
     /// The one thing worth flagging in Library, if any.
     private var problem: String? {
         if certificate.revoked == true { return "Revoked" }
-        if certificate.includesThisDevice == false { return "This iPhone isn't in the profile" }
+        if certificate.includesThisDevice == false { return "This \(Device.name) isn't in the profile" }
         return nil
     }
 

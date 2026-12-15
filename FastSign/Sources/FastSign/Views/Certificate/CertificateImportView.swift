@@ -166,29 +166,29 @@ struct CertificateImportView: View {
     private var checks: [PassCheck]? {
         switch flow.phase {
         case .checking:
-            return [.running("Pair"), .running("This iPhone"), .running("Apple", "Asking"), .running("Expiry")]
+            return [.running("Pair"), .running("This \(Device.name)"), .running("Apple", "Asking"), .running("Expiry")]
         case .minted(let cert, _):
             let final: [PassCheck] = [
                 .passed("Pair", "Matches"),
-                cert.includesThisDevice == true ? .passed("This iPhone", "Included")
-                    : PassCheck(label: "This iPhone", word: "Unknown", state: .unknown),
+                cert.includesThisDevice == true ? .passed("This \(Device.name)", "Included")
+                    : PassCheck(label: "This \(Device.name)", word: "Unknown", state: .unknown),
                 cert.revoked == false ? .passed("Apple", "Valid")
                     : PassCheck(label: "Apple", word: "Unknown", state: .unknown),
                 .passed("Expiry", "\(Fmt.days(until: cert.expires)) days"),
             ]
-            let running: [PassCheck] = [.running("Pair"), .running("This iPhone"), .running("Apple", "Asking"),
+            let running: [PassCheck] = [.running("Pair"), .running("This \(Device.name)"), .running("Apple", "Asking"),
                                         .running("Expiry")]
             return (0..<4).map { $0 < mint.resolved ? final[$0] : running[$0] }
         case .problem(let p):
             switch p.kind {
             case .deviceNotIncluded:
-                return [.passed("Pair", "Matches"), .failed("This iPhone", "Missing"), .skipped("Apple"), .skipped("Expiry")]
+                return [.passed("Pair", "Matches"), .failed("This \(Device.name)", "Missing"), .skipped("Apple"), .skipped("Expiry")]
             case .revoked:
-                return [.passed("Pair", "Matches"), .skipped("This iPhone"), .failed("Apple", "Revoked"), .skipped("Expiry")]
+                return [.passed("Pair", "Matches"), .skipped("This \(Device.name)"), .failed("Apple", "Revoked"), .skipped("Expiry")]
             case .certificateExpired, .profileExpired:
-                return [.passed("Pair", "Matches"), .skipped("This iPhone"), .skipped("Apple"), .failed("Expiry", "Ended")]
+                return [.passed("Pair", "Matches"), .skipped("This \(Device.name)"), .skipped("Apple"), .failed("Expiry", "Ended")]
             case .notYetValid:
-                return [.passed("Pair", "Matches"), .skipped("This iPhone"), .skipped("Apple"), .failed("Expiry", "Not yet")]
+                return [.passed("Pair", "Matches"), .skipped("This \(Device.name)"), .skipped("Apple"), .failed("Expiry", "Not yet")]
             default:
                 return nil
             }
@@ -271,7 +271,7 @@ struct CertificateImportView: View {
         let otherName = other.map { $0.kind == front.kind ? "the other one" : $0.kind.title } ?? "another"
         guard front.id == rec.id else { return "\(rec.kind.title) is the better fit. Tap it to switch back." }
         var why: [String] = []
-        if rec.includesThisDevice == true { why.append("includes this iPhone") }
+        if rec.includesThisDevice == true { why.append("includes this \(Device.name)") }
         if candidates.allSatisfy({ $0.expires <= rec.expires }) { why.append("lasts longest") }
         let lead = why.isEmpty ? "\(rec.kind.title) is the better fit."
             : "\(rec.kind.title) \(why.reversed().joined(separator: " and "))."
@@ -520,7 +520,7 @@ struct CertificateImportView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
-            CheckRecap(items: [("Pair", true), ("This iPhone", cert.includesThisDevice),
+            CheckRecap(items: [("Pair", true), ("This \(Device.name)", cert.includesThisDevice),
                                ("Apple", cert.revoked.map { !$0 }), ("Expiry", true)])
                 .padding(.top, 16)
             let notes = report.notes.filter { $0.kind != .otherPairs || !report.alternatives.isEmpty }.prefix(3)
@@ -583,7 +583,7 @@ struct CertificateImportView: View {
             }
         case .deviceNotIncluded:
             if let udid = flow.udid {
-                PrimaryButton(title: copiedID ? "Copied" : "Copy iPhone ID") {
+                PrimaryButton(title: copiedID ? "Copied" : "Copy \(Device.name) ID") {
                     UIPasteboard.general.string = udid
                     copiedID = true
                     Task {
@@ -591,7 +591,7 @@ struct CertificateImportView: View {
                         copiedID = false
                     }
                 }
-                .accessibilityHint("Copies this iPhone's ID to send to whoever made the profile")
+                .accessibilityHint("Copies this \(Device.name)'s ID to send to whoever made the profile")
                 secondary("Choose Other Files") { chooseAgain() }
             } else {
                 PrimaryButton(title: "Choose Other Files") { chooseAgain() }

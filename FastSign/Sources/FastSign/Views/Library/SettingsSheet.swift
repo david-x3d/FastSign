@@ -74,7 +74,7 @@ struct AboutView: View {
                     }
                 }
             } footer: {
-                Text("Apps are signed on this iPhone. Your certificate never leaves it.")
+                Text("Apps are signed on this \(Device.name). Your certificate never leaves it.")
             }
         }
         .listSectionSpacing(Theme.groupGap)

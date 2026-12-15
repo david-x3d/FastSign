@@ -139,7 +139,7 @@ struct BlockerLine: View {
 
     static func short(_ c: PreflightCheck) -> String {
         switch c.id {
-        case "cert.device": "This iPhone isn't in the certificate"
+        case "cert.device": "This \(Device.name) isn't in the certificate"
         case "cert.none": "No certificate yet"
         case "cert.expiry": "Certificate expired"
         case "cert.revoked": "Certificate revoked by Apple"

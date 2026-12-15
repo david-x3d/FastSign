@@ -48,7 +48,7 @@ enum PassStatus: Equatable {
         switch self {
         case .fine: nil
         case .ending: "Your apps stop opening when it ends."
-        case .notThisPhone: "This iPhone isn't in its profile."
+        case .notThisPhone: "This \(Device.name) isn't in its profile."
         case .ended: "It has ended, so its apps won't open."
         case .revoked: "Apple revoked it, so its apps won't open."
         }
@@ -189,7 +189,7 @@ struct CertificatePass: View {
         default:
             let ends = certificate.expires.formatted(date: .long, time: .omitted)
             return head + ", \(days) \(days == 1 ? "day" : "days") left, ends \(ends)"
-                + (status == .notThisPhone ? ", this iPhone isn't in its profile" : "")
+                + (status == .notThisPhone ? ", this \(Device.name) isn't in its profile" : "")
         }
     }
 }
@@ -254,7 +254,7 @@ struct EmptyPass: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("No certificate")
                 .font(.title2.bold())
-            Text("Add one to sign apps on this iPhone.")
+            Text("Add one to sign apps on this \(Device.name).")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 24)

@@ -190,6 +190,9 @@ private struct PadTabView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The tab bar is showing as the sidebar (reported by the tab content, which is where SwiftUI says it).
     @State private var sidebarShown = false
+    /// The sidebar category last open in a regular window. Kept apart from the selection because the TabView may
+    /// move its own selection off a sidebar-only tab as it turns compact, before onChange(of: sizeClass) runs.
+    @State private var openCategory: String?
 
     var body: some View {
         @Bindable var model = model
@@ -215,6 +218,8 @@ private struct PadTabView: View {
             .tabPlacement(.sidebarOnly)
         }
         .tabViewStyle(.sidebarAdaptable)
+        // Design A: the sidebar shows by default in a regular window (the user can still collapse it).
+        .defaultAdaptableTabBarPlacement(.sidebar)
         .modifier(MinimiseTabBar(inSidebar: sidebarShown))
         .tabViewSidebarBottomBar {
             if model.session != nil && !model.showInstallSheet {
@@ -224,20 +229,26 @@ private struct PadTabView: View {
                     .transition(.opacity)
             }
         }
+        .onChange(of: model.tab) { _, tab in
+            if case .category(let slug) = tab {
+                openCategory = slug
+            } else if sizeClass == .regular {
+                openCategory = nil     // left it from the sidebar, not by the window narrowing
+            }
+        }
         .onChange(of: sizeClass) { _, size in
             if size == .compact { foldCategoryIntoBrowse() }
         }
     }
 
-    /// Narrowed to compact with a sidebar category open: the phone has no sidebar, so Browse takes the category's
-    /// page and the app pages above it, and the tab bar shows Browse. Widening again leaves them on Browse.
+    /// Narrowed to compact with a sidebar category open: the phone has no sidebar, so the category's page and the
+    /// app pages above it go on top of Browse's stack, and the tab bar shows Browse. Widening leaves them there.
     private func foldCategoryIntoBrowse() {
-        guard case .category(let slug) = model.tab else { return }
-        var path = NavigationPath()
-        path.append(CategoryRoute(slug: slug))
-        for route in model.categoryPaths[slug] ?? [] { path.append(route) }
+        guard let slug = openCategory else { return }
+        openCategory = nil
+        model.browsePath.append(CategoryRoute(slug: slug))
+        for route in model.categoryPaths[slug] ?? [] { model.browsePath.append(route) }
         model.categoryPaths[slug] = nil
-        model.browsePath = path
         model.tab = .browse
     }
 }
@@ -269,9 +280,7 @@ private struct CategoryTab: View {
                 if model.catalogue.tabShelves.contains(where: { $0.id == next }) {
                     model.tab = .category(next)
                 } else {
-                    var path = NavigationPath()
-                    path.append(CategoryRoute(slug: next))
-                    model.browsePath = path
+                    model.browsePath.append(CategoryRoute(slug: next))
                     model.tab = .browse
                 }
             }

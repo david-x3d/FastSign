@@ -19,8 +19,12 @@ struct WindowDrop: ViewModifier {
 }
 
 enum DroppedFiles {
-    /// .ipa conforms to .zip in our type declarations; both are listed so either identification is taken.
-    static var types: [UTType] { [FileTypes.ipa, .zip, .pkcs12, FileTypes.mobileProvision] }
+    /// .ipa conforms to .zip in our type declarations; both are listed so either identification is taken. The
+    /// rest are the other certificate files opening accepts (.pem, .cer, ESign's .esigncert).
+    static var types: [UTType] {
+        [FileTypes.ipa, .zip, .pkcs12, FileTypes.mobileProvision, .x509Certificate]
+            + ["pem", "esigncert"].compactMap { UTType(filenameExtension: $0) }
+    }
 
     static let certificateExtensions: Set<String> = ["zip", "p12", "pfx", "mobileprovision", "esigncert", "pem", "cer"]
     static let appExtensions: Set<String> = ["ipa", "tipa"]

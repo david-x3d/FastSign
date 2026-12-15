@@ -1,0 +1,329 @@
+import Foundation
+
+// certcheck FIXTURES [--real DIR]
+// Runs every intake case against fixtures from gen-fixtures.py. --real DIR runs one real pair (cert.p12,
+// cert.mobileprovision, password.txt) and prints only pass/fail facts, never names, passwords or keys.
+
+let args = CommandLine.arguments
+guard args.count >= 2 else { print("usage: certcheck FIXTURES [--real DIR]"); exit(2) }
+let fx = URL(fileURLWithPath: args[1])
+let realDir = args.firstIndex(of: "--real").map { URL(fileURLWithPath: args[$0 + 1]) }
+
+func load(_ name: String) -> Data {
+    guard let d = try? Data(contentsOf: fx.appendingPathComponent(name)) else { fatalError("missing fixture \(name)") }
+    return d
+}
+let rootPEM = String(decoding: load("root.pem"), as: UTF8.self)
+let thisUDID = String(decoding: load("THIS_UDID"), as: UTF8.self)
+let here = DeviceContext(ownDevices: [thisUDID])
+
+nonisolated(unsafe) var passed = 0
+nonisolated(unsafe) var failed = 0
+func check(_ ok: Bool, _ what: String, _ detail: @autoclosure () -> String = "") {
+    if ok { passed += 1 } else { failed += 1; print("FAIL \(what) \(detail())") }
+}
+
+struct Run {
+    var analysis: CertificateIntake.Analysis
+    var decision: CertificateIntake.Decision
+}
+
+func intake(_ names: [String], typed: String? = nil, device: DeviceContext = here,
+            revocation: [String: CertificateIntake.Revocation] = [:], choice: String? = nil, skipLocked: Bool = false,
+            extra: [IntakeFile] = [], links: [String] = []) -> Run {
+    let files = names.map { IntakeFile(path: $0, data: load($0)) } + extra
+    let inputs = CertificateIntake.gather(files, linkPasswords: links)
+    let a = CertificateIntake.analyse(inputs, typed: typed, exportPassword: "export-test", trustRootPEM: rootPEM)
+    let ctx = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
+    return Run(analysis: a, decision: CertificateIntake.decide(a, ctx, choice: choice, skipLocked: skipLocked))
+}
+
+func describe(_ d: CertificateIntake.Decision) -> String {
+    switch d {
+    case .ready(let p, let f, let notes, let alts):
+        "ready(\(p.identity.info.commonName) / \(p.profile.profile.name), pw=\(f.password?.rawValue ?? "-"), notes=\(notes.map(\.kind.rawValue)), alts=\(alts.count))"
+    case .choose(let c, _): "choose(\(c.map(\.name)))"
+    case .problem(let p): "problem(\(p.kind.rawValue): \(p.message) | \(p.fix) | file=\(p.file ?? "-") canSkip=\(p.canSkip))"
+    }
+}
+
+@discardableResult
+func expectReady(_ name: String, _ r: Run, cn: String? = nil, profile: String? = nil,
+                 password: CertificateImportFound.PasswordSource? = nil, kind: Certificate.Kind? = nil,
+                 alternatives: Int? = nil, note: CertificateImportNote.Kind? = nil, noNote: CertificateImportNote.Kind? = nil,
+                 includes: Bool?? = nil) -> CertificateIntake.Pair? {
+    guard case .ready(let p, let f, let notes, let alts) = r.decision else {
+        check(false, name, describe(r.decision)); return nil
+    }
+    var ok = true
+    if let cn, !p.identity.info.commonName.contains(cn) { ok = false }
+    if let profile, p.profile.profile.name != profile { ok = false }
+    if let password, f.password != password { ok = false }
+    if let kind, p.profile.profile.kind(leafCommonName: p.identity.info.commonName) != kind { ok = false }
+    if let alternatives, alts.count != alternatives { ok = false }
+    if let note, !notes.contains(where: { $0.kind == note }) { ok = false }
+    if let noNote, notes.contains(where: { $0.kind == noNote }) { ok = false }
+    if let includes, here.includes(p.profile.profile) != includes { ok = false }
+    check(ok, name, describe(r.decision))
+    // Every opened identity re-exports to a p12 the export password opens (modern encryption, no RC2).
+    if case .opened = CertCrypto.open(p.identity.p12, password: "export-test", exportPassword: "x") {} else {
+        check(false, name + " re-export opens")
+    }
+    return p
+}
+
+func expectProblem(_ name: String, _ r: Run, _ kind: CertificateImportProblem.Kind, canSkip: Bool? = nil,
+                   contains: String? = nil) {
+    guard case .problem(let p) = r.decision else { check(false, name, describe(r.decision)); return }
+    var ok = p.kind == kind
+    if let canSkip, p.canSkip != canSkip { ok = false }
+    if let contains, !(p.message + " " + p.fix).contains(contains) { ok = false }
+    // House style: no em dashes, nothing empty.
+    if (p.title + p.message + p.fix).contains("\u{2014}") || p.title.isEmpty || p.message.isEmpty || p.fix.isEmpty { ok = false }
+    check(ok, name, describe(r.decision))
+}
+
+// MARK: Single files and pairs
+
+expectReady("p12 + profile, common password", intake(["distA_1.p12", "adhocA.mobileprovision"]),
+            cn: "Test Seller A", password: .common, kind: .adHoc, note: .passwordFound, includes: .some(true))
+expectProblem("p12 alone asks for the profile", intake(["distA_1.p12"]), .needsProfile, contains: "distA_1.p12")
+expectProblem("profile alone asks for the p12", intake(["adhocA.mobileprovision"]), .needsP12, contains: ".p12")
+expectProblem("locked p12 asks for password", intake(["distA_locked.p12", "adhocA.mobileprovision"]), .needsPassword,
+              canSkip: false)
+expectProblem("wrong typed password", intake(["distA_locked.p12", "adhocA.mobileprovision"], typed: "nope"), .wrongPassword)
+expectReady("right typed password", intake(["distA_locked.p12", "adhocA.mobileprovision"], typed: "zq9-unknown"),
+            password: .typed)
+expectProblem("locked p12 alone still asks for the profile", intake(["distA_locked.p12"]), .needsProfile)
+expectReady("legacy RC2-40 p12", intake(["distA_rc2.p12", "adhocA.mobileprovision"], typed: "rc2-secret"), password: .typed)
+expectReady("legacy 3DES p12", intake(["distA_3des.p12", "adhocA.mobileprovision"], typed: "3des-secret"))
+expectReady("empty password, development", intake(["devA_empty.p12", "devA.mobileprovision"]), kind: .development,
+            noNote: .passwordFound)
+expectReady("p12 without its chain", intake(["distA_nochain.p12", "adhocA.mobileprovision"]))
+expectReady("enterprise profile", intake(["distA_1.p12", "entA.mobileprovision"]), kind: .enterprise, includes: .some(true))
+expectReady("profile with two certificates", intake(["distA_1.p12", "twoCerts.mobileprovision"]))
+expectReady("lower-case UDID in profile", intake(["distA_1.p12", "adhocA_lower.mobileprovision"]), includes: .some(true))
+expectReady("PEM key + certificate", intake(["distA_bundle.pem", "adhocA.mobileprovision"]))
+expectProblem("encrypted PEM asks for password", intake(["distA_enc.pem", "adhocA.mobileprovision"]), .needsPassword)
+expectReady("encrypted PEM with password", intake(["distA_enc.pem", "adhocA.mobileprovision"], typed: "pem-secret"))
+expectReady("base64 p12 in a text file", intake(["distA_p12_base64.txt", "adhocA.mobileprovision"]))
+expectReady("password from a link", intake(["distA_locked.p12", "adhocA.mobileprovision"], links: ["zq9-unknown"]),
+            password: .link)
+expectReady("longest profile wins", intake(["distA_1.p12", "adhocA.mobileprovision", "adhocA_longer.mobileprovision"]),
+            profile: "adhocA_longer", alternatives: 1)
+
+// MARK: What's wrong with the pair
+
+expectProblem("p12 and profile don't match", intake(["distB_1.p12", "adhocA.mobileprovision"]), .mismatch,
+              contains: "different certificate")
+expectProblem("renewed certificate (same key)", intake(["distA_1.p12", "renewedA.mobileprovision"]), .mismatch,
+              contains: "older or newer copy")
+expectProblem("this iPhone not in profile", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
+              contains: "1 device")
+expectProblem("App Store profile", intake(["distA_1.p12", "storeA.mobileprovision"]), .appStoreProfile)
+expectProblem("macOS profile", intake(["distA_1.p12", "macA.mobileprovision"]), .wrongPlatform, contains: "OSX")
+expectProblem("unsigned profile", intake(["distA_1.p12", "unsignedA.mobileprovision"]), .profileNotFromApple)
+expectProblem("expired certificate", intake(["expired_1.p12", "expired.mobileprovision"]), .certificateExpired,
+              contains: "expired on")
+expectProblem("expired profile, live certificate", intake(["distA_1.p12", "expiredProfileA.mobileprovision"]),
+              .profileExpired, contains: "still valid")
+expectProblem("not yet valid", intake(["notyet_1.p12", "notyet.mobileprovision"]), .notYetValid)
+let distASHA = ZS.certInfo(load("distA.cer"))!.sha256
+let revokedAt = Date(timeIntervalSince1970: 1_780_000_000)
+expectProblem("revoked", intake(["distA_1.p12", "adhocA.mobileprovision"],
+                                revocation: [distASHA: .init(revoked: true, revokedAt: revokedAt)]), .revoked,
+              contains: "revoked this certificate on")
+expectReady("not revoked: no revocation note",
+            intake(["distA_1.p12", "adhocA.mobileprovision"], revocation: [distASHA: .init(revoked: false)]),
+            noNote: .revocationNotChecked)
+expectReady("revocation unknown never blocks", intake(["distA_1.p12", "adhocA.mobileprovision"]),
+            note: .revocationNotChecked)
+expectReady("device unknown never blocks", intake(["distA_1.p12", "excludedA.mobileprovision"], device: .unknown),
+            note: .deviceNotChecked)
+expectReady("expires soon note", intake(["soon_1.p12", "soon.mobileprovision"]), note: .expiresSoon)
+expectReady("single app ID note", intake(["distA_1.p12", "explicitA.mobileprovision"]), note: .singleAppProfile)
+
+// MARK: Broken files
+
+expectProblem("cert-only p12", intake(["certonly.p12", "adhocA.mobileprovision"]), .certificateWithoutKey)
+expectProblem("key doesn't match its certificate", intake(["mismatch.p12", "adhocA.mobileprovision"]), .damagedP12)
+expectProblem("random bytes named .p12", intake(["garbage.p12", "adhocA.mobileprovision"]), .damagedP12)
+expectProblem("random bytes named .mobileprovision", intake(["distA_1.p12", "garbage.mobileprovision"]), .damagedProfile)
+expectProblem("a photo", intake(["photo.jpg"]), .notACertificate)
+expectProblem("too large .p12",
+              intake([], extra: [IntakeFile(path: "huge.p12", data: Data(count: 600 << 10)),
+                                 IntakeFile(path: "a.mobileprovision", data: load("adhocA.mobileprovision"))]),
+              .tooLarge, contains: "huge.p12")
+
+// MARK: ZIPs
+
+expectReady("seller ZIP: dist + dev + password.txt + junk",
+            intake(["seller.zip"]), cn: "iPhone Distribution", password: .file, kind: .adHoc, alternatives: 1,
+            note: .otherPairs)
+expectReady("nested ZIP", intake(["nested.zip"]), cn: "iPhone Distribution", password: .file)
+expectReady(".esigncert (a ZIP)", intake(["pack.esigncert"]), password: .file)
+expectReady("RC2 pack, password in pw.txt", intake(["rc2_pack.zip"]), password: .file)
+expectReady("password in folder name", intake(["folder_hint.zip"]), password: .file)
+expectProblem("encrypted ZIP", intake(["encrypted.zip"]), .encryptedZip)
+expectProblem("ZIP with only a profile", intake(["profile_only.zip"]), .needsP12)
+expectProblem("ZIP with only a p12", intake(["p12_only.zip"]), .needsProfile)
+expectProblem("ZIP with nothing useful", intake(["junk.zip"]), .notACertificate)
+expectProblem("mismatched ZIP", intake(["mismatch.zip"]), .mismatch)
+expectProblem("cut-short ZIP", intake(["truncated.zip"]), .damagedZip)
+expectProblem(".cer and profile", intake(["cer_only.zip"]), .certificateWithoutKey, contains: ".cer")
+expectReady("duplicates collapse", intake(["duplicates.zip"]), alternatives: 0)
+expectReady("ZIP + the p12 added again", intake(["seller.zip", "distA_1.p12"]), cn: "iPhone Distribution")
+
+let two = intake(["two_sellers.zip"])
+if case .choose(let c, _) = two.decision {
+    check(c.count == 2 && c.filter(\.recommended).count == 1, "two sellers: choose", describe(two.decision))
+    let other = c.first { !$0.recommended }!
+    expectReady("two sellers: pick the other", intake(["two_sellers.zip"], choice: other.id), cn: other.commonName)
+} else { check(false, "two sellers: choose", describe(two.decision)) }
+
+expectProblem("locked dist next to a dev pair", intake(["locked_dist.zip"]), .needsPassword, canSkip: true)
+expectReady("locked dist skipped", intake(["locked_dist.zip"], skipLocked: true), kind: .development)
+expectReady("locked dist with password", intake(["locked_dist.zip"], typed: "zq9-unknown"), kind: .adHoc)
+
+expectReady("dev wins when dist leaves this iPhone out", intake(["device_split.zip"]), kind: .development, alternatives: 1)
+expectReady("device unknown: dist wins", intake(["device_split.zip"], device: .unknown), cn: "Distribution")
+
+// MARK: Folders (cert-empty E2: one picker takes folders, read like a ZIP by IntakeFolder)
+
+do {
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory.appendingPathComponent("certcheck-folders-\(getpid())")
+    try? fm.removeItem(at: tmp)
+    func put(_ rel: String, _ data: Data) throws {
+        let url = tmp.appendingPathComponent(rel)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
+    }
+    // A seller's folder: the locked .p12 under "Pass zq9-unknown/", its profile, a note, junk, a photo, a hidden
+    // file, a symlink out, and a copy too deep to count.
+    try put("Alex certs/Pass zq9-unknown/dist.p12", load("distA_locked.p12"))
+    try put("Alex certs/adhoc.mobileprovision", load("adhocA.mobileprovision"))
+    try put("Alex certs/readme.txt", Data("Thanks for your order".utf8))
+    try put("Alex certs/.DS_Store", Data("junk".utf8))
+    try put("Alex certs/__MACOSX/._dist.p12", Data("junk".utf8))
+    try put("Alex certs/photo.jpg", Data(count: 3 << 20))
+    try put("Alex certs/.hidden/other.p12", load("distA_1.p12"))
+    try put("Alex certs/a/b/c/d/e/deep.p12", load("distA_1.p12"))
+    try put("outside/secret.p12", load("distA_1.p12"))
+    try fm.createSymbolicLink(at: tmp.appendingPathComponent("Alex certs/link"),
+                              withDestinationURL: tmp.appendingPathComponent("outside"))
+    let seller = IntakeFolder.read(tmp.appendingPathComponent("Alex certs"))
+    let names = seller.map(\.path)
+    check(names == ["Alex certs/adhoc.mobileprovision", "Alex certs/Pass zq9-unknown/dist.p12", "Alex certs/readme.txt"],
+          "folder: wanted files only, in order", "\(names)")
+    expectReady("folder: password from its folder name", intake([], extra: seller), cn: "Test Seller A",
+                password: .file, kind: .adHoc)
+
+    // A folder with just the profile, the loose locked .p12 and a password note, all picked at once.
+    try put("Profile only/adhoc.mobileprovision", load("adhocA.mobileprovision"))
+    let mixed = IntakeFolder.read(tmp.appendingPathComponent("Profile only"))
+        + [IntakeFile(path: "dist.p12", data: load("distA_locked.p12")),
+           IntakeFile(path: "password.txt", data: Data("Password: zq9-unknown\n".utf8))]
+    expectReady("folder + loose .p12 + password note", intake([], extra: mixed), password: .file)
+
+    // Folder + a ZIP (seller.zip has its own pair and note): one request, the ZIP's pairs win or tie.
+    let withZip = IntakeFolder.read(tmp.appendingPathComponent("Profile only"))
+        + [IntakeFile(path: "seller.zip", data: load("seller.zip"))]
+    expectReady("folder + ZIP", intake([], extra: withZip), password: .file)
+
+    // A folder with only the .p12: still asks for the profile, naming the file.
+    try put("P12 only/dist.p12", load("distA_1.p12"))
+    expectProblem("folder with only a .p12 asks for the profile",
+                  intake([], extra: IntakeFolder.read(tmp.appendingPathComponent("P12 only"))), .needsProfile)
+
+    // Nothing useful (only the too-deep copy and a photo): not a certificate.
+    try put("Holiday/photo.jpg", Data(count: 3 << 20))
+    try put("Holiday/1/2/3/4/5/cert.p12", load("distA_1.p12"))
+    let holiday = IntakeFolder.read(tmp.appendingPathComponent("Holiday"))
+    check(holiday.isEmpty, "folder: too deep and photos skipped", "\(holiday.map(\.path))")
+    try? fm.removeItem(at: tmp)
+} catch { check(false, "folders", "\(error)") }
+
+// MARK: Device context
+
+do {
+    let p = try ProvisioningProfile(data: load("adhocA.mobileprovision"))   // THIS + OTHER
+    let other = "00008030-0000000000000002"
+    check(DeviceContext(ownDevices: [thisUDID, other]).includes(p) == true, "own list subset")
+    check(DeviceContext(ownDevices: ["X1", "X2"]).includes(p) == false, "own list disjoint")
+    check(DeviceContext(ownDevices: [thisUDID, "X2"]).includes(p) == nil, "own list partial overlap")
+    check(DeviceContext(ownDevices: [thisUDID.lowercased()]).includes(p) == true, "case-insensitive")
+    check(DeviceContext.unknown.includes(p) == nil, "unknown device")
+    // Installs narrow the candidates: own list of three, one install with a profile listing two, then one.
+    let own = [thisUDID, other, "00008101-00000000000000AA"]
+    let r1 = DeviceContext.resolve(own: own, confirmed: [[thisUDID, other]])
+    check(r1.udid == nil && r1.ownDevices?.count == 2 && r1.includes(p) == true, "install narrows to two")
+    let r2 = DeviceContext.resolve(own: own, confirmed: [[thisUDID, other], [thisUDID.lowercased(), "X"]])
+    check(r2.udid == thisUDID.uppercased(), "installs pin the UDID", "\(r2)")
+    check(DeviceContext.resolve(own: own, confirmed: [["Z"]]).ownDevices?.count == 3, "contradicting record ignored")
+    check(DeviceContext.resolve(own: nil, confirmed: [[thisUDID]]).udid == thisUDID, "no own profile, one install")
+    check(DeviceContext.resolve(own: nil, confirmed: []) == .unknown, "nothing known")
+} catch { check(false, "device context", "\(error)") }
+
+// MARK: Passwords
+
+let notes = CertificateIntake.passwordsFromNotes(["Thanks!\nPassword: s3ller\n", "mật khẩu = \"abc 1\"", "pass:\tq1"])
+check(notes.contains("s3ller") && notes.contains("abc 1") && notes.contains("abc") && notes.contains("q1"),
+      "note passwords", "\(notes)")
+check(CertificateIntake.passwordHints(fromPath: "Pass 7788/cert.p12") == ["7788"], "folder hint",
+      "\(CertificateIntake.passwordHints(fromPath: "Pass 7788/cert.p12"))")
+check(CertificateIntake.passwordHints(fromPath: "certs/pw-abc.txt") == ["abc"], "file hint")
+check(CertificateIntake.passwordHints(fromPath: "dist/cert.p12").isEmpty, "no hint")
+check(CertificateIntake.displayName("iPhone Distribution: Amber Genry (V2T5CJNXU7)") == "Amber Genry", "display name")
+
+// MARK: Links
+
+let feather = URL(string: "feather://import-certificate?p12=\(load("distA_1.p12").base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&mobileprovision=\(load("adhocA.mobileprovision").base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&password=MQ==")!
+if case .inline(let p12, let prof, let pw) = CertificateLink.parse(feather) {
+    check(p12 == load("distA_1.p12") && prof == load("adhocA.mobileprovision") && pw == "1", "feather link")
+} else { check(false, "feather link") }
+
+let fsLink = URL(string: feather.absoluteString.replacingOccurrences(of: "feather://", with: "fastsign://"))!
+if case .inline(let p12, let prof, let pw) = CertificateLink.parse(fsLink) {
+    check(p12 == load("distA_1.p12") && prof == load("adhocA.mobileprovision") && pw == "1", "fastsign import-certificate link")
+} else { check(false, "fastsign import-certificate link") }
+let upper = URL(string: feather.absoluteString.replacingOccurrences(of: "feather://import-certificate", with: "FastSign://Import-Certificate"))!
+check(CertificateLink.parse(upper) != nil, "scheme and host are case-insensitive")
+for s in ["https://evil.example/import-certificate?p12=AA&mobileprovision=AA", "fastsign://source?url=https://x/repo.json",
+          "fastsign://import-certificate?p12=AA"] {
+    check(CertificateLink.parse(URL(string: s)!) == nil, "not a certificate link: \(s.prefix(40))")
+}
+check(CertificateLink.parse(URL(string: "https://fastsign.dev/#x=1")!) == nil, "not a link")
+let huge = "fastsign://import-certificate?p12=" + String(repeating: "A", count: CertificateLink.maxLinkBytes) + "&mobileprovision=AA"
+check(CertificateLink.parse(URL(string: huge)!) == nil, "oversized link refused before decoding")
+
+// MARK: Copy rules (every problem kind has a title, message and fix with no em dash and no seller names)
+
+for k in CertificateImportProblem.Kind.allCases {
+    let p = Copy.problem(k, file: "x.p12", date: Date(), found: .init())
+    let all = p.title + p.message + p.fix
+    check(!all.contains("\u{2014}") && !p.title.isEmpty && !p.message.isEmpty && !p.fix.isEmpty, "copy \(k.rawValue)")
+}
+
+// MARK: One real pair. Prints facts only.
+
+if let dir = realDir {
+    let files = ["cert.p12", "cert.mobileprovision", "password.txt"].compactMap { n -> IntakeFile? in
+        (try? Data(contentsOf: dir.appendingPathComponent(n))).map { IntakeFile(path: n, data: $0) }
+    }
+    let inputs = CertificateIntake.gather(files)
+    let a = CertificateIntake.analyse(inputs, typed: nil, exportPassword: "export-test")
+    check(a.profiles.first?.appleSigned == true, "real: profile signed by Apple (built-in roots)")
+    check(a.opened.count == 1, "real: p12 opens with the password file")
+    check(a.pairs.count == 1, "real: p12 and profile pair")
+    let d = CertificateIntake.decide(a, .init(device: .unknown))
+    switch d {
+    case .ready(let p, let f, let notes, _):
+        print("real: ready, kind=\(p.profile.profile.kind(leafCommonName: p.identity.info.commonName)), password from \(f.password?.rawValue ?? "-"), notes=\(notes.map(\.kind.rawValue))")
+    case .problem(let p): print("real: problem \(p.kind.rawValue)")
+    case .choose: print("real: choose")
+    }
+}
+
+print("\(passed) passed, \(failed) failed")
+exit(failed == 0 ? 0 : 1)

@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 import Security
 
 /// On-disk certificate storage: Application Support/FastSign/Certificates/<id>/ with the .p12, the profile, the leaf
@@ -50,6 +49,12 @@ struct CertificateStore: Sendable {
         rv.isExcludedFromBackup = true
         try? dir.setResourceValues(rv)
         try Keychain.set(password, account: cert.id)
+    }
+
+    /// Same certificate, newer profile: swap the profile and the metadata, keep the .p12 and its password.
+    func replaceProfile(_ cert: Certificate, profile: Data) throws {
+        try profile.write(to: paths(cert.id).profile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try saveMeta(cert)
     }
 
     func saveMeta(_ cert: Certificate) throws {
@@ -104,145 +109,76 @@ enum Keychain {
     }
 }
 
-/// Certificate import. Runs off the main actor.
+/// Certificate import plumbing around CertificateIntake: reading picked files, links, saving.
+/// Runs off the main actor.
 enum CertificateImporter {
-    struct Result: Sendable {
-        var certificate: Certificate
-    }
-
-    static func importFiles(_ urls: [URL], password: String?, store: CertificateStore) throws -> Certificate {
-        let fm = FileManager.default
-        let scratch = fm.temporaryDirectory.appendingPathComponent("cert-import-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: scratch) }
-
-        var p12s: [URL] = []
-        var profiles: [URL] = []
-        var passwordHints: [String] = []
-
-        func collect(_ url: URL) {
-            let ext = url.pathExtension.lowercased()
-            let name = url.lastPathComponent
-            if name.hasPrefix("._") || url.path.contains("/__MACOSX/") { return }
-            switch ext {
-            case "p12", "pfx": p12s.append(url)
-            case "mobileprovision", "provisionprofile": profiles.append(url)
-            case "txt":
-                // Sellers often ship the password in a text file next to the p12.
-                if let s = try? String(contentsOf: url, encoding: .utf8), s.count < 400 {
-                    for line in s.split(whereSeparator: \.isNewline) {
-                        var t = line.trimmingCharacters(in: .whitespaces)
-                        if let r = t.range(of: ":") { t = String(t[r.upperBound...]).trimmingCharacters(in: .whitespaces) }
-                        if !t.isEmpty, t.count <= 64 { passwordHints.append(t) }
-                    }
-                }
-            default: break
-            }
-        }
-
-        for (i, url) in urls.enumerated() {
+    /// Reads every picked file into memory inside a file coordinator, straight away (Feather #196: a picker URL read
+    /// late can be gone), then tidies Inbox copies. Returns the first file that couldn't be read.
+    static func read(_ urls: [URL]) -> (files: [IntakeFile], unreadable: String?, tooLarge: String?) {
+        var files: [IntakeFile] = []
+        var unreadable: String?
+        var tooLarge: String?
+        for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let local = scratch.appendingPathComponent("in-\(i)-\(url.lastPathComponent)")
-            var copyError: Error?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: nil) { readURL in
-                do { try fm.copyItem(at: readURL, to: local) } catch { copyError = error }
-            }
-            if copyError != nil || !fm.fileExists(atPath: local.path) {
-                throw CertificateImportError.missingFiles("Couldn't read \(url.lastPathComponent). Choose the file again.")
-            }
-            if url.pathExtension.lowercased() == "zip" || ZipSniff.isZip(local) {
-                let out = scratch.appendingPathComponent("zip-\(i)", isDirectory: true)
-                do { try ZS.unzip(local, to: out) } catch {
-                    throw CertificateImportError.invalid("The zip file couldn't be opened. Download it again.")
+            var data: Data?
+            var coordError: NSError?
+            if IntakeFolder.isFolder(url) {
+                // A folder (picked, or staged from one): its files, read like a ZIP's, inside the same scope.
+                var inside: [IntakeFile] = []
+                NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
+                    inside = IntakeFolder.read(readURL, name: url.lastPathComponent)
                 }
-                if let e = fm.enumerator(at: out, includingPropertiesForKeys: nil) {
-                    for case let f as URL in e { collect(f) }
-                }
-            } else {
-                collect(local)
+                files += inside
+                continue
             }
+            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
+                let size = (try? readURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                if size > CertificateIntake.maxInputBytes { tooLarge = tooLarge ?? url.lastPathComponent; return }
+                data = try? Data(contentsOf: readURL, options: .mappedIfSafe)
+            }
+            if let data { files.append(IntakeFile(path: url.lastPathComponent, data: Data(data))) }
+            else if tooLarge == nil { unreadable = unreadable ?? url.lastPathComponent }
             removeInboxCopy(url)
         }
+        return (files, unreadable, tooLarge)
+    }
 
-        guard let p12URL = p12s.first else {
-            throw CertificateImportError.missingFiles("No .p12 certificate found. Add the .p12 file that came with the profile.")
+    /// A random password for the re-exported .p12, kept in the Keychain. The seller's password is never stored.
+    static func newStorePassword() -> String {
+        var bytes = [UInt8](repeating: 0, count: 24)
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+            bytes = (0..<24).map { _ in UInt8.random(in: 0...255) }
         }
-        guard !profiles.isEmpty else {
-            throw CertificateImportError.missingFiles("No .mobileprovision profile found. Add the profile that came with the certificate.")
-        }
+        return Data(bytes).base64EncodedString()
+    }
 
-        // Password: given one, else empty, else hints from a text file.
-        let identity: P12Identity
-        var usedPassword = password ?? ""
-        do {
-            identity = try ZS.openP12(p12URL, password: password)
-        } catch let f as ZSignFailure where f.code == ZS.needsPassword && password == nil {
-            var found: P12Identity?
-            for hint in passwordHints {
-                if let id = try? ZS.openP12(p12URL, password: hint) { found = id; usedPassword = hint; break }
+    enum Saved { case added, alreadyAdded(Certificate), profileUpdated(Certificate) }
+
+    /// Saves a ready pair. Same certificate and profile: already added. Same certificate, another profile: the
+    /// profile is replaced (the stored .p12 and its password stay).
+    static func save(_ pair: CertificateIntake.Pair, cert: Certificate, storePassword: String,
+                     existing: [Certificate], store: CertificateStore) throws -> Saved {
+        if var old = existing.first(where: { $0.id == cert.id }) {
+            let oldUUID = old.profileUUID ?? (try? ProvisioningProfile(data: Data(contentsOf: store.paths(old.id).profile)))?.uuid
+            if oldUUID == cert.profileUUID {
+                if cert.revoked != nil { old.revoked = cert.revoked; old.checkedAt = cert.checkedAt }
+                old.includesThisDevice = cert.includesThisDevice
+                old.profileName = cert.profileName
+                old.profileUUID = cert.profileUUID
+                try? store.saveMeta(old)
+                return .alreadyAdded(old)
             }
-            guard let found else { throw CertificateImportError.needsPassword }
-            identity = found
-        } catch let f as ZSignFailure where f.code == ZS.wrongPassword || f.code == ZS.needsPassword {
-            throw password == nil ? CertificateImportError.needsPassword : CertificateImportError.wrongPassword
-        } catch let f as ZSignFailure {
-            throw CertificateImportError.invalid("\(f.reason) Export the certificate again as .p12.")
+            try store.replaceProfile(cert, profile: pair.profile.profile.raw)
+            return .profileUpdated(cert)
         }
-
-        // Pick the profile that contains this certificate.
-        var parsed: [(URL, ProvisioningProfile)] = []
-        for url in profiles {
-            if let data = try? Data(contentsOf: url), let prof = try? ProvisioningProfile(data: data) { parsed.append((url, prof)) }
-        }
-        guard !parsed.isEmpty else {
-            throw CertificateImportError.invalid("The provisioning profile can't be read. Download it again.")
-        }
-        guard let (profileURL, profile) = parsed.first(where: { $0.1.contains(certificateDER: identity.leafDER) }) else {
-            throw CertificateImportError.invalid("This certificate isn't in the provisioning profile. Use the profile that came with this certificate.")
-        }
-
-        let kind = profile.kind(leafCommonName: identity.commonName)
-        if kind == .appStore {
-            throw CertificateImportError.invalid("This is an App Store profile, which can't install apps directly. Use a development or ad hoc profile.")
-        }
-        if profile.expiration < Date() || identity.notAfter < Date() {
-            throw CertificateImportError.invalid("This certificate or profile has expired. Get a new one from your provider.")
-        }
-
-        let id = SHA256.hash(data: identity.leafDER).map { String(format: "%02x", $0) }.joined()
-        let teamName = profile.teamName.isEmpty ? identity.commonName : profile.teamName
-        let cert = Certificate(
-            id: id,
-            name: identity.commonName,
-            teamID: profile.teamID,
-            teamName: teamName,
-            kind: kind,
-            applicationIdentifier: profile.applicationIdentifier,
-            expires: min(profile.expiration, identity.notAfter),
-            deviceCount: profile.devices.count,
-            includesThisDevice: profile.includesThisDevice(),
-            grantedEntitlements: profile.entitlements.keys.sorted(),
-            appGroups: profile.appGroups,
-            revoked: nil,
-            checkedAt: nil
-        )
-        try store.save(cert, p12: try Data(contentsOf: p12URL), profile: profile.raw, leaf: identity.leafDER,
-                       issuer: identity.issuerDER, password: usedPassword)
-        _ = profileURL
-        return cert
+        try store.save(cert, p12: pair.identity.p12, profile: pair.profile.profile.raw, leaf: pair.identity.leafDER,
+                       issuer: pair.identity.issuerDER, password: storePassword)
+        return .added
     }
 
     /// With LSSupportsOpeningDocumentsInPlace = false, iOS copies opened files into Documents/Inbox: tidy up.
     static func removeInboxCopy(_ url: URL) {
         if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
-    }
-}
-
-enum ZipSniff {
-    static func isZip(_ url: URL) -> Bool {
-        guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? fh.close() }
-        return (try? fh.read(upToCount: 4)) == Data([0x50, 0x4b, 0x03, 0x04])
     }
 }

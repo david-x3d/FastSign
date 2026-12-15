@@ -147,7 +147,8 @@ public enum CertificateImportError: Error, Equatable, Sendable {
 public struct CertificateImportRequest: Sendable, Equatable {
     /// .zip (nested too), .p12/.pfx, .mobileprovision, .esigncert, .pem/.cer, .txt notes: sorted by content.
     public var files: [URL]
-    /// feather://import-certificate?p12=&mobileprovision=&password= (base64),
+    /// fastsign://import-certificate or feather://import-certificate, ?p12=&mobileprovision=&password= (base64).
+    /// The link carries the files: nothing is fetched.
     public var links: [URL]
     /// What the user typed, nil before we asked.
     public var password: String?

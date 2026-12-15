@@ -5,7 +5,8 @@ import Foundation
 /// certificates and a scripted engine. Nothing reads files, calls the engine or touches the real certificate store;
 /// landing a lens certificate only changes the in-memory fixture (AppModel.landLens).
 ///
-/// States: empty, checking, choose, p12only, profileonly, password, wrongpw (type 1234 to unlock), mismatch,
+/// States: empty (E2: the pass in its sleeve; Choose Files or Paste It both print the ad hoc pass), checking,
+/// checking-folder (a picked folder), checking-link (a pasted link), linkbad (Paste It found no link), choose, p12only, profileonly, password, wrongpw (type 1234 to unlock), mismatch,
 /// wrongdevice (with a fake iPhone ID), wrongdevice-noid (ID unknown), revoked, expired, appstore, notcert, nokey,
 /// zippw, minted (plays the print, then Done lands it on the stack).
 extension AppModel {
@@ -72,6 +73,14 @@ enum CertLensData {
             flow.setLens(files: [], phase: .empty)
         case "checking":
             flow.setLens(files: zip, phase: .checking)
+        case "checking-folder":
+            flow.setLens(files: ["alex-morgan/", "password.txt"], phase: .checking)
+        case "checking-link":
+            flow.setLens(files: [], links: [URL(string: "fastsign://import-certificate?p12=AA&mobileprovision=AA")!], phase: .checking)
+        case "linkbad":
+            let p = problem(.linkInvalid, found: .init())
+            opening = .problem(p)
+            flow.setLens(files: [], phase: .problem(p))
         case "choose":
             flow.setLens(files: zip, phase: .choosing([development, adHoc], zipFound))
         case "p12only":
@@ -136,7 +145,7 @@ enum CertLensData {
         // The scripted engine: a choice or the password 1234 prints the ad hoc pass; anything else answers again
         // with the state the lens opened on. cert-checking never answers.
         let answer = opening
-        let wait: Duration = state == "checking" ? .seconds(3_600) : .milliseconds(1_400)
+        let wait: Duration = state.hasPrefix("checking") ? .seconds(3_600) : .milliseconds(1_400)
         flow.importer = { request in
             try? await Task.sleep(for: wait)
             if request.choice == development.id { return ready(development) }

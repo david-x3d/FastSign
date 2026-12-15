@@ -33,16 +33,93 @@ final class LiveEngine: SigningEngine {
 
     // MARK: Certificates
 
-    func importCertificate(files: [URL], password: String?) async throws -> Certificate {
+    /// The import: read files and links, unlock and pair (CertificateIntake), check revocation for every
+    /// candidate, decide, save. Never throws; every outcome is a result the sheet can act on.
+    func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult {
         let store = self.store
-        let cert = try await Task.detached(priority: .userInitiated) {
-            try CertificateImporter.importFiles(files, password: password, store: store)
+        let existing = certificates
+        let device = DeviceContext.current
+        let storePassword = CertificateImporter.newStorePassword()
+        func problem(_ k: CertificateImportProblem.Kind, file: String? = nil) -> CertificateImportResult {
+            .problem(Copy.problem(k, file: file, date: nil, found: .init()))
+        }
+
+        // 1. Files, read now, inside the coordinator.
+        let picked = await Task.detached(priority: .userInitiated) { CertificateImporter.read(request.files) }.value
+        if let f = picked.tooLarge { return problem(.tooLarge, file: f) }
+        if let f = picked.unreadable { return problem(.unreadableFile, file: f) }
+        var files = picked.files
+        var linkPasswords: [String] = []
+
+        // 2. Links: Feather's inline form only, so a link never makes FastSign fetch anything. The
+        //    decoded .p12 and profile meet the same size and type checks as files (CertificateIntake.gather).
+        for (i, url) in request.links.enumerated() {
+            switch CertificateLink.parse(url) {
+            case .inline(let p12, let profile, let password):
+                files += [IntakeFile(path: "link \(i + 1)/certificate.p12", data: p12),
+                          IntakeFile(path: "link \(i + 1)/profile.mobileprovision", data: profile)]
+                linkPasswords.append(password)
+            case nil: return problem(.linkInvalid)
+            }
+        }
+
+        // 3. Unlock and pair, off the main actor (PBKDF2 and RC2 tries add up).
+        let (allFiles, passwords) = (files, linkPasswords)
+        let analysis = await Task.detached(priority: .userInitiated) {
+            CertificateIntake.analyse(CertificateIntake.gather(allFiles, linkPasswords: passwords),
+                                      typed: request.password, exportPassword: storePassword)
         }.value
-        certificates.removeAll { $0.id == cert.id }
-        certificates.append(cert)
-        if activeID == nil || !certificates.contains(where: { $0.id == activeID }) { setActive(cert) }
-        Task { _ = await self.checkRevocation(cert) }
-        return cert
+
+        // 4. Revocation for every candidate certificate, before choosing (a revoked one never wins).
+        var seen = Set<String>()
+        let leaves = analysis.pairs.map(\.identity).filter { seen.insert($0.info.sha256).inserted }
+            .map { (sha256: $0.info.sha256, leaf: $0.leafDER, issuer: $0.issuerDER) }
+        let revocation = leaves.isEmpty ? [:] : await RevocationCheck.check(leaves)
+        let ctx = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
+
+        // 5. Decide and save.
+        switch CertificateIntake.decide(analysis, ctx, choice: request.choice, skipLocked: request.skipLocked) {
+        case .problem(let p): return .problem(p)
+        case .choose(let c, let found): return .choose(c, found)
+        case .ready(let pair, let found, let notes, let alternatives):
+            let cert = CertificateIntake.certificate(pair, ctx: ctx)
+            let saved: CertificateImporter.Saved
+            do {
+                saved = try await Task.detached(priority: .userInitiated) {
+                    try CertificateImporter.save(pair, cert: cert, storePassword: storePassword, existing: existing,
+                                                 store: store)
+                }.value
+            } catch {
+                return .problem(Copy.problem(.couldNotSave, file: nil, date: nil, found: found))
+            }
+            let (final, outcome): (Certificate, CertificateImportReport.Outcome) = switch saved {
+            case .added: (cert, .added)
+            case .alreadyAdded(let c): (c, .alreadyAdded)
+            case .profileUpdated(let c): (c, .profileUpdated)
+            }
+            certificates.removeAll { $0.id == final.id }
+            certificates.append(final)
+            certificates.sort { $0.expires > $1.expires }
+            if activeID == nil || !certificates.contains(where: { $0.id == activeID }) { setActive(final) }
+            if final.revoked == nil { Task { _ = await self.checkRevocation(final) } }
+            return .ready(final, CertificateImportReport(outcome: outcome, notes: notes, alternatives: alternatives,
+                                                         found: found))
+        }
+    }
+
+    /// Older entry point: the recommended pair when there's a choice, problems as CertificateImportError.
+    func importCertificate(files: [URL], password: String?) async throws -> Certificate {
+        var request = CertificateImportRequest(files: files, password: password)
+        var result = await importCertificate(request)
+        if case .choose(let candidates, _) = result, let pick = candidates.first(where: \.recommended) ?? candidates.first {
+            request.choice = pick.id
+            result = await importCertificate(request)
+        }
+        switch result {
+        case .ready(let cert, _): return cert
+        case .problem(let p): throw CertificateImportError(p)
+        case .choose: throw CertificateImportError.invalid("Choose one of the certificates.")
+        }
     }
 
     func setActive(_ certificate: Certificate) {
@@ -59,27 +136,14 @@ final class LiveEngine: SigningEngine {
         }
     }
 
-    /// OCSP straight to Apple. Best effort: the response signature isn't verified, nil means unknown.
+    /// OCSP straight to Apple. Best effort: nil means unknown (Engine/Revocation.swift).
     func checkRevocation(_ certificate: Certificate) async -> Certificate {
         var cert = certificates.first { $0.id == certificate.id } ?? certificate
         let p = store.paths(cert.id)
-        guard let leaf = try? Data(contentsOf: p.leaf), let issuer = try? Data(contentsOf: p.issuer),
-              let body = ZS.ocspRequest(leaf: leaf, issuer: issuer),
-              let info = ZS.certInfo(leaf) else { return cert }
-        let responder = URL(string: info.ocspURL.isEmpty ? "http://ocsp.apple.com/ocsp03-wwdrg3" : info.ocspURL)
-        guard let responder else { return cert }
-        var req = URLRequest(url: responder, timeoutInterval: 8)
-        req.httpMethod = "POST"
-        req.httpBody = body
-        req.setValue("application/ocsp-request", forHTTPHeaderField: "Content-Type")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let parsed = ZS.ocspParse(data, leaf: leaf, issuer: issuer) else { return cert }
-        switch parsed.status {
-        case 0: cert.revoked = false
-        case 1: cert.revoked = true
-        default: cert.revoked = nil
-        }
+        guard let leaf = try? Data(contentsOf: p.leaf) else { return cert }
+        let result = await RevocationCheck.check(leaf: leaf, issuer: try? Data(contentsOf: p.issuer), timeout: 8)
+        guard result.revoked != nil else { return cert }
+        cert.revoked = result.revoked
         cert.checkedAt = Date()
         try? store.saveMeta(cert)
         if let i = certificates.firstIndex(where: { $0.id == cert.id }) { certificates[i] = cert }
@@ -211,9 +275,17 @@ final class LiveEngine: SigningEngine {
         }
 
         // App
-        if inspection?.encrypted == true {
-            add("app.encrypted", "Encryption", "Encrypted", .blocker,
-                "This IPA comes from the App Store and is still encrypted, so it won't open. Use a decrypted IPA.")
+        if let inspection, inspection.encrypted {
+            // B26: EncryptedPolicy holds the rule and the copy (refuse the app, or remove encrypted extensions).
+            switch EncryptedPolicy.decide(encryptedParts: inspection.encryptedParts ?? ["(app)"]) {
+            case let .refuse(_, _, _, preflight):
+                add("app.encrypted", "Encryption", "Encrypted", .blocker, preflight)
+            case let .remove(_, names, _, preflight):
+                // Calm: nothing to do, the app installs without them (the done screen says it again).
+                add("app.encrypted", "Encryption", names.count == 1 ? "1 extension encrypted" : "\(names.count) extensions encrypted", .info, preflight)
+            case .fine:
+                add("app.encrypted", "Encryption", "Decrypted", .ok)
+            }
         } else if inspection != nil {
             add("app.encrypted", "Encryption", "Decrypted", .ok)
         }
@@ -258,14 +330,17 @@ final class LiveEngine: SigningEngine {
         }
 
         // Space
-        let size = sizeBytes ?? inspection?.sizeBytes ?? 0
-        if size > 0, let free = Self.freeSpace() {
-            let need = size * 2
-            let fmt = { (b: Int64) in ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
-            if free < need {
-                add("device.space", "Free space", fmt(free), .blocker, "Signing needs about \(fmt(need)) free. Free up some space.")
+        // Space. Callers pass the catalogue's IPA size (download, deleted after unzip) or, for a local
+        // import, the inspection's unpacked size (the IPA is kept). SignPipeline rechecks with the exact plan.
+        let local = inspection != nil && sizeBytes == inspection?.sizeBytes
+        let plan = local ? SpacePlan.estimate(ipaBytes: nil, unpackedBytes: inspection?.sizeBytes, keepsIPA: true)
+            : SpacePlan.estimate(ipaBytes: sizeBytes, unpackedBytes: inspection?.sizeBytes, keepsIPA: false)
+        if let plan, let free = Self.freeSpace() {
+            let onDisk = local ? plan.ipa : 0
+            if free < plan.needFree(onDisk: onDisk) {
+                add("device.space", "Free space", SpacePlan.format(free), .blocker, plan.shortfallMessage(free: free, onDisk: onDisk))
             } else {
-                add("device.space", "Free space", fmt(free), .ok)
+                add("device.space", "Free space", SpacePlan.format(free), .ok)
             }
         }
 

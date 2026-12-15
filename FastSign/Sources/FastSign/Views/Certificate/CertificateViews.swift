@@ -137,6 +137,8 @@ struct CertificateImportView: View {
     @State private var working = false
     @State private var message: String?
     @State private var imported: Certificate?
+    @State private var skipLocked = false
+    @State private var canSkipLocked = false
     @FocusState private var passwordFocused: Bool
     @State private var detent: PresentationDetent = .medium
 
@@ -151,6 +153,13 @@ struct CertificateImportView: View {
                 } else {
                     if !files.isEmpty { fileList.transition(.opacity) }
                     if needsPassword { passwordField.transition(.opacity) }
+                    if needsPassword && canSkipLocked {
+                        Button("Use the other certificate") {
+                            skipLocked = true; needsPassword = false; password = ""
+                            Task { await run() }
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
                     if let message {
                         Text(message).font(.subheadline).foregroundStyle(Theme.failure)
                             .multilineTextAlignment(.center)
@@ -279,6 +288,8 @@ struct CertificateImportView: View {
 
     private func merge(_ urls: [URL]) {
         for u in urls where !files.contains(u) { files.append(u) }
+        skipLocked = false
+        canSkipLocked = false
     }
 
     private func run() async {
@@ -290,25 +301,32 @@ struct CertificateImportView: View {
             for (u, ok) in scoped where ok { u.stopAccessingSecurityScopedResource() }
             working = false
         }
-        do {
-            let cert = try await model.importCertificate(files: files, password: needsPassword ? password : nil)
+        // Minimal mapping onto the existing sheet.
+        var request = CertificateImportRequest(files: files, password: needsPassword ? password : nil, skipLocked: skipLocked)
+        var result = await model.importCertificate(request)
+        if case .choose(let candidates, _) = result, let pick = candidates.first(where: \.recommended) ?? candidates.first {
+            request.choice = pick.id
+            result = await model.importCertificate(request)
+        }
+        switch result {
+        case .ready(let cert, _):
             withAnimation(Theme.smooth) { imported = cert; detent = .large }
-        } catch let e as CertificateImportError {
-            switch e {
+        case .choose:
+            message = "Several certificates were found. Add just the one you want."
+        case .problem(let p):
+            canSkipLocked = p.canSkip
+            switch p.kind {
             case .needsPassword:
                 needsPassword = true
+                if p.canSkip { message = p.message }
             case .wrongPassword:
                 needsPassword = true
-                message = "That password didn't unlock it."
+                message = p.message
                 password = ""
-            case .missingFiles(let what):
-                message = what
-            case .invalid(let why):
-                message = why
-                files = []
+            default:
+                message = "\(p.message) \(p.fix)"
+                if !p.keepsFiles { files = []; needsPassword = false }
             }
-        } catch {
-            message = error.localizedDescription
         }
     }
 

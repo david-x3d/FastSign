@@ -136,6 +136,18 @@ final class AppModel {
         installedBundles = Set(library.map(\.installedBundleID).filter { engine.isInstalled(bundleID: $0) })
     }
 
+    /// The import. On `.ready` the new certificate becomes active when the current one has a problem.
+    func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult {
+        let result = await engine.importCertificate(request)
+        if case .ready(let cert, _) = result {
+            if let active = engine.activeCertificate, active.id != cert.id, !PassStatus(active).isProblem {} else {
+                engine.setActive(cert)
+            }
+            refreshEngine()
+        }
+        return result
+    }
+
     func importCertificate(files: [URL], password: String?) async throws -> Certificate {
         let cert = try await engine.importCertificate(files: files, password: password)
         // Replace means replace: a new certificate takes over from one that's ending, ended, revoked or missing

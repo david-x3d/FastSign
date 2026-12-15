@@ -231,10 +231,17 @@ private struct RingInstallView: View {
                     .transition(.opacity.animation(.easeOut(duration: 0.2)))
             }
 
-            statusLine
-                .padding(.top, waiting ? 8 : 24)
+            // Done and failed say it in the title: no extra line. The step list stays a tap on the hero away.
+            if phase != .done && phase != .failed {
+                statusLine
+                    .padding(.top, waiting ? 8 : 24)
+                    .transition(.opacity)
+            }
         }
         .frame(width: width)
+        .contentShape(Rectangle())
+        .onTapGesture { if phase == .done || phase == .failed { showSteps = true } }
+        .accessibilityAction(named: "Show steps") { showSteps = true }
     }
 
     private var ring: some View {

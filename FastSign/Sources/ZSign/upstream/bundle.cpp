@@ -132,24 +132,9 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 			string::npos != strPath.find("_WatchKitStub")) {
 			return false;
 		}
-		bool bMachO = false;
-		{
-			FILE* fp = NULL;
-#ifdef _WIN32
-			fopen_s(&fp, strPath.c_str(), "rb");
-#else
-			fp = fopen(strPath.c_str(), "rb");
-#endif
-			if (fp) {
-				uint32_t magic = 0;
-				if (1 == fread(&magic, sizeof(magic), 1, fp)) {
-					bMachO = (magic == MH_MAGIC || magic == MH_CIGAM ||
-							  magic == MH_MAGIC_64 || magic == MH_CIGAM_64 ||
-							  magic == FAT_MAGIC || magic == FAT_CIGAM);
-				}
-				fclose(fp);
-			}
-		}
+		// FASTSIGN (B29, B36): a bounds-checked probe instead of the bare magic test. Broken fat headers
+		// (Java classes) are resources; FAT_MAGIC_64 is listed so signing refuses it by name.
+		bool bMachO = (ZMachO::KIND_NONE != ZMachO::ProbeFile(strPath.c_str()));
 		if (bMachO) {
 			jvInfo["files"].push_back(strPath.substr(m_strAppFolder.size() + 1));
 		}
@@ -362,11 +347,18 @@ bool ZBundle::SignNode(jvalue& jvNode)
 			ZLog::PrintV(">>> SignFile: \t%s\n", strFile.c_str());
 			ZMachO macho;
 			if (macho.InitV("%s/%s", m_strAppFolder.c_str(), strFile.c_str())) {
-				if (!macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "")) {
+				// FASTSIGN (B41): loose code gets no entitlements unless the plan names this file. Bundle
+				// executables are listed here too and are signed again with their bundle's entitlements below.
+				ZSignAsset assetLoose = *m_pSignAsset;
+				map<string, string>::const_iterator itLoose = m_mapEntitlements.find(strFile);
+				assetLoose.m_strEntitleData = (itLoose != m_mapEntitlements.end()) ? itLoose->second : "";
+				if (!macho.Sign(&assetLoose, m_bForceSign, "", "", "", "")) {
+					// FASTSIGN (B40): reason first, path last.
+					ZLog::ErrorV(">>> Can't sign, %s: %s/%s\n", macho.m_strError.c_str(), m_strAppFolder.c_str(), strFile.c_str());
 					return false;
 				}
 			} else if (m_bStrict) {
-				ZLog::ErrorV(">>> Can't parse Mach-O file: %s\n", strFile.c_str());
+				ZLog::ErrorV(">>> Can't sign, %s: %s/%s\n", macho.m_strError.c_str(), m_strAppFolder.c_str(), strFile.c_str());
 				return false;
 			} else {
 				ZLog::WarnV(">>> Warning: Skipping non-Mach-O file: \t%s\n", strFile.c_str());
@@ -412,7 +404,7 @@ bool ZBundle::SignNode(jvalue& jvNode)
 
 	ZMachO macho;
 	if (!macho.Init(strExePath.c_str())) {
-		ZLog::ErrorV(">>> Can't parse BundleExecute file! %s\n", strExePath.c_str());
+		ZLog::ErrorV(">>> Can't sign the bundle executable, %s: %s\n", macho.m_strError.c_str(), strExePath.c_str());
 		return false;
 	}
 
@@ -529,7 +521,7 @@ bool ZBundle::SignNode(jvalue& jvNode)
 	}
 
 	if (!macho.Sign(pAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
-		ZLog::ErrorV(">>> Signing failed! %s\n", strExePath.c_str());
+		ZLog::ErrorV(">>> Can't sign, %s: %s\n", macho.m_strError.c_str(), strExePath.c_str());
 		return false;
 	}
 

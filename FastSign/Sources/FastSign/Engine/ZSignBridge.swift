@@ -241,12 +241,10 @@ enum ZS {
         return ent.map { String(cString: $0) }
     }
 
-    /// Cheap Mach-O sniff (first 4 bytes).
+    /// Whether the signer treats this file as code: the same bounds-checked probe zs_sign uses, so a Java class
+    /// or a broken fat header (CA FE BA BE) is a resource here too. FAT_MAGIC_64 counts as code: the
+    /// signer refuses it by name.
     static func isMachO(_ url: URL) -> Bool {
-        guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? fh.close() }
-        guard let d = try? fh.read(upToCount: 4), d.count == 4 else { return false }
-        let m = d.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
-        return [0xfeedfacf, 0xfeedface, 0xbebafeca, 0xbfbafeca].contains(m)
+        zs_macho_kind(url.path) != 0
     }
 }

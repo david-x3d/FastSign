@@ -25,7 +25,12 @@ ZArchO::ZArchO()
 
 bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 {
-	if (NULL == pBase || uLength <= 0) {
+	// FASTSIGN (B29, B30, B40): every offset is bounds-checked before it is used, failures say why in
+	// m_strError, and the load command free space is measured to the first byte of section or segment data,
+	// not to __text only.
+	m_strError.clear();
+	if (NULL == pBase || uLength < sizeof(mach_header)) {
+		m_strError = "too short for a Mach-O header";
 		return false;
 	}
 
@@ -34,6 +39,7 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 	m_uCodeLength = (uLength % 16 == 0) ? uLength : uLength + 16 - (uLength % 16);
 	m_pHeader = (mach_header*)m_pBase;
 	if (MH_MAGIC != m_pHeader->magic && MH_CIGAM != m_pHeader->magic && MH_MAGIC_64 != m_pHeader->magic && MH_CIGAM_64 != m_pHeader->magic) {
+		m_strError = "not a Mach-O header";
 		return false;
 	}
 
@@ -42,26 +48,66 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 	m_bBigEndian = (MH_CIGAM == m_pHeader->magic || MH_CIGAM_64 == m_pHeader->magic) ? true : false;
 	m_uHeaderSize = m_b64Bit ? sizeof(mach_header_64) : sizeof(mach_header);
 
+	uint64_t uCmdsEnd = (uint64_t)m_uHeaderSize + BO(m_pHeader->sizeofcmds);
+	if (uLength < m_uHeaderSize || uCmdsEnd > uLength) {
+		m_strError = "the load commands run past the end of the file (truncated?)";
+		return false;
+	}
+
+	uint64_t uFirstData = UINT64_MAX;
+	auto noteData = [&](uint64_t off, uint64_t size) {
+		if (off > 0 && size > 0 && off < uFirstData) {
+			uFirstData = off;
+		}
+	};
+	auto isZeroFill = [](uint32_t flags) {
+		uint32_t type = flags & 0xff;
+		return 0x1 == type || 0xc == type || 0x12 == type; // S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL
+	};
+
 	uint8_t* pLoadCommand = m_pBase + m_uHeaderSize;
+	uint8_t* pCmdsEnd = m_pBase + uCmdsEnd;
 	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
+		if (pLoadCommand + sizeof(load_command) > pCmdsEnd) {
+			m_strError = "load command " + std::to_string(i) + " runs past the load command area";
+			return false;
+		}
 		load_command* plc = (load_command*)pLoadCommand;
+		uint32_t uCmdSize = BO(plc->cmdsize);
+		if (uCmdSize < sizeof(load_command) || pLoadCommand + uCmdSize > pCmdsEnd) {
+			m_strError = "load command " + std::to_string(i) + " has a bad size";
+			return false;
+		}
 		switch (BO(plc->cmd)) {
 		case LC_SEGMENT:
 		{
 			segment_command* seglc = (segment_command*)pLoadCommand;
-			if (0 == strcmp("__TEXT", seglc->segname)) {
-				m_uExecSegLimit = seglc->vmsize;
+			if (uCmdSize < sizeof(segment_command) || (uint64_t)BO(seglc->nsects) * sizeof(section) > uCmdSize - sizeof(segment_command)) {
+				m_strError = "a segment load command is damaged";
+				return false;
+			}
+			if (0 != strncmp("__TEXT", seglc->segname, 16)) {
+				noteData(BO(seglc->fileoff), BO(seglc->filesize));
+			}
+			for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
+				section* sect = (section*)((pLoadCommand + sizeof(segment_command)) + sizeof(section) * j);
+				if (!isZeroFill(BO(sect->flags))) {
+					noteData(BO(sect->offset), BO(sect->size));
+				}
+			}
+			if (0 == strncmp("__TEXT", seglc->segname, 16)) {
+				m_uExecSegLimit = BO(seglc->vmsize);
 				for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
 					section* sect = (section*)((pLoadCommand + sizeof(segment_command)) + sizeof(section) * j);
-					if (0 == strcmp("__text", sect->sectname)) {
-						if (BO(sect->offset) > (BO(m_pHeader->sizeofcmds) + m_uHeaderSize)) {
-							m_uLoadCommandsFreeSpace = BO(sect->offset) - BO(m_pHeader->sizeofcmds) - m_uHeaderSize;
+					if (0 == strncmp("__info_plist", sect->sectname, 16)) {
+						if ((uint64_t)BO(sect->offset) + BO(sect->size) > uLength) {
+							m_strError = "the embedded Info.plist section lies outside the file";
+							return false;
 						}
-					} else if (0 == strcmp("__info_plist", sect->sectname)) {
 						m_strInfoPlist.append((const char*)m_pBase + BO(sect->offset), BO(sect->size));
 					}
 				}
-			} else if (0 == strcmp("__LINKEDIT", seglc->segname)) {
+			} else if (0 == strncmp("__LINKEDIT", seglc->segname, 16)) {
 				m_pLinkEditSegment = pLoadCommand;
 			}
 		}
@@ -69,19 +115,32 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 		case LC_SEGMENT_64:
 		{
 			segment_command_64* seglc = (segment_command_64*)pLoadCommand;
-			if (0 == strcmp("__TEXT", seglc->segname)) {
+			if (uCmdSize < sizeof(segment_command_64) || (uint64_t)BO(seglc->nsects) * sizeof(section_64) > uCmdSize - sizeof(segment_command_64)) {
+				m_strError = "a segment load command is damaged";
+				return false;
+			}
+			if (0 != strncmp("__TEXT", seglc->segname, 16)) {
+				noteData(BO((uint32_t)seglc->fileoff), BO((uint32_t)seglc->filesize));
+			}
+			for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
+				section_64* sect = (section_64*)((pLoadCommand + sizeof(segment_command_64)) + sizeof(section_64) * j);
+				if (!isZeroFill(BO(sect->flags))) {
+					noteData(BO(sect->offset), BO((uint32_t)sect->size));
+				}
+			}
+			if (0 == strncmp("__TEXT", seglc->segname, 16)) {
 				m_uExecSegLimit = seglc->vmsize;
 				for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
 					section_64* sect = (section_64*)((pLoadCommand + sizeof(segment_command_64)) + sizeof(section_64) * j);
-					if (0 == strcmp("__text", sect->sectname)) {
-						if (BO(sect->offset) > (BO(m_pHeader->sizeofcmds) + m_uHeaderSize)) {
-							m_uLoadCommandsFreeSpace = BO(sect->offset) - BO(m_pHeader->sizeofcmds) - m_uHeaderSize;
+					if (0 == strncmp("__info_plist", sect->sectname, 16)) {
+						if ((uint64_t)BO(sect->offset) + BO((uint32_t)sect->size) > uLength) {
+							m_strError = "the embedded Info.plist section lies outside the file";
+							return false;
 						}
-					} else if (0 == strcmp("__info_plist", sect->sectname)) {
 						m_strInfoPlist.append((const char*)m_pBase + BO(sect->offset), BO((uint32_t)sect->size));
 					}
 				}
-			} else if (0 == strcmp("__LINKEDIT", seglc->segname)) {
+			} else if (0 == strncmp("__LINKEDIT", seglc->segname, 16)) {
 				m_pLinkEditSegment = pLoadCommand;
 			}
 		}
@@ -90,6 +149,10 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 		case LC_ENCRYPTION_INFO_64:
 		{
 			encryption_info_command* crypt_cmd = (encryption_info_command*)pLoadCommand;
+			if (uCmdSize < sizeof(encryption_info_command)) {
+				m_strError = "an encryption load command is damaged";
+				return false;
+			}
 			if (BO(crypt_cmd->cryptid) >= 1) {
 				m_bEncrypted = true;
 			}
@@ -98,17 +161,24 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 		case LC_CODE_SIGNATURE:
 		{
 			codesignature_command* pcslc = (codesignature_command*)pLoadCommand;
+			if (uCmdSize < sizeof(codesignature_command) || BO(pcslc->dataoff) > uLength) {
+				m_strError = "the code signature load command points outside the file";
+				return false;
+			}
 			m_pCodeSignSegment = pLoadCommand;
 			m_uCodeLength = BO(pcslc->dataoff);
 			m_pSignBase = m_pBase + m_uCodeLength;
-			m_uSignLength = ZSign::GetCodeSignatureLength(m_pSignBase);
+			m_uSignLength = ((uint64_t)m_uCodeLength + 12 <= uLength) ? ZSign::GetCodeSignatureLength(m_pSignBase) : 0;
 		}
 		break;
 		}
 
-		pLoadCommand += BO(plc->cmdsize);
+		pLoadCommand += uCmdSize;
 	}
 
+	if (UINT64_MAX != uFirstData && uFirstData > uCmdsEnd) {
+		m_uLoadCommandsFreeSpace = (uint32_t)(uFirstData - uCmdsEnd);
+	}
 	return true;
 }
 
@@ -606,7 +676,12 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 	ZFile::RemoveFile(strNewFile.c_str());
 
 	uint32_t uNewLength = m_uCodeLength + ZUtil::ByteAlign(((m_uCodeLength / 4096) + 1) * (20 + 32), 4096) + 32768; //32K Should Be Enough
-	if (NULL == m_pLinkEditSegment || uNewLength <= m_uLength) {
+	if (NULL == m_pLinkEditSegment) {
+		m_strError = "no __LINKEDIT segment to hold the code signature"; // FASTSIGN (B40)
+		return 0;
+	}
+	if (uNewLength <= m_uLength) {
+		m_strError = "the code signature space can't be grown"; // FASTSIGN (B40)
 		return 0;
 	}
 
@@ -634,8 +709,11 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 
 	codesignature_command* pcslc = (codesignature_command*)m_pCodeSignSegment;
 	if (NULL == pcslc) {
-		if (m_uLoadCommandsFreeSpace < 4) {
-			ZLog::Error(">>> Can't find free space of LoadCommands for CodeSignature!\n");
+		// FASTSIGN (B30): the command is 16 bytes; upstream checked for 4, so 4 to 15 free bytes let it
+		// overwrite the start of the code.
+		if (m_uLoadCommandsFreeSpace < sizeof(codesignature_command)) {
+			m_strError = "no room for the code signature load command (" + std::to_string(m_uLoadCommandsFreeSpace) +
+				" bytes free after the load commands, 16 needed)";
 			return 0;
 		}
 

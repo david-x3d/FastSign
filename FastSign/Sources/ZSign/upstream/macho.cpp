@@ -42,8 +42,78 @@ bool ZMachO::NewArchO(uint8_t* pBase, uint32_t uLength)
 		m_arrArchOes.push_back(archo);
 		return true;
 	}
+	m_strError = archo->m_strError;
 	delete archo;
 	return false;
+}
+
+static uint32_t RdBE32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3]; }
+static uint32_t RdLE32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+static bool IsThinMagic(uint32_t m) { return MH_MAGIC == m || MH_CIGAM == m || MH_MAGIC_64 == m || MH_CIGAM_64 == m; }
+
+ZMachO::Kind ZMachO::Classify(const uint8_t* p, size_t size)
+{
+	if (NULL == p || size < 4) {
+		return KIND_NONE;
+	}
+	uint32_t le = RdLE32(p);
+	if (IsThinMagic(le)) {
+		return KIND_MACHO;
+	}
+	uint32_t be = RdBE32(p);
+	if (0xcafebabf == be || 0xcafebabf == le) {
+		return KIND_FAT64;
+	}
+	if (0xcafebabe != be && 0xcafebabe != le) {
+		return KIND_NONE;
+	}
+	// Fat headers are big-endian on disk (CA FE BA BE); BE BA FE CA means the fields are little-endian.
+	bool bBig = (0xcafebabe == be);
+	auto rd = [&](const uint8_t* q) { return bBig ? RdBE32(q) : RdLE32(q); };
+	if (size < sizeof(fat_header)) {
+		return KIND_NONE;
+	}
+	uint32_t n = rd(p + 4);
+	if (0 == n || n > 32) { // Java class files put their version here (0x34 and up)
+		return KIND_NONE;
+	}
+	uint64_t uHeader = sizeof(fat_header) + (uint64_t)n * sizeof(fat_arch);
+	if (uHeader > size) {
+		return KIND_NONE;
+	}
+	for (uint32_t i = 0; i < n; i++) {
+		const uint8_t* a = p + sizeof(fat_header) + sizeof(fat_arch) * i;
+		uint64_t off = rd(a + 8), len = rd(a + 12);
+		if (off < uHeader || len < sizeof(mach_header) || off + len > size || !IsThinMagic(RdLE32(p + off))) {
+			return KIND_NONE;
+		}
+	}
+	return KIND_MACHO;
+}
+
+ZMachO::Kind ZMachO::ProbeFile(const char* szPath)
+{
+	FILE* fp = fopen(szPath, "rb");
+	if (NULL == fp) {
+		return KIND_NONE;
+	}
+	uint8_t head[4] = { 0 };
+	size_t got = fread(head, 1, sizeof(head), fp);
+	fclose(fp);
+	if (got < 4) {
+		return KIND_NONE;
+	}
+	Kind k = Classify(head, 4);
+	uint32_t be = RdBE32(head), le = RdLE32(head);
+	if (KIND_NONE == k && (0xcafebabe == be || 0xcafebabe == le)) {
+		size_t sSize = 0;
+		uint8_t* pBase = (uint8_t*)ZFile::MapFile(szPath, 0, 0, &sSize, true);
+		if (NULL != pBase) {
+			k = Classify(pBase, sSize);
+			ZFile::UnmapFile(pBase, sSize);
+		}
+	}
+	return k;
 }
 
 void ZMachO::FreeArchOes()
@@ -60,30 +130,43 @@ void ZMachO::FreeArchOes()
 bool ZMachO::OpenFile(const char* szPath)
 {
 	FreeArchOes();
+	m_strError.clear();
 
 	m_sSize = 0;
 	m_pBase = (uint8_t*)ZFile::MapFile(szPath, 0, 0, &m_sSize, false);
-	if (NULL != m_pBase) {
-		uint32_t magic = *((uint32_t*)m_pBase);
-		if (FAT_CIGAM == magic || FAT_MAGIC == magic) {
-			fat_header* pFatHeader = (fat_header*)m_pBase;
-			int nFatArch = (FAT_MAGIC == magic) ? pFatHeader->nfat_arch : LE(pFatHeader->nfat_arch);
-			for (int i = 0; i < nFatArch; i++) {
-				fat_arch* pFatArch = (fat_arch*)(m_pBase + sizeof(fat_header) + sizeof(fat_arch) * i);
-				uint8_t* pArchBase = m_pBase + ((FAT_MAGIC == magic) ? pFatArch->offset : LE(pFatArch->offset));
-				uint32_t uArchLength = (FAT_MAGIC == magic) ? pFatArch->size : LE(pFatArch->size);
-				if (!NewArchO(pArchBase, uArchLength)) {
-					ZLog::ErrorV(">>> Invalid arch file in fat mach-o file!\n");
-					return false;
-				}
-			}
-		} else if (MH_MAGIC == magic || MH_CIGAM == magic || MH_MAGIC_64 == magic || MH_CIGAM_64 == magic) {
-			if (!NewArchO(m_pBase, (uint32_t)m_sSize)) {
-				ZLog::ErrorV(">>> Invalid mach-o file!\n");
+	if (NULL == m_pBase) {
+		m_strError = "couldn't open the file";
+		return false;
+	}
+	// FASTSIGN (B29, B36): validate before trusting nfat_arch and the slice offsets.
+	Kind k = Classify(m_pBase, m_sSize);
+	if (KIND_FAT64 == k) {
+		m_strError = "uses a 64-bit fat header (FAT_MAGIC_64), which FastSign can't sign yet";
+		return false;
+	}
+	if (KIND_NONE == k) {
+		m_strError = "isn't a Mach-O file";
+		return false;
+	}
+	uint32_t magic = *((uint32_t*)m_pBase);
+	if (FAT_CIGAM == magic || FAT_MAGIC == magic) {
+		fat_header* pFatHeader = (fat_header*)m_pBase;
+		int nFatArch = (FAT_MAGIC == magic) ? pFatHeader->nfat_arch : LE(pFatHeader->nfat_arch);
+		for (int i = 0; i < nFatArch; i++) {
+			fat_arch* pFatArch = (fat_arch*)(m_pBase + sizeof(fat_header) + sizeof(fat_arch) * i);
+			uint8_t* pArchBase = m_pBase + ((FAT_MAGIC == magic) ? pFatArch->offset : LE(pFatArch->offset));
+			uint32_t uArchLength = (FAT_MAGIC == magic) ? pFatArch->size : LE(pFatArch->size);
+			if (!NewArchO(pArchBase, uArchLength)) {
+				m_strError = "slice " + std::to_string(i) + ": " + m_strError;
 				return false;
 			}
-		} else {
-			ZLog::ErrorV(">>> Invalid mach-o file (magic: 0x%08x)!\n", magic);
+		}
+	} else {
+		if (m_sSize > UINT32_MAX) {
+			m_strError = "is larger than 4 GB";
+			return false;
+		}
+		if (!NewArchO(m_pBase, (uint32_t)m_sSize)) {
 			return false;
 		}
 	}
@@ -154,6 +237,9 @@ bool ZMachO::Sign(ZSignAsset* pSignAsset, bool bForce, string strBundleId, strin
 					return Sign(pSignAsset, bForce, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResourcesData);
 				}
 			}
+			if (m_strError.empty()) {
+				m_strError = "signing failed";
+			}
 			return false;
 		}
 	}
@@ -171,7 +257,15 @@ bool ZMachO::ReallocCodeSignSpace()
 		ZUtil::StringFormatV(strNewArchOFile, "%s.archo.%d", m_strFile.c_str(), i);
 		uint32_t uNewLength = m_arrArchOes[i]->ReallocCodeSignSpace(strNewArchOFile);
 		if (uNewLength <= 0) {
-			ZLog::Error(">>> Failed!\n");
+			// FASTSIGN (B40): say why and where (path last, so the C API can split it off).
+			m_strError = m_arrArchOes[i]->m_strError.empty() ? "couldn't make room for the code signature" : m_arrArchOes[i]->m_strError;
+			if (m_arrArchOes.size() > 1) {
+				m_strError = "slice " + std::to_string(i) + ": " + m_strError;
+			}
+			ZLog::ErrorV(">>> Can't sign, %s: %s\n", m_strError.c_str(), m_strFile.c_str());
+			for (size_t j = 0; j < i; j++) {
+				ZFile::RemoveFileV("%s.archo.%d", m_strFile.c_str(), (int)j);
+			}
 			return false;
 		}
 		arrMachOesSizes.push_back(uNewLength);

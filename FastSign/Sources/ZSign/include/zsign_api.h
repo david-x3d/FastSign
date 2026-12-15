@@ -108,6 +108,11 @@ typedef struct zs_macho_info {
 } zs_macho_info;
 
 int zs_macho_inspect(const char *path, zs_macho_info *out);
+
+/// What the signer will treat this file as, from a bounds-checked header probe (the same test zs_sign uses):
+/// 0 not a Mach-O (including CA FE BA BE files whose fat header doesn't hold up, such as Java classes),
+/// 1 a Mach-O it signs, 2 a FAT_MAGIC_64 file it refuses.
+int zs_macho_kind(const char *path);
 void zs_macho_info_free(zs_macho_info *info);
 
 /// Verifies one signed Mach-O: every slice has a CodeDirectory whose page hashes match the file, special slot

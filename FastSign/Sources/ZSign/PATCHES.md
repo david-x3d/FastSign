@@ -14,6 +14,10 @@ fc53194; every change since is marked `FASTSIGN` in the source.
 
 | openssl.cpp | `CMSError` reports the OpenSSL error queue through ZLog warnings | Was printed to stdout |
 | common/archive.cpp | Mach-O entries are always zipped with 0755 | Source zips without Unix modes (Windows) must not produce non-executable binaries |
+| macho.{h,cpp} | `ZMachO::Classify`/`ProbeFile`: fat headers bounds-checked (nfat 1..32, every slice inside the file and starting with a Mach-O magic) before use; FAT_MAGIC_64 detected and refused by name; `m_strError` says why Init/Sign failed | B29: a Java class (CA FE BA BE) crashed zsign; B36: FAT_MAGIC_64 shipped unsigned; B40: bare "Failed!" |
+| archo.{h,cpp} | `Init` bounds-checks every load command, section and the signature offset; load command free space measured to the first section or segment data (not `__text` only); LC_CODE_SIGNATURE needs 16 free bytes (was 4) | B29/B40: truncated Mach-Os read past the end; B30: 4 to 15 free bytes let the new command overwrite code |
+| bundle.cpp | Mach-O detection uses `ZMachO::ProbeFile`; loose Mach-Os are signed with no entitlements unless `m_mapEntitlements` names the file; every signing error is "reason: path" | B29, B41 (helpers got the main app's entitlements), B40 |
+| zsign_api.cpp | `GetSlices` requires each fat slice to start with a Mach-O magic; `zs_macho_kind` exposes the probe to Swift | B29: Swift and zsign agree on what is code |
 | archo.{h,cpp} | `s_uExecSegLimit` (static) is now the member `m_uExecSegLimit` | B31: every slice of a fat file got the last slice's __TEXT size as execSegLimit, and concurrent signing raced on it |
 
 Not ported yet: zsign #418 (leaks: ZSignAsset never frees its key/cert; one leak per signing run), #415

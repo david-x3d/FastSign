@@ -216,6 +216,9 @@ bool GetSlices(const uint8_t* base, size_t size, vector<Slice>& out)
             uint64_t off = is64 ? RdBE64(a + 8) : RdBE32(a + 8);
             uint64_t len = is64 ? RdBE64(a + 16) : RdBE32(a + 12);
             if (off + len > size || len < 32) return false;
+            // FASTSIGN: a slice must itself start with a Mach-O magic, or this is not a fat file.
+            uint32_t sm = RdLE32(base + off);
+            if (sm != 0xfeedfacf && sm != 0xfeedface) return false;
             out.push_back({ base + off, (size_t)len });
         }
         return true;
@@ -666,6 +669,12 @@ extern "C" int zs_macho_inspect(const char* path, zs_macho_info* out)
     if (maxMin) snprintf(out->min_os, sizeof(out->min_os), "%s", VersionString(maxMin).c_str());
     if (!dylibList.empty()) out->dylibs = strdup(dylibList.c_str());
     return ZS_OK;
+}
+
+extern "C" int zs_macho_kind(const char* path)
+{
+    if (!path) return 0;
+    return (int)ZMachO::ProbeFile(path);
 }
 
 extern "C" void zs_macho_info_free(zs_macho_info* info)

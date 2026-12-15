@@ -3,6 +3,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Add Certificate.
+/// Empty start: E2 "Either way": the blank pass sits in a sleeve that says a loose .p12
+/// and .mobileprovision, or a .zip with both inside, both work, and one picker takes any mix of files and folders.
 /// The certificate starts as an unprinted Library pass. Files fill its Certificate and Profile fields, the four
 /// checks run along its foot, then it prints into the real CertificatePass and lands on the Library stack.
 struct CertificateImportView: View {
@@ -25,6 +27,8 @@ struct CertificateImportView: View {
     @State private var topInset: CGFloat = 56
     @State private var landed = false
     @State private var started = false
+    /// The blank pass's title block, so the sleeve leaves exactly it showing at any text size.
+    @State private var passHeader: CGFloat = 48
 
     /// #141414 in dark so the pass (#18181a) lifts off it; the grouped background in light.
     static var sheetColor: Color {
@@ -37,8 +41,10 @@ struct CertificateImportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 main
-                below
-                    .padding(.top, Theme.groupGap)
+                if flow.phase != .empty {
+                    below
+                        .padding(.top, Theme.groupGap)
+                }
             }
             .padding(.horizontal, Theme.margin)
             .padding(.top, 8)
@@ -67,9 +73,9 @@ struct CertificateImportView: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(Self.sheetColor)
         .presentationCornerRadius(38)
-        .fileImporter(isPresented: $picking, allowedContentTypes: FileTypes.certificateFiles + [.data],
+        .fileImporter(isPresented: $picking, allowedContentTypes: FileTypes.certificatePicker,
                       allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { add(urls) }
+            if case .success(let urls) = result, !urls.isEmpty { add(urls) }
         }
         .onDrop(of: [.fileURL, .data], isTargeted: $dropTargeted) { providers in drop(providers) }
         .onAppear(perform: start)
@@ -108,12 +114,31 @@ struct CertificateImportView: View {
 
     @ViewBuilder private var main: some View {
         switch flow.phase {
+        case .empty:
+            sleeved
         case .choosing(let candidates, _):
             chooseDeck(candidates)
         case .minted(let cert, _):
             printingPass(cert)
         default:
             blankPass
+        }
+    }
+
+    // MARK: Empty: the pass in its sleeve (cert-empty-r1 E2)
+
+    /// cert-empty-r1 D/E2: the blank pass with the sleeve in front, its title and seal peeking out (16 inset, the
+    /// title block, 8). The sleeve is at least 200 tall and grows with the text. The whole sleeve picks files.
+    private var sleeved: some View {
+        ZStack(alignment: .top) {
+            BlankPass(title: nil, subtitle: passSubtitle, onHeader: { passHeader = $0 }) { EmptyView() }
+            Button { picking = true } label: {
+                CertSleeve(targeted: dropTargeted)
+            }
+            .buttonStyle(PressScale())
+            .accessibilityLabel(CertSleeve.spoken)
+            .accessibilityHint("Opens Files")
+            .padding(.top, Theme.margin + passHeader + 8)
         }
     }
 
@@ -394,8 +419,7 @@ struct CertificateImportView: View {
     @ViewBuilder private var below: some View {
         switch flow.phase {
         case .empty:
-            copy("Add the ZIP you were sent, or a .p12 and its profile.",
-                 "Sharing them to FastSign from Files or Mail works too.")
+            EmptyView()
         case .checking:
             fileRow
         case .choosing:
@@ -426,18 +450,22 @@ struct CertificateImportView: View {
     /// The file being checked, like a Files row.
     private var fileRow: some View {
         let first = flow.files.first
+        let count = flow.files.count + flow.links.count
+        let symbol = first.map { $0.isFolder ? "folder.fill" : $0.isZip ? "doc.zipper" : "doc.fill" } ?? "link"
+        let name = first?.name ?? (flow.links.isEmpty ? "Files" : "Certificate link")
         return HStack(spacing: 12) {
-            Image(systemName: first?.isZip == true ? "doc.zipper" : "doc.fill")
+            Image(systemName: symbol)
                 .font(.title3)
                 .frame(width: 24)
                 .accessibilityHidden(true)
-            Text(first?.name ?? "Files")
+            Text(name)
                 .font(.body)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
-            if flow.files.count > 1 {
-                Text("\(flow.files.count) files").font(.body).foregroundStyle(.secondary).fixedSize()
+            if count > 1 {
+                (Text("\(count)").font(Mono.font(.body)) + Text(flow.links.isEmpty ? " files" : " items").font(.body))
+                    .foregroundStyle(.secondary).fixedSize()
             }
         }
         .padding(.horizontal, Theme.margin)
@@ -546,6 +574,7 @@ struct CertificateImportView: View {
             switch flow.phase {
             case .empty:
                 PrimaryButton(title: "Choose Files") { picking = true }
+                pasteLine
             case .checking:
                 secondary("Cancel", quiet: true) { flow.cancel() }
             case .choosing(let candidates, _):
@@ -615,6 +644,37 @@ struct CertificateImportView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// "Sent a link? Paste It": quiet, one line, a 44 pt target. Reads the clipboard only on the tap, so iOS asks
+    /// once (Allow Paste) and only then.
+    private var pasteLine: some View {
+        Button(action: paste) {
+            (Text("Sent a link? ").foregroundStyle(.secondary) + Text("Paste It").fontWeight(.semibold))
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Paste It")
+        .accessibilityHint("Adds a certificate link you copied")
+    }
+
+    private func paste() {
+        let board = UIPasteboard.general
+        var links: [URL] = []
+        if board.hasURLs {
+            links = (board.urls ?? []).filter { !$0.isFileURL }
+        } else if board.hasStrings {
+            links = CertLinks.find(in: board.string ?? "")
+        }
+        guard !links.isEmpty else {
+            flow.show(Copy.problem(.linkInvalid, file: nil, date: nil, found: .init()))
+            return
+        }
+        Task { await flow.add(links: links) }
     }
 
     private func chooseAgain() {

@@ -20,7 +20,7 @@ struct FastSignApp: App {
                 .preferredColorScheme(model.prefs.appearance.scheme)
                 .tint(.primary)
                 // No scroll bars anywhere: every page is short enough to read at a glance, and the bar is noise.
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.never)
                 .onOpenURL { url in model.handle(url: url) }
                 .onContinueUserActivity(CSSearchableItemActionType) { model.openFromSpotlight($0) }
         }

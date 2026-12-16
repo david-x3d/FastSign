@@ -216,7 +216,7 @@ struct AppPageView: View {
                 }
                 .padding(.bottom, 40)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .scrollDismissesKeyboard(.interactively)
             .modifier(TitleOnScroll(show: $showTitle, threshold: 200))
             .onChange(of: moreOpen) { _, open in

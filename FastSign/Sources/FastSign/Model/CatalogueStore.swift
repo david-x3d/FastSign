@@ -182,41 +182,69 @@ final class CatalogueStore {
         case failed
     }
 
-    /// Pull to refresh: the feed and every source, checked now (no throttle, every source whatever its age).
-    /// It takes at least half a second, so the spinner reads as a check rather than a flicker.
+    /// Pull to refresh. The spinner waits for the feed's index only: one small request that already says whether
+    /// anything changed and by how many builds. The catalogue download (a daily delta, rarely the whole file) and
+    /// every source carry on afterwards, and new apps stream in as they land.
     func pullToRefresh() async -> RefreshResult {
         let started = ContinuousClock.now
-        for _ in 0..<100 where inFlight { try? await Task.sleep(for: .milliseconds(100)) }
-        let before = allBuildIDs()
-        var failed = false
-        async let sourcesDone: Void = refreshSources(force: true)
-        if usingFeed, let feed, !inFlight {
-            inFlight = true
-            do {
-                try await feed.refresh(force: true) { event in await self.handle(event) }
-                feedNotice = nil
-            } catch {
-                feedNotice = error.notice
-                failed = true
+        Task { await refreshSources(force: true) }
+        let result: RefreshResult
+        if usingFeed, let feed {
+            for _ in 0..<50 where inFlight { try? await Task.sleep(for: .milliseconds(100)) }
+            let before = feedIndex?.count
+            let answer = await firstAnswer(feed)
+            switch answer {
+            case .index(let index):
+                let added = before.map { index.count - $0 } ?? 0
+                result = added > 0 ? .added(added) : .upToDate
+            case .finished(let failed):
+                result = failed ? .failed : .upToDate
             }
-            inFlight = false
-        } else if !usingFeed {
+        } else {
+            // The public fallback files have no index to ask first.
             await load(force: true)
-            if case .failed = phase { failed = true }
+            if case .failed = phase { result = .failed } else { result = .upToDate }
         }
-        await sourcesDone
-        let after = allBuildIDs()
-        let added = await Task.detached(priority: .userInitiated) { after.subtracting(before).count }.value
+        // Never quicker than a beat, so it reads as a check rather than a flicker.
         let spent = ContinuousClock.now - started
-        if spent < .milliseconds(500) { try? await Task.sleep(for: .milliseconds(500) - spent) }
-        if added > 0 { return .added(added) }
-        return failed ? .failed : .upToDate
+        if spent < .milliseconds(400) { try? await Task.sleep(for: .milliseconds(400) - spent) }
+        return result
     }
 
-    private func allBuildIDs() -> Set<String> {
-        var ids = Set(fastSignBuilds.lazy.map(\.id))
-        for list in sourceBuilds.values { ids.formUnion(list.lazy.map(\.id)) }
-        return ids
+    private enum FirstAnswer { case index(FeedIndex), finished(failed: Bool) }
+
+    /// Runs a forced feed refresh to the end, but answers as soon as a new index arrives (or the refresh ends
+    /// without one: unchanged, or failed).
+    private func firstAnswer(_ feed: FeedClient) async -> FirstAnswer {
+        await withCheckedContinuation { (continuation: CheckedContinuation<FirstAnswer, Never>) in
+            let once = Once(continuation)
+            Task {
+                inFlight = true
+                var failed = false
+                do {
+                    try await feed.refresh(force: true) { event in
+                        await self.handle(event)
+                        if case .index(let index) = event { await once.resume(.index(index)) }
+                    }
+                    feedNotice = nil
+                } catch {
+                    feedNotice = (error as? FeedFailure)?.notice
+                    failed = true
+                }
+                inFlight = false
+                once.resume(.finished(failed: failed))
+            }
+        }
+    }
+
+    /// Resumes a continuation the first time only.
+    @MainActor private final class Once {
+        private var continuation: CheckedContinuation<FirstAnswer, Never>?
+        init(_ continuation: CheckedContinuation<FirstAnswer, Never>) { self.continuation = continuation }
+        func resume(_ answer: FirstAnswer) {
+            continuation?.resume(returning: answer)
+            continuation = nil
+        }
     }
 
     /// Foreground check: cheap (If-None-Match, throttled in FeedClient), and only when the feed is in use.

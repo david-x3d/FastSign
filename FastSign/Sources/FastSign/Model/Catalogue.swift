@@ -97,11 +97,14 @@ struct AppGroup: Identifiable, Hashable, Sendable {
             let label = cachedLabels[key] ?? nil
             let line = Self.line(label)
             named[line, default: (label?.name ?? "", 0)].count += 1
-            if anyOnLine[line].map({ Self.fresher(build, than: $0) }) ?? true { anyOnLine[line] = build }
+            let newerOnLine = { (other: CatalogueBuild) in
+                Self.fresher(build, label, than: other, cachedLabels[Self.variantKey(other)] ?? nil)
+            }
+            if anyOnLine[line].map(newerOnLine) ?? true { anyOnLine[line] = build }
             if Self.fresher(build, than: bestAny) { bestAny = build }
             // Get takes the newest build this device can run: repos keep older builds for older iOS on the same line.
             if Self.runsHere(build) {
-                if runnableOnLine[line].map({ Self.fresher(build, than: $0) }) ?? true { runnableOnLine[line] = build }
+                if runnableOnLine[line].map(newerOnLine) ?? true { runnableOnLine[line] = build }
                 if bestRunnable.map({ Self.fresher(build, than: $0) }) ?? true { bestRunnable = build }
             }
             if let text = label?.text, lines[text] == nil { lines[text] = line }
@@ -140,6 +143,29 @@ struct AppGroup: Identifiable, Hashable, Sendable {
                              version: b.version, build: b.facts?.build, date: "") > 0
     }
 
+    /// Between two builds on one line. A tweak line goes by the tweak's own version, and a release beats any
+    /// pre-release: "Taurus 0.60.5 beta 2" on Spotify 9.2.0 is not newer than "Taurus 0.60.6" on Spotify 9.1.90.
+    /// The app's version decides only between builds of the same tweak version, or on the plain app's line.
+    static func fresher(_ a: CatalogueBuild, _ aLabel: NameCleaner.Label?, than b: CatalogueBuild,
+                        _ bLabel: NameCleaner.Label?) -> Bool {
+        if let tweakA = aLabel?.version, let tweakB = bLabel?.version {
+            let preA = isPrerelease(tweakA), preB = isPrerelease(tweakB)
+            if preA != preB { return preB }
+            let byTweak = VersionOrder.compare(tweakA, tweakB)
+            if byTweak != 0 { return byTweak > 0 }
+        }
+        return fresher(a, than: b)
+    }
+
+    /// Label versions spell pre-releases as words: "0.61.0 beta", "2.0 rc 1".
+    static func isPrerelease(_ version: String) -> Bool {
+        version.split(separator: " ").contains { $0 == "beta" || $0 == "alpha" || $0 == "rc" }
+    }
+
+    private func label(of build: CatalogueBuild) -> NameCleaner.Label? {
+        labels[Self.variantKey(build)] ?? NameCleaner.label(rawName: build.rawName, groupName: name, source: build.sourceName)
+    }
+
     /// This device's iOS, as "major.minor.patch". Tests may set it.
     nonisolated(unsafe) static var deviceOS: String = {
         #if os(iOS)
@@ -160,15 +186,15 @@ struct AppGroup: Identifiable, Hashable, Sendable {
 
     /// The build's line: the plain app (""), or a tweak by name ("taurus"), whatever source posted it.
     /// Different lines are different apps to people, so nothing here crosses one.
-    func line(of build: CatalogueBuild) -> String {
-        Self.line(labels[Self.variantKey(build)] ?? NameCleaner.label(rawName: build.rawName, groupName: name, source: build.sourceName))
-    }
+    func line(of build: CatalogueBuild) -> String { Self.line(label(of: build)) }
 
     /// The build a Get installs when a list, card or link points at `build`: the newest build on the same line
     /// from any source, or `build` itself when nothing newer exists. Trending, picks and Latest name a specific
     /// upload, which can be a version behind by the time it's shown.
     func freshest(like build: CatalogueBuild) -> CatalogueBuild {
-        guard let top = newestOnLine[line(of: build)], Self.fresher(top, than: build) else { return build }
+        guard let top = newestOnLine[line(of: build)], Self.fresher(top, label(of: top), than: build, label(of: build)) else {
+            return build
+        }
         return top
     }
 
@@ -176,11 +202,19 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     var rowBuild: CatalogueBuild { builds.first(where: { $0.pickNote != nil }).map(freshest(like:)) ?? newest }
 
     /// The update check: the newest build on the installed copy's line when it's newer than `version`. Only
-    /// when that line has left the catalogue altogether does the newest build overall stand in.
+    /// when that line has left the catalogue altogether does the newest build overall stand in. On a tweak line
+    /// the tweak's version decides, as for Get: a newer Taurus is an update even on the same Spotify.
     func update(from version: String, variant: String?) -> CatalogueBuild? {
         let line = line(ofVariant: variant)
-        let candidate = newestOnLine[line] ?? newest
-        return VersionOrder.newer(candidate.version, than: version) ? candidate : nil
+        guard let onLine = newestOnLine[line] else {
+            return VersionOrder.newer(newest.version, than: version) ? newest : nil
+        }
+        if let installed = variant.flatMap({ NameCleaner.label(rawName: $0, groupName: "", source: "")?.version }),
+           let offered = label(of: onLine)?.version {
+            let byTweak = VersionOrder.compare(offered, installed)
+            if byTweak != 0 { return byTweak > 0 ? onLine : nil }
+        }
+        return VersionOrder.newer(onLine.version, than: version) ? onLine : nil
     }
 
     /// The app's real icon, not whatever a repo pasted in: Apple's own artwork (512 px) first, then FastSign's

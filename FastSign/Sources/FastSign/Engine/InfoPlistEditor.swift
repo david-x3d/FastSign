@@ -5,8 +5,7 @@ import Foundation
 ///
 /// Files are read and written with Foundation's PropertyListSerialization in their own format (binary stays binary,
 /// XML stays XML), atomically, and any failure throws with the file named. zsign's plist writer is never used: it
-/// turns emoji into CESU-8, shifts dates by 8 hours and overwrites CFBundleName
-///.
+/// turns emoji into CESU-8, shifts dates by 8 hours and overwrites CFBundleName.
 enum InfoPlistEditor {
     struct Failure: Error, CustomStringConvertible {
         var file: String                 // relative to the app ("Info.plist", "PlugIns/X.appex/Info.plist")

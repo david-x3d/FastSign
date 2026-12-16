@@ -31,7 +31,7 @@ private struct ShelfCover: View {
 
     var body: some View {
         let mood = MoodStore.shared.mood(shelf.id)
-        let loading = !model.catalogue.fullyLoaded
+        let loading = !model.catalogue.groupsComplete   // see ThumbIndex.cover
         VStack(alignment: .leading, spacing: 0) {
             NavigationLink(value: CategoryRoute(slug: shelf.id)) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -61,7 +61,7 @@ private struct ShelfCover: View {
             .padding(.top, 8)
             .padding(.bottom, 4)
 
-            CoverRows(apps: model.catalogue.apps(in: shelf, limit: 3))
+            CoverRows(apps: model.catalogue.coverApps(in: shelf))
                 .redacted(reason: loading ? .placeholder : [])
         }
         .padding(.horizontal, Theme.margin)

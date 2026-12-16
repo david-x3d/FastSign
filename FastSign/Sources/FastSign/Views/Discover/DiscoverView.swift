@@ -3,17 +3,38 @@ import SwiftUI
 struct DiscoverView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
+    @Environment(\.scenePhase) private var scenePhase
     @Namespace private var zoom
     /// The category the thumb index shows. Remembered on this phone only (a convenience, not state that matters).
     @AppStorage("browse.category") private var category = "social"
+    /// Which half the title shows, remembered the same way, so someone who lives in their sources lands on them.
+    @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
 
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.browsePath) {
-            ScrollView {
-                PageHeader(title: "Discover")
-                content
-                    .animation(Theme.smooth, value: model.catalogue.home == nil)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    PageHeader(title: "Discover", side: $side)
+                        .id("top")
+                    // Both halves in one ZStack so the slide overlaps them instead of stacking them for a moment.
+                    ZStack(alignment: .top) {
+                        if side == .sources {
+                            SourcesHome()
+                                .transition(slide(from: 1))
+                        } else {
+                            VStack(alignment: .leading, spacing: 0) { content }
+                                .animation(Theme.smooth, value: model.catalogue.home == nil)
+                                .transition(slide(from: -1))
+                        }
+                    }
+                }
+                .onChange(of: side) { _, _ in proxy.scrollTo("top", anchor: .top) }
+            }
+            .sensoryFeedback(.selection, trigger: side)
+            // People arrive from a chat with a link already copied: look each time FastSign comes forward.
+            .task(id: scenePhase) {
+                if scenePhase == .active { await SourceClipboard.shared.check() }
             }
             .background(Theme.canvas)
             .navigationTitle("Discover")
@@ -33,7 +54,6 @@ struct DiscoverView: View {
                 switch list {
                 case .trending: TrendingListView()
                 case .latest: LatestListView()
-                case .sources: SourcesView()
                 }
             }
             .navigationDestination(for: SourceRoute.self) { SourceAppsView(sourceID: $0.id) }
@@ -69,9 +89,11 @@ struct DiscoverView: View {
             // A plain VStack: the page is short and fixed, and a LazyVStack re-measures the rows above as you scroll
             // back up, which makes the top snap into place.
             VStack(alignment: .leading, spacing: 0) {
-                if !catalogue.picks.isEmpty {
-                    picks
-                        .padding(.bottom, Theme.groupGap)
+                if SourceClipboard.shared.offersLink {
+                    ClipboardCard()
+                        .padding(.horizontal, layout.margin)
+                        .padding(.bottom, Theme.margin)
+                        .transition(.opacity)
                 }
                 if !catalogue.categories.isEmpty {
                     if layout.regular {
@@ -83,6 +105,11 @@ struct DiscoverView: View {
                         ThumbIndex(selected: $category)
                             .padding(.bottom, Theme.groupGap)
                     }
+                }
+                // Under the categories, a section like Top this week: the picks are second to browsing, not a banner.
+                if !catalogue.picks.isEmpty {
+                    picks
+                        .padding(.bottom, Theme.groupGap)
                 }
                 if layout.twoUp {
                     HStack(alignment: .top, spacing: PageLayout.panelGap) {
@@ -97,7 +124,6 @@ struct DiscoverView: View {
                     topThisWeek(margin: layout.margin)
                     latest(margin: layout.margin)
                 }
-                FromYourSources(margin: layout.margin)
                 if let notice = catalogue.feedNotice {
                     Text(notice)
                         .font(.footnote)
@@ -117,7 +143,7 @@ struct DiscoverView: View {
         if !top.isEmpty {
             NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Top this week", chevron: true) }
                 .buttonStyle(.plain)
-                .padding(.bottom, 4)
+                .padding(.bottom, 16)
             VStack(spacing: 0) {
                 ForEach(Array(top.enumerated()), id: \.element.id) { i, item in
                     if let build = item.build {
@@ -125,7 +151,7 @@ struct DiscoverView: View {
                     }
                 }
             }
-            .padding(.horizontal, margin)
+            .quietCard(margin: margin)
             .padding(.bottom, Theme.groupGap)
         }
     }
@@ -136,43 +162,54 @@ struct DiscoverView: View {
         if !latest.isEmpty {
             NavigationLink(value: ListRoute.latest) { SectionHeader(title: "Latest", chevron: true) }
                 .buttonStyle(.plain)
-                .padding(.bottom, 4)
-            ForEach(Array(latest.prefix(10).enumerated()), id: \.element.id) { i, build in
-                latestRow(build, last: i == min(latest.count, 10) - 1)
+                .padding(.bottom, 16)
+            VStack(spacing: 0) {
+                ForEach(Array(latest.prefix(10).enumerated()), id: \.element.id) { i, build in
+                    latestRow(build, last: i == min(latest.count, 10) - 1)
+                }
             }
-            .padding(.horizontal, margin)
+            .quietCard(margin: margin)
         }
     }
 
-    // MARK: Best Picks
+    /// The outgoing half drifts a third of the width towards its own word and fades; the incoming one comes
+    /// from the same side, so the content moves the way the words read.
+    private func slide(from direction: CGFloat) -> AnyTransition {
+        let width = layout.width > 0 ? layout.width : 400
+        return .offset(x: direction * width / 3).combined(with: .opacity)
+    }
 
-    /// Compact 112 pt banners, paged, the next one peeking 40 pt so the row reads as swipeable.
+    // MARK: Most wanted
+
+    /// The hand-picked apps as equal tiles under their own heading, two to a row; an odd last one takes the width.
+    /// The grey line says why they're here: the most wanted apps, each on a build FastSign picked.
     private var picks: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: Theme.margin) {
-                ForEach(model.catalogue.picks) { pick in
-                    let build = model.catalogue.current(pick)
-                    NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id, fromCard: true)) {
-                        BestPickBanner(build: build)
-                    }
-                    .buttonStyle(PressScale())
-                    .modifier(ZoomSource(id: build.groupKey, namespace: zoom))
-                    // iPad, regular: two across, each (content - 16) / 2.
-                    .containerRelativeFrame(.horizontal) { width, _ in
-                        layout.regular ? max(0, (width - Theme.margin) / 2) : max(0, width - 40)
+        let builds = model.catalogue.picks.map { model.catalogue.current($0) }
+        let rows = stride(from: 0, to: builds.count, by: 2).map { Array(builds[$0..<min($0 + 2, builds.count)]) }
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: "Most wanted", detail: "Hand-picked builds")
+                .padding(.bottom, 16)
+            VStack(spacing: PickTile.gap) {
+                ForEach(rows, id: \.first?.id) { row in
+                    HStack(spacing: PickTile.gap) {
+                        ForEach(row) { build in
+                            NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id, fromCard: true)) {
+                                PickTile(build: build)
+                            }
+                            .buttonStyle(PressScale())
+                            .modifier(ZoomSource(id: build.groupKey, namespace: zoom))
+                        }
                     }
                 }
             }
-            .scrollTargetLayout()
+            .padding(.horizontal, layout.margin)
         }
-        .contentMargins(.horizontal, layout.margin, for: .scrollContent)
-        .modifier(OnePageAtATime())
     }
 
     // MARK: Top this week
 
-    /// This week's real download count in Mono instead of a Get: Get stays on the cover rows and the Best Pick
-    /// banner, and the number is the reason the app is on this list.
+    /// This week's real download count in Mono instead of a Get: Get stays on the cover rows, and the number is
+    /// the reason the app is on this list.
     private func topRow(_ item: TrendingItem, build: CatalogueBuild, last: Bool) -> some View {
         BuildRow(build: build, rank: item.rank, showsSeparator: !last) {
             Text(Fmt.count(item.trend.downloads))
@@ -209,8 +246,37 @@ struct DiscoverView: View {
 enum DiscoverLens { @MainActor static var scrollToEnd = false }
 #endif
 
-/// Best Pick as a compact banner: icon, name, build, Get, lit by the icon's colour from the left.
-struct BestPickBanner: View {
+/// The two halves of Discover: FastSign's catalogue and the user's own sources.
+enum DiscoverSide: String {
+    case fastSign, sources
+    static let storageKey = "discover.side"
+}
+
+extension View {
+    /// Rows in Library's quiet card, inset by the page margin (0 inside an iPad column).
+    func quietCard(margin: CGFloat) -> some View {
+        padding(.horizontal, Theme.margin)
+            .cardBackground(Theme.quietCard)
+            .padding(.horizontal, margin)
+    }
+}
+
+/// A Most wanted pick: icon, name and build on a dark tile lit faintly by the icon's colour from the left.
+/// It opens the app page (Get is there). No chevron: at half width the build's name needs the room, and a lit
+/// tile already reads as something to tap.
+struct PickTile: View {
+    static let gap: CGFloat = 12
+
+    /// The build's name and version only, for half a row: "Taurus 0.60.5 (Spotify 9.0)" -> "Taurus 0.60.5".
+    static func short(_ variant: String) -> String {
+        var words: [Substring] = []
+        for word in variant.split(separator: " ") {
+            if word.hasPrefix("(") || word.hasPrefix("[") || word == "-" { break }
+            words.append(word)
+            if word.first?.isNumber == true { break }
+        }
+        return words.isEmpty ? variant : words.joined(separator: " ")
+    }
     @Environment(AppModel.self) private var model
     let build: CatalogueBuild
 
@@ -219,29 +285,30 @@ struct BestPickBanner: View {
         let variant = model.catalogue.variant(of: build)
         let icon = model.catalogue.iconURL(for: build)
         PaletteReader(url: icon) { palette in
-            HStack(spacing: Theme.margin) {
-                AppIcon(url: icon, size: 80)
+            HStack(spacing: 12) {
+                AppIcon(url: icon, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.title3.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text(name).font(.headline).foregroundStyle(.white).lineLimit(1)
                     if let variant {
-                        Text(variant).font(.subheadline).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+                        Text(Self.short(variant)).font(.subheadline).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
                     }
                 }
-                Spacer(minLength: 8)
-                CardGetButton(build: build)
+                Spacer(minLength: 0)
             }
-            .padding(Theme.margin)
-            .frame(height: 112)
+            .padding(.leading, Theme.margin)
+            .padding(.trailing, 12)
+            .frame(maxWidth: .infinity, minHeight: 76)
             .background {
                 ZStack {
                     Theme.pickCard
-                    SoftGlow(palette: palette, center: UnitPoint(x: 0.12, y: 0.5), radius: 260)
+                    SoftGlow(palette: palette, center: UnitPoint(x: 0, y: 0.5), radius: 170)
+                        .opacity(0.45)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .environment(\.colorScheme, .dark)
         }
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -296,17 +363,6 @@ struct LatestListView: View {
 }
 
 // MARK: - Motion helpers
-
-/// Pages snap one at a time on 18+ (a hard flick can't skip past a page).
-struct OnePageAtATime: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content.scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-        } else {
-            content.scrollTargetBehavior(.viewAligned)
-        }
-    }
-}
 
 /// Card zooms into its app page (iOS 18+).
 struct ZoomSource: ViewModifier {

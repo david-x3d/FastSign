@@ -254,7 +254,12 @@ func runTests(work: URL) throws -> Int32 {
                 == "Removed the share extension: it's still encrypted from the App Store. The app works without it.", "encrypted wildcard: note")
         let explicit = try profile("com.fastsign.syn")
         let ex = EntitlementPlanner.plan(app: app, profile: explicit, options: SignOptions())
-        t.check(EncryptedPolicy.keptBy(planRemoving: ex.remove, bundles).isEmpty, "encrypted explicit: every extension goes anyway, no note", "\(ex.remove)")
+        t.check(EncryptedPolicy.keptBy(planRemoving: ex.remove, bundles) == ["PlugIns/Share.appex"],
+                "encrypted explicit: extensions stay, so only the encrypted share extension needs removing", "\(ex.remove)")
+        t.check(!ex.remove.contains("PlugIns/Widget.appex"), "explicit: the widget stays", "\(ex.remove)")
+        let widget = ex.bundles.first { $0.relativePath == "PlugIns/Widget.appex" }
+        t.check(widget?.entitlements["application-identifier"] as? String == explicit.applicationIdentifier,
+                "explicit: the widget is signed with the profile's application-identifier, like the app")
     }
 
     // MARK: SpacePlan: stage arithmetic.

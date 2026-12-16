@@ -30,14 +30,16 @@ enum LibrarySpotlight {
 }
 
 extension AppModel {
-    /// A Spotlight result tapped: the app's page from Library, or the manage list for an app no source carries.
+    /// A Spotlight result tapped: the app's page from Library (an import's from its kept file), or the manage list for
+    /// an app no source carries.
     func openFromSpotlight(_ activity: NSUserActivity) {
         guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
               let app = library.first(where: { $0.installedBundleID == id }) else { return }
         tab = .library
         libraryPath = NavigationPath()
-        if catalogue.group(for: app.originalBundleID) != nil {
-            libraryPath.append(AppRoute(groupKey: app.originalBundleID.lowercased()))
+        let route = AppRoute(record: app)
+        if route.local != nil || catalogue.group(for: app.originalBundleID) != nil {
+            libraryPath.append(route)
         } else {
             libraryPath.append(LibraryRoute.manage)
         }

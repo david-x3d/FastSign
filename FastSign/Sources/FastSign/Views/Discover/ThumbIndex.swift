@@ -151,9 +151,9 @@ struct ThumbIndex: View {
     @Environment(AppModel.self) private var model
     @Binding var selected: String
     @State private var drag: CGFloat = 0
-    /// Lifts the menu chevron so its middle sits on the middle of the title's capitals (Title bold 28: caps
-    /// about 19.7 pt, so their middle is 9.9 pt up; the bold footnote chevron's middle is about 3.9 pt up).
-    @ScaledMetric(relativeTo: .title) private var chevronLift: CGFloat = 6
+    /// Lifts the menu chevron so its middle sits on the middle of the title's capitals (Title 2 bold 22: caps
+    /// about 15.6 pt, so their middle is 7.8 pt up; the bold footnote chevron's middle is about 3.9 pt up).
+    @ScaledMetric(relativeTo: .title2) private var chevronLift: CGFloat = 4
 
     var body: some View {
         let catalogue = model.catalogue
@@ -210,13 +210,15 @@ struct ThumbIndex: View {
     // MARK: Cover
 
     private func cover(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
-        let loading = !model.catalogue.fullyLoaded
+        // groupsComplete, not fullyLoaded: the cached catalogue counts as loaded a moment before it is grouped, and
+        // until then the shelves are built from the few apps the feed index names (wrong counts, wrong apps).
+        let loading = !model.catalogue.groupsComplete
         return VStack(alignment: .leading, spacing: 0) {
             titleRow(shelf, all: all)
                 .padding(.top, 14)
                 .padding(.bottom, 9)
             ZStack(alignment: .top) {
-                CoverRows(apps: model.catalogue.apps(in: shelf, limit: 3))
+                CoverRows(apps: model.catalogue.coverApps(in: shelf))
                     .id(shelf.id)
                     .transition(.opacity)
                     .offset(x: drag * 0.25)
@@ -263,7 +265,7 @@ struct ThumbIndex: View {
             .baselineOffset(chevronLift)
         // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
         return Text("\(shelf.label)\u{00A0}\(chevron)")
-            .font(.title.bold())
+            .font(.title2.bold())
             .foregroundStyle(.white)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -278,7 +280,7 @@ struct ThumbIndex: View {
                 .font(.body)
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(shelf.count)))
-                .redacted(reason: model.catalogue.fullyLoaded ? [] : .placeholder)
+                .redacted(reason: model.catalogue.groupsComplete ? [] : .placeholder)
             Image(systemName: "chevron.forward").font(.system(.footnote, weight: .semibold))
         }
         .foregroundStyle(Color.white.opacity(0.62))
@@ -315,18 +317,48 @@ struct ThumbIndex: View {
 
 /// A cover's top three apps, with an empty slot for each one missing so every cover keeps one height.
 struct CoverRows: View {
-    let apps: [AppGroup]
+    /// nil while the catalogue is still being grouped: three even placeholder rows, never a partial list.
+    let apps: [AppGroup]?
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(0..<3, id: \.self) { i in
-                if i < apps.count {
-                    CoverRow(group: apps[i], last: i == 2)
+                if let apps {
+                    if i < apps.count {
+                        CoverRow(group: apps[i], last: i == 2)
+                    } else {
+                        Color.clear.frame(height: ThumbMetrics.rowHeight)
+                    }
                 } else {
-                    Color.clear.frame(height: ThumbMetrics.rowHeight)
+                    PlaceholderCoverRow(last: i == 2)
                 }
             }
         }
+        .animation(Theme.smooth, value: apps == nil)
+    }
+}
+
+/// A cover row's shape with no app in it yet: same height, icon and separator, redacted text.
+private struct PlaceholderCoverRow: View {
+    let last: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AppIcon(url: nil, size: ThumbMetrics.rowIcon)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Placeholder app").font(.body)
+                Text("1.0.0").font(.subheadline)
+            }
+            .foregroundStyle(.white)
+            .redacted(reason: .placeholder)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                if !last { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5) }
+            }
+        }
+        .frame(height: ThumbMetrics.rowHeight)
+        .transition(.opacity)
+        .accessibilityHidden(true)
     }
 }
 

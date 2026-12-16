@@ -2,7 +2,7 @@ import Foundation
 
 /// What FastSign keeps on disk between Gets, and how it survives bad files. Foundation only, so tools/engine-linux
 /// tests it.
-/// - An imported IPA lives in Imports/<uuid>/ only while something can still use it (the inspector sheet, the Get
+/// - An imported IPA lives in Imports/<uuid>/ only while something can still use it (its app page, the Get
 ///   and its retries). Launch clears the folder and every new import clears what's older than `importGrace`, except
 ///   the ones still in use.
 /// - Copies into Imports run one at a time and retry the transient errors a file provider gives under load (EAGAIN,

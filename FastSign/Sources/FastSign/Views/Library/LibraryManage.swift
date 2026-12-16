@@ -281,7 +281,7 @@ private struct ManageRow: View {
     var body: some View {
         let signer = model.signer(for: app)
         let here = model.isInstalled(record: app)
-        NavigationLink(value: AppRoute(groupKey: app.originalBundleID.lowercased())) {
+        NavigationLink(value: AppRoute(record: app)) {
             HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
                 AppIcon(url: app.iconURL, data: app.iconPNG, size: 44)
                     .opacity(signer.state().isDead || !here ? 0.45 : 1)

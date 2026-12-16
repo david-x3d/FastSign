@@ -92,6 +92,7 @@ struct ProvisioningProfile: @unchecked Sendable {
 ///
 /// iOS ran FastSign, so this iPhone is in FastSign's own embedded profile; and installd checks the device list at
 /// install time, so it is also in every profile that has installed an app here. The intersection of those lists
+/// holds this iPhone's UDID; when it is down to one, that's the UDID.
 struct DeviceContext: Sendable, Equatable {
     /// UDIDs this iPhone could be (upper case), nil when nothing is known.
     var ownDevices: [String]?

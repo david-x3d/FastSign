@@ -55,7 +55,6 @@ struct LibraryView: View {
             }
             .navigationDestination(for: ListRoute.self) { list in
                 switch list {
-                case .sources: SourcesView()
                 case .trending: TrendingListView()
                 case .latest: LatestListView()
                 }

@@ -1,14 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// The full-screen install surface. Every size, gap and position comes from docs/design/INSTALL-SPEC.md through
+/// The full-screen install surface. Every size, gap and position comes from docs/INSTALL-SPEC.md through
 /// `InstallMetrics`; nothing here is eyeballed.
 struct InstallSheet: View {
     @Environment(AppModel.self) private var model
     let session: InstallSession
     @State private var showSteps = false
 
-    /// Library > Appearance > Install screen. DEBUG builds also take `-FSInstallStyle ring|fullColour`.
+    /// Library > Appearance > Install screen. DEBUG builds also take `-FSInstallStyle fullColour|ring`.
     private var style: Preferences.InstallStyle {
         #if DEBUG
         if let raw = UserDefaults.standard.string(forKey: "FSInstallStyle"),

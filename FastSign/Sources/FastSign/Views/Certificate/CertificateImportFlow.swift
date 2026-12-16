@@ -205,7 +205,7 @@ final class CertImportFlow {
     var hasZip: Bool { files.contains(where: \.isZip) }
     var hasInput: Bool { !files.isEmpty || !links.isEmpty }
 
-    /// This device's ID, only when certain.
+    /// This device's ID, only when certain (DeviceContext).
     var udid: String? {
         #if DEBUG
         if let lensUDID { return lensUDID }

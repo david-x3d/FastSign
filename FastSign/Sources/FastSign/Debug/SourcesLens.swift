@@ -4,33 +4,52 @@ import SwiftUI
 
 /// DEBUG lenses for user sources: `-FSLens sources-<state>`, fake sources in memory only
 /// (CatalogueStore.sourcesFixture): nothing is fetched, written to disk or installed while it's on.
-///   sources-list    Discover > Sources with three sources (one checked today, one with skipped apps, one unreachable)
-///   sources-empty   Sources with none added
-///   sources-add     Add Source's confirmation for a found source
-///   sources-apps    one source's page
-///   sources-browse  Discover with "From your sources" under Latest
+///   sources-list             Discover's Sources side with three shelves (one unreachable, one with no icon)
+///   sources-one              the Sources side with a single source (two rows of apps)
+///   sources-empty            the Sources side with none added
+///   sources-apps             one source's page (Nightfall)
+///   sources-apps-failing     the unreachable source's page (Studio Builds)
+///   sources-add              Add Source's preview of a found source, over the Sources side
+///   sources-add-included     the same preview for a source FastSign's catalogue already gathers
+///   sources-clipboard        Discover's FastSign side with the copied-link card
+///   sources-clipboard-empty  the empty Sources side with the copied-link card
+///   sources-browse           Discover's FastSign side with sources added (no sources section there any more)
+///   sources-side             Discover on the Sources side with the phone's real sources, no fakes
 /// Apps are real catalogue builds relabelled as the fake sources' (real names and icons); with no catalogue
 /// (offline) they're made up and have no icons.
 extension AppModel {
     func openSourcesLens(_ name: String) async {
         showOnboarding = false
-        for _ in 0..<300 where !catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
-        let fixture = Self.sourcesLensFixture(catalogue)
-        catalogue.applySourceFixture(name == "sources-empty" ? [] : fixture)
         tab = .browse
         browsePath = NavigationPath()
+        let sourcesSide = !["sources-browse", "sources-clipboard"].contains(name)
+        UserDefaults.standard.set((sourcesSide ? DiscoverSide.sources : .fastSign).rawValue, forKey: DiscoverSide.storageKey)
+        if name == "sources-side" { return }
+        for _ in 0..<300 where !catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
+        let fixture = Self.sourcesLensFixture(catalogue)
         switch name {
-        case "sources-browse":
-            break
+        case "sources-empty", "sources-clipboard-empty": catalogue.applySourceFixture([])
+        case "sources-one": catalogue.applySourceFixture(Array(fixture.prefix(1)))
+        default: catalogue.applySourceFixture(fixture)
+        }
+        switch name {
         case "sources-apps":
-            browsePath.append(ListRoute.sources)
             if let first = fixture.first { browsePath.append(SourceRoute(id: first.0.id)) }
+        case "sources-apps-failing":
+            if let failing = fixture.first(where: { $0.0.problem != nil }) { browsePath.append(SourceRoute(id: failing.0.id)) }
         case "sources-add":
-            browsePath.append(ListRoute.sources)
             try? await Task.sleep(for: .milliseconds(500))
             sourceLink = SourceLinkRequest(text: "", candidate: Self.sourcesLensCandidate(catalogue))
+        case "sources-add-included":
+            try? await Task.sleep(for: .milliseconds(500))
+            var candidate = Self.sourcesLensCandidate(catalogue)
+            let gathered = catalogue.groups.values.lazy.flatMap(\.builds).first { $0.sourceID == nil && $0.sourceURL != nil }
+            if let url = gathered?.sourceURL { candidate.url = url }
+            sourceLink = SourceLinkRequest(text: "", candidate: candidate)
+        case "sources-clipboard", "sources-clipboard-empty":
+            SourceClipboard.shared.pin()
         default:
-            browsePath.append(ListRoute.sources)
+            break
         }
     }
 
@@ -45,19 +64,23 @@ extension AppModel {
     }
 
     private static let lensSources = [
-        LensSource(name: "Nightfall Repo", host: "repo.nightfall.example", iconFromApp: true, apps: 6, checkedAgo: 300,
+        LensSource(name: "Nightfall", host: "nightfall.example", iconFromApp: true, apps: 8, checkedAgo: 300,
                    problem: nil, skipped: []),
-        LensSource(name: "Pocket Emulators", host: "pocket-emu.example", iconFromApp: false, apps: 4, checkedAgo: 26 * 3600,
+        LensSource(name: "Pocket Emulators", host: "pocket-emu.example", iconFromApp: false, apps: 5, checkedAgo: 26 * 3600,
                    problem: nil, skipped: ["Old Builder", "App 7"]),
         LensSource(name: "Studio Builds", host: "builds.studio.example", iconFromApp: true, apps: 3, checkedAgo: 3 * 86_400,
                    problem: SourceProblem.unreachable.message, skipped: []),
     ]
 
     /// Catalogue apps with clean names and Apple's artwork, most builds first.
+    /// Falls back to any short name with an icon when too few have Apple's artwork, so the shelves never go blank.
     private static func lensGroups(_ catalogue: CatalogueStore, skip: Int, count: Int) -> [AppGroup] {
-        let clean = catalogue.groups.values
-            .filter(\.isLensFriendly)
+        let sorted = catalogue.groups.values
             .sorted { $0.builds.count != $1.builds.count ? $0.builds.count > $1.builds.count : $0.id < $1.id }
+        var clean = sorted.filter(\.isLensFriendly)
+        if clean.count < skip + count {
+            clean = sorted.filter { $0.iconURL != nil && $0.name.count <= 16 && !$0.name.contains { "()[]-".contains($0) } }
+        }
         return Array(clean.dropFirst(skip).prefix(count))
     }
 

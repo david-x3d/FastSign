@@ -331,12 +331,7 @@ final class LiveEngine: SigningEngine {
         add("app.bundleID", "Bundle ID", finalID, .ok)
 
         if let extensions = inspection?.extensions, !extensions.isEmpty {
-            if profile?.isWildcard == false {
-                add("app.extensions", "Extensions", "\(extensions.count) removed", .info,
-                    "Widgets and other extensions are removed because this certificate covers one app only.")
-            } else {
-                add("app.extensions", "Extensions", "\(extensions.count)", .ok)
-            }
+            add("app.extensions", "Extensions", "\(extensions.count)", .ok)
         }
 
         if let injected = inspection?.injectedLibraries, !injected.isEmpty {
@@ -491,7 +486,7 @@ final class LiveEngine: SigningEngine {
     func keepImports(_ folders: Set<String>) {
         let first = keptImports == nil
         keptImports = folders
-        // At launch only imports a Library record still points at survive (the inspector and the Get live in
+        // At launch only imports a Library record still points at survive (an open app page and the Get live in
         // memory). Waits for the app's list, so a kept IPA is never cleared before Library has loaded.
         if first {
             let dir = Self.importsDir

@@ -46,10 +46,25 @@ extension CatalogueStore {
         }.map(\.build)
     }
 
-    /// The newest builds across every user source (by date, then name), for Discover's "From your sources".
-    func newestFromSources(limit: Int) -> [CatalogueBuild] {
-        let all = sources.flatMap { sourceRows[$0.id] ?? [] }
-        return Array(all.sorted { $0.date != $1.date ? $0.date > $1.date : $0.rawName < $1.rawName }.prefix(limit))
+    /// The source's newest rows first (by date, then name), for its shelf on Discover.
+    func newestApps(in id: String, limit: Int) -> [CatalogueBuild] {
+        Array(sourceApps(id).sorted { $0.date != $1.date ? $0.date > $1.date : $0.rawName < $1.rawName }.prefix(limit))
+    }
+
+    /// The user's sources, the one with the newest build (or added most recently) first, so the shelves also
+    /// answer "what's new" and a source just added lands on top.
+    var sourcesByFreshness: [SourceRecord] {
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        // Dates are yyyy-MM-dd strings, so they compare in order as text.
+        func fresh(_ source: SourceRecord) -> String {
+            let newest = (sourceRows[source.id] ?? []).map(\.date).max() ?? ""
+            return max(newest, day.string(from: source.addedAt))
+        }
+        return sources.map { ($0, fresh($0)) }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.addedAt > $1.0.addedAt }
+            .map(\.0)
     }
 
     func source(for build: CatalogueBuild) -> SourceRecord? {
@@ -165,6 +180,15 @@ extension CatalogueStore {
     func hasSource(_ url: URL) -> Bool {
         let key = SourceLink.key(url)
         return sources.contains { SourceLink.key($0.url) == key }
+    }
+
+    /// FastSign's own catalogue already gathers the source at `url`: one of its builds came from the same address.
+    /// Adding it only repeats apps Discover and Search already have, so the add preview and source page say so.
+    func gathers(_ url: URL) -> Bool {
+        let key = SourceLink.key(url)
+        return groups.values.contains { group in
+            group.builds.contains { $0.sourceID == nil && $0.sourceURL.map(SourceLink.key) == key }
+        }
     }
 
     @discardableResult

@@ -150,7 +150,7 @@ enum EncryptedPolicy: Sendable {
     }
 
     /// The bundles a plan that removes `remove` would still keep. Only these encrypted extensions change anything
-    /// (Watch apps, App Clips and, under an explicit profile, every extension go anyway), so only these are told.
+    /// (Watch apps and App Clips go anyway), so only these are told.
     static func keptBy(planRemoving remove: [String], _ bundles: [String]) -> [String] {
         bundles.filter { bundle in !remove.contains { bundle == $0 || bundle.hasPrefix($0 + "/") } }
     }

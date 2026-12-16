@@ -48,6 +48,8 @@ enum Theme {
 
     /// iOS system red (dark), #FF453A.
     static let failure = Color(red: 1, green: 69 / 255, blue: 58 / 255)
+    /// A warm amber for "worth knowing before you go on": stands apart from failure red and the lime action.
+    static let caution = Color(red: 1, green: 200 / 255, blue: 60 / 255)
 
     // Spacing
     static let margin: CGFloat = 16
@@ -282,17 +284,23 @@ struct CloseButton: View {
 // MARK: - Headers
 
 /// Tab root header: the large title and the + share one row, so there's no empty bar above the title.
-/// `extra` sits before the + as another 44 pt glass circle (Library's settings gear), 8 pt apart.
+/// `extra` sits before the + as another 44 pt glass circle (Library's settings gear), 8 pt apart. With `side`
+/// the title is Discover's switch between its two halves instead.
 struct PageHeader<Extra: View>: View {
     let title: String
+    var side: Binding<DiscoverSide>? = nil
     @ViewBuilder var extra: () -> Extra
     @Environment(\.pageLayout) private var layout
 
     var body: some View {
         HStack(alignment: .center) {
-            Text(title)
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
+            if let side {
+                TitleSwitch(side: side)
+            } else {
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
+            }
             Spacer(minLength: 12)
             HStack(spacing: 8) {
                 extra()
@@ -306,7 +314,61 @@ struct PageHeader<Extra: View>: View {
 }
 
 extension PageHeader where Extra == EmptyView {
-    init(title: String) { self.init(title: title) { EmptyView() } }
+    init(title: String, side: Binding<DiscoverSide>? = nil) { self.init(title: title, side: side) { EmptyView() } }
+}
+
+/// "FastSign  Sources": the bold word is the half on show, the regular grey one is a tap away. Weight carries the
+/// state, so the grey word reads as somewhere to go rather than a disabled title. No swipe, so it never
+/// fights the page's own sideways gestures.
+struct TitleSwitch: View {
+    @Binding var side: DiscoverSide
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        // Stacked in reading order from the accessibility sizes (or whenever one line won't fit beside the +), so
+        // the order and meaning never change.
+        if typeSize.isAccessibilitySize {
+            stacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 18) { words }
+                stacked
+            }
+        }
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 0) { words }
+    }
+
+    @ViewBuilder private var words: some View {
+        word("FastSign", .fastSign)
+        word("Sources", .sources)
+    }
+
+    private func word(_ title: String, _ value: DiscoverSide) -> some View {
+        let active = side == value
+        return Button {
+            guard !active else { return }
+            withAnimation(Theme.snappy) { side = value }
+        } label: {
+            Text(title)
+                .font(.largeTitle)
+                .fontWeight(active ? .bold : .regular)
+                .foregroundStyle(Color.primary.opacity(active ? 1 : 0.4))
+                .contentTransition(.interpolate)
+                .lineLimit(1)
+                .fixedSize()
+                // 8 pt of extra target on each side, at least 44 tall, without moving the word.
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .padding(.horizontal, -8)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? [.isSelected, .isHeader] : [])
+        .accessibilityHint("Switches Discover between the FastSign catalogue and your sources")
+    }
 }
 
 /// A 44 pt glass circle with one symbol, the same as the header's +.
@@ -333,17 +395,22 @@ struct HeaderCircleButton: View {
 struct SectionHeader: View {
     let title: String
     var chevron = false
+    /// A quiet line on the right, on the title's baseline: what the section is, when the title alone doesn't say.
+    var detail: String? = nil
     @Environment(\.pageLayout) private var layout
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(title).font(.title2.bold())
             if chevron {
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 12)
+            if let detail {
+                Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .padding(.horizontal, layout.margin)
         .accessibilityAddTraits(.isHeader)

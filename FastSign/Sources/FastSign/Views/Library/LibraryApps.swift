@@ -36,7 +36,7 @@ private struct NeedRow: View {
     }
 
     var body: some View {
-        NavigationLink(value: AppRoute(groupKey: app.originalBundleID.lowercased(), buildID: buildID)) {
+        NavigationLink(value: AppRoute(record: app, buildID: buildID)) {
             HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
                 AppIcon(url: app.iconURL, data: app.iconPNG, size: 48)
                     .opacity(dead ? 0.45 : 1)

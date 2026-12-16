@@ -13,16 +13,13 @@ import SwiftUI
 ///   `-FSLens background-progress`   the install screen signing, with the "you can leave" line; a real continued
 ///                                   processing task mirrors the fake progress, so leaving shows iOS's own UI
 extension AppModel {
-    /// YouTube's Best Pick (or the first pick), once the catalogue has fully loaded.
+    /// YouTube's Best Pick (or the first pick), once the catalogue has fully loaded. `-FSLensApp` picks another app.
     private func lensBuild() async -> CatalogueBuild? {
-        var build: CatalogueBuild?
-        for _ in 0..<200 {
-            build = catalogue.picks.first { $0.bundleID.caseInsensitiveCompare("com.google.ios.youtube") == .orderedSame }
-                ?? catalogue.picks.first
-            if build != nil, catalogue.fullyLoaded { break }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return build
+        for _ in 0..<200 where !catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
+        let wanted = await lensAppID(default: "com.google.ios.youtube")
+        return catalogue.picks.first { $0.bundleID.caseInsensitiveCompare(wanted) == .orderedSame }
+            ?? catalogue.group(for: wanted)?.newest
+            ?? catalogue.picks.first
     }
 
     /// Real-feeling timings for a 146 MB app up to the start of signing: download 4.6 s, prepare 1.3 s.

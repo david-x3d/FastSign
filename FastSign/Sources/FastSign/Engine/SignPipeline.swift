@@ -144,7 +144,7 @@ enum SignPipeline {
 
         // 2. Plan, then every Info.plist change in one step.
         var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
-        // Watch apps, App Clips and (explicit profiles) every extension go anyway, so only the encrypted
+        // Watch apps and App Clips go anyway, so only the encrypted
         // extensions the plan would have kept are added, planned again and told to the user.
         let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
         if !extra.isEmpty {

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Add Certificate. Empty, the blank pass sits in a sleeve saying a loose .p12 and .mobileprovision or a .zip with
 /// both inside will do, and one picker takes any mix of files and folders. Files fill the pass's Certificate and
 /// Profile fields, the four checks run along its foot, then it prints into the real CertificatePass and lands on
-/// handle".
+/// the Library stack.
 struct CertificateImportView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss

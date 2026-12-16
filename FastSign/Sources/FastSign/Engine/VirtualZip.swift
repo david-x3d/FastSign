@@ -7,8 +7,7 @@ import Darwin
 #endif
 
 /// Serves the signed folder as a STORE zip built on the fly instead of writing one with ZS.zip, which saves one full
-/// copy of the app on disk. Behind a runtime flag that defaults off until installd is proven to accept it on device
-///.
+/// copy of the app on disk. Behind a runtime flag that stays off until installd is proven to accept it on device.
 enum VirtualZip {
     static let defaultsKey = "dev.fastsign.virtualZip"
     static var enabled: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }

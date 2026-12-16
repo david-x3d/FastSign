@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Library's gear: sources, appearance, install screen and about, in a medium sheet.
+/// Library's gear: appearance, install screen and about, in a medium sheet. Sources live on Discover.
 struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -8,27 +8,6 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    // Sources opens on Library's own stack, so its apps' Get and app pages work as anywhere else.
-                    Button {
-                        dismiss()
-                        model.libraryPath.append(ListRoute.sources)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Sources").foregroundStyle(.primary)
-                                Text(sourcesLine).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.forward")
-                                .font(.system(.footnote, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityHint("Opens your sources")
-                }
                 Section {
                     Picker("Appearance", selection: Binding(get: { model.prefs.appearance },
                                                             set: { v in model.updatePrefs { $0.appearance = v } })) {
@@ -114,10 +93,6 @@ struct SettingsSheet: View {
         }
     }
 
-    private var sourcesLine: String {
-        let n = model.catalogue.sources.count
-        return n == 0 ? "FastSign" : "FastSign and \(n) more"
-    }
 }
 
 struct AboutView: View {

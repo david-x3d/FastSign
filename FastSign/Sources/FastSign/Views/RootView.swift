@@ -83,8 +83,6 @@ struct RootView: View {
             .sheet(item: $model.inbound) { inbound in
                 Group {
                     switch inbound {
-                    case .ipa(let local, let inspection):
-                        InspectorSheet(local: local, inspection: inspection)
                     case .certificate(let files):
                         NavigationStack { CertificateImportView(initialFiles: files) }
                     }
@@ -127,15 +125,6 @@ struct RootView: View {
             } message: {
                 Text(model.importError ?? "")
             }
-            .overlay {
-                if model.importingIPA {
-                    ProgressView("Reading app")
-                        .padding(24)
-                        .modifier(GlassPanel())
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
-                }
-            }
-            .animation(Theme.snappy, value: model.importingIPA)
             #if DEBUG
             .overlay(alignment: .top) {
                 if let lens = model.backgroundLens { BackgroundLensPanel(lens: lens) }
@@ -251,18 +240,6 @@ private struct InstallAccessory: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(session.request.title), show install")
-        }
-    }
-}
-
-/// A floating panel: glass on iOS 26, material before.
-private struct GlassPanel: ViewModifier {
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        if #available(iOS 26, *) {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content.background(.regularMaterial, in: shape)
         }
     }
 }

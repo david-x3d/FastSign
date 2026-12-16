@@ -42,4 +42,25 @@ extension AppModel {
                      signerExpires: signer?.expires)
     }
 }
+
+extension AppModel {
+    /// The app a lens shows: `-FSLensApp <bundle ID>`, else `fallback`. `-FSLensApp fastsign` adds FastSign itself to
+    /// the catalogue as an ordinary app first, for screenshots of it being customised and installed.
+    func lensAppID(default fallback: String) async -> String {
+        let wanted = UserDefaults.standard.string(forKey: "FSLensApp") ?? fallback
+        guard wanted == "fastsign" else { return wanted }
+        let id = "dev.fastsign.app"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = CatalogueBuild(rawName: "FastSign", bundleID: id, developer: "FastSign", version: version,
+                                   date: "", size: 7_456_587, minOS: "17.0",
+                                   iconURL: Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+                                   downloadURL: URL(string: "https://fastsign.dev/ios/FastSign.ipa")!,
+                                   sourceName: "FastSign", sourceURL: nil, appURL: nil, pickNote: nil,
+                                   feedID: nil, displayName: "FastSign", facts: nil)
+        catalogue.sourceBuilds["lens-fastsign"] = [build]
+        catalogue.regroup()
+        for _ in 0..<50 where catalogue.group(for: id) == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        return id
+    }
+}
 #endif

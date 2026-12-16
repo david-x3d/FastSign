@@ -163,11 +163,6 @@ extension AppModel {
         return nil
     }
 
-    /// Explicit App ID profiles cover one app, so the planner removes every extension.
-    var certificateKeepsExtensions: Bool {
-        activeCertificate.map { $0.applicationIdentifier.hasSuffix("*") } ?? true
-    }
-
     /// Done or Get in the editor: remember the draft under the bundle ID it installs as. A copy's settings live
     /// under its own ID and leave the original's customisation alone.
     @discardableResult
@@ -257,10 +252,19 @@ extension AppModel {
                                grantedEntitlements: ["aps-environment", "com.apple.security.application-groups"],
                                appGroups: (1...5).map { "group.lens\($0)" }, revoked: false, checkedAt: .now)
         applyLibraryFixture(certificates: [cert], active: cert, library: [])
-        let wanted = UserDefaults.standard.string(forKey: "FSLensApp") ?? "com.google.ios.youtube"
+        let wanted = await lensAppID(default: "com.google.ios.youtube")
         guard let group = catalogue.group(for: wanted) ?? catalogue.picks.first.flatMap({ catalogue.group(for: $0.bundleID) }) else { return }
         customiseLens = name
         browsePath.append(AppRoute(groupKey: group.id))
     }
 }
 #endif
+
+extension CustomiseDraft {
+    /// Only an edited version has to be numbers and dots. The default is the catalogue's text ("1.1.0-beta.8"),
+    /// which isn't written to the app unless it changes, so it must never block a save.
+    var versionOK: Bool {
+        let edited = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        return edited == originalVersion || CustomiseRules.isValidVersion(edited)
+    }
+}

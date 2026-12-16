@@ -41,6 +41,11 @@ struct SearchView: View {
                     path.append(CategoryRoute(slug: next))
                 }
             }
+            .onChange(of: model.pendingSearchRoute) { _, route in
+                guard let route else { return }
+                model.pendingSearchRoute = nil
+                path.append(route)
+            }
             .onChange(of: path.count) { old, new in
                 // Opening a result is what makes a search worth remembering.
                 if new > old, !trimmed.isEmpty { model.recentSearches.add(trimmed) }

@@ -114,11 +114,9 @@ enum EntitlementPlanner {
                 remove.insert(removedWhole ? top : rel)
                 continue
             }
+            // Extensions stay under explicit profiles too, signed with the profile's pinned application-identifier
+            // like the main app (as Feather's zsign does): widgets, Live Activities and share sheets keep working.
             if bundle.isExtension {
-                if !profile.isWildcard {
-                    remove.insert(rel)
-                    continue
-                }
                 let point = ((bundle.info["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String)
                     ?? ((bundle.info["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String) ?? ""
                 if let key = needs[point], profile.entitlements[key] == nil {
@@ -126,9 +124,6 @@ enum EntitlementPlanner {
                     plan.log.append("Removed \(rel): needs \(key), which the profile doesn't grant.")
                 }
             }
-        }
-        if !profile.isWildcard && bundles.contains(where: { $0.isExtension }) {
-            plan.log.append("Removed extensions: an explicit App ID profile covers one bundle ID only.")
         }
         plan.remove = remove.sorted()
 

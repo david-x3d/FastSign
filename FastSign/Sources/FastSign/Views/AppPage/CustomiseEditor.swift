@@ -3,8 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Customise: the app page turns into the editor. The icon becomes a true-size Home Screen tile with its label,
-/// Change Icon under it, the name as a field, Get where it always is, then Bundle ID and Version, Install alongside,
-/// and a quiet More options. One tile means it installs over the app; two tiles (the original and the copy) mean
+/// Change Icon under it, the name editable in place, Get, then Bundle ID and Version, Install alongside, and a quiet
+/// More options. One tile means it installs over the app; two tiles (the original and the copy) mean
 /// Get a Copy.
 struct CustomiseEditor: View {
     @Environment(AppModel.self) private var model
@@ -12,6 +12,8 @@ struct CustomiseEditor: View {
     @Binding var draft: CustomiseDraft
     let build: CatalogueBuild
     let iconURL: URL?
+    /// An imported app's own icon, read from its IPA (no URL to load).
+    var iconData: Data? = nil
     let extensions: [String]
     @Binding var moreOpen: Bool
     let hero: Namespace.ID
@@ -29,20 +31,18 @@ struct CustomiseEditor: View {
     enum Field: Hashable { case name, bundleID, version }
 
     private var idProblem: CustomiseDraft.BundleIDProblem? { model.bundleIDProblem(draft) }
-    private var versionInvalid: Bool { !CustomiseRules.isValidVersion(draft.version.trimmed) }
+    private var versionInvalid: Bool { !draft.versionOK }
 
     var body: some View {
         VStack(spacing: 0) {
             tiles
             changeIcon
-                .padding(.top, 8)
             nameField
-                .padding(.top, 8)
+                .padding(.top, 4)
             getButton
-                .padding(.horizontal, 8)
-                .padding(.top, 24)
+                .padding(.top, 20)
             identity
-                .padding(.top, 24)
+                .padding(.top, Theme.groupGap)
             alongside
                 .padding(.top, Theme.groupGap)
             more
@@ -84,11 +84,11 @@ struct CustomiseEditor: View {
     private var tiles: some View {
         HStack(alignment: .top, spacing: 108 - 64) {
             if draft.isCopy {
-                HomeTile(url: iconURL, data: nil, name: draft.originalName)
+                HomeTile(url: iconURL, data: iconData, name: draft.originalName)
                     .transition(.offset(x: 54).combined(with: .opacity))
                     .accessibilityLabel("Original, \(draft.originalName)")
             }
-            HomeTile(url: draft.iconID == nil ? iconURL : nil, data: previewData, name: draft.name.trimmed.isEmpty ? draft.originalName : draft.name)
+            HomeTile(url: draft.iconID == nil ? iconURL : nil, data: previewData ?? iconData, name: draft.name.trimmed.isEmpty ? draft.originalName : draft.name)
                 .id(draft.iconID ?? "original")
                 .matchedGeometryEffect(id: "icon", in: hero)
                 .accessibilityLabel(draft.isCopy ? "Copy, \(draft.name)" : "On the Home Screen, \(draft.name)")
@@ -113,11 +113,9 @@ struct CustomiseEditor: View {
                 if savingIcon { ProgressView().controlSize(.small) }
                 Text("Change Icon")
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 16)
-            .frame(minHeight: 36)
-            .glassCapsule()
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -137,15 +135,30 @@ struct CustomiseEditor: View {
         }
     }
 
+    /// The name in place, as the app page shows it. The underline follows the text's own width, so it reads as
+    /// the title you can edit rather than a box.
     private var nameField: some View {
         TextField("Name", text: $draft.name)
-            .font(.title2.bold())
+            .font(.title.bold())
             .multilineTextAlignment(.center)
             .submitLabel(.done)
             .focused($focus, equals: .name)
             .padding(.horizontal, 48)
             .frame(minHeight: 52)
-            .background(Color(white: 20 / 255).opacity(0.82), in: Capsule())
+            .background {
+                Text(draft.name.isEmpty ? "Name" : draft.name)
+                    .font(.title.bold())
+                    .lineLimit(1)
+                    .hidden()
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(.white.opacity(focus == .name ? 0.5 : 0.22))
+                            .frame(height: 1)
+                            .offset(y: 4)
+                    }
+                    .padding(.horizontal, 48)
+                    .animation(Theme.smooth, value: focus)
+            }
             .overlay(alignment: .trailing) {
                 if focus == .name, !draft.name.isEmpty {
                     Button { draft.name = "" } label: {
@@ -193,7 +206,7 @@ struct CustomiseEditor: View {
                 errorLine(problemText(problem))
             }
             if versionInvalid {
-                errorLine("Numbers and dots only, like \(draft.originalVersion.isEmpty ? "1.0" : draft.originalVersion).")
+                errorLine("Numbers and dots only, like \(CustomiseRules.isValidVersion(draft.originalVersion) ? draft.originalVersion : "1.0").")
             }
         }
         .animation(Theme.smooth, value: idProblem)
@@ -369,26 +382,18 @@ struct CustomiseEditor: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
                     .accessibilityAddTraits(.isHeader)
-                if model.certificateKeepsExtensions {
-                    let names = ExtensionNames.plain(extensions)
-                    VStack(spacing: 0) {
-                        ForEach(Array(extensions.enumerated()), id: \.element) { i, ext in
-                            if i > 0 { divider }
-                            toggleRow(names[i].title, detail: names[i].detail, isOn: keep(ext))
-                        }
+                let names = ExtensionNames.plain(extensions)
+                VStack(spacing: 0) {
+                    ForEach(Array(extensions.enumerated()), id: \.element) { i, ext in
+                        if i > 0 { divider }
+                        toggleRow(names[i].title, detail: names[i].detail, isOn: keep(ext))
                     }
-                    .cardBackground()
-                    Text("Turn one off to remove it. The app works without it.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                } else {
-                    Text("This certificate covers one app, so its \(extensions.count == 1 ? "extension is" : "extensions are") always removed.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .cardBackground()
+                Text("Turn one off to remove it. The app works without it.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
             }
         }
     }
@@ -466,6 +471,6 @@ enum ExtensionNames {
 extension AppModel {
     /// A draft that can be committed: a usable bundle ID, a numeric version and a name.
     func isValid(_ draft: CustomiseDraft) -> Bool {
-        bundleIDProblem(draft) == nil && CustomiseRules.isValidVersion(draft.version.trimmed) && !draft.name.trimmed.isEmpty
+        bundleIDProblem(draft) == nil && draft.versionOK && !draft.name.trimmed.isEmpty
     }
 }

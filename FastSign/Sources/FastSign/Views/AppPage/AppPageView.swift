@@ -4,6 +4,7 @@ import SwiftUI
 struct AppPageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
+    @Environment(\.dismiss) private var dismiss
     let route: AppRoute
 
     @State private var selectedID: String?
@@ -16,7 +17,12 @@ struct AppPageView: View {
     @State private var moreOpen = false
     @Namespace private var hero
 
-    private var group: AppGroup? { model.catalogue.group(for: route.groupKey) }
+    /// An IPA opened from a file: the page reads it instead of the catalogue.
+    private var imported: ImportedApp? { model.importedApp(route.local) }
+    private var group: AppGroup? {
+        route.local == nil ? model.catalogue.group(for: route.groupKey) : imported?.group
+    }
+    private var iconPNG: Data? { imported?.inspection.iconPNG }
 
     /// A build picked under Other builds is installed exactly. A build the route names (a trending row, a pick,
     /// Latest, a link) moves to the newest on its line, so a fresh Get is never a version behind the update check.
@@ -33,7 +39,7 @@ struct AppPageView: View {
         Group {
             if let group, let build {
                 page(group: group, build: build)
-            } else if model.catalogue.groupsComplete {
+            } else if route.local == nil, model.catalogue.groupsComplete {
                 // groupsComplete, not fullyLoaded: builds arrive a moment before they're grouped, and in that gap
                 // the page would say the app isn't in your sources.
                 EmptyState(title: "Not in your sources")
@@ -43,7 +49,7 @@ struct AppPageView: View {
             }
         }
         .background {
-            PaletteReader(url: group?.iconURL ?? build?.iconURL) { palette in
+            PaletteReader(url: group?.iconURL ?? build?.iconURL, data: iconPNG) { palette in
                 IconGlow(palette: palette)
             }
         }
@@ -65,7 +71,7 @@ struct AppPageView: View {
             ToolbarItem(placement: .principal) {
                 if let group, draft == nil {
                     HStack(spacing: 8) {
-                        AppIcon(url: group.iconURL ?? build?.iconURL, size: 24)
+                        AppIcon(url: group.iconURL ?? build?.iconURL, data: iconPNG, size: 24)
                         Text(group.name).font(.headline).lineLimit(1)
                     }
                     .opacity(showTitle ? 1 : 0)
@@ -77,6 +83,13 @@ struct AppPageView: View {
                     moreMenu(group: group, build: build)
                 }
             }
+        }
+        .task(id: route.local) {
+            if let key = route.local { await model.readImport(key) }
+        }
+        // A file that couldn't be read: back to where it was opened from, and the alert says why.
+        .onChange(of: route.local.flatMap { model.imports[$0] } == .failed) { _, failed in
+            if failed { dismiss() }
         }
         #if DEBUG
         .task(id: build?.id) { await customiseLens() }
@@ -149,8 +162,8 @@ struct AppPageView: View {
         // has cleared the draft. Fall back to the last value so the fading editor reads something real.
         if let current = draft {
             let binding = Binding(get: { draft ?? current }, set: { if draft != nil { draft = $0 } })
-            CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL,
-                            extensions: build.inspection?.extensions ?? [], moreOpen: $moreOpen, hero: hero,
+            CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL, iconData: iconPNG,
+                            extensions: (imported?.inspection ?? build.inspection)?.extensions ?? [], moreOpen: $moreOpen, hero: hero,
                             get: { editorGet(build: build) })
                 .padding(.horizontal, margin)
                 .padding(.top, 8)
@@ -216,10 +229,19 @@ struct AppPageView: View {
         }
         .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") {
             checked = false
-            // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads.
-            let result = model.withLibraryChecks(await model.engine.preflight(build.inspection, sizeBytes: build.size,
+            // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads. An
+            // imported app has the real inspection already.
+            let inspection = imported?.inspection ?? build.inspection
+            var result = model.withLibraryChecks(await model.engine.preflight(inspection, sizeBytes: build.size,
                                                       minimumOS: build.minOS, bundleID: build.bundleID),
                                                  bundleID: build.bundleID)
+            // Without a certificate the engine stops before the app's own checks, but an encrypted file is worth
+            // saying now: adding a certificate won't make it installable.
+            if let inspection, imported != nil, inspection.blockedByEncryption,
+               !result.contains(where: { $0.id == "app.encrypted" }) {
+                result.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
+                                             level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
+            }
             withAnimation(Theme.smooth) {
                 checks = result
                 checked = true
@@ -278,7 +300,8 @@ struct AppPageView: View {
     private func hero(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
         let custom = model.customisation(for: build.bundleID)
         return VStack(spacing: 6) {
-            AppIcon(url: custom.iconID == nil ? group.iconURL ?? build.iconURL : nil, data: AppModel.iconPreview(custom.iconID), size: 112)
+            AppIcon(url: custom.iconID == nil ? group.iconURL ?? build.iconURL : nil,
+                    data: AppModel.iconPreview(custom.iconID) ?? iconPNG, size: 112)
                 .id(custom.iconID ?? "original")
                 .matchedGeometryEffect(id: "icon", in: hero)
                 .padding(.bottom, 10)
@@ -300,7 +323,7 @@ struct AppPageView: View {
 
     @ViewBuilder private func subtitle(build: CatalogueBuild, groupName: String) -> some View {
         // Just the build; a customised app says so in words.
-        let variant = model.catalogue.variant(of: build)
+        let variant = variant(of: build)
         if model.isCustomised(build.bundleID) {
             Text(variant.map { "\($0), customised" } ?? "Customised")
         } else if let variant {
@@ -311,7 +334,7 @@ struct AppPageView: View {
     private func facts(_ build: CatalogueBuild, group: AppGroup) -> [FactStrip.Fact] {
         var facts: [FactStrip.Fact] = []
         // Under "YTKACE 1.2.2" a bare "Version" would read as the tweak's: name the app it belongs to.
-        let versionLabel = model.catalogue.variant(of: build) == nil ? "Version" : group.name
+        let versionLabel = variant(of: build) == nil ? "Version" : group.name
         if !build.version.isEmpty { facts.append(.init(label: versionLabel, value: build.version)) }
         if let size = build.size, size > 0 { facts.append(.init(label: "Size", value: Fmt.size(size))) }
         if let minOS = build.minOS, !minOS.isEmpty { facts.append(.init(label: "Needs iOS", value: minOS)) }
@@ -319,6 +342,11 @@ struct AppPageView: View {
         let source = build.sourceName.components(separatedBy: " / ").first?.trimmingCharacters(in: .whitespaces) ?? ""
         if !source.isEmpty { facts.append(.init(label: "Source", value: source, mono: false)) }
         return facts
+    }
+
+    /// An imported file has no build line, whatever a source carrying the same bundle ID calls its builds.
+    private func variant(of build: CatalogueBuild) -> String? {
+        imported == nil ? model.catalogue.variant(of: build) : nil
     }
 
     // MARK: Pre-flight

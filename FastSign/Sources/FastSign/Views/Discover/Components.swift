@@ -4,9 +4,11 @@ struct AppRoute: Hashable {
     var groupKey: String
     var buildID: String?
     var fromCard = false
+    /// An IPA opened from a file (AppModel.imports): the page reads it instead of the catalogue.
+    var local: String? = nil
 }
 
-enum ListRoute: Hashable { case trending, latest, sources }
+enum ListRoute: Hashable { case trending, latest }
 
 // MARK: - Get state
 
@@ -126,7 +128,7 @@ struct AppRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AppIcon(url: iconURL, data: iconData, size: 52)
+            AppIcon(url: iconURL, data: iconData, size: ThumbMetrics.rowIcon)
             if let rank {
                 Text("\(rank)")
                     .font(.headline)
@@ -149,9 +151,10 @@ struct AppRow<Trailing: View>: View {
                 Spacer(minLength: 8)
                 trailing()
             }
-            // 72 pt at the default size; grows with Dynamic Type instead of clipping. The separator follows.
+            // 64 pt at the default size, the cover rows' grid; grows with Dynamic Type instead of clipping. The
+            // separator follows.
             .padding(.vertical, 8)
-            .frame(minHeight: 72)
+            .frame(minHeight: ThumbMetrics.rowHeight)
             .overlay(alignment: .bottom) {
                 if showsSeparator { RowSeparator() }
             }
@@ -214,40 +217,6 @@ struct EmptyState: View {
     }
 }
 
-/// Glass Get floating over artwork. Never lime on saturated colour.
-struct CardGetButton: View {
-    @Environment(AppModel.self) private var model
-    let build: CatalogueBuild
-
-    var body: some View {
-        let state = model.getState(bundleID: build.bundleID, version: build.version)
-        Button {
-            model.perform(state, build: build)
-        } label: {
-            Group {
-                switch state {
-                case .progress:
-                    if let session = model.session(for: build.bundleID) {
-                        LiveRing(session: session, size: 24, lineWidth: 3)
-                    } else {
-                        ProgressRing(progress: 0, size: 24, lineWidth: 3)
-                    }
-                case .update: Text("Update")
-                case .open: Text("Open")
-                default: Text("Get")
-                }
-            }
-            .font(.headline)
-            .foregroundStyle(.white)
-            .frame(minWidth: 56, minHeight: 24)
-            .contentTransition(.opacity)
-        }
-        .glassAction()
-        .disabled(state == .blocked)
-        .animation(Theme.morph, value: state)
-    }
-}
-
 // MARK: - Skeletons (instead of spinners)
 
 /// A placeholder app row: same metrics as AppRow, redacted.
@@ -259,25 +228,29 @@ struct SkeletonRow: View {
     }
 }
 
-/// Discover while the first feed is on its way: a banner, the index block and a few rows in the real layout.
+/// Discover while the first feed is on its way: the index block, two pick tiles and a few rows in the real layout.
 struct DiscoverSkeleton: View {
     @Environment(\.pageLayout) private var layout
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .fill(Theme.card)
-                .frame(height: 112)
-                .padding(.trailing, 40)
-                .padding(.horizontal, layout.margin)
-                .padding(.bottom, Theme.groupGap)
-            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .fill(Theme.card)
-                .frame(height: 256)
+                .frame(height: 250)
                 .padding(.top, ThumbMetrics.tabHeight)
                 .padding(.horizontal, layout.margin)
                 .padding(.bottom, Theme.groupGap)
-            SectionHeader(title: "Top this week").unredacted().padding(.bottom, 4)
+            SectionHeader(title: "Most wanted").unredacted().padding(.bottom, 16)
+            HStack(spacing: PickTile.gap) {
+                ForEach(0..<2, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Theme.card).frame(height: 76)
+                }
+            }
+            .padding(.horizontal, layout.margin)
+            .padding(.bottom, Theme.groupGap)
+            SectionHeader(title: "Top this week").unredacted().padding(.bottom, 16)
             VStack(spacing: 0) { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
+                .padding(.horizontal, Theme.margin)
+                .cardBackground(Theme.quietCard)
                 .padding(.horizontal, layout.margin)
         }
         .redacted(reason: .placeholder)

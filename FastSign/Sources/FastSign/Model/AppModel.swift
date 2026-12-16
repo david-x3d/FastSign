@@ -42,12 +42,12 @@ struct Preferences: Codable, Sendable {
     var skippedCertificate = false
     var appearance: Appearance = .dark
     var options: [String: SignOptions] = [:] // remembered per bundle ID it installs as
-    var installStyle: InstallStyle = .ring   // Library > Appearance > Install screen
+    var installStyle: InstallStyle = .fullColour   // Library > Appearance > Install screen
 
     enum InstallStyle: String, Codable, CaseIterable, Sendable {
-        case ring, fullColour
+        case fullColour, ring
         var title: String {
-            switch self { case .ring: "Ring"; case .fullColour: "Full colour" }
+            switch self { case .fullColour: "Full colour"; case .ring: "Ring" }
         }
     }
 
@@ -60,7 +60,7 @@ struct Preferences: Codable, Sendable {
         skippedCertificate = try container.decodeIfPresent(Bool.self, forKey: .skippedCertificate) ?? false
         appearance = (try? container.decodeIfPresent(Appearance.self, forKey: .appearance)) ?? .dark
         options = (try? container.decodeIfPresent([String: SignOptions].self, forKey: .options)) ?? [:]
-        installStyle = (try? container.decodeIfPresent(InstallStyle.self, forKey: .installStyle)) ?? .ring
+        installStyle = (try? container.decodeIfPresent(InstallStyle.self, forKey: .installStyle)) ?? .fullColour
     }
 
     enum Appearance: String, Codable, CaseIterable, Sendable {
@@ -76,11 +76,9 @@ struct Preferences: Codable, Sendable {
 
 /// Something that arrived from outside (Files, share sheet, a link).
 enum Inbound: Identifiable {
-    case ipa(local: URL, inspection: AppInspection)
     case certificate(files: [URL])
     var id: String {
         switch self {
-        case .ipa(let url, _): "ipa:" + url.path()
         case .certificate(let files): "cert:" + files.map { $0.path() }.joined(separator: ",")
         }
     }
@@ -112,7 +110,7 @@ final class AppModel {
     /// Discover's navigation, kept here so the iPad can hand a sidebar category's page to Discover when the window
     /// narrows to compact (RootView).
     var browsePath = NavigationPath()
-    /// Library's navigation (Settings opens Sources on it).
+    /// Library's navigation, kept here so Spotlight and imports can push onto it.
     var libraryPath = NavigationPath()
     /// A source link waiting for Add Source's confirmation.
     var sourceLink: SourceLinkRequest?
@@ -134,6 +132,10 @@ final class AppModel {
     var librarySheet: LibrarySheet?
     var showOnboarding = false
     var importError: String?
+    /// IPAs opened from files, by AppRoute.local.
+    var imports: [String: ImportState] = [:]
+    /// Set when an import opens while Search is showing; SearchView pushes it (its path is its own).
+    var pendingSearchRoute: AppRoute?
     var installedBundles: Set<String> = []
     /// Reinstall all in progress or just finished (ReinstallAll.swift).
     var reinstallRun: ReinstallRun?
@@ -440,6 +442,7 @@ final class AppModel {
     var isBusy: Bool { session?.isRunning == true }
 
     func request(for build: CatalogueBuild, options: SignOptions? = nil) -> InstallRequest {
+        if build.downloadURL.isFileURL { return importedRequest(build, options: options) }
         let build = catalogue.enriched(build)
         var options = options ?? rememberedOptions(for: build.bundleID)
         // The feed's IPA hash, when known: the engine checks the download against it before signing.
@@ -601,6 +604,7 @@ final class AppModel {
             return await openInstallDiagnosisLens(name)
         }
         if name.hasPrefix("search-") { return await openSearchLens(name) }
+        if name.hasPrefix("import-") { return await openImportLens(name) }
         if name.hasPrefix("install-") { return await openInstallLens(name) }
     }
     #endif
@@ -681,45 +685,45 @@ final class AppModel {
     /// Set by links like fastsign://app?bundleID=...; Discover pushes the app page.
     var pendingAppBundleID: String?
 
-    var importingIPA = false
-
+    /// Open IPA, Files, Safari, AirDrop and drops: the app page goes up at once in the current tab, as its loading
+    /// skeleton, and fills in once the file is copied and read.
     func importIPA(_ url: URL) async {
-        importingIPA = true
-        defer { importingIPA = false }
+        let key = UUID().uuidString
+        imports[key] = .reading
+        push(AppRoute(groupKey: "", local: key))
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
             let (local, inspection) = try await engine.importIPA(url)
-            inbound = .ipa(local: local, inspection: inspection)
+            imports[key] = .ready(ImportedApp(local: local, inspection: inspection))
         } catch {
-            warnings += 1
-            importError = "That file couldn't be opened as an app. " + (error as NSError).localizedDescription
+            failImport(key, error)
         }
     }
 
-    func installImported(local: URL, inspection: AppInspection, secondCopy: Bool) {
-        var options = customisation(for: inspection.bundleID)
-        if secondCopy {
-            let copy = newCopy(of: inspection.bundleID, name: inspection.name)
-            options = copy.remembered ?? SignOptions()
-            options.bundleID = copy.bundleID
-            options.displayName = copy.name
-            options.secondCopy = true
-            options.notifications = false
+    /// A Library record's kept IPA (AppRoute(record:)), read again when its page opens.
+    func readImport(_ key: String) async {
+        guard imports[key] == nil else { return }
+        guard let file = ImportedIPA.file(key) else {
+            return failImport(key, EngineError(message: "This app's file is no longer on this \(Device.name). Open the IPA again."))
         }
-        installImported(local: local, inspection: inspection, options: options)
+        imports[key] = .reading
+        do {
+            imports[key] = .ready(ImportedApp(local: file, inspection: try await engine.inspect(file)))
+        } catch {
+            failImport(key, error)
+        }
     }
 
-    func installImported(local: URL, inspection: AppInspection, options: SignOptions) {
-        inbound = nil
-        let request = InstallRequest(source: .local(local), title: options.displayName ?? inspection.name, subtitle: nil,
-                                     bundleID: inspection.bundleID, version: inspection.version,
-                                     sizeBytes: inspection.sizeBytes, iconURL: nil, iconPNG: inspection.iconPNG,
-                                     sourceName: nil, downloadURL: nil, options: options)
-        // Let the inspector sheet finish dismissing before the full-screen sheet comes up.
+    /// The page pops itself on `.failed`; the alert follows once it has gone. The engine's message already says
+    /// the cause and what to do, so it stands alone.
+    private func failImport(_ key: String, _ error: Error) {
+        warnings += 1
+        imports[key] = .failed
         Task {
             try? await Task.sleep(for: .milliseconds(450))
-            start(request)
+            imports[key] = nil
+            importError = (error as NSError).localizedDescription
         }
     }
 }

@@ -86,6 +86,13 @@ extension CatalogueStore {
         return shelf.ranked[from..<end].compactMap { group(for: $0) }
     }
 
+    /// A cover's top three, or nil until the whole catalogue is grouped. On launch the feed index paints Discover
+    /// before the cached catalogue is decoded and grouped, and the shelves are then built from only the picks,
+    /// latest and trending apps: covers showed two wrong apps and "2 apps", then swapped to the real three.
+    func coverApps(in shelf: CategoryShelf) -> [AppGroup]? {
+        groupsComplete ? apps(in: shelf, limit: 3) : nil
+    }
+
     /// Tabs: every category when there are 7 or fewer, else the 7 biggest in feed order (the rest live in the
     /// title menu only).
     var tabShelves: [CategoryShelf] {

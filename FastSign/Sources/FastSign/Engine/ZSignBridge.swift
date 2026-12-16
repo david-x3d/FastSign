@@ -9,7 +9,7 @@ struct ZSignFailure: Error, Sendable, CustomStringConvertible {
     var reason: String
     var file: String
     var description: String { file.isEmpty ? reason : "\(reason) (\(file))" }
-    /// B22: the disk filled up while unzipping, signing or zipping.
+    /// The disk filled up while unzipping, signing or zipping.
     var noSpace: Bool { code == Int32(ZS_ERR_NOSPACE) }
 }
 
@@ -39,23 +39,21 @@ struct MachOFacts: Sendable {
 
 enum ZS {
     static let ok: Int32 = 0
-    static let needsPassword: Int32 = 5
-    static let wrongPassword: Int32 = 6
 
     private static func string<T>(_ tuple: T) -> String {
         withUnsafeBytes(of: tuple) { raw in
             let bytes = raw.bindMemory(to: CChar.self)
             guard let base = bytes.baseAddress else { return "" }
-            let len = strnlen(base, bytes.count)
-            return String(decoding: UnsafeRawBufferPointer(start: base, count: len), as: UTF8.self)
+            let length = strnlen(base, bytes.count)
+            return String(decoding: UnsafeRawBufferPointer(start: base, count: length), as: UTF8.self)
         }
     }
 
-    private static func failure(_ code: Int32, _ e: zs_error) -> ZSignFailure {
-        ZSignFailure(code: code, reason: string(e.reason), file: string(e.file))
+    private static func failure(_ code: Int32, _ error: zs_error) -> ZSignFailure {
+        ZSignFailure(code: code, reason: string(error.reason), file: string(error.file))
     }
 
-    // MARK: Signing
+    // MARK: - Signing
 
     struct SignRequest: Sendable {
         var appFolder: URL           // folder that holds Payload/
@@ -70,86 +68,85 @@ enum ZS {
         var strict = true
     }
 
-    final class LogBox {
+    private final class LogBox {
         let handler: @Sendable (Int, String) -> Void
-        init(_ h: @escaping @Sendable (Int, String) -> Void) { handler = h }
+        init(_ handler: @escaping @Sendable (Int, String) -> Void) { self.handler = handler }
     }
 
-    static func sign(_ r: SignRequest, log: @escaping @Sendable (Int, String) -> Void) throws {
+    static func sign(_ request: SignRequest, log: @escaping @Sendable (Int, String) -> Void) throws {
         var cStrings: [UnsafeMutablePointer<CChar>] = []
         defer { cStrings.forEach { free($0) } }
-        func c(_ s: String?) -> UnsafePointer<CChar>? {
-            guard let s else { return nil }
-            let p = strdup(s)!
-            cStrings.append(p)
-            return UnsafePointer(p)
+        func cString(_ string: String?) -> UnsafePointer<CChar>? {
+            guard let string else { return nil }
+            let copy = strdup(string)!
+            cStrings.append(copy)
+            return UnsafePointer(copy)
         }
-        let keys = r.entitlements.keys.sorted()
-        var entKeys: [UnsafePointer<CChar>?] = keys.map { c($0) }
-        var entPaths: [UnsafePointer<CChar>?] = keys.map { c(r.entitlements[$0]!.path) }
-        var removes: [UnsafePointer<CChar>?] = r.removeBundles.map { c($0) }
+        let keys = request.entitlements.keys.sorted()
+        var entitlementBundles: [UnsafePointer<CChar>?] = keys.map { cString($0) }
+        var entitlementPaths: [UnsafePointer<CChar>?] = keys.map { cString(request.entitlements[$0]!.path) }
+        var removes: [UnsafePointer<CChar>?] = request.removeBundles.map { cString($0) }
 
-        let box = LogBox(log)
-        let ctx = Unmanaged.passRetained(box).toOpaque()
-        defer { Unmanaged<LogBox>.fromOpaque(ctx).release() }
+        let context = Unmanaged.passRetained(LogBox(log)).toOpaque()
+        defer { Unmanaged<LogBox>.fromOpaque(context).release() }
 
         var req = zs_sign_request()
-        req.app_path = c(r.appFolder.path)
-        req.p12_path = c(r.p12.path)
-        req.password = c(r.password)
-        req.profile_path = c(r.profile.path)
-        req.default_entitlements_path = c(r.defaultEntitlements?.path)
+        req.app_path = cString(request.appFolder.path)
+        req.p12_path = cString(request.p12.path)
+        req.password = cString(request.password)
+        req.profile_path = cString(request.profile.path)
+        req.default_entitlements_path = cString(request.defaultEntitlements?.path)
         req.entitlement_count = Int32(keys.count)
         req.remove_count = Int32(removes.count)
-        req.remove_watch = r.removeWatch ? 1 : 0
-        req.strict = r.strict ? 1 : 0
-        req.log_ctx = ctx
-        req.log = { level, msg, ctx in
-            guard let ctx, let msg else { return }
-            Unmanaged<LogBox>.fromOpaque(ctx).takeUnretainedValue().handler(Int(level), String(cString: msg))
+        req.remove_watch = request.removeWatch ? 1 : 0
+        req.strict = request.strict ? 1 : 0
+        req.log_ctx = context
+        req.log = { level, message, context in
+            guard let context, let message else { return }
+            Unmanaged<LogBox>.fromOpaque(context).takeUnretainedValue().handler(Int(level), String(cString: message))
         }
-        var e = zs_error()
-        let rc: Int32 = entKeys.withUnsafeMutableBufferPointer { kb in
-            entPaths.withUnsafeMutableBufferPointer { pb in
-                removes.withUnsafeMutableBufferPointer { rb in
-                    req.entitlement_bundles = UnsafePointer(kb.baseAddress)
-                    req.entitlement_paths = UnsafePointer(pb.baseAddress)
-                    req.remove_bundles = UnsafePointer(rb.baseAddress)
-                    return zs_sign(&req, &e)
+        var error = zs_error()
+        let rc: Int32 = entitlementBundles.withUnsafeMutableBufferPointer { bundles in
+            entitlementPaths.withUnsafeMutableBufferPointer { paths in
+                removes.withUnsafeMutableBufferPointer { removeBundles in
+                    req.entitlement_bundles = UnsafePointer(bundles.baseAddress)
+                    req.entitlement_paths = UnsafePointer(paths.baseAddress)
+                    req.remove_bundles = UnsafePointer(removeBundles.baseAddress)
+                    return zs_sign(&req, &error)
                 }
             }
         }
         // Best effort: wipe the password copy.
-        if let p = req.password { memset(UnsafeMutableRawPointer(mutating: p), 0, strlen(p)) }
-        if rc != ok { throw failure(rc, e) }
+        if let password = req.password { memset(UnsafeMutableRawPointer(mutating: password), 0, strlen(password)) }
+        if rc != ok { throw failure(rc, error) }
     }
 
-    // MARK: Zip
+    // MARK: - Zip
 
-    /// ipa: only Payload/ is extracted and symlinks are created (refused if they point outside the app, B27, B35).
+    /// ipa: only Payload/ is extracted and symlinks are created (refused if they point outside the app).
     /// Without it (certificate zips) symlink entries are left out.
     static func unzip(_ zip: URL, to dest: URL, strict: Bool = true, ipa: Bool = false) throws {
-        var e = zs_error()
+        var error = zs_error()
         let flags = (strict ? Int32(ZS_UNZIP_STRICT) : 0) | (ipa ? Int32(ZS_UNZIP_IPA) : 0)
-        let rc = zs_unzip(zip.path, dest.path, flags, &e)
-        if rc != ok { throw failure(rc, e) }
+        let rc = zs_unzip(zip.path, dest.path, flags, &error)
+        if rc != ok { throw failure(rc, error) }
     }
 
     static func zip(folder: URL, to out: URL, level: Int32 = 0) throws {
-        var e = zs_error()
-        let rc = zs_zip(folder.path, out.path, level, &e)
-        if rc != ok { throw failure(rc, e) }
+        var error = zs_error()
+        let rc = zs_zip(folder.path, out.path, level, &error)
+        if rc != ok { throw failure(rc, error) }
     }
 
-    // MARK: Certificates
+    // MARK: - Certificates
 
     static func cmsContent(_ data: Data) -> Data? {
         var out: UnsafeMutableRawPointer?
-        var len = 0
-        let rc = data.withUnsafeBytes { zs_cms_content($0.baseAddress, $0.count, &out, &len) }
+        var length = 0
+        let rc = data.withUnsafeBytes { zs_cms_content($0.baseAddress, $0.count, &out, &length) }
         guard rc == ok, let out else { return nil }
         defer { zs_free(out) }
-        return Data(bytes: out, count: len)
+        return Data(bytes: out, count: length)
     }
 
     private static func identity(_ id: zs_identity) -> P12Identity {
@@ -165,18 +162,18 @@ enum ZS {
         )
     }
 
-    /// Throws ZSignFailure with code needsPassword / wrongPassword when relevant.
+    /// Throws ZSignFailure, with zsign's own code when the password is missing or wrong.
     static func openP12(_ url: URL, password: String?) throws -> P12Identity {
         var id = zs_identity()
-        var e = zs_error()
+        var error = zs_error()
         let rc: Int32
         if let password {
-            rc = zs_p12_open(url.path, password, &id, &e)
+            rc = zs_p12_open(url.path, password, &id, &error)
         } else {
-            rc = zs_p12_open(url.path, nil, &id, &e)
+            rc = zs_p12_open(url.path, nil, &id, &error)
         }
         defer { zs_identity_free(&id) }
-        if rc != ok { throw failure(rc, e) }
+        if rc != ok { throw failure(rc, error) }
         return identity(id)
     }
 
@@ -189,23 +186,26 @@ enum ZS {
 
     static func ocspRequest(leaf: Data, issuer: Data) -> Data? {
         var out: UnsafeMutableRawPointer?
-        var len = 0
-        let rc = leaf.withUnsafeBytes { l in
-            issuer.withUnsafeBytes { i in zs_ocsp_request(l.baseAddress, l.count, i.baseAddress, i.count, &out, &len) }
+        var length = 0
+        let rc = leaf.withUnsafeBytes { leafBytes in
+            issuer.withUnsafeBytes { issuerBytes in
+                zs_ocsp_request(leafBytes.baseAddress, leafBytes.count, issuerBytes.baseAddress, issuerBytes.count, &out, &length)
+            }
         }
         guard rc == ok, let out else { return nil }
         defer { zs_free(out) }
-        return Data(bytes: out, count: len)
+        return Data(bytes: out, count: length)
     }
 
     /// 0 good, 1 revoked, 2 unknown; nil if the response can't be read.
-    static func ocspParse(_ resp: Data, leaf: Data, issuer: Data) -> (status: Int, revokedAt: Date?)? {
+    static func ocspParse(_ response: Data, leaf: Data, issuer: Data) -> (status: Int, revokedAt: Date?)? {
         var status: Int32 = 2
         var revoked: Int64 = 0
-        let rc = resp.withUnsafeBytes { r in
-            leaf.withUnsafeBytes { l in
-                issuer.withUnsafeBytes { i in
-                    zs_ocsp_parse(r.baseAddress, r.count, l.baseAddress, l.count, i.baseAddress, i.count, &status, &revoked)
+        let rc = response.withUnsafeBytes { responseBytes in
+            leaf.withUnsafeBytes { leafBytes in
+                issuer.withUnsafeBytes { issuerBytes in
+                    zs_ocsp_parse(responseBytes.baseAddress, responseBytes.count, leafBytes.baseAddress, leafBytes.count,
+                                  issuerBytes.baseAddress, issuerBytes.count, &status, &revoked)
                 }
             }
         }
@@ -213,45 +213,45 @@ enum ZS {
         return (Int(status), revoked > 0 ? Date(timeIntervalSince1970: TimeInterval(revoked)) : nil)
     }
 
-    // MARK: Mach-O
+    // MARK: - Mach-O
 
     static func inspectMachO(_ url: URL) -> MachOFacts {
         var info = zs_macho_info()
         guard zs_macho_inspect(url.path, &info) == ok else { return MachOFacts() }
         defer { zs_macho_info_free(&info) }
-        var f = MachOFacts()
-        f.isMachO = info.is_macho != 0
-        f.slices = Int(info.slices)
-        f.fileType = Int(info.file_type)
-        f.encrypted = info.encrypted != 0
-        f.signed = info.signed_ != 0
-        f.hasArm64 = info.has_arm64 != 0
-        f.hasArm64e = info.has_arm64e != 0
-        f.minimumOS = string(info.min_os)
-        f.entitlements = info.entitlements.map { String(cString: $0) }
-        f.dylibs = info.dylibs.map { String(cString: $0).split(separator: "\n").map(String.init) } ?? []
-        return f
+        var facts = MachOFacts()
+        facts.isMachO = info.is_macho != 0
+        facts.slices = Int(info.slices)
+        facts.fileType = Int(info.file_type)
+        facts.encrypted = info.encrypted != 0
+        facts.signed = info.signed_ != 0
+        facts.hasArm64 = info.has_arm64 != 0
+        facts.hasArm64e = info.has_arm64e != 0
+        facts.minimumOS = string(info.min_os)
+        facts.entitlements = info.entitlements.map { String(cString: $0) }
+        facts.dylibs = info.dylibs.map { String(cString: $0).split(separator: "\n").map(String.init) } ?? []
+        return facts
     }
 
     /// Returns the signed entitlements XML (may be nil for libraries).
     static func verifyMachO(_ url: URL, bundleDir: URL?) throws -> String? {
-        var e = zs_error()
-        var ent: UnsafeMutablePointer<CChar>?
-        let rc = zs_verify_macho(url.path, bundleDir?.path, &ent, &e)
-        defer { if let ent { free(ent) } }
-        if rc != ok { throw failure(rc, e) }
-        return ent.map { String(cString: $0) }
+        var error = zs_error()
+        var entitlements: UnsafeMutablePointer<CChar>?
+        let rc = zs_verify_macho(url.path, bundleDir?.path, &entitlements, &error)
+        defer { if let entitlements { free(entitlements) } }
+        if rc != ok { throw failure(rc, error) }
+        return entitlements.map { String(cString: $0) }
     }
 
-    /// Whether the signer treats this file as code: the same bounds-checked probe zs_sign uses, so a Java class
-    /// or a broken fat header (CA FE BA BE) is a resource here too. FAT_MAGIC_64 counts as code: the
-    /// signer refuses it by name.
-    /// SHA-256 of a whole file, or nil when it can't be read (B34 seal check).
+    /// SHA-256 of a whole file, or nil when it can't be read.
     static func sha256(_ url: URL) -> Data? {
         var out = [UInt8](repeating: 0, count: 32)
         return zs_sha256_file(url.path, &out) == ok ? Data(out) : nil
     }
 
+    /// Whether the signer treats this file as code: the same bounds-checked probe zs_sign uses, so a Java class
+    /// or a broken fat header (CA FE BA BE) is a resource here too. FAT_MAGIC_64 counts as code: the signer
+    /// refuses it by name.
     static func isMachO(_ url: URL) -> Bool {
         zs_macho_kind(url.path) != 0
     }

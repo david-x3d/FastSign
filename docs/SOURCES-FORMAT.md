@@ -80,7 +80,7 @@ fallbacks. News, featured apps, permissions and screenshots are ignored.
 | --- | --- | --- |
 | Lists apps with no `bundleIdentifier` | Skips them | Install records, updates, Customise and Open all key on the bundle ID. Reading it from the IPA after download would need engine work. |
 | Downloads `http://` links | Skips them | Plain HTTP downloads can be swapped in transit; iOS's own ATS rules agree. |
-| Refuses a source over one bad field | Skips just that app | D9: one broken app never hides a whole source. |
+| Refuses a source over one bad field | Skips just that app | One broken app never hides a whole source. |
 | `versions.first` is the build | Highest version | Sources don't always sort newest first. |
 | AltStore PAL fails the whole source | Skips those apps | Their downloads are Apple marketplace packages, not IPAs. |
 | One row per entry | One row per build line | The catalogue rule; the other entries are still builds. |

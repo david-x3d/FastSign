@@ -1,6 +1,6 @@
-"""Minimal Mach-O and code signature parser for the corpus checks (independent of zsign).
+"""Minimal Mach-O and code signature parser for the corpus checks, independent of zsign.
 
-Only what the oracles need: slices, header, load commands, LC_CODE_SIGNATURE, the SuperBlob and its
+Only what the checks need: slices, header, load commands, LC_CODE_SIGNATURE, the SuperBlob and its
 CodeDirectories, entitlements and the CMS blob. Everything is bounds-checked and raises MachOError.
 """
 import hashlib
@@ -21,6 +21,8 @@ HASH = {1: (20, hashlib.sha1), 2: (32, hashlib.sha256), 3: (20, lambda d=b"": _t
 
 
 class _trunc256:
+    """SHA-256 truncated to 20 bytes (code signature hash type 3)."""
+
     def __init__(self, d=b""):
         self.h = hashlib.sha256(d)
 
@@ -51,8 +53,8 @@ def magic_kind(head: bytes):
 
 
 def zsign_thinks_macho(head: bytes):
-    """zsign's GetObjectsToSign test (bundle.cpp:140): MH_MAGIC/CIGAM(_64) or FAT_MAGIC/CIGAM, read little endian.
-    FAT_MAGIC_64 is not included."""
+    """zsign's GetObjectsToSign test: MH_MAGIC/CIGAM(_64) or FAT_MAGIC/CIGAM, read little endian. FAT_MAGIC_64 is
+    not included."""
     if len(head) < 4:
         return False
     m = struct.unpack("<I", head[:4])[0]

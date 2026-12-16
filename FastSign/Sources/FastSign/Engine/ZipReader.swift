@@ -11,7 +11,6 @@ final class ZipReader {
         let compressedSize: UInt64
         let size: UInt64
         let localHeaderOffset: UInt64
-        let externalAttributes: UInt32
         var isDirectory: Bool { name.hasSuffix("/") }
     }
 
@@ -29,8 +28,8 @@ final class ZipReader {
 
     private func read(at offset: UInt64, count: Int) throws -> Data {
         try handle.seek(toOffset: offset)
-        guard let d = try handle.read(upToCount: count), d.count == count else { throw ZipError.corrupt }
-        return d
+        guard let data = try handle.read(upToCount: count), data.count == count else { throw ZipError.corrupt }
+        return data
     }
 
     private func readCentralDirectory() throws {
@@ -39,11 +38,11 @@ final class ZipReader {
         let tailLen = Int(min(size, 65_557))
         let tail = try read(at: size - UInt64(tailLen), count: tailLen)
         guard let eocd = tail.lastRange(of: Data([0x50, 0x4b, 0x05, 0x06])) else { throw ZipError.notZip }
-        let e = tail.subdata(in: eocd.lowerBound..<tail.endIndex)
-        guard e.count >= 22 else { throw ZipError.corrupt }
-        var count = UInt64(e.u16(10))
-        var cdSize = UInt64(e.u32(12))
-        var cdOffset = UInt64(e.u32(16))
+        let end = tail.subdata(in: eocd.lowerBound..<tail.endIndex)
+        guard end.count >= 22 else { throw ZipError.corrupt }
+        var count = UInt64(end.u16(10))
+        var cdSize = UInt64(end.u32(12))
+        var cdOffset = UInt64(end.u32(16))
         if count == 0xFFFF || cdOffset == 0xFFFF_FFFF || cdSize == 0xFFFF_FFFF {
             // zip64 locator sits right before the EOCD.
             let locPos = size - UInt64(tailLen) + UInt64(eocd.lowerBound) - 20
@@ -57,55 +56,57 @@ final class ZipReader {
         }
         guard cdSize < 512 * 1024 * 1024 else { throw ZipError.unsupported }
         let cd = try read(at: cdOffset, count: Int(cdSize))
-        var p = 0
-        var out: [Entry] = []
-        out.reserveCapacity(Int(min(count, 200_000)))
+        var at = 0
+        var found: [Entry] = []
+        found.reserveCapacity(Int(min(count, 200_000)))
         for _ in 0..<count {
-            guard p + 46 <= cd.count, cd.u32(p) == 0x02014b50 else { throw ZipError.corrupt }
-            let method = cd.u16(p + 10)
-            var csize = UInt64(cd.u32(p + 20))
-            var usize = UInt64(cd.u32(p + 24))
-            let nlen = Int(cd.u16(p + 28)), xlen = Int(cd.u16(p + 30)), clen = Int(cd.u16(p + 32))
-            let attrs = cd.u32(p + 38)
-            var off = UInt64(cd.u32(p + 42))
-            guard p + 46 + nlen + xlen + clen <= cd.count else { throw ZipError.corrupt }
-            let name = String(decoding: cd.subdata(in: (cd.startIndex + p + 46)..<(cd.startIndex + p + 46 + nlen)), as: UTF8.self)
-            // zip64 extra field
-            var x = p + 46 + nlen
-            let xend = x + xlen
-            while x + 4 <= xend {
-                let id = cd.u16(x), len = Int(cd.u16(x + 2))
+            guard at + 46 <= cd.count, cd.u32(at) == 0x02014b50 else { throw ZipError.corrupt }
+            let method = cd.u16(at + 10)
+            var compressedSize = UInt64(cd.u32(at + 20))
+            var size = UInt64(cd.u32(at + 24))
+            let nameLength = Int(cd.u16(at + 28)), extraLength = Int(cd.u16(at + 30)), commentLength = Int(cd.u16(at + 32))
+            var offset = UInt64(cd.u32(at + 42))
+            guard at + 46 + nameLength + extraLength + commentLength <= cd.count else { throw ZipError.corrupt }
+            let nameStart = cd.startIndex + at + 46
+            let name = String(decoding: cd.subdata(in: nameStart..<(nameStart + nameLength)), as: UTF8.self)
+            // The zip64 extra field holds the real values of fields saturated at 0xFFFFFFFF, in this order.
+            var field = at + 46 + nameLength
+            let extraEnd = field + extraLength
+            while field + 4 <= extraEnd {
+                let id = cd.u16(field), length = Int(cd.u16(field + 2))
                 if id == 0x0001 {
-                    var q = x + 4
-                    if usize == 0xFFFF_FFFF, q + 8 <= x + 4 + len { usize = cd.u64(q); q += 8 }
-                    if csize == 0xFFFF_FFFF, q + 8 <= x + 4 + len { csize = cd.u64(q); q += 8 }
-                    if off == 0xFFFF_FFFF, q + 8 <= x + 4 + len { off = cd.u64(q); q += 8 }
+                    var value = field + 4
+                    let valuesEnd = value + length
+                    if size == 0xFFFF_FFFF, value + 8 <= valuesEnd { size = cd.u64(value); value += 8 }
+                    if compressedSize == 0xFFFF_FFFF, value + 8 <= valuesEnd { compressedSize = cd.u64(value); value += 8 }
+                    if offset == 0xFFFF_FFFF, value + 8 <= valuesEnd { offset = cd.u64(value); value += 8 }
                 }
-                x += 4 + len
+                field += 4 + length
             }
-            out.append(Entry(name: name, method: method, compressedSize: csize, size: usize, localHeaderOffset: off, externalAttributes: attrs))
-            p += 46 + nlen + xlen + clen
+            found.append(Entry(name: name, method: method, compressedSize: compressedSize, size: size,
+                               localHeaderOffset: offset))
+            at += 46 + nameLength + extraLength + commentLength
         }
-        entries = out
+        entries = found
     }
 
     func entry(_ name: String) -> Entry? { entries.first { $0.name == name } }
 
-    private func dataOffset(_ e: Entry) throws -> UInt64 {
-        let h = try read(at: e.localHeaderOffset, count: 30)
-        guard h.u32(0) == 0x04034b50 else { throw ZipError.corrupt }
-        return e.localHeaderOffset + 30 + UInt64(h.u16(26)) + UInt64(h.u16(28))
+    private func dataOffset(_ entry: Entry) throws -> UInt64 {
+        let header = try read(at: entry.localHeaderOffset, count: 30)
+        guard header.u32(0) == 0x04034b50 else { throw ZipError.corrupt }
+        return entry.localHeaderOffset + 30 + UInt64(header.u16(26)) + UInt64(header.u16(28))
     }
 
     /// Reads up to `limit` uncompressed bytes of an entry (stored or deflated).
-    func read(_ e: Entry, limit: Int = .max) throws -> Data {
-        let start = try dataOffset(e)
-        let want = Int(min(UInt64(limit), e.size))
-        switch e.method {
+    func read(_ entry: Entry, limit: Int = .max) throws -> Data {
+        let start = try dataOffset(entry)
+        let want = Int(min(UInt64(limit), entry.size))
+        switch entry.method {
         case 0:
             return try read(at: start, count: want)
         case 8:
-            return try inflate(from: start, compressed: e.compressedSize, want: want)
+            return try inflate(from: start, compressed: entry.compressedSize, want: want)
         default:
             throw ZipError.unsupported
         }
@@ -122,8 +123,7 @@ final class ZipReader {
             if let chunk { out.append(chunk) }
         }
         while remaining > 0 && out.count < want {
-            let n = Int(min(remaining, 256 * 1024))
-            guard let chunk = try handle.read(upToCount: n), !chunk.isEmpty else { break }
+            guard let chunk = try handle.read(upToCount: Int(min(remaining, 256 * 1024))), !chunk.isEmpty else { break }
             remaining -= UInt64(chunk.count)
             try filter.write(chunk)
         }
@@ -137,13 +137,14 @@ final class ZipReader {
 }
 
 extension Data {
-    func u16(_ o: Int) -> UInt16 {
-        let i = startIndex + o
+    /// Little-endian integers at a byte offset from the start of the data.
+    func u16(_ offset: Int) -> UInt16 {
+        let i = startIndex + offset
         return UInt16(self[i]) | (UInt16(self[i + 1]) << 8)
     }
-    func u32(_ o: Int) -> UInt32 {
-        let i = startIndex + o
+    func u32(_ offset: Int) -> UInt32 {
+        let i = startIndex + offset
         return UInt32(self[i]) | (UInt32(self[i + 1]) << 8) | (UInt32(self[i + 2]) << 16) | (UInt32(self[i + 3]) << 24)
     }
-    func u64(_ o: Int) -> UInt64 { UInt64(u32(o)) | (UInt64(u32(o + 4)) << 32) }
+    func u64(_ offset: Int) -> UInt64 { UInt64(u32(offset)) | (UInt64(u32(offset + 4)) << 32) }
 }

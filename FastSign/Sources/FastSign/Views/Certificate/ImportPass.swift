@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One of the two file fields along the blank pass's foot (Certificate, Profile).
 struct PassField: Identifiable {
-    enum Mark { case add, done, locked, failed, none }
+    enum Mark { case add, done, locked, failed }
     var label: String
     var value: String
     var mark: Mark
@@ -17,14 +17,13 @@ struct PassField: Identifiable {
         case .done: value + ", added"
         case .locked: "locked, needs its password"
         case .failed: value + ", doesn't work"
-        case .none: value
         }
     }
 }
 
 /// One of the four checks along the foot (Pair, This iPhone, Apple, Expiry).
 struct PassCheck: Identifiable {
-    enum State { case next, running, passed, failed, skipped, unknown }
+    enum State { case running, passed, failed, skipped, unknown }
     var label: String
     var word: String
     var state: State
@@ -34,6 +33,7 @@ struct PassCheck: Identifiable {
     static func passed(_ label: String, _ word: String) -> PassCheck { .init(label: label, word: word, state: .passed) }
     static func failed(_ label: String, _ word: String) -> PassCheck { .init(label: label, word: word, state: .failed) }
     static func skipped(_ label: String) -> PassCheck { .init(label: label, word: "Skipped", state: .skipped) }
+    static func unknown(_ label: String) -> PassCheck { .init(label: label, word: "Unknown", state: .unknown) }
 }
 
 /// The unprinted Library pass: #121214, a 14 % rim, guilloche at half ink, the seal in outline.
@@ -78,23 +78,19 @@ struct BlankPass<Foot: View>: View {
             foot()
         }
         .padding(Theme.margin)
-        .frame(maxWidth: .infinity, minHeight: Pass.height, alignment: .topLeading)
-        .background { BlankSurface(targeted: targeted) }
-        .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
-        .environment(\.colorScheme, .dark)
+        .passCard { BlankSurface(targeted: targeted) }
         .accessibilityElement(children: .contain)
     }
 }
 
-struct BlankSurface: View {
+private struct BlankSurface: View {
     var targeted = false
-    static let fill = Color(red: 18 / 255, green: 18 / 255, blue: 20 / 255)
     var body: some View {
         ZStack {
-            BlankSurface.fill
-            Guilloche().opacity(0.5)   // 2.5 % ink
+            Color(red: 18 / 255, green: 18 / 255, blue: 20 / 255)
+            Guilloche().opacity(0.5)
             if targeted { Color.white.opacity(0.06) }
-            RoundedRectangle(cornerRadius: Pass.radius, style: .continuous)
+            Pass.shape
                 .strokeBorder(.white.opacity(targeted ? 0.4 : 0.14), lineWidth: targeted ? 1 : 0.5)
         }
         .animation(Theme.snappy, value: targeted)
@@ -113,7 +109,7 @@ struct PassFieldRow: View {
             columns(fixed: true)
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(fields) { field($0, oneLine: false, fixed: false).frame(maxWidth: .infinity, alignment: .leading) }
+                    ForEach(fields) { cell($0, oneLine: false, fixed: false).frame(maxWidth: .infinity, alignment: .leading) }
                 }
             } else {
                 columns(fixed: false)
@@ -125,27 +121,29 @@ struct PassFieldRow: View {
 
     private func columns(fixed: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            ForEach(fields) { field($0, oneLine: true, fixed: fixed).frame(maxWidth: .infinity, alignment: .leading) }
+            ForEach(fields) { cell($0, oneLine: true, fixed: fixed).frame(maxWidth: .infinity, alignment: .leading) }
         }
     }
 
-    @ViewBuilder private func field(_ f: PassField, oneLine: Bool, fixed: Bool) -> some View {
+    @ViewBuilder private func cell(_ field: PassField, oneLine: Bool, fixed: Bool) -> some View {
+        let well = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let content = VStack(alignment: .leading, spacing: 2) {
-            Text(f.label)
+            Text(field.label)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                switch f.mark {
-                case .add: Image(systemName: "plus").font(.subheadline.weight(.semibold))
-                case .done: Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
-                case .locked: Image(systemName: "lock.fill").font(.subheadline.weight(.semibold))
-                case .failed: Image(systemName: "xmark").font(.subheadline.weight(.semibold)).foregroundStyle(Pass.red)
-                case .none: EmptyView()
+                Group {
+                    switch field.mark {
+                    case .add: Image(systemName: "plus")
+                    case .done: Image(systemName: "checkmark")
+                    case .locked: Image(systemName: "lock.fill")
+                    case .failed: Image(systemName: "xmark").foregroundStyle(Pass.red)
+                    }
                 }
-                Text(f.value)
+                .font(.subheadline.weight(.semibold))
+                Text(field.value)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(f.mark == .failed ? AnyShapeStyle(Pass.red)
-                                     : f.mark == .none ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                    .foregroundStyle(field.mark == .failed ? AnyShapeStyle(Pass.red) : AnyShapeStyle(.primary))
                     .lineLimit(oneLine ? 1 : 3)
                     .truncationMode(.middle)
                     .fixedSize(horizontal: fixed, vertical: false)
@@ -155,25 +153,23 @@ struct PassFieldRow: View {
         .frame(minHeight: 44, alignment: .topLeading)
         .frame(maxWidth: oneLine ? nil : .infinity, alignment: .leading)
         .background {
-            if f.wanted {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.08))
-            }
+            if field.wanted { well.fill(.white.opacity(0.08)) }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(well)
 
-        if let action = f.action {
-            Button(action: action) { content }
-                .buttonStyle(PressScale())
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(f.label)
-                .accessibilityValue(f.accessibilityValue)
-                .accessibilityHint(f.mark == .add ? "Choose a file" : "")
+        if let action = field.action {
+            spoken(Button(action: action) { content }.buttonStyle(PressScale()), field)
+                .accessibilityHint(field.mark == .add ? "Choose a file" : "")
         } else {
-            content
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(f.label)
-                .accessibilityValue(f.accessibilityValue)
+            spoken(content, field)
         }
+    }
+
+    private func spoken(_ view: some View, _ field: PassField) -> some View {
+        view
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(field.label)
+            .accessibilityValue(field.accessibilityValue)
     }
 }
 
@@ -196,30 +192,30 @@ struct PassCheckRow: View {
         }
     }
 
-    private func cell(_ c: PassCheck, wraps: Bool = false) -> some View {
+    private func cell(_ check: PassCheck, wraps: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(c.label)
+            Text(check.label)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(wraps ? nil : 1)
                 .fixedSize(horizontal: !wraps, vertical: false)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                glyph(c.state)
-                Text(c.word)
-                    .font(.subheadline.weight(c.state == .skipped || c.state == .next ? .regular : .semibold))
-                    .foregroundStyle(color(c.state))
+                glyph(check.state)
+                Text(check.word)
+                    .font(.subheadline.weight(check.state == .skipped ? .regular : .semibold))
+                    .foregroundStyle(color(check.state))
                     .lineLimit(wraps ? nil : 1)
                     .fixedSize(horizontal: !wraps, vertical: false)
                     .contentTransition(.opacity)
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(c.label)
-        .accessibilityValue(accessibilityValue(c))
+        .accessibilityLabel(check.label)
+        .accessibilityValue(accessibilityValue(check))
     }
 
-    @ViewBuilder private func glyph(_ s: PassCheck.State) -> some View {
-        switch s {
+    @ViewBuilder private func glyph(_ state: PassCheck.State) -> some View {
+        switch state {
         case .running:
             ProgressView().controlSize(.mini).tint(.secondary)
         case .passed:
@@ -230,27 +226,26 @@ struct PassCheckRow: View {
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
         case .unknown:
             Image(systemName: "minus").font(.footnote.weight(.bold)).foregroundStyle(.tertiary)
-        case .next, .skipped:
+        case .skipped:
             EmptyView()
         }
     }
 
-    private func color(_ s: PassCheck.State) -> AnyShapeStyle {
-        switch s {
+    private func color(_ state: PassCheck.State) -> AnyShapeStyle {
+        switch state {
         case .failed: AnyShapeStyle(Pass.red)
-        case .next, .skipped, .unknown: AnyShapeStyle(.tertiary)
-        default: AnyShapeStyle(.primary)
+        case .skipped, .unknown: AnyShapeStyle(.tertiary)
+        case .running, .passed: AnyShapeStyle(.primary)
         }
     }
 
-    private func accessibilityValue(_ c: PassCheck) -> String {
-        switch c.state {
+    private func accessibilityValue(_ check: PassCheck) -> String {
+        switch check.state {
         case .running: "checking"
-        case .passed: c.word + ", passed"
-        case .failed: c.word + ", failed"
+        case .passed: check.word + ", passed"
+        case .failed: check.word + ", failed"
         case .skipped: "skipped"
-        case .next: "not checked yet"
-        case .unknown: c.word
+        case .unknown: check.word
         }
     }
 }
@@ -261,25 +256,26 @@ struct CheckRecap: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) { ForEach(items, id: \.label) { item($0) } }
+            HStack(spacing: 16) { ForEach(items, id: \.label, content: entry) }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                GridRow { item(items[0]); item(items[1]) }
-                GridRow { item(items[2]); item(items[3]) }
+                GridRow { entry(items[0]); entry(items[1]) }
+                GridRow { entry(items[2]); entry(items[3]) }
             }
-            VStack(alignment: .leading, spacing: 8) { ForEach(items, id: \.label) { item($0) } }
+            VStack(alignment: .leading, spacing: 8) { ForEach(items, id: \.label, content: entry) }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func item(_ i: (label: String, ok: Bool?)) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: i.ok == true ? "checkmark" : "minus")
+    private func entry(_ item: (label: String, ok: Bool?)) -> some View {
+        let passed = item.ok == true
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: passed ? "checkmark" : "minus")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(i.ok == true ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                .accessibilityLabel(i.ok == true ? "passed" : "not checked")
-            Text(i.label)
+                .foregroundStyle(passed ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .accessibilityLabel(passed ? "passed" : "not checked")
+            Text(item.label)
                 .font(.subheadline)
-                .foregroundStyle(i.ok == true ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(passed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                 .fixedSize()
         }
     }
@@ -322,7 +318,7 @@ struct CandidateStrip: View {
         let usable = candidate.blocker == nil
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(candidate.teamName.isEmpty ? candidate.name : candidate.teamName)
+                Text(candidate.holder)
                     .font(.title2.bold())
                     .lineLimit(1)
                 Text(subtitle)
@@ -342,20 +338,19 @@ struct CandidateStrip: View {
         }
         .padding(.horizontal, Theme.margin)
         .padding(.top, 14)
-        .padding(.bottom, 24 + 8)
+        .padding(.bottom, 24 + 8)   // the 24 the next card covers, plus 8
         .frame(maxWidth: .infinity, minHeight: Pass.stripHeight, alignment: .topLeading)
         .background {
             ZStack {
                 Color(red: 30 / 255, green: 30 / 255, blue: 32 / 255)
                 RadialGradient(colors: [.white.opacity(0.05), .clear], center: .topLeading, startRadius: 0, endRadius: 300)
-                RoundedRectangle(cornerRadius: Pass.radius, style: .continuous)
-                    .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
+                Pass.shape.strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
+        .clipShape(Pass.shape)
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(candidate.teamName.isEmpty ? candidate.name : candidate.teamName), \(subtitle), \(days) days left")
+        .accessibilityLabel("\(candidate.holder), \(subtitle), \(days) days left")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(usable ? "Puts this one in front" : "")
     }

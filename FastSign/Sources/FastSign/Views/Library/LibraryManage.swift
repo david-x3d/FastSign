@@ -1,7 +1,7 @@
 import SwiftUI
 
-// Library as a status and recovery screen. Needs you stays; the icon grid became one calm summary that opens a manage list,
-// and Reinstall all offers to move every affected app to a healthy certificate in one go.
+// Library's status and recovery parts under Needs you: one summary line that opens the manage list, and Reinstall
+// all, which moves every affected app to a healthy certificate in one go.
 
 enum LibraryRoute: Hashable {
     case manage
@@ -50,23 +50,23 @@ struct LibrarySummary: View {
             return [Text("See all \(model.library.count) \(Self.noun(model.library.count))")] + goneLine
         }
         let alone = groups.count == 1 && triage.needs.isEmpty
-        return groups.map { g in
-            let n = g.apps.count
-            // Plain SF: Mono digits and dates inside a sentence read as gappy (device check, 2026-12-15).
+        return groups.map { group in
+            let n = group.apps.count
+            // Plain SF: Mono digits and dates inside a sentence read as gappy.
             let count = Text("\(n)")
             let noun = Self.noun(n)
-            guard let end = g.signer.expires else { return Text("\(count) \(noun), end date unknown") }
+            guard let end = group.signer.expires else { return Text("\(count) \(noun), end date unknown") }
             let date = Text(Pass.date(end))
-            if g.signer.key == activeID {
+            if group.signer.key == activeID {
                 return alone ? Text("\(count) \(noun), all working until \(date)")
                              : Text("\(count) \(noun) working until \(date)")
             }
-            let holder = g.signer.holder ?? "another certificate"
+            let holder = group.signer.holder ?? "another certificate"
             return Text("\(count) \(noun) signed by \(holder), until \(date)")
         } + goneLine
     }
 
-    static func noun(_ n: Int) -> String { n == 1 ? "app" : "apps" }
+    private static func noun(_ n: Int) -> String { n == 1 ? "app" : "apps" }
 }
 
 // MARK: - Reinstall all
@@ -95,14 +95,12 @@ struct ReinstallOfferCard: View {
             if !offer.skipped.isEmpty { skipped }
             if offer.dismissable {
                 Button("Not now") { withAnimation(Theme.smooth) { model.dismissReinstallOffer(offer) } }
-                    .font(.body)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .quietAction()
             }
         }
         .padding(Theme.margin)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.quietCard, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .cardBackground(Theme.quietCard)
     }
 
     private var footnote: String {
@@ -184,15 +182,15 @@ struct ReinstallProgressCard: View {
         }
         .padding(Theme.margin)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.quietCard, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .cardBackground(Theme.quietCard)
         .animation(Theme.smooth, value: run.doneCount)
     }
 
     private var holder: String { Pass.holder(run.target) }
+    private var skipped: Int { run.items.filter { $0.state == .skipped }.count }
 
     private var title: String {
         if run.finished {
-            let skipped = run.items.filter { $0.state == .skipped }.count
             return skipped == 0 ? "All \(ReinstallOffer.apps(run.doneCount)) reinstalled with \(holder)"
                                 : "\(run.doneCount) of \(run.total) reinstalled with \(holder)"
         }
@@ -205,7 +203,6 @@ struct ReinstallProgressCard: View {
 
     private var detail: String? {
         if run.finished {
-            let skipped = run.items.filter { $0.state == .skipped }.count
             return skipped == 0 ? nil : "\(ReinstallOffer.apps(skipped)) couldn't be fetched again."
         }
         switch run.paused {
@@ -220,24 +217,18 @@ struct ReinstallProgressCard: View {
     @ViewBuilder private var actions: some View {
         if run.finished {
             Button("Done") { withAnimation(Theme.smooth) { model.closeReinstallRun() } }
-                .font(.body.weight(.semibold))
-                .controlSize(.large)
-                .glassAction()
+                .largeGlassAction()
         } else if run.paused != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if run.remaining > 0 {
                     PrimaryButton(title: "Carry on with \(run.remaining) more") { model.resumeReinstallAll() }
                 }
                 Button("Leave the rest") { withAnimation(Theme.smooth) { model.closeReinstallRun() } }
-                    .font(.body)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .quietAction()
             }
         } else if !run.stopAfterCurrent {
             Button("Stop after this one") { model.stopReinstallAllAfterCurrent() }
-                .font(.body)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .quietAction()
         }
     }
 }
@@ -320,10 +311,7 @@ private struct ManageRow: View {
             }
         }
         .contextMenu { LibraryAppMenu(app: app) { confirmRemove = app } }
-        .modifier(RowRemoveDialog(isPresented: Binding(get: { confirmRemove?.id == app.id },
-                                                       set: { if !$0 { confirmRemove = nil } })) {
-            model.removeRecord(app)
-        })
+        .removeFromLibraryDialog($confirmRemove, shows: confirmRemove?.id == app.id)
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Remove from Library") { confirmRemove = app }
     }
@@ -359,10 +347,10 @@ private struct ManageRow: View {
     }
 
     @ViewBuilder private var progress: some View {
-        if let s = model.session(for: app.originalBundleID), s.isRunning {
+        if let session = model.session(for: app.originalBundleID), session.isRunning {
             ZStack {
                 Squircle().fill(.black.opacity(0.45))
-                LiveRing(session: s, size: 22, lineWidth: 2.5)
+                LiveRing(session: session, size: 22, lineWidth: 2.5)
             }
             .accessibilityHidden(true)
         }
@@ -371,7 +359,7 @@ private struct ManageRow: View {
 
 // MARK: - Empty
 
-/// No apps yet: one line and the way to Browse.
+/// No apps yet: one line and the way to Discover.
 struct LibraryEmpty: View {
     @Environment(AppModel.self) private var model
 
@@ -381,10 +369,20 @@ struct LibraryEmpty: View {
                 .font(.body)
                 .foregroundStyle(.secondary)
             Button("Discover") { model.tab = .browse }
-                .font(.body.weight(.semibold))
-                .controlSize(.large)
-                .glassAction()
+                .largeGlassAction()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private extension View {
+    /// A plain text button with a full 44 pt target.
+    func quietAction() -> some View {
+        font(.body).frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    /// A card's own secondary action: a large glass capsule.
+    func largeGlassAction() -> some View {
+        font(.body.weight(.semibold)).controlSize(.large).glassAction()
     }
 }

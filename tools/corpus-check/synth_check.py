@@ -1,8 +1,8 @@
-"""synth_check.py SYNTH_DIR WORK_DIR [--signer PATH] [--only NAME] [--gate]: runs every synthetic case through the signer
-(unzip -> sign --strict -> verify -> zip STORE), then the structural verifier and a case-specific assertion.
+"""synth_check.py SYNTH_DIR WORK_DIR [--signer PATH] [--only NAME] [--gate] [--keep]: runs every synthetic case
+through the raw signer (fszsign: unzip, sign --strict, verify, STORE zip), then verify.py and a case-specific check.
 Prints one line per case: name, signer result, verifier result, finding. Writes WORK_DIR/results.json.
 --gate also checks each case against EXPECT (the behaviour FastSign promises), prints PASS or FAIL per case and
-exits 1 if any case fails. Cases missing from EXPECT are reported as UNCHECKED.
+exits 1 if any case fails. Cases missing from EXPECT are reported as UNCHECKED. --keep keeps each case's output.
 The test certificate is read from FASTSIGN_TEST_CERT (default ~/.local/share/fastsign-signer/test-cert); the
 password is passed to the signer and never printed. Run with python3 -I.
 """
@@ -18,10 +18,10 @@ import unicodedata
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_synthetic as synthetic  # noqa: E402
 import macho  # noqa: E402
 import verify  # noqa: E402
 
-SYNTH_DIR = [None]
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CERT = os.environ.get("FASTSIGN_TEST_CERT", os.path.expanduser("~/.local/share/fastsign-signer/test-cert"))
 APP = "Payload/Syn.app/"
@@ -39,26 +39,26 @@ def sign(signer, ipa, out, work, extra=()):
     r = subprocess.run([signer, "sign", ipa, out, work, os.path.join(CERT, "cert.p12"), pw, os.path.join(CERT, "cert.mobileprovision"), "--strict", *extra],
                        capture_output=True, text=True, timeout=1800, preexec_fn=limit)
     msg = (r.stderr + r.stdout).replace(pw, "***") if pw else (r.stderr + r.stdout)
-    tail = [l for l in msg.splitlines() if "failed" in l or l.startswith("[E]")]
-    return r.returncode, (tail[-1] if tail else msg.strip().splitlines()[-1:] and msg.strip().splitlines()[-1])
+    errors = [line for line in msg.splitlines() if "failed" in line or line.startswith("[E]")]
+    lines = msg.strip().splitlines()
+    return r.returncode, errors[-1] if errors else lines[-1] if lines else ""
 
 
 def zmodes(path):
-    z = zipfile.ZipFile(path)
+    """{name: (unix mode or None, size, ZipInfo)} for every entry."""
     out = {}
-    for i in z.infolist():
+    for i in zipfile.ZipFile(path).infolist():
         m = (i.external_attr >> 16) if i.create_system == 3 else None
         out[i.filename] = (m, i.file_size, i)
-    return z, out
+    return out
 
 
-def text_bytes(path):
-    data, sls = macho.parse_file(path)
-    s = sls[0]
-    return s
+def modes_of(out, names):
+    m = zmodes(out)
+    return "; ".join("%s %s" % (n, oct(m[APP + n][0] & 0o7777) if APP + n in m else "missing") for n in names)
 
 
-def assess(name, rc, msg, out, work, rep, signer):
+def assess(name, rc, msg, out, work, rep, synth):
     """Case-specific finding. Returns a short string."""
     app = os.path.join(work, APP)
     if name == "base":
@@ -82,7 +82,7 @@ def assess(name, rc, msg, out, work, rep, signer):
             os.path.exists(os.path.join(app, "Frameworks/Bar.framework/_CodeSignature/CodeResources")),
             os.path.exists(os.path.join(app, "Frameworks/Baz.framework/_CodeSignature/CodeResources")))
     if name == "symlinks":
-        z, m = zmodes(out)
+        m = zmodes(out)
         res = []
         for n in ("Frameworks/C.framework/Libraries/Inj.dylib", "Resources/link.txt", "Resources/assets"):
             e = m.get(APP + n) or m.get(APP + n + "/")
@@ -93,26 +93,23 @@ def assess(name, rc, msg, out, work, rep, signer):
                 res.append("%s -> %s" % (n, kind))
         return "; ".join(res)
     if name == "modes":
-        z, m = zmodes(out)
-        return "; ".join("%s %s" % (n, oct(m[APP + n][0] & 0o7777) if APP + n in m else "missing") for n in ("Syn", "ro.txt", "ro_exec.sh", "Frameworks/ro.dylib", "empty"))
+        return modes_of(out, ("Syn", "ro.txt", "ro_exec.sh", "Frameworks/ro.dylib", "empty"))
     if name.startswith("tweak_"):
         notes = ["%s %s" % (w, m) for kind, w, m in rep.lines if kind == "WARN" and ("jailbreak" in m or "arm64e" in m or "unresolved" in m)]
-        return "; ".join(notes) or "no B7 warnings"
+        return "; ".join(notes) or "no tweak warnings"
     if name == "mixed_sig_dsym":
         d, sls = macho.parse_file(os.path.join(app, "Frameworks/mixed.dylib"))
         return "mixed.dylib slices signed %d/%d" % (sum(1 for s in sls if s.cs), len(sls))
     if name == "readonly_dirs":
-        z, m = zmodes(out)
-        return "; ".join("%s %s" % (n, oct(m[APP + n][0] & 0o7777) if APP + n in m else "missing") for n in ("Frameworks/RO.framework/RO", "Frameworks/RO.framework/Info.plist"))
+        return modes_of(out, ("Frameworks/RO.framework/RO", "Frameworks/RO.framework/Info.plist"))
     if name == "ent_escape":
-        import gen_synthetic as g
         d, sls = macho.parse_file(os.path.join(app, "Syn"))
         blobs = sls[0].superblob()
         xml = blobs[5][8:] if 5 in blobs else b""
         der = blobs[7][8:] if 7 in blobs else b""
         got = plistlib.loads(xml).get("keychain-access-groups") if xml else None
         return "xml round-trip=%s; double-escaped=%s; DER has raw string=%s" % (
-            got == [g.ESCAPE_GROUP], b"&amp;amp;amp;" in xml or b"&amp;lt;" in xml, g.ESCAPE_GROUP.encode() in der)
+            got == [synthetic.ESCAPE_GROUP], b"&amp;amp;amp;" in xml or b"&amp;lt;" in xml, synthetic.ESCAPE_GROUP.encode() in der)
     if name == "fat_text_differs":
         bad = [l for l in rep.lines if "execSegLimit" in l[2]]
         return "%d execSegLimit mismatches: %s" % (len(bad), "; ".join("%s %s" % (w, m_) for _, w, m_ in bad[:4]))
@@ -121,14 +118,10 @@ def assess(name, rc, msg, out, work, rep, signer):
         if not os.path.exists(p):
             return "file missing"
         d, sls = macho.parse_file(p)
-        s = sls[0]
-        off = s.first_section_off
-        import gen_synthetic as g
-        want = (g.PATTERN * 64)[:16]
-        # The pattern starts at the beginning of __text (aligned to the file, not the section).
-        orig = g.mk_macho(g.MH_DYLIB, lc_pad=8, dylib_id="@rpath/tight.dylib")
+        off = sls[0].first_section_off
+        orig = synthetic.mk_macho(synthetic.MH_DYLIB, lc_pad=8, dylib_id="@rpath/tight.dylib")
         same = orig[off:off + 64] == d[off:off + 64]
-        return "sign rc=%d; __text first 64 bytes %s; LC_CODE_SIGNATURE at %s" % (rc, "intact" if same else "OVERWRITTEN", s.cs)
+        return "sign rc=%d; __text first 64 bytes %s; LC_CODE_SIGNATURE at %s" % (rc, "intact" if same else "OVERWRITTEN", sls[0].cs)
     if name == "nested_bundles":
         res = []
         for b in ("PlugIns/Share.appex", "PlugIns/Other.appex", "AppClips/Clip.app", "Watch/W.app", "XPCServices/Svc.xpc"):
@@ -138,7 +131,7 @@ def assess(name, rc, msg, out, work, rep, signer):
             res.append("%s seal=%s id=%s" % (b, cr, bid))
         return "; ".join(res)
     if name in ("names", "names_cp437"):
-        z, m = zmodes(out)
+        m = zmodes(out)
         names = [n[len(APP):] for n in m if n.startswith(APP + "Resources/") or n.startswith(APP + "Pk")]
         return "out names: " + ", ".join(repr(n) + ("[NFD]" if unicodedata.normalize("NFC", n) != n else "") for n in sorted(names))
     if name.startswith("zipslip"):
@@ -149,52 +142,23 @@ def assess(name, rc, msg, out, work, rep, signer):
         return "outside: " + (", ".join(hits) or "none")
     if name == "duplicates":
         p = os.path.join(app, "dup.txt")
-        z, m = zmodes(out)
+        m = zmodes(out)
         return "on disk=%r; entries in output=%d" % (open(p, "rb").read() if os.path.exists(p) else None, sum(1 for n in m if n.endswith("dup.txt")))
     if name == "outside_payload":
-        z, m = zmodes(out)
+        m = zmodes(out)
         return "output keeps: " + ", ".join(sorted(n for n in m if not n.startswith("Payload/")))
     if name == "entries_70k":
-        z, m = zmodes(out)
+        m = zmodes(out)
         with open(out, "rb") as f:
             f.seek(-200000, 2)
             tail = f.read()
         return "%d entries in output; zip64 EOCD=%s; unzip -t rc=%d" % (len(m), b"PK\x06\x06" in tail, subprocess.run(["unzip", "-tqq", out], capture_output=True).returncode)
     if name == "plist_fidelity":
-        if "--rename" in sys.argv:
-            return plist_diff(signer, out, work)
         zo = zipfile.ZipFile(out)
-        zi = zipfile.ZipFile(os.path.join(SYNTH_DIR[0], "plist_fidelity.ipa"))
+        zi = zipfile.ZipFile(os.path.join(synth, "plist_fidelity.ipa"))
         changed = [rel for rel in ("Info.plist", "PlugIns/Share.appex/Info.plist") if zi.read(APP + rel) != zo.read(APP + rel)]
         return "changed: " + ", ".join(changed) if changed else "unchanged (byte for byte)"
     return "sign rc=%d %s" % (rc, msg[:150] if rc else "")
-
-
-def plist_diff(signer, out, work):
-    """Sign again with a new bundle ID and name; compare Info.plists semantically with the input."""
-    src = os.path.join(ROOT, "build/synthetic/plist_fidelity.ipa")
-    out2 = out + ".id.ipa"
-    rc, msg = sign(signer, src, out2, work + ".id", ("--id", "com.fastsign.renamed", "--name", "Renamed"))
-    if rc:
-        # Since B28 zs_sign refuses Info.plist changes; renames are tested through the Swift engine (enginetests).
-        if "InfoPlistEditor" in msg:
-            return "rename refused by zs_sign as it should be"
-        return "rename sign failed: %s" % msg
-    zi = zipfile.ZipFile(src)
-    zo = zipfile.ZipFile(out2)
-    res = []
-    for rel in ("Info.plist", "PlugIns/Share.appex/Info.plist"):
-        a = plistlib.loads(zi.read(APP + rel))
-        braw = zo.read(APP + rel)
-        b = plistlib.loads(braw)
-        diffs = []
-        for k in sorted(set(a) | set(b)):
-            if a.get(k) != b.get(k) or type(a.get(k)) is not type(b.get(k)):
-                diffs.append("%s: %r -> %r" % (k, a.get(k), b.get(k)))
-        res.append("%s (%s): %s" % (rel, "binary" if braw[:6] == b"bplist" else "xml", "; ".join(diffs) or "no change"))
-    os.remove(out2)
-    shutil.rmtree(work + ".id", ignore_errors=True)
-    return " | ".join(res)
 
 
 def _ok(row):
@@ -235,16 +199,16 @@ EXPECT = {
     "encrypted_entry": ("refused by name", lambda r: _refused(r, "encrypted", "e.txt")),
     "cd_mismatch": ("refused", lambda r: r["sign_rc"] == 1),
     "entries_70k": ("signs; zip64 end records", lambda r: _ok(r) and "zip64 EOCD=True; unzip -t rc=0" in r["finding"]),
-    "plist_fidelity": ("signs without touching plists (rewrites are Swift's job, B28)", lambda r: _ok(r) and r["finding"].startswith("unchanged")),
-    "encrypted_appex": ("the signer refuses an encrypted binary by name (policy is Swift's, B26)", lambda r: _refused(r, "Share")),
+    "plist_fidelity": ("signs without touching plists (rewrites are Swift's job)", lambda r: _ok(r) and r["finding"].startswith("unchanged")),
+    "encrypted_appex": ("the signer refuses an encrypted binary by name (policy is Swift's)", lambda r: _refused(r, "Share")),
     "zipslip_dotdot": ("refused, naming the entry; nothing written outside the work folder",
                        lambda r: _refused(r, "fs-zipslip.txt") and "outside: none" in r["finding"]),
-    "zipslip_abs": ("never written (outside Payload/, so ignored: B35)", lambda r: "outside: none" in r["finding"]),
+    "zipslip_abs": ("never written (outside Payload/, so ignored)", lambda r: "outside: none" in r["finding"]),
     "symlink_abs": ("refused, naming the link", lambda r: _refused(r, "Resources/evil")),
     "symlink_escape": ("refused, naming the link", lambda r: _refused(r, "Resources/evil")),
     "fat_bad": ("a broken fat header is a resource, no crash", _ok),
     "fat64": ("FAT_MAGIC_64 refused by name", lambda r: _refused(r, "f64.dylib", "64-bit fat")),
-    # harden branch. The tweak, empty_exec, nested_no_plist and dSYM cases are fixed in Swift before zsign runs
+    # The tweak, empty_exec, nested_no_plist and dSYM cases are fixed in Swift before zsign runs
     # (TweakFixer, BundleHygiene): here the raw signer's output must show the problem to verify.py, and
     # tools/corpus-check/engine_synth.sh checks FastSign's pipeline fixes or refuses it.
     "tweak_jb_path": ("raw zsign keeps the jailbreak path; verify.py warns",
@@ -259,12 +223,12 @@ EXPECT = {
     "tweak_no_rpath": ("raw zsign leaves @rpath unresolvable; verify.py warns", lambda r: r["sign_rc"] == 0 and "unresolved @rpath/Foo (no LC_RPATH)" in r["finding"]),
     "readonly_dirs": ("0555 folders don't stop signing; files come out writable",
                       lambda r: _ok(r) and r["finding"] == "Frameworks/RO.framework/RO 0o755; Frameworks/RO.framework/Info.plist 0o644"),
-    "empty_exec": ("raw zsign refuses an empty framework binary by name (BundleHygiene removes it first, B13)", lambda r: _refused(r, "Zero.framework")),
-    "mixed_sig_dsym": ("both slices of a half-signed fat dylib are signed; zsign skips .dSYM (BundleHygiene removes it, B13)",
+    "empty_exec": ("raw zsign refuses an empty framework binary by name (BundleHygiene removes it first)", lambda r: _refused(r, "Zero.framework")),
+    "mixed_sig_dsym": ("both slices of a half-signed fat dylib are signed; zsign skips .dSYM (BundleHygiene removes it)",
                        lambda r: r["sign_rc"] == 0 and r["finding"] == "mixed.dylib slices signed 2/2" and r["verify"].startswith("fail=1 Syn.app.dSYM/")),
-    "nested_no_plist": ("raw zsign refuses a plist-less appex by name (BundleHygiene removes it first, B14)", lambda r: _refused(r, "Broken.appex")),
+    "nested_no_plist": ("raw zsign refuses a plist-less appex by name (BundleHygiene removes it first)", lambda r: _refused(r, "Broken.appex")),
     "unicode_app": ("spaces, CJK, Arabic, emoji and & in bundle, executable and framework names sign and verify", _ok),
-    "ent_escape": ("& < > \" ' and a literal &amp; survive zsign's plist reader and writer (B2, zsign #419)",
+    "ent_escape": ("& < > \" ' and a literal &amp; survive zsign's plist reader and writer (zsign #419)",
                    lambda r: _ok(r) and r["finding"] == "xml round-trip=True; double-escaped=False; DER has raw string=True"),
 }
 
@@ -274,7 +238,6 @@ def main():
     synth, work_root = args[0], args[1]
     signer = args[args.index("--signer") + 1] if "--signer" in args else os.path.join(ROOT, ".ios-cache/zsign-linux/fszsign")
     only = args[args.index("--only") + 1] if "--only" in args else None
-    SYNTH_DIR[0] = synth
     gate = "--gate" in args
     os.makedirs(work_root, exist_ok=True)
     cases = [l.split("\t") for l in open(os.path.join(synth, "CASES.tsv")).read().splitlines()]
@@ -294,7 +257,7 @@ def main():
             fails = [l for l in rep.lines if l[0] == "FAIL"]
             vres = "fail=%d %s" % (len(fails), "; ".join("%s: %s" % (w, m) for _, w, m in fails[:3]))
         try:
-            finding = assess(name, rc, msg, out, work, rep or verify.Report(), signer)
+            finding = assess(name, rc, msg, out, work, rep or verify.Report(), synth)
         except Exception as e:  # noqa: BLE001
             finding = "assess error: %r" % e
         crashed = rc < 0

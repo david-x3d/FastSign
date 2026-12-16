@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// D6: a finished download is refused when it's shorter than the server said, before anything tries to unzip it.
+/// A finished download is refused when it's shorter than the server said, before anything tries to unzip it.
 /// URLSession normally reports a dropped connection, but a server that closes early on a keep-alive or proxied
 /// connection can end a transfer "successfully" with part of the file. Foundation only, so tools/engine-linux tests it.
 enum DownloadCheck {
@@ -25,7 +25,7 @@ enum DownloadCheck {
     }
 }
 
-/// E9: a download that finished with nobody waiting (FastSign was closed) is kept for a day and reused by the next Get
+/// A download that finished with nobody waiting (FastSign was closed) is kept for a day and reused by the next Get
 /// of the same URL. A URL can serve a newer build under the same name ("latest.ipa"), so the copy is reused only when
 /// the server still describes the same file: same ETag, or same Last-Modified and length. With no validators to
 /// compare, it's reused only within the hour; when the server can't be asked (offline), the copy is used as is.
@@ -47,8 +47,8 @@ extension DownloadCheck {
             let http = response as? HTTPURLResponse
             etag = http?.value(forHTTPHeaderField: "ETag")
             lastModified = http?.value(forHTTPHeaderField: "Last-Modified")
-            let n = http?.expectedContentLength ?? -1
-            length = n > 0 ? n : nil
+            let expected = http?.expectedContentLength ?? -1
+            length = expected > 0 ? expected : nil
             self.savedAt = savedAt
         }
 
@@ -60,15 +60,15 @@ extension DownloadCheck {
     /// `now` nil means the server couldn't be asked.
     static func reuse(saved: Validators, now current: Validators?, at date: Date = Date()) -> Bool {
         guard let current else { return true }
-        if let a = saved.etag, let b = current.etag { return weakETag(a) == weakETag(b) }
-        if let a = saved.lastModified, let b = current.lastModified {
-            return a == b && (saved.length == nil || current.length == nil || saved.length == current.length)
+        if let old = saved.etag, let new = current.etag { return weakETag(old) == weakETag(new) }
+        if let old = saved.lastModified, let new = current.lastModified {
+            return old == new && (saved.length == nil || current.length == nil || saved.length == current.length)
         }
         return date.timeIntervalSince(saved.savedAt) < unvalidatedReuse
     }
 
     /// W/"x" and "x" name the same file for this purpose.
-    private static func weakETag(_ s: String) -> String {
-        s.hasPrefix("W/") ? String(s.dropFirst(2)) : s
+    private static func weakETag(_ tag: String) -> String {
+        tag.hasPrefix("W/") ? String(tag.dropFirst(2)) : tag
     }
 }

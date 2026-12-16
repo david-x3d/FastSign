@@ -34,8 +34,8 @@ struct AppPageView: View {
             if let group, let build {
                 page(group: group, build: build)
             } else if model.catalogue.groupsComplete {
-                // groupsComplete, not fullyLoaded: the builds arrive a moment before they're grouped, and in that
-                // gap every app page briefly said it wasn't in your sources.
+                // groupsComplete, not fullyLoaded: builds arrive a moment before they're grouped, and in that gap
+                // the page would say the app isn't in your sources.
                 EmptyState(title: "Not in your sources")
                     .frame(maxHeight: .infinity)
             } else {
@@ -83,7 +83,7 @@ struct AppPageView: View {
         #endif
     }
 
-    // MARK: ••• menu and Customise
+    // MARK: More menu and Customise
 
     private func moreMenu(group: AppGroup, build: CatalogueBuild) -> some View {
         Menu {
@@ -106,38 +106,41 @@ struct AppPageView: View {
     }
 
     private func startEditing(group: AppGroup, build: CatalogueBuild, copy: Bool) {
-        var d = CustomiseDraft(originalID: build.bundleID, originalName: group.name, originalVersion: build.version,
-                               remembered: model.customisation(for: build.bundleID))
-        if copy {
-            let c = model.newCopy(of: build.bundleID, name: group.name)
-            d = CustomiseDraft(originalID: build.bundleID, originalName: group.name, originalVersion: build.version,
-                               remembered: c.remembered ?? SignOptions())
-            d.bundleID = c.bundleID
-            d.name = c.name
-            d.suggestedCopyName = c.name
+        let newCopy = copy ? model.newCopy(of: build.bundleID, name: group.name) : nil
+        let remembered = newCopy.map { $0.remembered ?? SignOptions() } ?? model.customisation(for: build.bundleID)
+        var started = CustomiseDraft(originalID: build.bundleID, originalName: group.name,
+                                     originalVersion: build.version, remembered: remembered)
+        if let newCopy {
+            started.bundleID = newCopy.bundleID
+            started.name = newCopy.name
+            started.suggestedCopyName = newCopy.name
         }
-        withAnimation(Theme.smooth) { draft = d }
+        withAnimation(Theme.smooth) { draft = started }
     }
 
     private var draftValid: Bool {
-        guard let d = draft else { return false }
-        return model.bundleIDProblem(d) == nil && CustomiseRules.isValidVersion(d.version.trimmed) && !d.name.trimmed.isEmpty
+        guard let draft else { return false }
+        return model.isValid(draft)
     }
 
     private func cancelEditing() {
-        if let d = draft { model.discardIcon(d.iconID) }
-        withAnimation(Theme.smooth) { draft = nil; moreOpen = false }
+        if let draft { model.discardIcon(draft.iconID) }
+        closeEditor()
     }
 
     private func finishEditing() {
-        guard let d = draft, draftValid else { return }
-        model.commit(d)
-        withAnimation(Theme.smooth) { draft = nil; moreOpen = false }
+        guard let draft, draftValid else { return }
+        model.commit(draft)
+        closeEditor()
     }
 
     private func editorGet(build: CatalogueBuild) {
-        guard let d = draft, draftValid else { return }
-        model.get(build, draft: d)
+        guard let draft, draftValid else { return }
+        model.get(build, draft: draft)
+        closeEditor()
+    }
+
+    private func closeEditor() {
         withAnimation(Theme.smooth) { draft = nil; moreOpen = false }
     }
 
@@ -224,9 +227,8 @@ struct AppPageView: View {
         }
     }
 
-    /// The page's lead: hero, Get, (pre-flight,) facts. One column on the phone. In the iPad's two columns it is the
-    /// left column on its own, so a later in-place Customise can morph this
-    /// column without touching the details beside it.
+    /// The page's lead: hero, Get, pre-flight (when `preflightHere`) and facts. One column on the phone; the left
+    /// column on its own in the iPad's two columns.
     @ViewBuilder private func lead(group: AppGroup, build: CatalogueBuild, preflightHere: Bool, margin: CGFloat) -> some View {
         hero(group: group, build: build, margin: margin)
             .id("top")
@@ -240,13 +242,14 @@ struct AppPageView: View {
                 .padding(.top, 12)
         }
 
-        // No card behind the facts: a rounded rect under the Get capsule read as two clashing shapes.
+        // No card behind the facts: a rounded rect under the Get capsule reads as two clashing shapes.
         FactStrip(facts: facts(build, group: group), fill: .clear)
             .padding(.horizontal, margin)
             .padding(.top, 24)
     }
 
-    /// iPad, wide: hero and Get on the left (400), the details on the right, 48 apart (round 2, decision 2;
+    /// iPad, wide: hero and Get on the left (400), the details on the right, 48 apart. Inside each column the page
+    /// margin is the column's edge.
     private func columns(group: AppGroup, build: CatalogueBuild, pick: @escaping (CatalogueBuild) -> Void) -> some View {
         let inColumn = PageLayout(margin: 0, width: layout.width, regular: true)
         let others = group.distinctBuilds(excluding: build)
@@ -296,7 +299,7 @@ struct AppPageView: View {
     }
 
     @ViewBuilder private func subtitle(build: CatalogueBuild, groupName: String) -> some View {
-        // Just the build. "Best Pick" already said itself on Browse. A customised app says so in words.
+        // Just the build; a customised app says so in words.
         let variant = model.catalogue.variant(of: build)
         if model.isCustomised(build.bundleID) {
             Text(variant.map { "\($0), customised" } ?? "Customised")
@@ -305,20 +308,20 @@ struct AppPageView: View {
         }
     }
 
-    private func facts(_ b: CatalogueBuild, group: AppGroup) -> [FactStrip.Fact] {
-        var f: [FactStrip.Fact] = []
+    private func facts(_ build: CatalogueBuild, group: AppGroup) -> [FactStrip.Fact] {
+        var facts: [FactStrip.Fact] = []
         // Under "YTKACE 1.2.2" a bare "Version" would read as the tweak's: name the app it belongs to.
-        let versionLabel = model.catalogue.variant(of: b) == nil ? "Version" : group.name
-        if !b.version.isEmpty { f.append(.init(label: versionLabel, value: b.version)) }
-        if let s = b.size, s > 0 { f.append(.init(label: "Size", value: Fmt.size(s))) }
-        if let m = b.minOS, !m.isEmpty { f.append(.init(label: "Needs iOS", value: m)) }
+        let versionLabel = model.catalogue.variant(of: build) == nil ? "Version" : group.name
+        if !build.version.isEmpty { facts.append(.init(label: versionLabel, value: build.version)) }
+        if let size = build.size, size > 0 { facts.append(.init(label: "Size", value: Fmt.size(size))) }
+        if let minOS = build.minOS, !minOS.isEmpty { facts.append(.init(label: "Needs iOS", value: minOS)) }
         // Aggregated repos list every uploader ("AppDB / DPixel / ..."): the first one is enough here.
-        let source = b.sourceName.components(separatedBy: " / ").first?.trimmingCharacters(in: .whitespaces) ?? ""
-        if !source.isEmpty { f.append(.init(label: "Source", value: source, mono: false)) }
-        return f
+        let source = build.sourceName.components(separatedBy: " / ").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        if !source.isEmpty { facts.append(.init(label: "Source", value: source, mono: false)) }
+        return facts
     }
 
-    // MARK: Pre-flight (Instrument table)
+    // MARK: Pre-flight
 
     /// Checks that need the user: warnings and blockers only. Everything fine collapses to one line.
     private var attention: [PreflightCheck] {
@@ -361,10 +364,10 @@ struct AppPageView: View {
         return VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Other builds")
             VStack(spacing: 0) {
-                ForEach(Array(shown.enumerated()), id: \.element.id) { i, b in
-                    Button { select(b) } label: {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, other in
+                    Button { select(other) } label: {
                         HStack(spacing: 12) {
-                            Text(group.variant(of: b) ?? "\(group.name) \(b.version)")
+                            Text(group.variant(of: other) ?? "\(group.name) \(other.version)")
                                 .font(.body)
                                 .foregroundStyle(.primary)
                                 .multilineTextAlignment(.leading)
@@ -381,13 +384,11 @@ struct AppPageView: View {
                     }
                     .buttonStyle(.plain)
                     .overlay(alignment: .bottom) {
-                        if i < shown.count - 1 {
-                            Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 20)
-                        }
+                        if i < shown.count - 1 { RowSeparator(leadingInset: 20) }
                     }
                 }
             }
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .cardBackground()
             .padding(.horizontal, margin)
             if others.count > shown.count {
                 Button("Show all \(others.count)") { withAnimation(Theme.smooth) { showAllBuilds = true } }
@@ -412,16 +413,16 @@ struct PrimaryGetButton: View {
             switch state {
             case .progress:
                 Group {
-                    if let s = model.session(for: build.bundleID) {
-                        LiveProgressCapsule(session: s)
+                    if let session = model.session(for: build.bundleID) {
+                        LiveProgressCapsule(session: session)
                     } else {
                         ProgressCapsule(progress: 0, label: "")
                     }
                 }
                 .onTapGesture { model.showInstallSheet = true }
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
             case .open where model.needsReapply(build.bundleID):
-                // Customised since it was installed: Get re-signs it with the new choices.
+                // Customised since it was installed: Reinstall re-signs it with the new choices.
                 PrimaryButton(title: "Reinstall", enabled: !blocked) { model.get(build) }
             case .open:
                 PrimaryButton(title: "Open") { model.open(build.bundleID) }
@@ -464,13 +465,13 @@ struct ProgressCapsule: View {
 
     var body: some View {
         GeometryReader { geo in
-            let w = max(50, geo.size.width * progress)
+            let filled = max(50, geo.size.width * progress)
             ZStack(alignment: .leading) {
                 Color.clear.glassCapsule(interactive: false)
                 content.foregroundStyle(.primary)
-                Capsule().fill(Theme.lime).frame(width: w)
+                Capsule().fill(Theme.lime).frame(width: filled)
                 content.foregroundStyle(.black)
-                    .mask(alignment: .leading) { Capsule().frame(width: w) }
+                    .mask(alignment: .leading) { Capsule().frame(width: filled) }
             }
             .animation(.linear(duration: 0.25), value: progress)
         }
@@ -491,17 +492,23 @@ struct ProgressCapsule: View {
     }
 }
 
-/// Flips `show` once the scroll offset passes `threshold` (iOS 18+; earlier systems keep the bar empty).
+/// Flips `show` once the scroll offset passes `threshold`, so a page can put its title in the bar. iOS 18+;
+/// earlier systems keep the bar empty.
 struct TitleOnScroll: ViewModifier {
     @Binding var show: Bool
     var threshold: CGFloat
+    var animation: Animation? = .smooth(duration: 0.25)
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content.onScrollGeometryChange(for: Bool.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top > threshold
             } action: { _, past in
-                withAnimation(.smooth(duration: 0.25)) { show = past }
+                if let animation {
+                    withAnimation(animation) { show = past }
+                } else {
+                    show = past
+                }
             }
         } else {
             content

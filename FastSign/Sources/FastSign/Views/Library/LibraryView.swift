@@ -33,7 +33,7 @@ struct LibraryView: View {
                     } else {
                         certificate
                             .padding(.horizontal, layout.margin)
-                            .padding(.top, 8)   // Browse's first block sits 22 under the header too
+                            .padding(.top, 8)   // Discover's first block sits 22 under the header too
                             .padding(.bottom, Theme.groupGap)
                             .zIndex(1)          // a landing pass flies over the apps
                         apps(margin: layout.margin).followsCertificateFan(fanOpen)
@@ -70,33 +70,25 @@ struct LibraryView: View {
                 }
                 .padSheet()
             }
-            // Phone (and compact iPad): the dialog as it always was. Regular iPad: it hangs off the tile or row (TileRemoveDialog).
-            .confirmationDialog("Remove from Library?", isPresented: Binding(get: { confirmForget != nil && !layout.regular },
-                                                                              set: { if !$0 { confirmForget = nil } }),
-                                titleVisibility: .visible, presenting: confirmForget) { app in
-                Button("Remove", role: .destructive) { model.removeRecord(app) }
-            } message: { _ in
-                Text("The app stays on your Home Screen.")
-            }
+            // Phone and compact iPad: a page-level dialog. Regular iPad: it hangs off the row (TileRemoveDialog).
+            .removeFromLibraryDialog($confirmForget, shows: confirmForget != nil && !layout.regular)
         }
     }
 
-    /// The certificate needs doing something about, so its Replace takes the screen's one lime (unless Reinstall all
-    /// is up: moving the apps to a healthy certificate is the thing to do then).
+    /// No certificate, or one that needs doing something about: Replace may take the screen's one lime.
     private var certificateNeedsAction: Bool {
-        guard let c = model.activeCertificate else { return true }
-        return PassStatus(c).isProblem
+        guard let certificate = model.activeCertificate else { return true }
+        return PassStatus(certificate).isProblem
     }
 
     // MARK: Certificate
 
     @ViewBuilder private var certificate: some View {
-        if let c = model.activeCertificate {
-            let status = PassStatus(c)
+        if let active = model.activeCertificate {
             VStack(alignment: .leading, spacing: 16) {
                 CertificateFan(open: $fanOpen, passOffset: passOffset)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stackTop = $0 }
-                if let advice = status.advice {
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stackTop = $0 }
+                if let advice = PassStatus(active).advice {
                     // Side by side; stacked once large text would squeeze the sentence.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) {
@@ -118,13 +110,15 @@ struct LibraryView: View {
             EmptyPass { model.showCertificateSheet = true }
         }
     }
-    /// becomes the stack's edges. Reduce Motion keeps the plain cross-fade.
+
+    /// The sheet slides away and the pass flies up onto the stack; the old pass becomes the stack's edges.
+    /// Reduce Motion keeps the plain cross-fade.
     private func land(_ landing: AppModel.Landing?) {
         guard let from = landing?.from, !reduceMotion, from.height > 0 else { return }
-        let edges = CGFloat(min(max(model.certificates.count - 1, 0), 2))
+        let edges = CertificateFan.edgeCount(model.certificates.count)
         var still = Transaction()
         still.disablesAnimations = true
-        withTransaction(still) { passOffset = from.minY - (stackTop + edges * 8) }
+        withTransaction(still) { passOffset = from.minY - (stackTop + edges * CertificateFan.edgeStep) }
         withAnimation(.spring(duration: 0.65, bounce: 0.12)) { passOffset = 0 }
     }
 
@@ -186,15 +180,25 @@ struct LibraryView: View {
     }
 }
 
-struct RowRemoveDialog: ViewModifier {
-    @Binding var isPresented: Bool
-    let remove: () -> Void
+/// "Remove from Library?" for `target`, shown while `shows` is true. Dismissing it clears `target`.
+private struct RemoveFromLibraryDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var target: InstalledApp?
+    let shows: Bool
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Remove from Library?", isPresented: $isPresented, titleVisibility: .visible) {
-            Button("Remove", role: .destructive, action: remove)
-        } message: {
+        content.confirmationDialog("Remove from Library?",
+                                   isPresented: Binding(get: { shows }, set: { if !$0 { target = nil } }),
+                                   titleVisibility: .visible, presenting: target) { app in
+            Button("Remove", role: .destructive) { model.removeRecord(app) }
+        } message: { _ in
             Text("The app stays on your Home Screen.")
         }
+    }
+}
+
+extension View {
+    func removeFromLibraryDialog(_ target: Binding<InstalledApp?>, shows: Bool) -> some View {
+        modifier(RemoveFromLibraryDialog(target: target, shows: shows))
     }
 }

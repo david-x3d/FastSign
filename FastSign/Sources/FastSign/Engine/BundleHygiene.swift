@@ -1,13 +1,13 @@
 import Foundation
 
 /// Bundle clean-up on the unpacked app, in Swift so zsign only ever sees bundles it can sign.
-///   B13: .dSYM folders are debug symbols, never code to sign: removed. A framework or plug-in bundle whose code
-///        file is empty or isn't a Mach-O could never load: removed and listed. The same in an extension removes the
-///        extension; in the app itself it's refused.
-///   B14: an extension, nested app or XPC service without an Info.plist can't be installed: removed and listed.
-///        A framework holding code without an Info.plist is refused in plain English.
-///   B24: nested .app and .appex bundles missing CFBundleVersion, CFBundleShortVersionString or a name get the main
-///        app's values (installd rejects the whole app otherwise; OpenESign does the same). Foundation plists only.
+/// - .dSYM folders are debug symbols, never code to sign: removed.
+/// - A framework or plug-in whose code file is empty or isn't a Mach-O could never load: removed and listed. The same
+///   in an extension removes the extension; in the app itself it's refused.
+/// - An extension, nested app or XPC service without an Info.plist can't be installed: removed and listed. A
+///   framework holding code without an Info.plist is refused in plain English.
+/// - Nested .app and .appex bundles missing CFBundleVersion, CFBundleShortVersionString or a name get the main app's
+///   values, because installd rejects the whole app otherwise.
 enum BundleHygiene {
     struct Refusal: Error, CustomStringConvertible {
         var title: String
@@ -23,26 +23,31 @@ enum BundleHygiene {
         var removed: [String] = []
     }
 
-    static let nestedApps = [".appex", ".app", ".xpc"]
-
     private static func isCode(_ url: URL) -> Bool {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
         return size > 0 && MachOEdit.looksLikeMachO(url)
     }
 
     private static func plist(_ url: URL) -> [String: Any]? {
-        guard let d = try? Data(contentsOf: url) else { return nil }
-        return (try? PropertyListSerialization.propertyList(from: d, format: nil)) as? [String: Any]
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
     }
 
     private static func name(_ rel: String) -> String { (rel as NSString).lastPathComponent }
+
+    /// The bundle's declared executable when that file exists but is empty or isn't a Mach-O.
+    private static func brokenExecutable(_ bundle: URL) -> String? {
+        guard let exe = plist(bundle.appendingPathComponent("Info.plist"))?["CFBundleExecutable"] as? String,
+              !exe.isEmpty else { return nil }
+        let url = bundle.appendingPathComponent(exe)
+        return FileManager.default.fileExists(atPath: url.path) && !isCode(url) ? exe : nil
+    }
 
     /// Before the plan: removes what can't be signed and refuses what can't be fixed.
     static func clean(app: URL) throws -> Report {
         var report = Report()
         let fm = FileManager.default
-        let items = FileTree.list(app.path)
-        let dirs = items.filter { $0.kind == .dir }.map(\.rel)
+        let dirs = FileTree.list(app.path).filter { $0.kind == .dir }.map(\.rel)
         var gone: [String] = []
         let isGone = { (rel: String) in gone.contains { rel == $0 || rel.hasPrefix($0 + "/") } }
         func remove(_ rel: String) throws {
@@ -55,55 +60,46 @@ enum BundleHygiene {
         }
 
         // The main executable first: nothing else matters if the app itself has no code.
-        let mainInfo = plist(app.appendingPathComponent("Info.plist")) ?? [:]
-        if let exe = mainInfo["CFBundleExecutable"] as? String, !exe.isEmpty, fm.fileExists(atPath: app.appendingPathComponent(exe).path),
-           !isCode(app.appendingPathComponent(exe)) {
+        if let exe = brokenExecutable(app) {
             throw Refusal(title: "This app is damaged", reason: "The app's main code file is empty or isn't an iOS app, so it can't open.",
                           action: "Choose another file", detail: "main executable \(exe) is empty or not Mach-O")
         }
 
         for rel in dirs.sorted() where !isGone(rel) {
             let url = app.appendingPathComponent(rel)
-            let n = name(rel)
-            let ext = (n as NSString).pathExtension.lowercased()
+            let bundleName = name(rel)
+            let ext = (bundleName as NSString).pathExtension.lowercased()
             if ext == "dsym" {
                 try remove(rel)
                 report.log.append("Removed \(rel): debug symbols, not code.")
                 continue
             }
-            let info = url.appendingPathComponent("Info.plist")
-            let hasInfo = fm.fileExists(atPath: info.path)
+            let hasInfo = fm.fileExists(atPath: url.appendingPathComponent("Info.plist").path)
             if ["appex", "app", "xpc"].contains(ext) {
                 if !hasInfo {
                     try remove(rel)
                     report.log.append("Removed \(rel): no Info.plist.")
-                    report.notes.append("Removed \(n) from the app: it has no Info.plist, so iOS would refuse to install the whole app.")
-                    continue
-                }
-                if let exe = plist(info)?["CFBundleExecutable"] as? String, !exe.isEmpty,
-                   fm.fileExists(atPath: url.appendingPathComponent(exe).path), !isCode(url.appendingPathComponent(exe)) {
+                    report.notes.append("Removed \(bundleName) from the app: it has no Info.plist, so iOS would refuse to install the whole app.")
+                } else if let exe = brokenExecutable(url) {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is empty or not Mach-O.")
-                    report.notes.append("Removed \(n) from the app: its code file is empty or damaged, so it could never run.")
+                    report.notes.append("Removed \(bundleName) from the app: its code file is empty or damaged, so it could never run.")
                 }
                 continue
             }
             if ext == "framework" || ext == "bundle" {
                 if !hasInfo {
                     // zsign skips resource-only frameworks; one that carries its binary but no Info.plist can't load.
-                    let bin = url.appendingPathComponent((n as NSString).deletingPathExtension)
+                    let bin = url.appendingPathComponent((bundleName as NSString).deletingPathExtension)
                     if ext == "framework", fm.fileExists(atPath: bin.path), isCode(bin) {
                         throw Refusal(title: "This app is damaged",
-                                      reason: "\(n) inside the app has no Info.plist, so iOS can't load it. The IPA was put together incorrectly.",
+                                      reason: "\(bundleName) inside the app has no Info.plist, so iOS can't load it. The IPA was put together incorrectly.",
                                       action: "Choose another file", detail: "\(rel): code without Info.plist")
                     }
-                    continue
-                }
-                if let exe = plist(info)?["CFBundleExecutable"] as? String, !exe.isEmpty,
-                   fm.fileExists(atPath: url.appendingPathComponent(exe).path), !isCode(url.appendingPathComponent(exe)) {
+                } else if let exe = brokenExecutable(url) {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is empty or not Mach-O.")
-                    report.notes.append("Removed \(n) from the app: its code file is empty or isn't code, so it could never load.")
+                    report.notes.append("Removed \(bundleName) from the app: its code file is empty or isn't code, so it could never load.")
                 }
             }
         }
@@ -116,17 +112,17 @@ enum BundleHygiene {
         let main = plist(app.appendingPathComponent("Info.plist")) ?? [:]
         let removed = { (rel: String) in remove.contains { rel == $0 || rel.hasPrefix($0 + "/") } }
         for (rel, kind) in FileTree.list(app.path).sorted(by: { $0.rel < $1.rel }) where kind == .dir && !removed(rel) {
-            let n = name(rel)
-            guard n.hasSuffix(".appex") || n.hasSuffix(".app") else { continue }
+            let bundleName = name(rel)
+            guard bundleName.hasSuffix(".appex") || bundleName.hasSuffix(".app") else { continue }
             let url = app.appendingPathComponent(rel).appendingPathComponent("Info.plist")
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             var added: [String] = []
-            try InfoPlistEditor.edit(url, file: rel + "/Info.plist") { d in
-                for key in ["CFBundleVersion", "CFBundleShortVersionString"] where d[key] == nil {
-                    if let v = main[key] as? String { d[key] = v; added.append(key) }
+            try InfoPlistEditor.edit(url, file: rel + "/Info.plist") { info in
+                for key in ["CFBundleVersion", "CFBundleShortVersionString"] where info[key] == nil {
+                    if let value = main[key] as? String { info[key] = value; added.append(key) }
                 }
-                if d["CFBundleName"] == nil && d["CFBundleDisplayName"] == nil {
-                    d["CFBundleName"] = (n as NSString).deletingPathExtension
+                if info["CFBundleName"] == nil && info["CFBundleDisplayName"] == nil {
+                    info["CFBundleName"] = (bundleName as NSString).deletingPathExtension
                     added.append("CFBundleName")
                 }
                 return !added.isEmpty

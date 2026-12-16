@@ -2,10 +2,10 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Customise, direction B "Home Screen hero". The app page turns
-/// into the editor: the icon becomes a true-size Home Screen tile with its label, Change Icon under it, the name as a
-/// field, Get where it always is, then Bundle ID and Version, Install alongside, and a quiet More options.
-/// One tile means it installs over the app; two tiles (the original and the copy) mean Get a Copy.
+/// Customise: the app page turns into the editor. The icon becomes a true-size Home Screen tile with its label,
+/// Change Icon under it, the name as a field, Get where it always is, then Bundle ID and Version, Install alongside,
+/// and a quiet More options. One tile means it installs over the app; two tiles (the original and the copy) mean
+/// Get a Copy.
 struct CustomiseEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -30,7 +30,6 @@ struct CustomiseEditor: View {
 
     private var idProblem: CustomiseDraft.BundleIDProblem? { model.bundleIDProblem(draft) }
     private var versionInvalid: Bool { !CustomiseRules.isValidVersion(draft.version.trimmed) }
-    var isValid: Bool { idProblem == nil && !versionInvalid && !draft.name.trimmed.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,7 +70,7 @@ struct CustomiseEditor: View {
         } message: {
             Text("Choose a photo or an image file, such as a PNG or JPEG.")
         }
-        .alert(block?.title ?? "", isPresented: Binding(get: { block != nil }, set: { if !$0 { block = nil } })) {
+        .alert(block?.title ?? "", isPresented: Binding(isPresent: $block)) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(block?.message ?? "")
@@ -175,7 +174,7 @@ struct CustomiseEditor: View {
     }
 
     private var getButton: some View {
-        PrimaryButton(title: getTitle, enabled: isValid && !model.isBusy, action: get)
+        PrimaryButton(title: getTitle, enabled: model.isValid(draft) && !model.isBusy, action: get)
     }
 
     // MARK: Bundle ID and Version
@@ -185,11 +184,11 @@ struct CustomiseEditor: View {
             VStack(spacing: 0) {
                 row(label: "Bundle ID", text: $draft.bundleID, field: .bundleID, edited: draft.isCopy,
                     invalid: idProblem != nil, keyboard: .asciiCapable)
-                Divider().overlay(Theme.hairline.opacity(0.5)).padding(.leading, 16)
+                divider
                 row(label: "Version", text: $draft.version, field: .version,
                     edited: draft.version.trimmed != draft.originalVersion, invalid: versionInvalid, keyboard: .numbersAndPunctuation)
             }
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .cardBackground()
             if let problem = idProblem {
                 errorLine(problemText(problem))
             }
@@ -201,16 +200,16 @@ struct CustomiseEditor: View {
         .animation(Theme.smooth, value: versionInvalid)
     }
 
-    private func problemText(_ p: CustomiseDraft.BundleIDProblem) -> String {
-        switch p {
+    private func problemText(_ problem: CustomiseDraft.BundleIDProblem) -> String {
+        switch problem {
         case .characters: "Letters, numbers, hyphens and dots only."
         case .fastSign: "That's FastSign's own bundle ID."
         case .taken: "Another app in your Library uses this bundle ID."
         }
     }
 
-    private func errorLine(_ s: String) -> some View {
-        Text(s)
+    private func errorLine(_ text: String) -> some View {
+        Text(text)
             .font(.footnote)
             .foregroundStyle(Theme.failure)
             .padding(.horizontal, 16)
@@ -265,11 +264,9 @@ struct CustomiseEditor: View {
     // MARK: Install alongside
 
     private var alongside: some View {
-        VStack(spacing: 0) {
-            toggleRow("Install alongside the original", detail: draft.isCopy ? "A separate app with its own data." : nil,
-                      isOn: Binding(get: { draft.isCopy }, set: setCopy))
-        }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        toggleRow("Install alongside the original", detail: draft.isCopy ? "A separate app with its own data." : nil,
+                  isOn: Binding(get: { draft.isCopy }, set: setCopy))
+            .cardBackground()
     }
 
     private func setCopy(_ on: Bool) {
@@ -283,7 +280,7 @@ struct CustomiseEditor: View {
                 }
             } else {
                 draft.bundleID = draft.originalID
-                if let s = draft.suggestedCopyName, draft.name.trimmed == s { draft.name = draft.originalName }
+                if let suggested = draft.suggestedCopyName, draft.name.trimmed == suggested { draft.name = draft.originalName }
                 draft.suggestedCopyName = nil
             }
         }
@@ -336,7 +333,7 @@ struct CustomiseEditor: View {
             toggleRow("Liquid Glass off", detail: "Experimental. Apps built for iOS 27 may ignore it.",
                       isOn: $draft.options.liquidGlassOff)
         }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .cardBackground()
     }
 
     @ViewBuilder private var notificationsRow: some View {
@@ -359,11 +356,9 @@ struct CustomiseEditor: View {
     }
 
     private var links: some View {
-        VStack(spacing: 0) {
-            toggleRow("Keep the app's links", detail: "Off sends links to the original instead. Sign-in that returns to the app may stop working.",
-                      isOn: $draft.options.keepURLSchemes)
-        }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        toggleRow("Keep the app's links", detail: "Off sends links to the original instead. Sign-in that returns to the app may stop working.",
+                  isOn: $draft.options.keepURLSchemes)
+            .cardBackground()
     }
 
     @ViewBuilder private var extensionsSection: some View {
@@ -382,7 +377,7 @@ struct CustomiseEditor: View {
                             toggleRow(names[i].title, detail: names[i].detail, isOn: keep(ext))
                         }
                     }
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .cardBackground()
                     Text("Turn one off to remove it. The app works without it.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -421,7 +416,7 @@ struct CustomiseEditor: View {
                 }
             }
         }
-        // The app's tint is .primary (white in dark), which made an ON switch a white pill with a white knob.
+        // The app's tint is .primary (white in dark), which would make an on switch a white pill with a white knob.
         .tint(.green)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -454,16 +449,23 @@ enum ExtensionNames {
     struct Name { var title: String; var detail: String? }
 
     static func plain(_ names: [String]) -> [Name] {
-        let labels = names.map { n -> String in
-            let file = n.hasSuffix(".appex") ? n : n + ".appex"
-            let l = EncryptedPolicy.label(of: "PlugIns/" + file)
-            let text = [l.what, l.noun].compactMap { $0 }.joined(separator: " ")
+        let labels = names.map { name -> String in
+            let file = name.hasSuffix(".appex") ? name : name + ".appex"
+            let label = EncryptedPolicy.label(of: "PlugIns/" + file)
+            let text = [label.what, label.noun].compactMap { $0 }.joined(separator: " ")
             return text.prefix(1).uppercased() + text.dropFirst()
         }
         return names.indices.map { i in
-            let dup = labels.filter { $0 == labels[i] }.count > 1
+            let duplicate = labels.filter { $0 == labels[i] }.count > 1
             let stem = names[i].hasSuffix(".appex") ? String(names[i].dropLast(6)) : names[i]
-            return Name(title: labels[i], detail: dup ? stem : nil)
+            return Name(title: labels[i], detail: duplicate ? stem : nil)
         }
+    }
+}
+
+extension AppModel {
+    /// A draft that can be committed: a usable bundle ID, a numeric version and a name.
+    func isValid(_ draft: CustomiseDraft) -> Bool {
+        bundleIDProblem(draft) == nil && CustomiseRules.isValidVersion(draft.version.trimmed) && !draft.name.trimmed.isEmpty
     }
 }

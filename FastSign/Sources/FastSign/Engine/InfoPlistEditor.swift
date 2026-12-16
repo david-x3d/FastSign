@@ -1,11 +1,12 @@
 import Foundation
 
-/// Every Info.plist change made before signing. One step, `apply`, that takes the user's SignOptions and
-/// the signing plan; Customise adds its edits there and nowhere else.
+/// Every Info.plist change made before signing. One step, `apply`, that takes the user's SignOptions and the signing
+/// plan; Customise adds its edits there and nowhere else.
 ///
 /// Files are read and written with Foundation's PropertyListSerialization in their own format (binary stays binary,
 /// XML stays XML), atomically, and any failure throws with the file named. zsign's plist writer is never used: it
-/// turned emoji into CESU-8, shifted dates by 8 hours and overwrote CFBundleName (SIGNING-SAFETY-AUDIT.md 2.6).
+/// turns emoji into CESU-8, shifts dates by 8 hours and overwrites CFBundleName
+///.
 enum InfoPlistEditor {
     struct Failure: Error, CustomStringConvertible {
         var file: String                 // relative to the app ("Info.plist", "PlugIns/X.appex/Info.plist")
@@ -13,26 +14,26 @@ enum InfoPlistEditor {
         var description: String { "\(reason) (\(file))" }
     }
 
-    /// Keys whose string value names a bundle ID of this app, rewritten by prefix when the main bundle ID changes
-    ///. They can sit anywhere in the plist (WKAppBundleIdentifier lives under NSExtension.NSExtensionAttributes).
+    /// Keys whose string value names a bundle ID of this app, rewritten by prefix when the main bundle ID changes.
+    /// They can sit anywhere in the plist (WKAppBundleIdentifier lives under NSExtension.NSExtensionAttributes).
     static let bundleIDReferenceKeys: Set<String> = [
         "WKAppBundleIdentifier",          // Watch extension -> its Watch app
         "WKCompanionAppBundleIdentifier", // Watch app -> the iPhone app
         "EXExtensionPointIdentifier",     // ExtensionKit: points the app defines are "<app ID>.<name>"
-        "BGTaskSchedulerPermittedIdentifiers", // iOS refuses task IDs not prefixed by the running bundle ID (H-dev4)
+        "BGTaskSchedulerPermittedIdentifiers", // iOS refuses task IDs not prefixed by the running bundle ID
     ]
     // NSExtensionFileProviderDocumentGroup holds an App Group ID, so plan.groupMap covers it.
 
     /// Applies everything the options and plan ask for. Returns one log line per change.
-    /// - plan.bundles: each kept .app/.appex gets its final CFBundleIdentifier (and the B15 references rewritten).
+    /// - plan.bundles: each kept .app/.appex gets its final CFBundleIdentifier (and its bundle ID references rewritten).
     /// - plan.groupMap: App Group IDs in any string value are mapped onto the profile's groups.
     /// - options.displayName: the main app's CFBundleDisplayName (CFBundleName is left alone).
     /// - checkScheme: our private URL scheme on the main app, so the install can be seen landing.
     /// - icon: a CustomIcon folder of loose PNGs, copied into the app and named by CFBundleIcons.
-    /// Always, in every kept bundle: UISupportedDevices removed, AppIdentifierPrefix set to the signing team.
-    /// Customise on the main app: version, file sharing, ProMotion, Game Mode, Liquid Glass off,
-    /// URL schemes, and the display name in every localisation.
     /// - selfUpdate: FastSign signing itself: SelfUpdate.rewriteInfo on the main app, after everything else.
+    /// Always, in every kept bundle: UISupportedDevices removed, AppIdentifierPrefix set to the signing team.
+    /// Customise on the main app: version, file sharing, ProMotion, Game Mode, Liquid Glass off, URL schemes, and the
+    /// display name in every localisation.
     @discardableResult
     static func apply(app: URL, options: SignOptions, plan: SigningPlan, checkScheme: String?, icon: URL? = nil,
                       selfUpdate: SelfUpdate.Target? = nil) throws -> [String] {
@@ -46,62 +47,62 @@ enum InfoPlistEditor {
         let idChanged = !originalMain.isEmpty && originalMain != finalMain
         let groups = plan.groupMap.filter { $0.key != $0.value }
 
-        func renamed(_ s: String) -> String? {
+        func renamed(_ id: String) -> String? {
             guard idChanged else { return nil }
-            if s == originalMain { return finalMain }
-            if s.hasPrefix(originalMain + ".") { return finalMain + s.dropFirst(originalMain.count) }
+            if id == originalMain { return finalMain }
+            if id.hasPrefix(originalMain + ".") { return finalMain + id.dropFirst(originalMain.count) }
             return nil
         }
 
-        // Rewrites B15 references and App Group strings anywhere in the tree.
-        func rewrite(_ o: Any, key: String?, rel: String) -> Any {
-            if let s = o as? String {
-                if let key, bundleIDReferenceKeys.contains(key), let r = renamed(s) {
-                    log.append("\(rel): \(key) \(s) -> \(r)")
-                    return r
+        // Rewrites bundle ID references and App Group strings anywhere in the tree.
+        func rewrite(_ node: Any, key: String?, rel: String) -> Any {
+            if let string = node as? String {
+                if let key, bundleIDReferenceKeys.contains(key), let new = renamed(string) {
+                    log.append("\(rel): \(key) \(string) -> \(new)")
+                    return new
                 }
-                if let g = groups[s] {
-                    log.append("\(rel): App Group \(s) -> \(g)")
-                    return g
+                if let group = groups[string] {
+                    log.append("\(rel): App Group \(string) -> \(group)")
+                    return group
                 }
-                return s
+                return string
             }
-            if let d = o as? [String: Any] {
+            if let dict = node as? [String: Any] {
                 var out: [String: Any] = [:]
-                for (k, v) in d { out[k] = rewrite(v, key: k, rel: rel) }
+                for (key, value) in dict { out[key] = rewrite(value, key: key, rel: rel) }
                 return out
             }
-            if let a = o as? [Any] { return a.map { rewrite($0, key: key, rel: rel) } }
-            return o
+            if let array = node as? [Any] { return array.map { rewrite($0, key: key, rel: rel) } }
+            return node
         }
 
-        for b in plan.bundles {
-            let rel = b.relativePath == "/" ? "Info.plist" : b.relativePath + "/Info.plist"
-            let url = b.relativePath == "/" ? app.appendingPathComponent("Info.plist")
-                : app.appendingPathComponent(b.relativePath).appendingPathComponent("Info.plist")
+        for bundle in plan.bundles {
+            let isMain = bundle.relativePath == "/"
+            let rel = isMain ? "Info.plist" : bundle.relativePath + "/Info.plist"
+            let url = app.appendingPathComponent(rel)
             try edit(url, file: rel) { info in
                 let before = NSDictionary(dictionary: info)
                 info = rewrite(info, key: nil, rel: rel) as? [String: Any] ?? info
-                if (info["CFBundleIdentifier"] as? String) != b.finalID, !b.finalID.isEmpty {
-                    log.append("\(rel): CFBundleIdentifier \(info["CFBundleIdentifier"] as? String ?? "none") -> \(b.finalID)")
-                    info["CFBundleIdentifier"] = b.finalID
+                if (info["CFBundleIdentifier"] as? String) != bundle.finalID, !bundle.finalID.isEmpty {
+                    log.append("\(rel): CFBundleIdentifier \(info["CFBundleIdentifier"] as? String ?? "none") -> \(bundle.finalID)")
+                    info["CFBundleIdentifier"] = bundle.finalID
                 }
-                // I5: decrypted IPAs often carry the dumping device's model list and refuse every other model.
+                // Decrypted IPAs often carry the dumping device's model list and refuse every other model.
                 if info.removeValue(forKey: "UISupportedDevices") != nil { log.append("\(rel): removed UISupportedDevices") }
-                // B6: Info.plist's own copy of the team prefix ("ABCDE12345."), read by apps that build keychain groups.
-                if !plan.teamID.isEmpty, let p = info["AppIdentifierPrefix"] as? String, p != plan.teamID + "." {
+                // Info.plist's own copy of the team prefix ("ABCDE12345."), read by apps that build keychain groups.
+                if !plan.teamID.isEmpty, let prefix = info["AppIdentifierPrefix"] as? String, prefix != plan.teamID + "." {
                     info["AppIdentifierPrefix"] = plan.teamID + "."
-                    log.append("\(rel): AppIdentifierPrefix \(p) -> \(plan.teamID).")
+                    log.append("\(rel): AppIdentifierPrefix \(prefix) -> \(plan.teamID).")
                 }
                 // An extension's version must match its app's, so it follows the main version when it matched it.
                 if let newVersion, let old = info["CFBundleShortVersionString"] as? String, old != newVersion,
-                   b.relativePath == "/" || old == mainVersion {
+                   isMain || old == mainVersion {
                     info["CFBundleShortVersionString"] = newVersion
                     log.append("\(rel): CFBundleShortVersionString \(old) -> \(newVersion)")
                 }
-                if b.relativePath == "/" {
-                    // A16: an empty display name leaves the Home Screen label blank; iOS falls back to CFBundleName.
-                    if let dn = info["CFBundleDisplayName"] as? String, dn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if isMain {
+                    // An empty display name leaves the Home Screen label blank; iOS falls back to CFBundleName.
+                    if let shown = info["CFBundleDisplayName"] as? String, shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         log.append("\(rel): removed the empty CFBundleDisplayName")
                         info.removeValue(forKey: "CFBundleDisplayName")
                     }
@@ -125,15 +126,15 @@ enum InfoPlistEditor {
             }
         }
 
-        // I8: the localised names, or a rename never shows on a non-English phone.
+        // The localised names, or a rename never shows on a non-English phone.
         if let name = options.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             log += try LocalizedNames.rename(app: app, to: name)
         }
 
         // ExtensionKit point definitions (Extensions/*.appexpt) carry the app's ID in EXExtensionPointIdentifier too.
-        if idChanged, let e = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil) {
-            for case let u as URL in e where u.pathExtension == "appexpt" {
-                let url = u.appendingPathComponent("Info.plist")
+        if idChanged, let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil) {
+            for case let point as URL in walk where point.pathExtension == "appexpt" {
+                let url = point.appendingPathComponent("Info.plist")
                 guard FileManager.default.fileExists(atPath: url.path) else { continue }
                 let rel = relative(url, to: app)
                 try edit(url, file: rel) { info in
@@ -163,18 +164,18 @@ enum InfoPlistEditor {
         }
     }
 
-    /// F21: the picked icon as loose PNGs at the app's root, named by CFBundleIcons and CFBundleIcons~ipad. The
+    /// The picked icon as loose PNGs at the app's root, named by CFBundleIcons and CFBundleIcons~ipad. The
     /// primary icon's CFBundleIconName goes, or iOS keeps reading the asset catalogue's icon.
     static func setIcon(_ info: inout [String: Any], folder: URL, app: URL, rel: String, log: inout [String]) throws {
         let fm = FileManager.default
-        for f in CustomIcon.files {
-            let src = folder.appendingPathComponent(f.name), dst = app.appendingPathComponent(f.name)
-            guard fm.fileExists(atPath: src.path) else { throw Failure(file: f.name, reason: "The new icon is missing a size") }
+        for file in CustomIcon.files {
+            let src = folder.appendingPathComponent(file.name), dst = app.appendingPathComponent(file.name)
+            guard fm.fileExists(atPath: src.path) else { throw Failure(file: file.name, reason: "The new icon is missing a size") }
             do {
                 if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
                 try fm.copyItem(at: src, to: dst)
             } catch {
-                throw Failure(file: f.name, reason: "Couldn't copy the new icon into the app (storage full?)")
+                throw Failure(file: file.name, reason: "Couldn't copy the new icon into the app (storage full?)")
             }
         }
         for (key, names) in [("CFBundleIcons", CustomIcon.phoneNames), ("CFBundleIcons~ipad", CustomIcon.padNames)] {
@@ -222,8 +223,8 @@ enum InfoPlistEditor {
 
     static func relative(_ url: URL, to app: URL) -> String {
         let base = app.standardizedFileURL.path + "/"
-        let p = url.standardizedFileURL.path
-        return p.hasPrefix(base) ? String(p.dropFirst(base.count)) : url.lastPathComponent
+        let path = url.standardizedFileURL.path
+        return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : url.lastPathComponent
     }
 }
 

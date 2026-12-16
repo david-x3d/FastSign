@@ -1,10 +1,10 @@
-"""vzip.py: B20 prototype. A STORE zip of a signed folder, built on the fly (nothing written to disk).
+"""vzip.py: reference virtual STORE zip of a signed folder, built on the fly (nothing written to disk).
 
   python3 -I vzip.py write FOLDER OUT.ipa           materialise the virtual zip (for unzip -t / differential tests)
   python3 -I vzip.py serve FOLDER PORT [SECONDS]    HTTP server with exact Content-Length and Range support
   python3 -I vzip.py rangetest FOLDER N             N random ranges read through the range mapper == slices of the whole
 
-Layout rules (what the app version would have to do):
+Layout rules (VirtualZip.swift follows the same ones):
   * entries in sorted byte order of their UTF-8 path, directories first as "name/" entries (like ZS.zip, which adds
     every directory), then files and symlinks;
   * STORE only, CRC32 and sizes in the local header, no data descriptors (bit 3 clear), version made by 0x031E (Unix);
@@ -14,11 +14,14 @@ Layout rules (what the app version would have to do):
   * zip64: a local zip64 extra when a size >= 0xFFFFFFFF; a central zip64 extra when a size or the local header
     offset >= 0xFFFFFFFF; zip64 EOCD + locator when entries >= 0xFFFF or the central directory starts or ends past
     0xFFFFFFFF;
-  * CRC32 from a separate read pass after signing (see SIGNING-SAFETY-AUDIT.md for why not during hashing).
+  * CRC32 from a separate read pass after signing: zsign's hashing passes skip the main executable, the main seal
+    and files outside the .app, and hash some files more than once.
 """
-import binascii
+import bisect
+import http.server
 import os
 import random
+import re
 import stat
 import struct
 import sys
@@ -151,15 +154,14 @@ class VirtualZip:
 
     def read(self, start, end):
         """Yield the bytes of [start, end)."""
-        import bisect
         i = max(0, bisect.bisect_right(self.starts, start) - 1)
         pos = start
         while pos < end and i < len(self.segs):
-            s, e_, kind, payload = self.segs[i]
-            if e_ <= pos:
+            seg_start, seg_end, kind, payload = self.segs[i]
+            if seg_end <= pos:
                 i += 1
                 continue
-            a, b = pos - s, min(end, e_) - s
+            a, b = pos - seg_start, min(end, seg_end) - seg_start
             if kind == "mem":
                 yield payload[a:b]
             elif kind == "link":
@@ -174,19 +176,22 @@ class VirtualZip:
                             raise IOError("file shrank after layout: %s" % payload.path)
                         yield chunk
                         left -= len(chunk)
-            pos = s + b
+            pos = seg_start + b
             i += 1
 
 
 def serve(vz, port, seconds):
-    import http.server
-    import re
-
-    class H(http.server.BaseHTTPRequestHandler):
+    class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, *a):
             pass
+
+        def not_satisfiable(self):
+            self.send_response(416)
+            self.send_header("Content-Range", "bytes */%d" % vz.length)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_HEAD(self):
             self.do_GET(head=True)
@@ -198,22 +203,14 @@ def serve(vz, port, seconds):
             if rng:
                 m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
                 if not m or (not m.group(1) and not m.group(2)):
-                    self.send_response(416)
-                    self.send_header("Content-Range", "bytes */%d" % vz.length)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
+                    return self.not_satisfiable()
                 if m.group(1):
                     start = int(m.group(1))
                     end = min(vz.length, int(m.group(2)) + 1) if m.group(2) else vz.length
                 else:
                     start = max(0, vz.length - int(m.group(2)))
                 if start >= vz.length or start >= end:
-                    self.send_response(416)
-                    self.send_header("Content-Range", "bytes */%d" % vz.length)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
+                    return self.not_satisfiable()
                 code = 206
             self.send_response(code)
             self.send_header("Content-Type", "application/octet-stream")
@@ -226,7 +223,7 @@ def serve(vz, port, seconds):
                 for chunk in vz.read(start, end):
                     self.wfile.write(chunk)
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.timeout = 1
     t_end = time.time() + seconds
     while time.time() < t_end:
@@ -255,7 +252,6 @@ if __name__ == "__main__":
     elif cmd == "serve":
         serve(vz, int(sys.argv[3]), float(sys.argv[4]) if len(sys.argv) > 4 else 60)
     elif cmd == "rangetest":
-        import hashlib
         whole = b"".join(vz.read(0, n)) if n < (1 << 31) else None
         rnd = random.Random(7)
         bad = 0

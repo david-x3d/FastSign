@@ -1,12 +1,8 @@
 import SwiftUI
 
-// Library's apps, direction D "Triage": what needs you, as full rows with
-// one action and the reason in words. Everything else is one summary line and the manage list (LibraryManage.swift):
-// the icon grid went, as those icons couldn't be used for anything.
-
-// MARK: - Needs you
-
-/// #141414, radius 26, 16 inside; 72 pt rows (more with large text or a two-line reason).
+/// Library's "Needs you": each app that needs something done, as a full row with the reason in words and one
+/// action. Everything else is one summary line and the manage list (LibraryManage.swift).
+/// 72 pt rows, more with large text or a two-line reason.
 struct NeedsYouCard: View {
     let needs: [LibraryTriage.Need]
     /// The screen's one lime fill: the first update that keeps data, unless the pass's Replace has it.
@@ -20,7 +16,7 @@ struct NeedsYouCard: View {
             }
         }
         .padding(.horizontal, Theme.margin)
-        .background(Theme.quietCard, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .cardBackground(Theme.quietCard)
     }
 }
 
@@ -35,7 +31,7 @@ private struct NeedRow: View {
     private var app: InstalledApp { need.app }
     private var dead: Bool { need.kind == .revoked || need.kind == .ended }
     private var buildID: String? {
-        if case .update(let b, _) = need.action { return b.id }
+        if case .update(let build, _) = need.action { return build.id }
         return nil
     }
 
@@ -58,7 +54,7 @@ private struct NeedRow: View {
                 .padding(.vertical, 12)
                 .frame(minHeight: 72)
                 .overlay(alignment: .bottom) {
-                    if !last { Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5) }
+                    if !last { RowSeparator() }
                 }
             }
             .contentShape(Rectangle())
@@ -83,9 +79,9 @@ private struct NeedRow: View {
     }
 
     @ViewBuilder private var action: some View {
-        if let s = model.session(for: app.originalBundleID), s.isRunning {
+        if let session = model.session(for: app.originalBundleID), session.isRunning {
             Button { model.showInstallSheet = true } label: {
-                LiveRing(session: s).frame(width: 74, height: 30)
+                LiveRing(session: session).frame(width: 74, height: 30)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Installing \(app.name)")
@@ -133,19 +129,13 @@ struct LibraryAppMenu: View {
     }
 }
 
-/// Regular iPad: "Remove from Library?" points at the row it's about. Compact width uses the
-/// page's own dialog.
+/// Regular iPad: "Remove from Library?" points at the row it's about. Compact width uses the page's own dialog.
 private struct TileRemoveDialog: ViewModifier {
     @Environment(\.pageLayout) private var layout
     let app: InstalledApp
     @Binding var confirmForget: InstalledApp?
 
-    @Environment(AppModel.self) private var model
-
     func body(content: Content) -> some View {
-        content.modifier(RowRemoveDialog(isPresented: Binding(get: { layout.regular && confirmForget?.id == app.id },
-                                                               set: { if !$0 { confirmForget = nil } })) {
-            model.removeRecord(app)
-        })
+        content.removeFromLibraryDialog($confirmForget, shows: layout.regular && confirmForget?.id == app.id)
     }
 }

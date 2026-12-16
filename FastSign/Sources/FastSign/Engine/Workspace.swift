@@ -11,20 +11,25 @@ enum Workspace {
         return cls.perform(sel)?.takeUnretainedValue() as? NSObject
     }
 
-    private static func callBool(_ target: NSObject, _ name: String, _ arg: NSString) -> Bool? {
+    /// The implementation of `name` on `target`, only if its Objective-C return type is one of `returnTypes`, so a
+    /// changed signature is skipped instead of called with the wrong types.
+    private static func implementation(_ target: NSObject, _ name: String,
+                                       returning returnTypes: Set<String>) -> (Selector, IMP)? {
         let sel = NSSelectorFromString(name)
-        guard target.responds(to: sel), let m = class_getInstanceMethod(type(of: target), sel) else { return nil }
-        // Only call methods whose return type is BOOL / char.
-        guard let enc = method_copyReturnType(m) as UnsafeMutablePointer<CChar>? else { return nil }
-        defer { free(enc) }
-        let t = String(cString: enc)
-        guard t == "B" || t == "c" else { return nil }
-        typealias Fn = @convention(c) (AnyObject, Selector, NSString) -> Bool
-        let fn = unsafeBitCast(method_getImplementation(m), to: Fn.self)
-        return fn(target, sel, arg)
+        guard target.responds(to: sel), let method = class_getInstanceMethod(type(of: target), sel),
+              let encoding = method_copyReturnType(method) as UnsafeMutablePointer<CChar>? else { return nil }
+        defer { free(encoding) }
+        guard returnTypes.contains(String(cString: encoding)) else { return nil }
+        return (sel, method_getImplementation(method))
     }
 
-    static func proxy(_ bundleID: String) -> NSObject? {
+    private static func callBool(_ target: NSObject, _ name: String, _ arg: NSString) -> Bool? {
+        guard let (sel, imp) = implementation(target, name, returning: ["B", "c"]) else { return nil }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSString) -> Bool
+        return unsafeBitCast(imp, to: Fn.self)(target, sel, arg)
+    }
+
+    private static func proxy(_ bundleID: String) -> NSObject? {
         guard let cls: AnyObject = NSClassFromString("LSApplicationProxy") else { return nil }
         let sel = NSSelectorFromString("applicationProxyForIdentifier:")
         guard cls.responds(to: sel) else { return nil }
@@ -49,13 +54,13 @@ enum Workspace {
     /// nil when not installed or unknown.
     static func installed(_ bundleID: String) -> Installed? {
         if let ws = workspace(), let ok = callBool(ws, "applicationIsInstalled:", bundleID as NSString), !ok { return nil }
-        guard let p = proxy(bundleID) else { return nil }
-        if let installed = value(p, "isInstalled") as? Bool, !installed { return nil }
+        guard let appProxy = proxy(bundleID) else { return nil }
+        if let installed = value(appProxy, "isInstalled") as? Bool, !installed { return nil }
         return Installed(
-            version: value(p, "bundleVersion") as? String,
-            shortVersion: value(p, "shortVersionString") as? String,
-            teamID: value(p, "teamID") as? String,
-            isPlaceholder: (value(p, "isPlaceholder") as? Bool) ?? false
+            version: value(appProxy, "bundleVersion") as? String,
+            shortVersion: value(appProxy, "shortVersionString") as? String,
+            teamID: value(appProxy, "teamID") as? String,
+            isPlaceholder: (value(appProxy, "isPlaceholder") as? Bool) ?? false
         )
     }
 
@@ -66,16 +71,12 @@ enum Workspace {
 
     /// Fraction 0...1 of iOS's install progress, nil when there is none.
     static func installProgress(_ bundleID: String) -> Double? {
-        guard let ws = workspace() else { return nil }
-        let sel = NSSelectorFromString("installProgressForBundleID:makeSynchronous:")
-        guard ws.responds(to: sel), let m = class_getInstanceMethod(type(of: ws), sel) else { return nil }
-        guard let enc = method_copyReturnType(m) as UnsafeMutablePointer<CChar>? else { return nil }
-        defer { free(enc) }
-        guard String(cString: enc) == "@" else { return nil }
+        guard let ws = workspace(),
+              let (sel, imp) = implementation(ws, "installProgressForBundleID:makeSynchronous:", returning: ["@"])
+        else { return nil }
         typealias Fn = @convention(c) (AnyObject, Selector, NSString, Bool) -> Unmanaged<AnyObject>?
-        let fn = unsafeBitCast(method_getImplementation(m), to: Fn.self)
-        guard let obj = fn(ws, sel, bundleID as NSString, true)?.takeUnretainedValue() as? Progress else { return nil }
-        return obj.fractionCompleted
+        let progress = unsafeBitCast(imp, to: Fn.self)(ws, sel, bundleID as NSString, true)
+        return (progress?.takeUnretainedValue() as? Progress)?.fractionCompleted
     }
 
     static func open(_ bundleID: String) -> Bool {

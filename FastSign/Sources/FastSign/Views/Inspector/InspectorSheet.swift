@@ -40,30 +40,30 @@ struct InspectorSheet: View {
         }
         .presentationDetents([.large])
         .task {
-            let r = model.withLibraryChecks(await model.engine.preflight(inspection, sizeBytes: inspection.sizeBytes,
-                                                 minimumOS: inspection.minimumOS, bundleID: inspection.bundleID),
-                                            bundleID: inspection.bundleID)
-            withAnimation(Theme.smooth) { checks = r; checked = true }
+            let engineChecks = await model.engine.preflight(inspection, sizeBytes: inspection.sizeBytes,
+                                                            minimumOS: inspection.minimumOS, bundleID: inspection.bundleID)
+            let found = model.withLibraryChecks(engineChecks, bundleID: inspection.bundleID)
+            withAnimation(Theme.smooth) { checks = found; checked = true }
         }
     }
 
     private var facts: [FactStrip.Fact] {
-        var f: [FactStrip.Fact] = [.init(label: "Version", value: inspection.version)]
-        if !inspection.minimumOS.isEmpty { f.append(.init(label: "Needs iOS", value: inspection.minimumOS)) }
-        if inspection.sizeBytes > 0 { f.append(.init(label: "Size", value: Fmt.size(inspection.sizeBytes))) }
-        return f
+        var facts: [FactStrip.Fact] = [.init(label: "Version", value: inspection.version)]
+        if !inspection.minimumOS.isEmpty { facts.append(.init(label: "Needs iOS", value: inspection.minimumOS)) }
+        if inspection.sizeBytes > 0 { facts.append(.init(label: "Size", value: Fmt.size(inspection.sizeBytes))) }
+        return facts
     }
 
     private var attentionChecks: [PreflightCheck] {
-        var a = checks.filter { $0.level == .warning || $0.level == .blocker }
-        if inspection.blockedByEncryption, !a.contains(where: { $0.id == "app.encrypted" }) {
-            a.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
-                                    level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
+        var attention = checks.filter { $0.level == .warning || $0.level == .blocker }
+        if inspection.blockedByEncryption, !attention.contains(where: { $0.id == "app.encrypted" }) {
+            attention.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
+                                            level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
         }
-        return a
+        return attention
     }
 
-    /// Same rule as the app page: one line when all is well, rows only for what needs attention.
+    /// Rows only for what needs attention; nothing when all is well.
     @ViewBuilder private var preflight: some View {
         let attention = attentionChecks
         if !attention.isEmpty {
@@ -97,10 +97,10 @@ struct InspectorSheet: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, Theme.margin)
                         .overlay(alignment: .bottom) {
                             if i < items.count - 1 {
-                                Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 16)
+                                RowSeparator(leadingInset: Theme.margin)
                             }
                         }
                 }
@@ -133,14 +133,14 @@ struct InspectorSheet: View {
 
     /// "ShareExtension.appex" -> "Share Extension"
     static func extensionName(_ appex: String) -> String {
-        var s = appex
-        if s.hasSuffix(".appex") { s.removeLast(6) }
-        var out = ""
-        for (i, ch) in s.enumerated() {
-            if i > 0, ch.isUppercase, let prev = out.last, prev.isLowercase { out.append(" ") }
-            out.append(ch)
+        var name = appex
+        if name.hasSuffix(".appex") { name.removeLast(6) }
+        var spaced = ""
+        for char in name {
+            if char.isUppercase, let prev = spaced.last, prev.isLowercase { spaced.append(" ") }
+            spaced.append(char)
         }
-        return out
+        return spaced
     }
 }
 

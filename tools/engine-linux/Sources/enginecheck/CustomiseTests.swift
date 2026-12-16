@@ -1,6 +1,6 @@
 import Foundation
 
-// Customise and Install a Copy (F21, I2, I4-I9, B6, B15, B42): every option through InfoPlistEditor.apply and the
+// Customise and Install a Copy: every option through InfoPlistEditor.apply and the
 // planner, on synthetic apps in both plist formats.
 
 func customiseTests(_ t: TestRun, work: URL) throws {
@@ -28,10 +28,10 @@ func customiseTests(_ t: TestRun, work: URL) throws {
     t.check(!CustomiseRules.isValidVersion("1.2a") && !CustomiseRules.isValidVersion("1..2") && !CustomiseRules.isValidVersion(""),
             "rules: bad versions refused")
     let first = CopyNaming.next(bundleID: "com.google.ios.youtube", name: "YouTube", taken: ["com.google.ios.youtube"])
-    t.check(first.bundleID == "com.google.ios.youtube.2" && first.name == "YouTube 2", "I4: first copy is .2, YouTube 2", "\(first)")
+    t.check(first.bundleID == "com.google.ios.youtube.2" && first.name == "YouTube 2", "copy: first copy is .2, YouTube 2", "\(first)")
     let third = CopyNaming.next(bundleID: "com.google.ios.youtube", name: "YouTube",
                                 taken: ["com.google.ios.youtube", "COM.google.ios.youtube.2"])
-    t.check(third.bundleID == "com.google.ios.youtube.3" && third.name == "YouTube 3", "I4: a taken .2 (any case) moves to .3", "\(third)")
+    t.check(third.bundleID == "com.google.ios.youtube.3" && third.name == "YouTube 3", "copy: a taken .2 (any case) moves to .3", "\(third)")
 
     // MARK: SignOptions: old JSON decodes, defaults change nothing
     let old = try JSONDecoder().decode(SignOptions.self, from: Data(#"{"bundleID":"a.b","secondCopy":true,"removeExtensions":[]}"#.utf8))
@@ -106,14 +106,14 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         t.check(got["CFBundleShortVersionString"] as? String == "2.0" && got["CFBundleVersion"] as? String == "45",
                 "\(tag) customise: version set, build untouched")
         t.check(got["UIFileSharingEnabled"] as? Bool == true && got["UISupportsDocumentBrowser"] as? Bool == true,
-                "\(tag) I6: file sharing sets both keys")
-        t.check(got["CADisableMinimumFrameDurationOnPhone"] as? Bool == true, "\(tag) I6: ProMotion")
-        t.check(got["GCSupportsGameMode"] as? Bool == true, "\(tag) I6: Game Mode")
-        t.check(got["UIDesignRequiresCompatibility"] as? Bool == true, "\(tag) I7: Liquid Glass off")
-        t.check(got["UISupportedDevices"] == nil, "\(tag) I5: UISupportedDevices removed")
-        t.check(got["AppIdentifierPrefix"] as? String == "TEAM123456.", "\(tag) B6: AppIdentifierPrefix is the signing team")
+                "\(tag) file sharing sets both keys")
+        t.check(got["CADisableMinimumFrameDurationOnPhone"] as? Bool == true, "\(tag) ProMotion")
+        t.check(got["GCSupportsGameMode"] as? Bool == true, "\(tag) Game Mode")
+        t.check(got["UIDesignRequiresCompatibility"] as? Bool == true, "\(tag) Liquid Glass off")
+        t.check(got["UISupportedDevices"] == nil, "\(tag) UISupportedDevices removed")
+        t.check(got["AppIdentifierPrefix"] as? String == "TEAM123456.", "\(tag) AppIdentifierPrefix is the signing team")
         let schemes = (got["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
-        t.check(schemes == ["fsck03"], "\(tag) I4: app's schemes removed, FastSign's check scheme re-added", "\(schemes)")
+        t.check(schemes == ["fsck03"], "\(tag) copy: app's schemes removed, FastSign's check scheme re-added", "\(schemes)")
         let icons = got["CFBundleIcons"] as? [String: Any]
         let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
         t.check(primary?["CFBundleIconFiles"] as? [String] == ["FSIcon60x60"] && primary?["CFBundleIconName"] == nil,
@@ -135,28 +135,28 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         let other = try readPlist(app.appendingPathComponent("PlugIns/O.appex/Info.plist")).dict
         t.check(other["CFBundleShortVersionString"] as? String == "9.9", "\(tag) customise: an extension on its own version keeps it")
 
-        // I8: localised names.
+        // Localised names.
         let deAfter = try Data(contentsOf: app.appendingPathComponent("de.lproj/InfoPlist.strings"))
         let deDict = try PropertyListSerialization.propertyList(from: deAfter, format: nil) as? [String: String]
         t.check(deAfter.starts(with: [0xFF, 0xFE]) && deDict?["CFBundleDisplayName"] == "Syn \u{1F680}"
                 && deDict?["NSCameraUsageDescription"] == "Kamera \"x\"",
-                "\(tag) I8: UTF-16 strings renamed, stays UTF-16, other strings intact", "\(deDict ?? [:])")
+                "\(tag) localised names: UTF-16 strings renamed, stays UTF-16, other strings intact", "\(deDict ?? [:])")
         let frDict = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("fr.lproj/InfoPlist.strings")), format: nil) as? [String: String]
         t.check(frDict?["CFBundleDisplayName"] == "Syn \u{1F680}" && frDict?["CFBundleName"] == "Syn FR",
-                "\(tag) I8: a strings file with only CFBundleName gains the display name", "\(frDict ?? [:])")
+                "\(tag) localised names: a strings file with only CFBundleName gains the display name", "\(frDict ?? [:])")
         let ja = try readPlist(app.appendingPathComponent("ja.lproj/InfoPlist.strings"))
         t.check(ja.binary && ja.dict["CFBundleDisplayName"] as? String == "Syn \u{1F680}" && ja.dict["Other"] as? String == "x",
-                "\(tag) I8: binary strings renamed, stays binary")
+                "\(tag) localised names: binary strings renamed, stays binary")
         t.check(try Data(contentsOf: app.appendingPathComponent("en.lproj/InfoPlist.strings")) == enBefore,
-                "\(tag) I8: a strings file that doesn't name the app is untouched")
+                "\(tag) localised names: a strings file that doesn't name the app is untouched")
         let table = try readPlist(app.appendingPathComponent("InfoPlist.loctable")).dict
         t.check((table["es"] as? [String: Any])?["CFBundleDisplayName"] as? String == "Syn \u{1F680}"
                 && (table["it"] as? [String: Any])?["CFBundleDisplayName"] == nil,
-                "\(tag) I8: loctable renamed where it names the app")
+                "\(tag) localised names: loctable renamed where it names the app")
         t.check(!log.joined().contains("\u{2014}"), "\(tag) customise: log has no em dash")
     }
 
-    // MARK: I5 is unconditional
+    // MARK: UISupportedDevices removal is unconditional
     do {
         let app = work.appendingPathComponent("i5/A.app")
         try writePlist(["CFBundleIdentifier": "com.a", "UISupportedDevices": ["iPhone10,1"]], app.appendingPathComponent("Info.plist"), .binary)
@@ -164,7 +164,7 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         plan.bundles = [.init(relativePath: "/", originalID: "com.a", finalID: "com.a", entitlements: [:])]
         _ = try InfoPlistEditor.apply(app: app, options: SignOptions(), plan: plan, checkScheme: nil)
         t.check(try readPlist(app.appendingPathComponent("Info.plist")).dict["UISupportedDevices"] == nil,
-                "I5: UISupportedDevices removed with no options at all")
+                "UISupportedDevices removed with no options at all")
     }
 
     // MARK: A missing icon size fails with the file named
@@ -209,7 +209,7 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         try fm.createDirectory(at: app.appendingPathComponent("de.lproj"), withIntermediateDirectories: true)
         try Data("\"CFBundleDisplayName\" = \"YouTube\";\n".utf8).write(to: app.appendingPathComponent("de.lproj/InfoPlist.strings"))
 
-        // F21: the editor lists extensions by the feed's name; removal matches that, the folder or the bundle ID.
+        // The editor lists extensions by the feed's name; removal matches that, the folder or the bundle ID.
         let wildR = try profile("*", push: true)
         for (asked, gone) in [("Share", "PlugIns/Share.appex"), ("Files.appex", "PlugIns/Files.appex"),
                               ("com.google.ios.youtube.ek", "Extensions/EK.appex"), ("PlugIns/Share.appex", "PlugIns/Share.appex")] {
@@ -217,12 +217,12 @@ func customiseTests(_ t: TestRun, work: URL) throws {
             r.removeExtensions = [asked]
             let p = EntitlementPlanner.plan(app: app, profile: wildR, options: r)
             t.check(p.remove.contains(gone) && !p.bundles.contains { $0.relativePath == gone } && p.bundles.count == 3,
-                    "F21: removing \"\(asked)\" removes \(gone) only", "remove \(p.remove), kept \(p.bundles.map(\.relativePath))")
+                    "extensions: removing \"\(asked)\" removes \(gone) only", "remove \(p.remove), kept \(p.bundles.map(\.relativePath))")
         }
         var none = SignOptions()
         none.removeExtensions = ["YouTube", "Nope"]
         let pn = EntitlementPlanner.plan(app: app, profile: wildR, options: none)
-        t.check(pn.bundles.count == 4, "F21: a name matching nothing (or the app itself) removes nothing", "\(pn.remove)")
+        t.check(pn.bundles.count == 4, "extensions: a name matching nothing (or the app itself) removes nothing", "\(pn.remove)")
 
         let copy = CopyNaming.next(bundleID: "com.google.ios.youtube", name: "YouTube", taken: [])
         var o = SignOptions()
@@ -244,26 +244,26 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         t.check(main["CFBundleIdentifier"] as? String == "com.google.ios.youtube.2" && main["CFBundleDisplayName"] as? String == "YouTube 2",
                 "copy: main ID and name")
         t.check(main["BGTaskSchedulerPermittedIdentifiers"] as? [String] == ["com.google.ios.youtube.2.refresh", "com.google.ios.youtube.2.*"],
-                "B42: BGTaskSchedulerPermittedIdentifiers re-prefixed (wildcard too)", "\(main["BGTaskSchedulerPermittedIdentifiers"] ?? "nil")")
+                "copy: BGTaskSchedulerPermittedIdentifiers re-prefixed (wildcard too)", "\(main["BGTaskSchedulerPermittedIdentifiers"] ?? "nil")")
         let schemes = (main["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
         t.check(schemes == ["fsck01"], "copy: links left with the original, check scheme kept", "\(schemes)")
         let share = try readPlist(app.appendingPathComponent("PlugIns/Share.appex/Info.plist")).dict
         t.check(share["CFBundleIdentifier"] as? String == "com.google.ios.youtube.2.share"
                 && ((share["NSExtension"] as? [String: Any])?["NSExtensionAttributes"] as? [String: Any])?["WKAppBundleIdentifier"] as? String
-                == "com.google.ios.youtube.2.watchkitapp", "B15: share extension ID and NSExtension WK key")
+                == "com.google.ios.youtube.2.watchkitapp", "copy: share extension ID and NSExtension WK key")
         let files = try readPlist(app.appendingPathComponent("PlugIns/Files.appex/Info.plist")).dict
-        t.check(files["CFBundleIdentifier"] as? String == "com.google.ios.youtube.2.files", "B15: file provider ID")
+        t.check(files["CFBundleIdentifier"] as? String == "com.google.ios.youtube.2.files", "copy: file provider ID")
         let ek = try readPlist(app.appendingPathComponent("Extensions/EK.appex/Info.plist")).dict
         t.check((ek["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String == "com.google.ios.youtube.2.point"
                 && ek["WKCompanionAppBundleIdentifier"] as? String == "com.google.ios.youtube.2",
-                "B15: ExtensionKit point and WKCompanionAppBundleIdentifier")
+                "copy: ExtensionKit point and WKCompanionAppBundleIdentifier")
         let pt = try readPlist(app.appendingPathComponent("Extensions/P.appexpt/Info.plist")).dict
-        t.check(pt["EXExtensionPointIdentifier"] as? String == "com.google.ios.youtube.2.point", "B15: .appexpt point")
+        t.check(pt["EXExtensionPointIdentifier"] as? String == "com.google.ios.youtube.2.point", "copy: .appexpt point")
         let de = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("de.lproj/InfoPlist.strings")), format: nil) as? [String: String]
-        t.check(de?["CFBundleDisplayName"] == "YouTube 2", "I8: copy's German name is YouTube 2")
+        t.check(de?["CFBundleDisplayName"] == "YouTube 2", "localised names: copy's German name is YouTube 2")
     }
 
-    // MARK: I9 notifications
+    // MARK: Notifications
     do {
         let push = try profile("*", push: true)
         var log: [String] = []
@@ -271,48 +271,48 @@ func customiseTests(_ t: TestRun, work: URL) throws {
                                                  groupMap: [:], log: &log, label: "/")
         let off = EntitlementPlanner.entitlements(for: "com.a", original: ["aps-environment": "production"], profile: push,
                                                   groupMap: [:], log: &log, label: "/", notifications: false)
-        t.check(on["aps-environment"] as? String == "production", "I9: notifications on keeps aps-environment")
-        t.check(off["aps-environment"] == nil && log.contains { $0.contains("notifications off") }, "I9: notifications off strips it, logged")
+        t.check(on["aps-environment"] as? String == "production", "notifications: notifications on keeps aps-environment")
+        t.check(off["aps-environment"] == nil && log.contains { $0.contains("notifications off") }, "notifications: notifications off strips it, logged")
     }
 
-    // MARK: I2 App Group allocation
+    // MARK: App Group allocation
     do {
         let pg = (1...5).map { "group.abc123.\($0)" }
         var ledger = AppGroupLedger()
         let yt = ledger.allocate(appGroups: ["group.com.google.ios.youtube"], profileGroups: pg, team: "T", finalID: "com.google.ios.youtube", originalID: "com.google.ios.youtube")
         let wa = ledger.allocate(appGroups: ["group.net.whatsapp.WhatsApp.shared", "group.net.whatsapp.family"], profileGroups: pg, team: "T",
                                  finalID: "net.whatsapp.WhatsApp", originalID: "net.whatsapp.WhatsApp")
-        t.check(yt.map == ["group.com.google.ios.youtube": "group.abc123.1"], "I2: first app takes the first group", "\(yt.map)")
-        t.check(Set(wa.map.values) == ["group.abc123.2", "group.abc123.3"], "I2: second app gets its own groups, not .1", "\(wa.map)")
+        t.check(yt.map == ["group.com.google.ios.youtube": "group.abc123.1"], "app groups: first app takes the first group", "\(yt.map)")
+        t.check(Set(wa.map.values) == ["group.abc123.2", "group.abc123.3"], "app groups: second app gets its own groups, not .1", "\(wa.map)")
         let copy = ledger.allocate(appGroups: ["group.com.google.ios.youtube"], profileGroups: pg, team: "T",
                                    finalID: "com.google.ios.youtube.2", originalID: "com.google.ios.youtube")
-        t.check(copy.map["group.com.google.ios.youtube"] == "group.abc123.4", "I2: the copy gets a different group from its original", "\(copy.map)")
+        t.check(copy.map["group.com.google.ios.youtube"] == "group.abc123.4", "app groups: the copy gets a different group from its original", "\(copy.map)")
         let again = ledger.allocate(appGroups: ["group.com.google.ios.youtube"], profileGroups: pg, team: "T",
                                     finalID: "COM.google.ios.youtube", originalID: "com.google.ios.youtube")
-        t.check(again.map == yt.map, "I2: an update keeps its group (bundle ID any case)")
+        t.check(again.map == yt.map, "app groups: an update keeps its group (bundle ID any case)")
         let wa2 = ledger.allocate(appGroups: ["group.net.whatsapp.family", "group.net.whatsapp.WhatsApp.shared"], profileGroups: pg, team: "T",
                                   finalID: "net.whatsapp.WhatsApp", originalID: "net.whatsapp.WhatsApp")
-        t.check(wa2.map == wa.map, "I2: group order in the app doesn't move groups")
+        t.check(wa2.map == wa.map, "app groups: group order in the app doesn't move groups")
         let saved = try JSONDecoder().decode(AppGroupLedger.self, from: JSONEncoder().encode(ledger))
-        t.check(saved == ledger, "I2: ledger round-trips through JSON")
+        t.check(saved == ledger, "app groups: ledger round-trips through JSON")
         let other = ledger.allocate(appGroups: ["group.x"], profileGroups: pg, team: "OTHER", finalID: "com.x", originalID: "com.x")
-        t.check(other.map["group.x"] == "group.abc123.1", "I2: teams are separate ledgers")
+        t.check(other.map["group.x"] == "group.abc123.1", "app groups: teams are separate ledgers")
         // .5 is the last free group, then the profile runs out.
         _ = ledger.allocate(appGroups: ["group.tg"], profileGroups: pg, team: "T", finalID: "ph.telegra.Telegraph", originalID: "ph.telegra.Telegraph")
         let full = ledger.allocate(appGroups: ["group.spotify"], profileGroups: pg, team: "T", finalID: "com.spotify.client", originalID: "com.spotify.client")
         t.check(full.map["group.spotify"] != nil && full.sharesWith.count == 1 && full.log.contains { $0.contains("shared with") },
-                "I2: out of groups, shares one and says with whom", "\(full)")
+                "app groups: out of groups, shares one and says with whom", "\(full)")
         // A second copy of YouTube with every group taken: never its original's .1.
         let copy3 = ledger.allocate(appGroups: ["group.com.google.ios.youtube"], profileGroups: pg, team: "T",
                                     finalID: "com.google.ios.youtube.3", originalID: "com.google.ios.youtube")
-        t.check(copy3.map["group.com.google.ios.youtube"] != "group.abc123.1", "I2: out of groups, a copy never shares its original's", "\(copy3.map)")
+        t.check(copy3.map["group.com.google.ios.youtube"] != "group.abc123.1", "app groups: out of groups, a copy never shares its original's", "\(copy3.map)")
         let ownGroup = ledger.allocate(appGroups: ["group.abc123.2"], profileGroups: pg, team: "T", finalID: "com.mine", originalID: "com.mine")
-        t.check(ownGroup.map == ["group.abc123.2": "group.abc123.2"], "I2: a group the profile grants as it is keeps its ID")
+        t.check(ownGroup.map == ["group.abc123.2": "group.abc123.2"], "app groups: a group the profile grants as it is keeps its ID")
         let none = AppGroupLedger().owners(team: "T")
-        t.check(none.isEmpty, "I2: an empty ledger owns nothing")
+        t.check(none.isEmpty, "app groups: an empty ledger owns nothing")
     }
 
-    // MARK: I2 through the planner: a copy's plan never reuses the original's groups
+    // MARK: App Groups through the planner: a copy's plan never reuses the original's groups
     do {
         var ledger = AppGroupLedger()
         _ = ledger.allocate(appGroups: ["group.com.orig"], profileGroups: ["group.p.1", "group.p.2"], team: "TEAM123456",
@@ -322,8 +322,8 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         let p = try profile("*", groups: ["group.p.1", "group.p.2"])
         var o = SignOptions(); o.bundleID = "com.orig.2"
         let plan = EntitlementPlanner.plan(app: app, profile: p, options: o, ledger: ledger)
-        t.check(plan.teamID == "TEAM123456", "B6: plan carries the team")
+        t.check(plan.teamID == "TEAM123456", "plan carries the team")
         // No executable here, so the app has no group entitlement: the ledger passes through unchanged.
-        t.check(plan.groupLedger == ledger && plan.groupMap.isEmpty, "I2: no groups asked, ledger untouched")
+        t.check(plan.groupLedger == ledger && plan.groupMap.isEmpty, "app groups: no groups asked, ledger untouched")
     }
 }

@@ -2,11 +2,10 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Add Certificate.
-/// Empty start: E2 "Either way": the blank pass sits in a sleeve that says a loose .p12
-/// and .mobileprovision, or a .zip with both inside, both work, and one picker takes any mix of files and folders.
-/// The certificate starts as an unprinted Library pass. Files fill its Certificate and Profile fields, the four
-/// checks run along its foot, then it prints into the real CertificatePass and lands on the Library stack.
+/// Add Certificate. Empty, the blank pass sits in a sleeve saying a loose .p12 and .mobileprovision or a .zip with
+/// both inside will do, and one picker takes any mix of files and folders. Files fill the pass's Certificate and
+/// Profile fields, the four checks run along its foot, then it prints into the real CertificatePass and lands on
+/// handle".
 struct CertificateImportView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -102,8 +101,7 @@ struct CertificateImportView: View {
         .animation(Theme.smooth, value: flow.phase)
     }
 
-    /// Fitted to its content, large for the keyboard and when
-    /// large text makes it taller than the screen.
+    /// Fitted to its content; large for the keyboard, and when large text makes it taller than the screen.
     private var detent: PresentationDetent {
         if flow.asksPassword { return .large }
         let bottom = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?
@@ -128,10 +126,10 @@ struct CertificateImportView: View {
         }
     }
 
-    // MARK: Empty: the pass in its sleeve (cert-empty-r1 E2)
+    // MARK: Empty: the pass in its sleeve
 
-    /// cert-empty-r1 D/E2: the blank pass with the sleeve in front, its title and seal peeking out (16 inset, the
-    /// title block, 8). The sleeve is at least 200 tall and grows with the text. The whole sleeve picks files.
+    /// The blank pass with the sleeve in front, its title and seal peeking out (16 inset, the title block, 8).
+    /// The whole sleeve picks files.
     private var sleeved: some View {
         ZStack(alignment: .top) {
             BlankPass(title: nil, subtitle: passSubtitle, onHeader: { passHeader = $0 }) { EmptyView() }
@@ -163,8 +161,7 @@ struct CertificateImportView: View {
 
     private var passTitle: String? {
         if case .minted(let cert, _) = flow.phase { return Pass.holder(cert) }
-        if let c = flow.chosen { return c.teamName.isEmpty ? c.name : c.teamName }
-        return nil
+        return flow.chosen?.holder
     }
 
     private var passSubtitle: String {
@@ -190,22 +187,23 @@ struct CertificateImportView: View {
 
     // MARK: Fields and checks
 
+    private static var runningChecks: [PassCheck] {
+        [.running("Pair"), .running("This \(Device.name)"), .running("Apple", "Asking"), .running("Expiry")]
+    }
+
     /// The four checks, or nil when the pass shows its file fields instead.
     private var checks: [PassCheck]? {
         switch flow.phase {
         case .checking:
-            return [.running("Pair"), .running("This \(Device.name)"), .running("Apple", "Asking"), .running("Expiry")]
+            return Self.runningChecks
         case .minted(let cert, _):
             let final: [PassCheck] = [
                 .passed("Pair", "Matches"),
-                cert.includesThisDevice == true ? .passed("This \(Device.name)", "Included")
-                    : PassCheck(label: "This \(Device.name)", word: "Unknown", state: .unknown),
-                cert.revoked == false ? .passed("Apple", "Valid")
-                    : PassCheck(label: "Apple", word: "Unknown", state: .unknown),
+                cert.includesThisDevice == true ? .passed("This \(Device.name)", "Included") : .unknown("This \(Device.name)"),
+                cert.revoked == false ? .passed("Apple", "Valid") : .unknown("Apple"),
                 .passed("Expiry", "\(Fmt.days(until: cert.expires)) days"),
             ]
-            let running: [PassCheck] = [.running("Pair"), .running("This \(Device.name)"), .running("Apple", "Asking"),
-                                        .running("Expiry")]
+            let running = Self.runningChecks
             return (0..<4).map { $0 < mint.resolved ? final[$0] : running[$0] }
         case .problem(let p):
             switch p.kind {
@@ -230,40 +228,46 @@ struct CertificateImportView: View {
         let p12Name = found.p12.map(shortName) ?? flow.files.first(where: \.isIdentity)?.name
         let profileName = found.profile.map(shortName) ?? flow.files.first(where: \.isProfile)?.name
         let pick = { picking = true }
-        let emptyCert = PassField(label: "Certificate", value: ".p12", mark: .add, action: pick)
-        let emptyProfile = PassField(label: "Profile", value: ".mobileprovision", mark: .add, action: pick)
-        let wantCert = PassField(label: "Certificate", value: "Add", mark: .add, wanted: true, action: pick)
-        let wantProfile = PassField(label: "Profile", value: "Add", mark: .add, wanted: true, action: pick)
+        func empty(_ label: String) -> PassField {
+            PassField(label: label, value: label == "Certificate" ? ".p12" : ".mobileprovision", mark: .add, action: pick)
+        }
+        func wanted(_ label: String) -> PassField {
+            PassField(label: label, value: "Add", mark: .add, wanted: true, action: pick)
+        }
         func has(_ label: String, _ name: String?) -> PassField {
-            name.map { PassField(label: label, value: $0, mark: .done) }
-                ?? PassField(label: label, value: label == "Certificate" ? ".p12" : ".mobileprovision", mark: .add,
-                             action: pick)
+            name.map { PassField(label: label, value: $0, mark: .done) } ?? empty(label)
         }
         func bad(_ label: String, _ name: String?) -> PassField {
             PassField(label: label, value: name ?? "Doesn't work", mark: .failed)
         }
-        guard let p = flow.problem else { return [emptyCert, emptyProfile] }
-        switch p.kind {
-        case .needsProfile: return [has("Certificate", p12Name), wantProfile]
-        case .needsP12: return [wantCert, has("Profile", profileName)]
+        guard let problem = flow.problem else { return [empty("Certificate"), empty("Profile")] }
+        switch problem.kind {
+        case .needsProfile: return [has("Certificate", p12Name), wanted("Profile")]
+        case .needsP12: return [wanted("Certificate"), has("Profile", profileName)]
         case .needsPassword, .wrongPassword:
             return [PassField(label: "Certificate", value: "Locked", mark: .locked), has("Profile", profileName)]
         case .mismatch, .appStoreProfile, .wrongPlatform, .profileNotFromApple, .damagedProfile:
-            return [has("Certificate", p12Name), bad("Profile", (p.file ?? found.profile).map(shortName) ?? profileName)]
+            return [has("Certificate", p12Name),
+                    bad("Profile", (problem.file ?? found.profile).map(shortName) ?? profileName)]
         case .certificateWithoutKey, .damagedP12, .unsupportedP12:
-            return [bad("Certificate", (p.file ?? found.p12).map(shortName)), has("Profile", profileName)]
+            return [bad("Certificate", (problem.file ?? found.p12).map(shortName)), has("Profile", profileName)]
         default:
-            return [emptyCert, emptyProfile]
+            return [empty("Certificate"), empty("Profile")]
         }
     }
 
     /// "dist/cert.p12" reads as just the file on a pass field.
-    private func shortName(_ s: String) -> String { s.split(separator: "/").last.map(String.init) ?? s }
+    private func shortName(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
 
     // MARK: Choose
 
+    /// The candidate in front of the deck.
+    private func front(of candidates: [CertificateCandidate]) -> CertificateCandidate {
+        candidates.first { $0.id == flow.selected } ?? candidates[0]
+    }
+
     @ViewBuilder private func chooseDeck(_ candidates: [CertificateCandidate]) -> some View {
-        let front = candidates.first { $0.id == flow.selected } ?? candidates[0]
+        let front = self.front(of: candidates)
         let others = candidates.filter { $0.id != front.id }
         VStack(alignment: .leading, spacing: 0) {
             Text("\(CountWord.of(candidates.count)) in \(flow.hasZip ? "this ZIP" : "these files")")
@@ -294,15 +298,15 @@ struct CertificateImportView: View {
     }
 
     private func chooseCaption(_ candidates: [CertificateCandidate], front: CertificateCandidate) -> String {
-        let rec = candidates.first(where: \.recommended) ?? candidates[0]
+        let best = candidates.first(where: \.recommended) ?? candidates[0]
         let other = candidates.first { $0.id != front.id }
         let otherName = other.map { $0.kind == front.kind ? "the other one" : $0.kind.title } ?? "another"
-        guard front.id == rec.id else { return "\(rec.kind.title) is the better fit. Tap it to switch back." }
+        guard front.id == best.id else { return "\(best.kind.title) is the better fit. Tap it to switch back." }
         var why: [String] = []
-        if rec.includesThisDevice == true { why.append("includes this \(Device.name)") }
-        if candidates.allSatisfy({ $0.expires <= rec.expires }) { why.append("lasts longest") }
-        let lead = why.isEmpty ? "\(rec.kind.title) is the better fit."
-            : "\(rec.kind.title) \(why.reversed().joined(separator: " and "))."
+        if best.includesThisDevice == true { why.append("includes this \(Device.name)") }
+        if candidates.allSatisfy({ $0.expires <= best.expires }) { why.append("lasts longest") }
+        let lead = why.isEmpty ? "\(best.kind.title) is the better fit."
+            : "\(best.kind.title) \(why.reversed().joined(separator: " and "))."
         return lead + " Tap \(otherName) to use it instead."
     }
 
@@ -316,36 +320,28 @@ struct CertificateImportView: View {
             }
             CertificatePass(certificate: cert, printing: mint.printing)
                 .mask {
-                    GeometryReader { g in
-                        let r = mint.ink * Self.inkReach(g.size)
-                        Circle().frame(width: r * 2, height: r * 2).position(x: g.size.width + 8, y: -12)
-                    }
+                    GeometryReader { geo in inked(Circle(), in: geo.size) }
                 }
                 .overlay {
                     // The ink's edge: a 14 % white wave passing outwards, gone once the print is done.
-                    GeometryReader { g in
-                        let r = mint.ink * Self.inkReach(g.size)
-                        Circle()
-                            .stroke(.white.opacity(0.14), lineWidth: 18)
-                            .blur(radius: 6)
-                            .frame(width: r * 2, height: r * 2)
-                            .position(x: g.size.width + 8, y: -12)
+                    GeometryReader { geo in
+                        inked(Circle().stroke(.white.opacity(0.14), lineWidth: 18).blur(radius: 6), in: geo.size)
                             .opacity(mint.wave)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
+                    .clipShape(Pass.shape)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
                 .overlay {
-                    GeometryReader { g in
+                    GeometryReader { geo in
                         LinearGradient(colors: [.clear, .white.opacity(0.10), .clear], startPoint: .leading,
                                        endPoint: .trailing)
-                            .frame(width: g.size.width * 0.45, height: g.size.height * 2)
+                            .frame(width: geo.size.width * 0.45, height: geo.size.height * 2)
                             .rotationEffect(.degrees(18))
-                            .position(x: g.size.width * (0.5 + mint.sheen * 0.9), y: g.size.height / 2)
+                            .position(x: geo.size.width * (0.5 + mint.sheen * 0.9), y: geo.size.height / 2)
                             .opacity(mint.sheenOn ? 1 : 0)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
+                    .clipShape(Pass.shape)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
@@ -356,11 +352,17 @@ struct CertificateImportView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { passFrame = $0 }
     }
 
-    /// Far enough from the top-right corner to cover the whole pass.
-    private static func inkReach(_ s: CGSize) -> CGFloat { hypot(s.width + 8, s.height + 12) + 12 }
-    /// 800, days count 950 to 1750, the seal stamps at 1550 with the haptic, one sheen and the copy at 1700.
+    /// The ink's circle, centred on the guilloche's rosette and grown by `mint.ink` until it covers the whole pass.
+    private func inked(_ circle: some View, in size: CGSize) -> some View {
+        let centre = Pass.rosetteCentre(in: size)
+        let radius = mint.ink * (hypot(centre.x, size.height - centre.y) + 12)
+        return circle.frame(width: radius * 2, height: radius * 2).position(centre)
+    }
+
+    /// Checks finish 0 to 500 ms, fields drop at 620, the pass prints from 800, days count 950 to 1750, the seal
+    /// stamps at 1550 with the haptic, one sheen and the copy at 1700.
     private func printPass(_ cert: Certificate) async {
-        let days = max(0, Fmt.days(until: cert.expires))
+        let days = Fmt.days(until: cert.expires)
         if reduceMotion {
             // Reduce Motion: a cross-fade from the blank pass to the printed one, no ink, count or stamp.
             mint = MintState(resolved: 4, ink: 1, reveal: 0)
@@ -387,20 +389,20 @@ struct CertificateImportView: View {
         await at(800)
         mint.wave = 1
         withAnimation(.easeOut(duration: 0.7)) { mint.ink = 1 }
-        var t = 950
-        while t <= 1750 {
-            await at(t)
-            let p = Double(t - 950) / 800
-            let eased = 1 - pow(1 - p, 3)
+        var ms = 950
+        while ms <= 1750 {
+            await at(ms)
+            let progress = Double(ms - 950) / 800
+            let eased = 1 - pow(1 - progress, 3)
             mint.printing?.days = Int((Double(days) * eased).rounded())
-            if t >= 1300, mint.wave == 1 {
+            if ms >= 1300, mint.wave == 1 {
                 withAnimation(.easeOut(duration: 0.2)) { mint.wave = 0 }
             }
-            if t >= 1550, mint.printing?.stamped == false {
+            if ms >= 1550, mint.printing?.stamped == false {
                 withAnimation(.bouncy(duration: 0.25, extraBounce: 0.25)) { mint.printing?.stamped = true }
                 mint.stamps += 1
             }
-            if t >= 1700, !mint.sheenOn {
+            if ms >= 1700, !mint.sheenOn {
                 mint.sheenOn = true
                 withAnimation(.easeInOut(duration: 0.6)) { mint.sheen = 1 }
                 withAnimation(Theme.smooth) {
@@ -408,7 +410,7 @@ struct CertificateImportView: View {
                     mint.copyShown = true
                 }
             }
-            t += 33
+            ms += 33
         }
         mint.printing?.days = days
         await at(2300)
@@ -421,33 +423,31 @@ struct CertificateImportView: View {
 
     @ViewBuilder private var below: some View {
         switch flow.phase {
-        case .empty:
+        case .empty, .choosing:
             EmptyView()
         case .checking:
             fileRow
-        case .choosing:
-            EmptyView()
         case .minted(let cert, let report):
             mintedCopy(cert, report)
                 .opacity(mint.copyShown ? 1 : 0)
                 .offset(y: mint.copyShown ? 0 : 12)
-        case .problem(let p):
-            switch p.kind {
-            case .needsProfile: copy("Now add the .mobileprovision that came with it.", nil)
-            case .needsP12: copy("Now add the .p12 that goes with it.", nil)
-            case .needsPassword, .wrongPassword: passwordBlock(p)
-            default: ImportErrorLine(line: p.title, fix: fixText(p))
+        case .problem(let problem):
+            switch problem.kind {
+            case .needsProfile: nextStep("Now add the .mobileprovision that came with it.")
+            case .needsP12: nextStep("Now add the .p12 that goes with it.")
+            case .needsPassword, .wrongPassword: passwordBlock(problem)
+            default:
+                ImportErrorLine(line: problem.title,
+                                fix: [problem.message, problem.fix].filter { !$0.isEmpty }.joined(separator: " "))
             }
         }
     }
 
-    private func copy(_ line: String, _ more: String?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(line).font(.body)
-            if let more { Text(more).font(.subheadline).foregroundStyle(.secondary) }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private func nextStep(_ line: String) -> some View {
+        Text(line)
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The file being checked, like a Files row.
@@ -473,19 +473,11 @@ struct CertificateImportView: View {
         }
         .padding(.horizontal, Theme.margin)
         .frame(minHeight: 52)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
+        .cardBackground()
         .accessibilityElement(children: .combine)
     }
 
-    /// The engine's copy, one line and one fix. A missing iPhone names the copy button only when it's there.
-    private func fixText(_ p: CertificateImportProblem) -> String {
-        switch p.kind {
-        default:
-            return [p.message, p.fix].filter { !$0.isEmpty }.joined(separator: " ")
-        }
-    }
-
-    @ViewBuilder private func passwordBlock(_ p: CertificateImportProblem) -> some View {
+    @ViewBuilder private func passwordBlock(_ problem: CertificateImportProblem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
                 Group {
@@ -523,10 +515,10 @@ struct CertificateImportView: View {
                     Capsule().strokeBorder(Pass.red, lineWidth: 1)
                 }
             }
-            if p.kind == .wrongPassword {
-                ImportErrorLine(line: p.title, fix: p.fix)
+            if problem.kind == .wrongPassword {
+                ImportErrorLine(line: problem.title, fix: problem.fix)
             } else {
-                Text(p.canSkip ? p.message : "The password that came with the .p12.")
+                Text(problem.canSkip ? problem.message : "The password that came with the .p12.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -579,7 +571,7 @@ struct CertificateImportView: View {
             case .checking:
                 secondary("Cancel", quiet: true) { flow.cancel() }
             case .choosing(let candidates, _):
-                let front = candidates.first { $0.id == flow.selected } ?? candidates[0]
+                let front = self.front(of: candidates)
                 let sameKind = candidates.filter { $0.kind == front.kind }.count > 1
                 PrimaryButton(title: sameKind ? "Use This One" : "Use \(front.kind.title)") {
                     Task { await flow.useSelected() }
@@ -589,14 +581,14 @@ struct CertificateImportView: View {
                     .opacity(mint.copyShown ? 1 : 0)
                     .offset(y: mint.copyShown ? 0 : 12)
                     .disabled(!mint.copyShown)
-            case .problem(let p):
-                problemActions(p)
+            case .problem(let problem):
+                problemActions(problem)
             }
         }
     }
 
-    @ViewBuilder private func problemActions(_ p: CertificateImportProblem) -> some View {
-        switch p.kind {
+    @ViewBuilder private func problemActions(_ problem: CertificateImportProblem) -> some View {
+        switch problem.kind {
         case .needsProfile, .mismatch:
             PrimaryButton(title: "Choose Profile") { picking = true }
             secondary("Start Again") { flow.startAgain() }
@@ -608,7 +600,7 @@ struct CertificateImportView: View {
                           enabled: !flow.password.isEmpty && !flow.unlocking) {
                 Task { await flow.unlock() }
             }
-            if p.canSkip {
+            if problem.canSkip {
                 secondary("Use the Other Certificate") { Task { await flow.skipLockedCertificate() } }
             }
         case .deviceNotIncluded:
@@ -616,8 +608,6 @@ struct CertificateImportView: View {
         case .linkUnreachable, .couldNotSave:
             PrimaryButton(title: "Try Again") { Task { await flow.retry() } }
             secondary("Start Again") { flow.startAgain() }
-        case .appStoreProfile, .wrongPlatform, .profileNotFromApple, .damagedProfile, .profileExpired:
-            PrimaryButton(title: "Choose Files") { chooseAgain() }
         default:
             PrimaryButton(title: "Choose Files") { chooseAgain() }
         }
@@ -711,10 +701,9 @@ struct CertificateImportView: View {
     private func drop(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty, !flow.isMinted else { return false }
         let target = flow
-        let collector = DropCollector(expected: providers.count) { files in
+        CertStaging.stage(providers) { files in
             Task { @MainActor in await target.add(files) }
         }
-        for p in providers { CertStaging.stage(p) { collector.add($0) } }
         return true
     }
 
@@ -747,7 +736,7 @@ struct CertificateImportView: View {
             landed = true
             landCertificate(cert, from: nil)
         } else {
-            flow.abandon()   // D16: swiped away mid-check: nothing gets saved behind the user's back
+            flow.abandon()   // swiped away mid-check: nothing gets saved behind the user's back
         }
         #if DEBUG
         if flow.isLens { return }
@@ -771,26 +760,4 @@ private struct MintState: Equatable {
     var stamps = 0
     var done = false
     var handedOff = false
-}
-
-/// Gathers files from several drag providers, then hands them over once.
-private final class DropCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var files: [StagedFile] = []
-    private var remaining: Int
-    private let done: @Sendable ([StagedFile]) -> Void
-
-    init(expected: Int, done: @escaping @Sendable ([StagedFile]) -> Void) {
-        remaining = expected
-        self.done = done
-    }
-
-    func add(_ file: StagedFile?) {
-        lock.lock()
-        if let file { files.append(file) }
-        remaining -= 1
-        let finished = remaining == 0 ? files : nil
-        lock.unlock()
-        if let finished { done(finished) }
-    }
 }

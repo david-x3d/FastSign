@@ -46,15 +46,15 @@ struct SearchView: View {
                 if new > old, !trimmed.isEmpty { model.recentSearches.add(trimmed) }
             }
             .task(id: "\(trimmed)|\(model.catalogue.buildCount)|\(model.catalogue.groupsComplete)") {
-                let q = trimmed
-                guard !q.isEmpty else { hits = []; searched = ""; return }
+                let query = trimmed
+                guard !query.isEmpty else { hits = []; searched = ""; return }
                 // A short debounce: a newer keystroke cancels this task (and the scan below) before it lands.
                 try? await Task.sleep(for: .milliseconds(90))
                 guard !Task.isCancelled else { return }
-                let found = await model.catalogue.search(q)
+                let found = await model.catalogue.search(query)
                 guard !Task.isCancelled else { return }
                 hits = found
-                searched = q
+                searched = query
             }
         }
     }
@@ -137,7 +137,7 @@ private struct ResultRow: View {
     }
 }
 
-/// Recent searches (this phone only, clearable) and the feed's categories. No "Trending": Browse has that.
+/// Recent searches (this phone only, clearable) and the feed's categories. No "Trending": Discover has that.
 private struct BeforeTyping: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -159,15 +159,19 @@ private struct BeforeTyping: View {
                     }
                     .padding(.horizontal, layout.margin)
                     VStack(spacing: 0) {
-                        ForEach(Array(recents.enumerated()), id: \.element) { i, q in
-                            SuggestionRow(symbol: "magnifyingglass", title: q, chevron: false, last: i == recents.count - 1) {
-                                model.searchQuery = q
+                        ForEach(Array(recents.enumerated()), id: \.element) { i, query in
+                            Button { model.searchQuery = query } label: {
+                                SuggestionLabel(symbol: "magnifyingglass", title: query, chevron: false,
+                                                last: i == recents.count - 1)
                             }
+                            .buttonStyle(.plain)
                             .contextMenu {
-                                Button("Remove", systemImage: "minus.circle", role: .destructive) { model.recentSearches.remove(q) }
+                                Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                                    model.recentSearches.remove(query)
+                                }
                             }
-                            .accessibilityLabel("Recent search, \(q)")
-                            .accessibilityAction(named: "Remove") { model.recentSearches.remove(q) }
+                            .accessibilityLabel("Recent search, \(query)")
+                            .accessibilityAction(named: "Remove") { model.recentSearches.remove(query) }
                         }
                     }
                     .padding(.horizontal, layout.margin)
@@ -194,21 +198,6 @@ private struct BeforeTyping: View {
                     .padding(.horizontal, layout.margin)
             }
         }
-    }
-}
-
-private struct SuggestionRow: View {
-    let symbol: String
-    let title: String
-    let chevron: Bool
-    let last: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            SuggestionLabel(symbol: symbol, title: title, chevron: chevron, last: last)
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -244,9 +233,7 @@ private struct SuggestionLabel: View {
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
-            if !last {
-                Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, symbolColumn + 12)
-            }
+            if !last { RowSeparator(leadingInset: symbolColumn + 12) }
         }
     }
 }

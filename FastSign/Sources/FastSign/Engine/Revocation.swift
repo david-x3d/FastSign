@@ -11,11 +11,11 @@ enum RevocationCheck {
     static let fallbackResponder = URL(string: "http://ocsp.apple.com/ocsp03-wwdrg3")!
     static let interval: TimeInterval = 3600
 
-    /// C10: whether an automatic check (the Get screen's preflight) should ask Apple again. At most once an hour per
+    /// Whether an automatic check (the Get screen's preflight) should ask Apple again. At most once an hour per
     /// certificate, whether the last try got an answer (`checkedAt`) or not (`triedAt`), so opening app pages while
     /// offline never queues a request each time. Asking from Library is always allowed.
     static func due(checkedAt: Date?, triedAt: Date?, now: Date = Date()) -> Bool {
-        [checkedAt, triedAt].allSatisfy { d in d.map { now.timeIntervalSince($0) >= interval } ?? true }
+        [checkedAt, triedAt].allSatisfy { date in date.map { now.timeIntervalSince($0) >= interval } ?? true }
     }
 
     static func check(leaf: Data, issuer: Data?, timeout: TimeInterval = 6) async -> CertificateIntake.Revocation {
@@ -39,12 +39,12 @@ enum RevocationCheck {
     /// Checks several leaves at once (the candidates in a ZIP), keyed by leaf SHA-256.
     static func check(_ leaves: [(sha256: String, leaf: Data, issuer: Data?)]) async -> [String: CertificateIntake.Revocation] {
         await withTaskGroup(of: (String, CertificateIntake.Revocation).self) { group in
-            for l in leaves.prefix(8) {
-                group.addTask { (l.sha256, await check(leaf: l.leaf, issuer: l.issuer)) }
+            for entry in leaves.prefix(8) {
+                group.addTask { (entry.sha256, await check(leaf: entry.leaf, issuer: entry.issuer)) }
             }
-            var out: [String: CertificateIntake.Revocation] = [:]
-            for await (k, v) in group { out[k] = v }
-            return out
+            var results: [String: CertificateIntake.Revocation] = [:]
+            for await (sha256, revocation) in group { results[sha256] = revocation }
+            return results
         }
     }
 }

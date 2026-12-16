@@ -1,9 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The Fan's three springs (cert-switch r1, direction A) in one place. Calmer than the concept's 0.18, 0.15 and
-/// 0.12 after my "maybe a TINY bit too bouncy", at the concept's durations.
-/// DEBUG: `-FSFanBounce <scale>` multiplies all three bounces (1 = these defaults; about 2.3 = the concept's).
+/// The fan's three springs in one place, kept only just bouncy.
+/// DEBUG: `-FSFanBounce <scale>` multiplies all three bounces (1 = these defaults).
 enum FanMotion {
     static let openDuration = 0.55, openBounce = 0.08
     static let swapDuration = 0.45, swapBounce = 0.06
@@ -15,18 +14,18 @@ enum FanMotion {
     /// Reduce Motion: opening, closing and switching are a 0.2 s crossfade instead.
     static let fade = Animation.easeInOut(duration: 0.2)
 
-    private static func bounce(_ b: Double) -> Double { min(0.9, max(0, b * bounceScale)) }
+    private static func bounce(_ base: Double) -> Double { min(0.9, max(0, base * bounceScale)) }
 
-    static let bounceScale: Double = {
+    private static let bounceScale: Double = {
         #if DEBUG
-        let d = UserDefaults.standard
-        if d.object(forKey: "FSFanBounce") != nil { return max(0, d.double(forKey: "FSFanBounce")) }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "FSFanBounce") != nil { return max(0, defaults.double(forKey: "FSFanBounce")) }
         #endif
         return 1
     }()
 }
 
-/// Library's certificates as a stack you can fan out, like Wallet (cert-switch r1, A).
+/// Library's certificates as a stack you can fan out, like Wallet.
 /// Closed: the active pass, with the real cards behind it showing as edges (none for one certificate, one for
 /// two, two for three or more). Tap: the cards spring out above the pass, usable ones nearest the thumb,
 /// revoked and ended ones dimmed at the back. Tap a card to make it active, the front card or anywhere else to
@@ -39,6 +38,11 @@ struct CertificateFan: View {
     @Binding var open: Bool
     /// A new certificate flying in from the Add Certificate sheet: the front pass only.
     var passOffset: CGFloat = 0
+
+    /// Closed, each card behind shows as an edge this far above the one in front of it.
+    static let edgeStep: CGFloat = 8
+    /// Edges showing behind a closed stack of `count` cards: none for one, at most two.
+    static func edgeCount(_ count: Int) -> CGFloat { CGFloat(min(max(count - 1, 0), 2)) }
 
     /// Each card behind shows its top 72: name 28, type 20, 16 above and 8 of air.
     @ScaledMetric(relativeTo: .title2) private var step: CGFloat = 72
@@ -63,7 +67,7 @@ struct CertificateFan: View {
                     .transition(.opacity)
             }
             .animation(reduceMotion ? FanMotion.fade : FanMotion.swap, value: frontID)
-            .animation(reduceMotion ? FanMotion.fade : open ? FanMotion.open : FanMotion.close, value: open)
+            .animation(openAnimation, value: open)
             if open {
                 footer.transition(.asymmetric(
                     insertion: .opacity.combined(with: .offset(y: reduceMotion ? 0 : 16))
@@ -75,7 +79,7 @@ struct CertificateFan: View {
                     .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? FanMotion.fade : open ? FanMotion.open : FanMotion.close, value: open)
+        .animation(openAnimation, value: open)
         // Tapping anywhere outside the fan closes it (the page's apps stop taking touches while it's open).
         .background(alignment: .top) {
             if open {
@@ -121,6 +125,10 @@ struct CertificateFan: View {
 
     private var frontID: String { model.activeCertificate?.id ?? "" }
 
+    private var openAnimation: Animation {
+        reduceMotion ? FanMotion.fade : open ? FanMotion.open : FanMotion.close
+    }
+
     static func usable(_ c: Certificate) -> Bool {
         let s = PassStatus(c)
         return s != .revoked && s != .ended
@@ -140,8 +148,8 @@ struct CertificateFan: View {
     private var cards: some View {
         let all = order
         let n = all.count
-        let edges = CGFloat(min(max(n - 1, 0), 2))
-        let height = open ? step * CGFloat(max(n - 1, 0)) + passHeight : 8 * edges + passHeight
+        let edges = Self.edgeCount(n)
+        let height = open ? step * CGFloat(max(n - 1, 0)) + passHeight : Self.edgeStep * edges + passHeight
         return ZStack(alignment: .top) {
             ForEach(Array(all.enumerated()), id: \.element.id) { i, c in
                 card(c, behind: n - 1 - i, slot: i, edges: edges)
@@ -158,7 +166,7 @@ struct CertificateFan: View {
     @ViewBuilder private func card(_ c: Certificate, behind k: Int, slot i: Int, edges: CGFloat) -> some View {
         let front = k == 0
         let depth = CGFloat(min(k, 2))
-        let y = open ? step * CGFloat(i) : 8 * (edges - depth)
+        let y = open ? step * CGFloat(i) : Self.edgeStep * (edges - depth)
         let inset = open ? 0 : 12 * depth
         let scaleX = width > 0 ? (width - 2 * inset) / width : 1
         let usable = Self.usable(c) || front
@@ -166,10 +174,10 @@ struct CertificateFan: View {
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[c.id] = $0 }
             .frame(height: passHeight, alignment: .top)
-            .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
+            .clipShape(Pass.shape)
             .overlay { fold(depth: k) }
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
-            .contentShape(.interaction, RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
+            .contentShape(.contextMenuPreview, Pass.shape)
+            .contentShape(.interaction, Pass.shape)
             .modifier(CardTap(enabled: usable) { tap(c, front: front) })
             .contextMenu { if open || front { menu(c) } } preview: {
                 face(c, front: front)
@@ -203,23 +211,20 @@ struct CertificateFan: View {
         }
     }
 
-    /// Open, each card counts the apps it signed (library apps r1, D): "Ad hoc, 5 apps", "Development, no apps".
+    /// Open, each card counts the apps it signed: "Ad hoc, 5 apps", "Development, no apps".
     private func kindLine(_ c: Certificate) -> String? {
         guard open else { return nil }
-        return c.kind.title + ", " + Self.apps(model.appCounts[c.id] ?? 0)
+        return c.kind.title + ", " + appCount(c)
     }
 
-    static func apps(_ n: Int) -> String {
-        switch n {
-        case 0: "no apps"
-        case 1: "1 app"
-        default: "\(n) apps"
-        }
+    private func appCount(_ c: Certificate) -> String {
+        let count = model.appCounts[c.id] ?? 0
+        return count == 0 ? "no apps" : ReinstallOffer.apps(count)
     }
 
     /// Closed, the cards behind read as flat edges. The tint clears early in the open (by about 0.6 of the way).
     private func fold(depth k: Int) -> some View {
-        RoundedRectangle(cornerRadius: Pass.radius, style: .continuous)
+        Pass.shape
             .fill(k >= 2 ? Color(red: 46 / 255, green: 46 / 255, blue: 50 / 255)
                          : Color(red: 35 / 255, green: 35 / 255, blue: 38 / 255))
             .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
@@ -374,21 +379,24 @@ struct CertificateFan: View {
             await model.checkRevocation(c)
             let now = model.certificates.first { $0.id == c.id } ?? c
             let holder = name(now)
-            let said = switch now.revoked {
+            let answer = switch now.revoked {
             case true?: "Apple has revoked \(holder)."
             case false?: "Apple says \(holder) is still valid."
             case nil: "Couldn't reach Apple. Try again later."
             }
-            show(.message(said))
-            AccessibilityNotification.Announcement(said).post()
+            say(answer)
         }
     }
 
     fileprivate func copyTeam(_ c: Certificate) {
         UIPasteboard.general.string = c.teamID
-        let said = "Copied the Team ID for \(name(c))."
-        show(.message(said))
-        AccessibilityNotification.Announcement(said).post()
+        say("Copied the Team ID for \(name(c)).")
+    }
+
+    /// A menu action's answer: on the line under the pass, and to VoiceOver.
+    private func say(_ message: String) {
+        show(.message(message))
+        AccessibilityNotification.Announcement(message).post()
     }
 
     fileprivate func askRemove(_ c: Certificate) { confirmRemove = c }
@@ -411,13 +419,13 @@ struct CertificateFan: View {
 
     private func spoken(_ c: Certificate, front: Bool) -> String {
         let head = "\(Pass.holder(c)), \(c.kind.title)"
-        let d = Fmt.days(until: c.expires)
+        let days = Fmt.days(until: c.expires)
         let state: String = switch PassStatus(c) {
         case .revoked: ", revoked" + (c.checkedAt.map { " on " + Pass.shortDate($0) } ?? "") + ", can't sign"
         case .ended: ", ended on " + Pass.shortDate(c.expires) + ", can't sign"
-        default: ", \(d) \(d == 1 ? "day" : "days") left"
+        default: ", \(days) \(days == 1 ? "day" : "days") left"
         }
-        let carries = open ? ", " + Self.apps(model.appCounts[c.id] ?? 0) : ""
+        let carries = open ? ", " + appCount(c) : ""
         guard front else { return head + carries + state }
         let more = model.certificates.count - 1
         let tail = more > 0 ? " \(more) more." : ""
@@ -430,11 +438,10 @@ struct CertificateFan: View {
         return usable ? "Use for new installs" : ""
     }
 
+    /// Usable certificates other than the front one, nearest first.
     fileprivate var others: [Certificate] {
         order.reversed().filter { $0.id != frontID && Self.usable($0) }
     }
-
-    fileprivate var isOpen: Bool { open }
 
     fileprivate func use(_ c: Certificate) {
         let from = model.activeCertificate
@@ -494,7 +501,7 @@ private struct CardActions: ViewModifier {
     func body(content: Content) -> some View {
         content
             .accessibilityActions {
-                if front && !fan.isOpen {
+                if front && !fan.open {
                     if !fan.others.isEmpty {
                         Button("Switch certificate") { fan.openFan() }
                     }
@@ -532,7 +539,7 @@ private struct FanDays: View {
 
 /// A revoked or ended certificate: flat #111113, a 7 % rim, the guilloche at 2.2 %, no glow, holder and type
 /// at 45 %, no seal, and what happened in words. It can't sign, so it can't be chosen.
-struct FanDeadCard: View {
+private struct FanDeadCard: View {
     let certificate: Certificate
     var kindLine: String? = nil
 
@@ -540,6 +547,7 @@ struct FanDeadCard: View {
         let revoked = certificate.revoked == true
         let when = revoked ? certificate.checkedAt.map(Pass.shortDate) : Pass.shortDate(certificate.expires)
         let tone: AnyShapeStyle = revoked ? AnyShapeStyle(Pass.red) : AnyShapeStyle(.secondary)
+        let what = revoked ? "Revoked" : "Ended"
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -552,7 +560,7 @@ struct FanDeadCard: View {
                 }
                 .opacity(0.45)
                 Spacer(minLength: 8)
-                Text((revoked ? "Revoked" : "Ended") + (when.map { " " + $0 } ?? ""))
+                Text(what + (when.map { " " + $0 } ?? ""))
                     .font(.subheadline)
                     .foregroundStyle(tone)
                     .lineLimit(1)
@@ -560,7 +568,7 @@ struct FanDeadCard: View {
             }
             Spacer(minLength: 24)
             VStack(alignment: .leading, spacing: 4) {
-                Text((revoked ? "Revoked" : "Ended") + (when.map { " on " + $0 } ?? ""))
+                Text(what + (when.map { " on " + $0 } ?? ""))
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(tone)
                 Text(revoked ? "Apple withdrew it, so it can't sign." : "It has ended, so it can't sign.")
@@ -571,23 +579,19 @@ struct FanDeadCard: View {
         }
         .padding([.horizontal, .top], Theme.margin)
         .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, minHeight: Pass.height, alignment: .topLeading)
-        .background {
+        .passCard {
             ZStack {
                 Color(red: 17 / 255, green: 17 / 255, blue: 19 / 255)
                 Guilloche().opacity(0.44)
-                RoundedRectangle(cornerRadius: Pass.radius, style: .continuous)
-                    .strokeBorder(.white.opacity(0.07), lineWidth: 0.5)
+                Pass.shape.strokeBorder(.white.opacity(0.07), lineWidth: 0.5)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
-        .environment(\.colorScheme, .dark)
     }
 }
 
 /// The page's content under the fan (Library's apps): slides down and fades while the fan is open, and takes no
 /// touches. Reduce Motion: it only fades.
-struct CertificateFanFollower: ViewModifier {
+private struct CertificateFanFollower: ViewModifier {
     let open: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

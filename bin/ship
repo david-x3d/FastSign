@@ -2,13 +2,11 @@
 # Build, sign with the local test cert, install over Wi-Fi and launch. Usage: bin/ship [--no-build] [--no-launch]
 # --no-launch installs without bringing FastSign to the front (the phone is in use).
 set -eu
-repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
+. "$(dirname "$0")/lib.sh"; cd "$repo"
 build=1 launch=1
 for a in "$@"; do case $a in --no-build) build=0;; --no-launch) launch=0;; esac; done
 [ $build = 0 ] || IOS_TIMEOUT=900 bin/build >/dev/null
-cert=$HOME/.local/share/fastsign-signer/test-cert
-bid=$(openssl smime -inform der -verify -noverify -in "$cert/cert.mobileprovision" 2>/dev/null \
-  | awk '/<key>application-identifier<\/key>/{getline; gsub(/.*<string>[A-Z0-9]+\.|<\/string>.*/,""); print; exit}')
+bid=$(test_bundle_id)
 # BGContinuedProcessingTask identifiers must start with the running bundle ID (iOS refuses to register
 # dev.fastsign.app.install.* under another ID), so they follow the re-sign. zsign -b only changes CFBundleIdentifier.
 python3 - build/FastSign.ipa build/FastSign-ship.ipa "$bid" <<'PY'
@@ -24,10 +22,9 @@ with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED)
             data = plistlib.dumps(p, fmt=plistlib.FMT_BINARY)
         zo.writestr(info, data)
 PY
-zsign -q -k "$cert/cert.p12" -p "$(cat "$cert/password.txt")" -m "$cert/cert.mobileprovision" -b "$bid" -o build/FastSign-signed.ipa build/FastSign-ship.ipa >/dev/null
-U=$FS_UDID
+zsign -q -k "$test_cert/cert.p12" -p "$(cat "$test_cert/password.txt")" -m "$test_cert/cert.mobileprovision" -b "$bid" -o build/FastSign-signed.ipa build/FastSign-ship.ipa >/dev/null
 # iOS 26+ stages an update to a running app until it exits, so quit it first (or the install hangs).
-DEV_TIMEOUT=40 bin/dev developer dvt pkill --remotepairing --udid "$U" FastSign >/dev/null 2>&1 || true
-DEV_TIMEOUT=120 bin/dev apps install --remotepairing --udid "$U" build/FastSign-signed.ipa >/dev/null
-[ $launch = 0 ] || bin/dev developer dvt launch --remotepairing --udid "$U" "$bid" >/dev/null
+DEV_TIMEOUT=40 bin/dev developer dvt pkill FastSign >/dev/null 2>&1 || true
+DEV_TIMEOUT=120 bin/dev apps install build/FastSign-signed.ipa >/dev/null
+[ $launch = 0 ] || bin/dev developer dvt launch "$bid" >/dev/null
 echo "shipped $bid $(git rev-parse --short HEAD)"

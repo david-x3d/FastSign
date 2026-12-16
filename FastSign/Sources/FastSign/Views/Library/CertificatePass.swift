@@ -4,11 +4,11 @@ import SwiftUI
 enum PassStatus: Equatable {
     case fine, ending, notThisPhone, ended, revoked
 
-    init(_ c: Certificate, now: Date = .now) {
-        if c.revoked == true { self = .revoked }
-        else if c.expires <= now { self = .ended }
-        else if c.includesThisDevice == false { self = .notThisPhone }
-        else if Fmt.days(until: c.expires, from: now) < PassStatus.endingDays { self = .ending }
+    init(_ certificate: Certificate, now: Date = .now) {
+        if certificate.revoked == true { self = .revoked }
+        else if certificate.expires <= now { self = .ended }
+        else if certificate.includesThisDevice == false { self = .notThisPhone }
+        else if Fmt.days(until: certificate.expires, from: now) < PassStatus.endingDays { self = .ending }
         else { self = .fine }
     }
 
@@ -29,8 +29,7 @@ enum PassStatus: Equatable {
     /// The mark inside the seal: cut out of white, black on amber, white on red.
     var glyph: Color {
         switch self {
-        case .fine: .black
-        case .ending, .notThisPhone: .black
+        case .fine, .ending, .notThisPhone: .black
         case .ended, .revoked: .white
         }
     }
@@ -55,29 +54,46 @@ enum PassStatus: Equatable {
     }
 }
 
+/// The certificate pass's shared colours, footprint and wording.
 enum Pass {
     static let amber = Color(red: 1, green: 159 / 255, blue: 10 / 255)
-    static let red = Color(red: 1, green: 69 / 255, blue: 58 / 255)
+    static let red = Theme.failure
     /// The card itself: #18181a, a step above the canvas.
     static let surface = Color(red: 24 / 255, green: 24 / 255, blue: 26 / 255)
     static let height: CGFloat = 200
     static let stripHeight: CGFloat = 88
-    static let radius: CGFloat = 26
+    static let radius = Theme.cardRadius
+    static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 
-    static func holder(_ c: Certificate) -> String { c.teamName.isEmpty ? c.name : c.teamName }
+    /// The guilloche's centre, just off the top-right corner. The print's ink spreads from the same point.
+    static func rosetteCentre(in size: CGSize) -> CGPoint { CGPoint(x: size.width + 8, y: -12) }
 
-    /// "15 Jul 2027", or "Mon 21 Dec" when it's close enough that the weekday helps.
-    static func date(_ d: Date, now: Date = .now) -> String {
-        let soon = abs(d.timeIntervalSince(now)) < 60 * 86_400
-        return soon ? d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-                    : d.formatted(.dateTime.day().month(.abbreviated).year())
+    static func holder(_ certificate: Certificate) -> String {
+        certificate.teamName.isEmpty ? certificate.name : certificate.teamName
     }
 
-    static func shortDate(_ d: Date) -> String { d.formatted(.dateTime.day().month(.abbreviated)) }
+    /// "15 Jul 2027", or "Mon 21 Dec" when it's close enough that the weekday helps.
+    static func date(_ date: Date, now: Date = .now) -> String {
+        let soon = abs(date.timeIntervalSince(now)) < 60 * 86_400
+        return soon ? date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                    : date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+
+    static func shortDate(_ date: Date) -> String { date.formatted(.dateTime.day().month(.abbreviated)) }
+}
+
+extension View {
+    /// A pass's footprint: full width, at least `Pass.height`, clipped to its corners, and always dark (it's an
+    /// object, like a Wallet pass).
+    func passCard<Background: View>(@ViewBuilder background: () -> Background) -> some View {
+        frame(maxWidth: .infinity, minHeight: Pass.height, alignment: .topLeading)
+            .background(content: background)
+            .clipShape(Pass.shape)
+            .environment(\.colorScheme, .dark)
+    }
 }
 
 /// The active certificate as a card you hold: holder, type, a guilloche, days left in Mono and the end date.
-/// Always dark (it's an object, like a Wallet pass), so light appearance keeps the same card.
 struct CertificatePass: View {
     let certificate: Certificate
     /// A second clause on the type line ("Notifications work"), for the import sheet's choice.
@@ -121,10 +137,7 @@ struct CertificatePass: View {
         .padding([.horizontal, .top], Theme.margin)
         // The figure's descender space already sits under its baseline: 8 more puts the baseline about 24 up.
         .padding(.bottom, 8)
-        .frame(maxWidth: .infinity, minHeight: Pass.height, alignment: .topLeading)
-        .background { PassSurface(tint: status.isProblem ? status.accent : nil) }
-        .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
-        .environment(\.colorScheme, .dark)
+        .passCard { PassSurface(tint: status.isProblem ? status.accent : nil) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(status))
     }
@@ -213,8 +226,7 @@ struct PassSurface: View {
                 RadialGradient(colors: [tint.opacity(0.16), .clear], center: .topLeading, startRadius: 0, endRadius: 340)
             }
             Guilloche()
-            RoundedRectangle(cornerRadius: Pass.radius, style: .continuous)
-                .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
+            Pass.shape.strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
         }
     }
 }
@@ -224,21 +236,20 @@ struct PassSurface: View {
 struct Guilloche: View {
     var body: some View {
         Canvas(rendersAsynchronously: true) { ctx, size in
-            let origin = CGPoint(x: size.width + 8, y: -12)
-            let rings = 18
-            let inner = size.width * 0.34, step = size.width * 0.052
+            let origin = Pass.rosetteCentre(in: size)
+            let rings = 18, samples = 220
+            let inner = size.width * 0.34, spacing = size.width * 0.052
             var path = Path()
-            for i in 0..<rings {
-                let r0 = inner + CGFloat(i) * step
-                let amp = 1.2 + CGFloat(i) * 0.12
+            for ring in 0..<rings {
+                let base = inner + CGFloat(ring) * spacing
+                let amplitude = 1.2 + CGFloat(ring) * 0.12
                 for phase in [0.0, Double.pi] {
-                    var first = true
-                    let steps = 220
-                    for s in 0...steps {
-                        let t = Double.pi / 2 + Double.pi / 2 * Double(s) / Double(steps)
-                        let r = r0 + amp * CGFloat(sin(t * 44 + phase + Double(i) * 0.5))
-                        let p = CGPoint(x: origin.x + r * CGFloat(cos(t)), y: origin.y + r * CGFloat(sin(t)))
-                        if first { path.move(to: p); first = false } else { path.addLine(to: p) }
+                    // A quarter turn, from straight down to straight left of the origin.
+                    for sample in 0...samples {
+                        let angle = Double.pi / 2 + Double.pi / 2 * Double(sample) / Double(samples)
+                        let r = base + amplitude * CGFloat(sin(angle * 44 + phase + Double(ring) * 0.5))
+                        let point = CGPoint(x: origin.x + r * CGFloat(cos(angle)), y: origin.y + r * CGFloat(sin(angle)))
+                        if sample == 0 { path.move(to: point) } else { path.addLine(to: point) }
                     }
                 }
             }
@@ -273,9 +284,6 @@ struct EmptyPass: View {
             }
         }
         .padding(Theme.margin)
-        .frame(maxWidth: .infinity, minHeight: Pass.height, alignment: .topLeading)
-        .background { PassSurface() }
-        .clipShape(RoundedRectangle(cornerRadius: Pass.radius, style: .continuous))
-        .environment(\.colorScheme, .dark)
+        .passCard { PassSurface() }
     }
 }

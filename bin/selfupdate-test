@@ -1,5 +1,5 @@
 #!/bin/sh
-# Device test helper for FastSign updating itself (E11, docs/SELF-UPDATE.md).
+# Device test helper for FastSign updating itself (docs/SELF-UPDATE.md).
 # Builds FastSign (unless --no-build), bumps CFBundleVersion so the copy on the iPhone sees a newer build, and serves
 # that IPA on this host's LAN address only, for a limited time. It never touches the iPhone: it prints the launch
 # command for you to run.
@@ -8,7 +8,7 @@
 #   --build N      CFBundleVersion for the update (default: the built one plus a .MMDDHHMM suffix, newer every run)
 #   --version X.Y  CFBundleShortVersionString for the update (default: unchanged)
 set -eu
-repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
+. "$(dirname "$0")/lib.sh"; cd "$repo"
 build=1 bump="" ver="" port=8766 minutes=15
 while [ $# -gt 0 ]; do
   case $1 in
@@ -60,11 +60,8 @@ sha=$(sha256sum "$serve/$name" | cut -d' ' -f1)
 size=$(stat -c %s "$serve/$name")
 
 # The bundle ID FastSign is installed under (bin/ship's test certificate), for the launch command only.
-cert=$HOME/.local/share/fastsign-signer/test-cert
-bid=$(openssl smime -inform der -verify -noverify -in "$cert/cert.mobileprovision" 2>/dev/null \
-  | awk '/<key>application-identifier<\/key>/{getline; gsub(/.*<string>[A-Z0-9]+\.|<\/string>.*/,""); print; exit}' || true)
+bid=$(test_bundle_id || true)
 [ -n "$bid" ] || bid="<FastSign's bundle ID>"
-U=$FS_UDID
 url="http://$ip:$port/$name"
 
 cat <<EOF
@@ -72,10 +69,10 @@ Update IPA: $versions, $size bytes, sha256 $sha
 Serving $url for $minutes min (LAN only, Ctrl-C to stop early).
 
 From Settings (tests the row and the install screen), then Library > gear > Update FastSign:
-  bin/dev developer dvt launch --remotepairing --udid $U "$bid -FSSelfUpdate $url -FSSelfUpdateSHA256 $sha"
+  bin/dev developer dvt launch "$bid -FSSelfUpdate $url -FSSelfUpdateSHA256 $sha"
 
 Or straight into the update:
-  bin/dev developer dvt launch --remotepairing --udid $U "$bid -FSSelfUpdate $url -FSSelfUpdateSHA256 $sha -FSSelfUpdateAuto YES"
+  bin/dev developer dvt launch "$bid -FSSelfUpdate $url -FSSelfUpdateSHA256 $sha -FSSelfUpdateAuto YES"
 
 Hand-off variants (append): -FSSelfUpdateHandOff suspend-exit|suspend|exit|stay  -FSSelfUpdateSettle 1.5  -FSSelfUpdateExitDelay 1
 iOS asks once to allow FastSign on the local network: tap Allow. If the phone can't reach $ip, check this host's firewall.

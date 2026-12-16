@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One picked, dropped or shared file, copied into our own temporary folder so later passes (password, choice)
-/// can read it again: the engine removes Inbox copies once read, and picker URLs can go stale (F#196).
+/// can read it again: the engine removes Inbox copies once read, and picker URLs can go stale.
 struct StagedFile: Hashable, Sendable {
     var url: URL
     var name: String
@@ -16,6 +16,7 @@ struct StagedFile: Hashable, Sendable {
     var isFolder = false
 }
 
+/// Add Certificate's private copies of the files it was given.
 enum CertStaging {
     static var root: URL {
         FileManager.default.temporaryDirectory.appending(path: "CertificateImport", directoryHint: .isDirectory)
@@ -50,7 +51,7 @@ enum CertStaging {
         return out
     }
 
-    nonisolated static func copy(_ url: URL, name: String) -> URL? {
+    nonisolated private static func copy(_ url: URL, name: String) -> URL? {
         let dir = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -61,16 +62,16 @@ enum CertStaging {
     }
 
     /// The folder's wanted files (IntakeFolder.entries) under root/<uuid>/<name>/, nil when none could be copied.
-    nonisolated static func copyFolder(_ url: URL, name: String) -> URL? {
+    nonisolated private static func copyFolder(_ url: URL, name: String) -> URL? {
         let entries = IntakeFolder.entries(url)
         let dest = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             .appending(path: name.isEmpty ? "folder" : name, directoryHint: .isDirectory)
         let fm = FileManager.default
         do { try fm.createDirectory(at: dest, withIntermediateDirectories: true) } catch { return nil }
-        for e in entries {
-            let to = dest.appending(path: e.relative)
+        for entry in entries {
+            let to = dest.appending(path: entry.relative)
             try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? fm.copyItem(at: e.url, to: to)
+            try? fm.copyItem(at: entry.url, to: to)
         }
         return dest
     }
@@ -90,10 +91,16 @@ enum CertStaging {
         }
     }
 
+    /// Stages every dragged file, then hands over the ones that copied, once, when the last provider answers.
+    nonisolated static func stage(_ providers: [NSItemProvider], then done: @escaping @Sendable ([StagedFile]) -> Void) {
+        let collector = StagedFileCollector(expected: providers.count, done: done)
+        for provider in providers { stage(provider) { collector.add($0) } }
+    }
+
     /// Only the given copies: files staged for the next pass may already sit beside them.
     nonisolated static func remove(_ files: [StagedFile]) {
-        for f in files where f.url.path.hasPrefix(root.path) {
-            try? FileManager.default.removeItem(at: f.url.deletingLastPathComponent())
+        for file in files where file.url.path.hasPrefix(root.path) {
+            try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
         }
     }
 
@@ -103,8 +110,30 @@ enum CertStaging {
     }
 }
 
-/// The Add Certificate sheet's state. The engine answers in one call, so the four checks are shown
-/// running while it works and resolve from its answer; nothing here pretends to know more than the engine said.
+/// Gathers files from several drag providers, then hands them over once.
+private final class StagedFileCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var files: [StagedFile] = []
+    private var remaining: Int
+    private let done: @Sendable ([StagedFile]) -> Void
+
+    init(expected: Int, done: @escaping @Sendable ([StagedFile]) -> Void) {
+        remaining = expected
+        self.done = done
+    }
+
+    func add(_ file: StagedFile?) {
+        lock.lock()
+        if let file { files.append(file) }
+        remaining -= 1
+        let finished = remaining == 0 ? files : nil
+        lock.unlock()
+        if let finished { done(finished) }
+    }
+}
+
+/// The Add Certificate sheet's state. The engine answers in one call, so the four checks are shown running while
+/// it works and resolve from its answer; nothing here pretends to know more than the engine said.
 @MainActor
 @Observable
 final class CertImportFlow {
@@ -150,36 +179,33 @@ final class CertImportFlow {
     /// A name ending in "/" is a folder.
     func setLens(files names: [String], links: [URL] = [], phase: Phase, password: String = "", asked: Bool = false) {
         isLens = true
-        files = names.map { n in
-            let folder = n.hasSuffix("/")
-            let name = folder ? String(n.dropLast()) : n
+        files = names.map { entry in
+            let folder = entry.hasSuffix("/")
+            let name = folder ? String(entry.dropLast()) : entry
             return StagedFile(url: URL(fileURLWithPath: "/lens").appending(path: name), name: name, isFolder: folder)
         }
         self.links = links
         self.phase = phase
         self.password = password
         passwordAsked = asked
-        passwordRefused = { if case .problem(let p) = phase { p.kind == .wrongPassword } else { false } }()
-        if case .choosing(let c, _) = phase { selected = c.first(where: \.recommended)?.id ?? c.first?.id }
+        passwordRefused = problem?.kind == .wrongPassword
+        if case .choosing(let candidates, _) = phase { selected = Self.preferred(candidates) }
     }
     #endif
 
     private var generation = 0
-    /// D16: the import in flight, so leaving the sheet can stop it before it saves.
+    /// The import in flight, so leaving the sheet can stop it before it saves.
     @ObservationIgnored private var importTask: Task<CertificateImportResult, Never>?
-
-    init(phase: Phase = .empty) { self.phase = phase }
 
     // MARK: Derived
 
     var isMinted: Bool { if case .minted = phase { true } else { false } }
-    var isChecking: Bool { phase == .checking }
     var problem: CertificateImportProblem? { if case .problem(let p) = phase { p } else { nil } }
     var asksPassword: Bool { [.needsPassword, .wrongPassword].contains(problem?.kind) }
     var hasZip: Bool { files.contains(where: \.isZip) }
     var hasInput: Bool { !files.isEmpty || !links.isEmpty }
 
-    /// This iPhone's ID, only when certain (CERT-IMPORT.md "This iPhone's ID").
+    /// This device's ID, only when certain.
     var udid: String? {
         #if DEBUG
         if let lensUDID { return lensUDID }
@@ -190,10 +216,10 @@ final class CertImportFlow {
     /// What the engine found so far, for the Certificate and Profile fields.
     var found: CertificateImportFound {
         switch phase {
-        case .problem(let p): p.found
-        case .choosing(_, let f): f
-        case .minted(_, let r): r.found
-        default: CertificateImportFound()
+        case .problem(let problem): problem.found
+        case .choosing(_, let found): found
+        case .minted(_, let report): report.found
+        case .empty, .checking: CertificateImportFound()
         }
     }
 
@@ -202,31 +228,34 @@ final class CertImportFlow {
     /// New files join what's already picked (a .p12 now, its profile later), then the engine looks again.
     func add(_ new: [StagedFile]) async {
         guard !new.isEmpty else { return }
-        if let p = problem, !p.keepsFiles { resetFiles() }
-        if isMinted { return }
-        for f in new where !files.contains(where: { $0.url == f.url }) { files.append(f) }
-        skipLocked = false
-        choice = nil
-        await run()
+        await addInput {
+            for file in new where !files.contains(where: { $0.url == file.url }) { files.append(file) }
+        }
     }
 
     /// A pasted link starts afresh or joins what's already picked, like files do.
     func add(links new: [URL]) async {
         guard !new.isEmpty else { return }
-        if let p = problem, !p.keepsFiles { resetFiles() }
+        await addInput {
+            for link in new where !links.contains(link) { links.append(link) }
+        }
+    }
+
+    private func addInput(_ append: () -> Void) async {
+        if let problem, !problem.keepsFiles { resetFiles() }
         if isMinted { return }
-        for u in new where !links.contains(u) { links.append(u) }
+        append()
         skipLocked = false
         choice = nil
         await run()
     }
 
     /// A problem found before the engine is asked (nothing to paste). Buzzes like the engine's own.
-    func show(_ p: CertificateImportProblem) {
+    func show(_ problem: CertificateImportProblem) {
         generation += 1
         unlocking = false
         problemCount += 1
-        withAnimation(Theme.smooth) { phase = .problem(p) }
+        withAnimation(Theme.smooth) { phase = .problem(problem) }
     }
 
     func unlock() async {
@@ -249,26 +278,27 @@ final class CertImportFlow {
 
     func retry() async { await run() }
 
-    /// D16: the sheet no longer wants the running import. The engine stops before saving, or undoes a new save.
+    /// The sheet no longer wants the running import. The engine stops before saving, or undoes a new save.
     func abandon() {
         importTask?.cancel()
         importTask = nil
     }
 
     func cancel() {
-        abandon()
-        generation += 1
-        unlocking = false
-        resetFiles()
+        reset()
         phase = .empty
     }
 
     func startAgain() {
+        reset()
+        withAnimation(Theme.smooth) { phase = .empty }
+    }
+
+    private func reset() {
         abandon()
         generation += 1
         unlocking = false
         resetFiles()
-        withAnimation(Theme.smooth) { phase = .empty }
     }
 
     private func resetFiles() {
@@ -291,7 +321,7 @@ final class CertImportFlow {
     private func run(inPlace: Bool = false) async {
         guard let importer, hasInput else { return }
         generation += 1
-        let g = generation
+        let current = generation
         if inPlace { unlocking = true } else { withAnimation(Theme.smooth) { phase = .checking } }
         let request = CertificateImportRequest(files: files.map(\.url), links: links,
                                                password: passwordAsked ? password : nil, choice: choice,
@@ -299,7 +329,7 @@ final class CertImportFlow {
         let task = Task { await importer(request) }
         importTask = task
         let result = await task.value
-        guard g == generation else { return }
+        guard current == generation else { return }
         importTask = nil
         unlocking = false
         apply(result)
@@ -310,13 +340,13 @@ final class CertImportFlow {
         case .ready(let cert, let report):
             phase = .minted(cert, report)   // the sheet runs the print on this change
         case .choose(let candidates, let found):
-            selected = candidates.first(where: \.recommended)?.id ?? candidates.first?.id
+            selected = Self.preferred(candidates)
             withAnimation(Theme.smooth) { phase = .choosing(candidates, found) }
-        case .problem(let p):
-            if p.kind == .needsPassword || p.kind == .wrongPassword { passwordAsked = true }
-            passwordRefused = p.kind == .wrongPassword
-            if p.kind == .needsPassword { password = "" }
-            if !p.keepsFiles && p.kind != .couldNotSave && p.kind != .linkUnreachable {
+        case .problem(let problem):
+            if problem.kind == .needsPassword || problem.kind == .wrongPassword { passwordAsked = true }
+            passwordRefused = problem.kind == .wrongPassword
+            if problem.kind == .needsPassword { password = "" }
+            if !problem.keepsFiles && problem.kind != .couldNotSave && problem.kind != .linkUnreachable {
                 // Start again from the next pick, but keep showing which file it was until then.
                 files = []
                 links = []
@@ -325,8 +355,13 @@ final class CertImportFlow {
                 skipLocked = false
             }
             problemCount += 1
-            withAnimation(Theme.smooth) { phase = .problem(p) }
+            withAnimation(Theme.smooth) { phase = .problem(problem) }
         }
+    }
+
+    /// The candidate the deck opens on: the engine's recommendation, else the first.
+    private static func preferred(_ candidates: [CertificateCandidate]) -> String? {
+        candidates.first(where: \.recommended)?.id ?? candidates.first?.id
     }
 }
 
@@ -344,9 +379,12 @@ extension Certificate.Kind {
 }
 
 extension CertificateCandidate {
+    /// The team name, or the certificate's name when there's none (as `Pass.holder` does for a Certificate).
+    var holder: String { teamName.isEmpty ? name : teamName }
+
     /// A Certificate to show this candidate on a pass. Nothing is saved.
     var passCertificate: Certificate {
-        Certificate(id: id, name: commonName, teamID: teamID, teamName: teamName.isEmpty ? name : teamName, kind: kind,
+        Certificate(id: id, name: commonName, teamID: teamID, teamName: holder, kind: kind,
                     applicationIdentifier: "", expires: expires, deviceCount: deviceCount ?? 0,
                     includesThisDevice: includesThisDevice, grantedEntitlements: [], appGroups: [], revoked: revoked,
                     checkedAt: nil)

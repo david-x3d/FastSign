@@ -1,0 +1,428 @@
+import SwiftUI
+import UIKit
+
+struct CategoryRoute: Hashable { var slug: String }
+
+// MARK: - The shape: tab and cover in one outline
+
+/// The selected tab and the cover below it as one continuous outline: convex 14 pt corners on the tab, concave
+/// fillets where the tab meets the cover's top edge, 26 pt corners on the cover. `position` is the tab's column
+/// (fractional while it slides), so the notch moves with the animation instead of cutting between columns.
+/// Near the block's ends the cover's top corner and the fillet shrink together, and at the first or last column
+/// the tab's outer edge runs straight down the cover.
+struct FolderShape: Shape {
+    var position: CGFloat
+    var tabCount: Int
+    var tabHeight: CGFloat = ThumbMetrics.tabHeight
+    var tabRadius: CGFloat = 14
+    var fillet: CGFloat = 10
+    var cornerRadius: CGFloat = Theme.cardRadius
+
+    var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height, t = tabHeight
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x, y: rect.minY + y) }
+        guard tabCount > 0, position > -0.5 else {
+            // No tab selected (a category that lives only in the menu): the cover alone.
+            return RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .path(in: CGRect(x: rect.minX, y: rect.minY + t, width: w, height: h - t))
+        }
+        let col = w / CGFloat(tabCount)
+        let x0 = min(max(0, position * col), w - col), x1 = x0 + col
+        // Room beside the tab for the cover's corner plus the fillet; both scale down together as it runs out.
+        func radii(_ room: CGFloat) -> (corner: CGFloat, fillet: CGFloat) {
+            let k = min(1, max(0, room / (cornerRadius + fillet)))
+            return (cornerRadius * k, fillet * k)
+        }
+        let left = radii(x0), right = radii(w - x1)
+        var p = Path()
+        func turn(_ a: CGPoint, _ b: CGPoint, _ r: CGFloat) {
+            if r < 0.01 { p.addLine(to: a) } else { p.addArc(tangent1End: a, tangent2End: b, radius: r) }
+        }
+        p.move(to: pt(x0, tabRadius))
+        turn(pt(x0, 0), pt(x1, 0), tabRadius)
+        turn(pt(x1, 0), pt(x1, t), tabRadius)
+        turn(pt(x1, t), pt(w, t), right.fillet)
+        turn(pt(w, t), pt(w, h), right.corner)
+        turn(pt(w, h), pt(0, h), cornerRadius)
+        turn(pt(0, h), pt(0, t), cornerRadius)
+        turn(pt(0, t), pt(x0, t), left.corner)
+        turn(pt(x0, t), pt(x0, 0), left.fillet)
+        p.closeSubpath()
+        return p
+    }
+}
+
+enum ThumbMetrics {
+    static let tabHeight: CGFloat = 44
+    static let rowHeight: CGFloat = 64
+    static let rowIcon: CGFloat = 48
+}
+
+// MARK: - The surface: one fill, lit from the tab
+
+/// Four colours (base, lead, core, far) as one animatable vector, so a category change cross-fades the tint
+/// frame by frame in step with the sliding notch.
+struct CoverColours: VectorArithmetic {
+    private var components = SIMD16<Double>()
+
+    init(_ mood: Mood) {
+        for (i, rgb) in [mood.base, mood.lead, mood.core, mood.far].enumerated() {
+            components[i * 3] = rgb.r; components[i * 3 + 1] = rgb.g; components[i * 3 + 2] = rgb.b
+        }
+    }
+    private init(components: SIMD16<Double>) { self.components = components }
+
+    private func color(_ i: Int) -> Color {
+        Color(red: components[i * 3], green: components[i * 3 + 1], blue: components[i * 3 + 2])
+    }
+    var base: Color { color(0) }
+    var lead: Color { color(1) }
+    var core: Color { color(2) }
+    var far: Color { color(3) }
+
+    static var zero: CoverColours { CoverColours(components: .zero) }
+    static func + (a: CoverColours, b: CoverColours) -> CoverColours { CoverColours(components: a.components + b.components) }
+    static func - (a: CoverColours, b: CoverColours) -> CoverColours { CoverColours(components: a.components - b.components) }
+    mutating func scale(by rhs: Double) { components *= rhs }
+    var magnitudeSquared: Double { (components * components).sum() }
+}
+
+/// The tab and cover painted as one sheet: the mood's base, its lead hue welling up under the tab, a brighter
+/// core inside the tab, and the accent hue settling in the far bottom corner. Redrawn every animation frame with
+/// the interpolated tab position and colours, so the light travels with the tab.
+struct CoverSurface: View, Animatable {
+    var position: CGFloat
+    var tabCount: Int
+    var colours: CoverColours
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CoverColours> {
+        get { AnimatablePair(position, colours) }
+        set { position = newValue.first; colours = newValue.second }
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let shape = FolderShape(position: position, tabCount: tabCount)
+            let path = shape.path(in: CGRect(origin: .zero, size: size))
+            ctx.clip(to: path)
+            ctx.fill(path, with: .color(colours.base))
+            let col = size.width / CGFloat(max(1, tabCount))
+            let cx = position < -0.5 ? size.width * 0.3 : (position + 0.5) * col
+            ctx.fill(path, with: Self.glow(colours.far, at: CGPoint(x: size.width - cx, y: size.height), radius: size.width * 0.75))
+            ctx.fill(path, with: Self.glow(colours.lead, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight + 8), radius: size.width * 0.8))
+            ctx.fill(path, with: Self.glow(colours.core, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight * 0.7), radius: 64))
+        }
+        .accessibilityHidden(true)
+    }
+
+    private static func glow(_ color: Color, at center: CGPoint, radius: CGFloat) -> GraphicsContext.Shading {
+        .radialGradient(glowGradient(color), center: center, startRadius: 0, endRadius: radius)
+    }
+
+    /// The cover's glow as a plain view (category page wash, Up next card, iPad shelves).
+    static func glowView(_ rgb: Mood.RGB, center: UnitPoint, radius: CGFloat) -> some View {
+        RadialGradient(gradient: glowGradient(rgb.color), center: center, startRadius: 0, endRadius: radius)
+    }
+
+    /// Eased stops: no visible ring where the glow ends.
+    private static func glowGradient(_ color: Color) -> Gradient {
+        Gradient(stops: [
+            .init(color: color, location: 0),
+            .init(color: color.opacity(0.78), location: 0.22),
+            .init(color: color.opacity(0.46), location: 0.46),
+            .init(color: color.opacity(0.2), location: 0.7),
+            .init(color: color.opacity(0.06), location: 0.88),
+            .init(color: color.opacity(0), location: 1),
+        ])
+    }
+}
+
+// MARK: - The thumb index
+
+/// Discover's category block: seven equal symbol tabs choose, the cover names. The selected tab is cut from the
+/// cover's own sheet. Tap a tab or swipe the cover sideways to move; the title opens a menu of every category;
+/// the count opens the category page.
+struct ThumbIndex: View {
+    @Environment(AppModel.self) private var model
+    @Binding var selected: String
+    @State private var drag: CGFloat = 0
+    /// Lifts the menu chevron so its middle sits on the middle of the title's capitals (Title bold 28: caps
+    /// about 19.7 pt, so their middle is 9.9 pt up; the bold footnote chevron's middle is about 3.9 pt up).
+    @ScaledMetric(relativeTo: .title) private var chevronLift: CGFloat = 6
+
+    var body: some View {
+        let catalogue = model.catalogue
+        let tabs = catalogue.tabShelves
+        if let shelf = catalogue.shelf(selected) ?? tabs.first {
+            let index = tabs.firstIndex { $0.id == shelf.id }
+            let mood = MoodStore.shared.mood(shelf.id)
+            VStack(spacing: 0) {
+                tabRow(tabs, selectedID: shelf.id)
+                cover(shelf, all: catalogue.categories)
+            }
+            .background {
+                CoverSurface(position: index.map { CGFloat($0) } ?? -1, tabCount: tabs.count, colours: CoverColours(mood))
+                    .animation(Theme.smooth, value: shelf.id)
+                    .animation(Theme.smooth, value: mood)
+            }
+            .padding(.horizontal, Theme.margin)
+            .sensoryFeedback(.selection, trigger: selected)
+            .task(id: catalogue.moodKey) { await catalogue.updateMoods() }
+        }
+    }
+
+    // MARK: Tabs
+
+    private func tabRow(_ tabs: [CategoryShelf], selectedID: String) -> some View {
+        HStack(spacing: 0) {
+            ForEach(tabs) { tab in
+                let on = tab.id == selectedID
+                Button {
+                    guard !on else { return }
+                    withAnimation(Theme.smooth) { selected = tab.id }
+                } label: {
+                    Image(systemName: tab.symbol)
+                        .symbolVariant(on ? .fill : .none)
+                        // One size and weight for every symbol; fixed so the row never reflows with Dynamic Type.
+                        .font(.system(size: 19, weight: .medium))
+                        .imageScale(.medium)
+                        .scaleEffect(tab.symbolScale)
+                        .offset(y: tab.symbolNudge)
+                        .foregroundStyle(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.primary.opacity(0.5)))
+                        .frame(maxWidth: .infinity, minHeight: ThumbMetrics.tabHeight, maxHeight: ThumbMetrics.tabHeight)
+                        .contentShape(Rectangle())
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(TabPress())
+                .accessibilityLabel(tab.label)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Label(tab.label, systemImage: tab.symbol) }
+            }
+        }
+        .frame(height: ThumbMetrics.tabHeight)
+    }
+
+    // MARK: Cover
+
+    private func cover(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
+        let loading = !model.catalogue.fullyLoaded
+        return VStack(alignment: .leading, spacing: 0) {
+            titleRow(shelf, all: all)
+                .padding(.top, 14)
+                .padding(.bottom, 9)
+            ZStack(alignment: .top) {
+                CoverRows(apps: model.catalogue.apps(in: shelf, limit: 3))
+                    .id(shelf.id)
+                    .transition(.opacity)
+                    .offset(x: drag * 0.25)
+            }
+            .redacted(reason: loading ? .placeholder : [])
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.bottom, 7)
+        .environment(\.colorScheme, .dark)
+        .contentShape(Rectangle())
+        .modifier(SideSwipe(drag: $drag) { step in move(step, in: model.catalogue.tabShelves) })
+    }
+
+    /// Title, chevron and count on one baseline. Every category's title is laid out hidden underneath, so the
+    /// row (and the cover) keeps one height whichever is showing, even when a long name wraps at large sizes.
+    private func titleRow(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
+        let reserve: CGFloat = 132
+        return ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ForEach(all) { title($0).hidden() }
+            }
+            .padding(.trailing, reserve)
+            .accessibilityHidden(true)
+
+            title(shelf)
+                .id(shelf.id)
+                .transition(.opacity)
+                .accessibilityHidden(true)
+                .overlay { categoryMenu(shelf, all: all) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, reserve)
+                .overlay(alignment: Alignment(horizontal: .trailing, vertical: .firstTextBaseline)) {
+                    NavigationLink(value: CategoryRoute(slug: shelf.id)) { count(shelf) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("See all \(shelf.count) \(shelf.label) apps")
+                }
+        }
+    }
+
+    private func title(_ shelf: CategoryShelf) -> some View {
+        let chevron = Text(Image(systemName: "chevron.down"))
+            .font(.system(.footnote, weight: .bold))
+            .foregroundStyle(Color.white.opacity(0.5))
+            .baselineOffset(chevronLift)
+        // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
+        return Text("\(shelf.label)\u{00A0}\(chevron)")
+            .font(.title.bold())
+            .foregroundStyle(.white)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func count(_ shelf: CategoryShelf) -> some View {
+        // 3 pt plus the chevron's own sidebearing matches the word space.
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            // One SF run, not Mono digits beside SF words: Mono's wide sidebearings split the number, the word and
+            // the chevron apart. Tabular digits keep the rolling count steady.
+            Text(shelf.countText)
+                .font(.body)
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(shelf.count)))
+                .redacted(reason: model.catalogue.fullyLoaded ? [] : .placeholder)
+            Image(systemName: "chevron.forward").font(.system(.footnote, weight: .semibold))
+        }
+        .foregroundStyle(Color.white.opacity(0.62))
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .padding(.vertical, -10)
+    }
+
+    /// The title is the menu: every category by name, each with its tab symbol, so the menu is also the key
+    /// to the tabs (and the only way to reach categories beyond seven).
+    private func categoryMenu(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
+        Menu {
+            Picker("Category", selection: Binding(get: { shelf.id }, set: { id in
+                withAnimation(Theme.smooth) { selected = id }
+            })) {
+                ForEach(all) { category in Label(category.label, systemImage: category.symbol).tag(category.id) }
+            }
+        } label: {
+            Rectangle().fill(Color.clear).contentShape(Rectangle())
+        }
+        .accessibilityLabel(shelf.label)
+        .accessibilityHint("Choose a category")
+    }
+
+    // MARK: Swipe
+
+    private func move(_ step: Int, in tabs: [CategoryShelf]) {
+        guard let i = tabs.firstIndex(where: { $0.id == selected }), tabs.indices.contains(i + step) else { return }
+        withAnimation(Theme.smooth) { selected = tabs[i + step].id }
+    }
+}
+
+/// A cover's top three apps, with an empty slot for each one missing so every cover keeps one height.
+struct CoverRows: View {
+    let apps: [AppGroup]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { i in
+                if i < apps.count {
+                    CoverRow(group: apps[i], last: i == 2)
+                } else {
+                    Color.clear.frame(height: ThumbMetrics.rowHeight)
+                }
+            }
+        }
+    }
+}
+
+/// One app on a cover: white type on the mood, and a Get that takes the tint.
+private struct CoverRow: View {
+    let group: AppGroup
+    let last: Bool
+
+    var body: some View {
+        let build = group.rowBuild
+        NavigationLink(value: AppRoute(groupKey: group.id, buildID: build.id)) {
+            HStack(spacing: 12) {
+                AppIcon(url: group.iconURL ?? build.iconURL, size: ThumbMetrics.rowIcon)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(group.name).font(.body).foregroundStyle(.white).lineLimit(1)
+                        Text(group.variant(of: build) ?? build.version)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.white.opacity(0.6))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    RowGetButton(build: build, onTint: true)
+                }
+                .frame(maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if !last { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5) }
+                }
+            }
+            .frame(minHeight: ThumbMetrics.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Sideways swipes on the cover move to the neighbouring category. On iOS 18+ a UIKit pan that only begins
+/// when the finger moves more sideways than up or down, so the page's vertical scroll is never held up and
+/// a vertical drag never changes category. iOS 17 falls back to a simultaneous SwiftUI drag.
+private struct SideSwipe: ViewModifier {
+    @Binding var drag: CGFloat
+    let step: (Int) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.gesture(HorizontalPan { dx in
+                drag = dx
+            } ended: { dx, vx in
+                withAnimation(Theme.smooth) { drag = 0 }
+                if dx < -48 || vx < -500 { step(1) } else if dx > 48 || vx > 500 { step(-1) }
+            })
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { value in
+                let dx = value.translation.width
+                guard abs(dx) > abs(value.translation.height) * 1.2, abs(dx) > 48 else { return }
+                step(dx < 0 ? 1 : -1)
+            })
+        }
+    }
+}
+
+@available(iOS 18, *)
+private struct HorizontalPan: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let dx = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .changed: changed(dx)
+        case .ended: ended(dx, pan.velocity(in: pan.view).x)
+        case .cancelled, .failed: ended(0, 0)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y) * 1.2
+        }
+    }
+}
+
+/// A quiet press on the symbol tabs: no highlight slab, a brief dim.
+private struct TabPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.55 : 1)
+    }
+}

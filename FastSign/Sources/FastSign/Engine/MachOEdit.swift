@@ -5,8 +5,8 @@ import Foundation
 /// Only headers are read and written (a 200 MB executable costs a few KB). An edit rebuilds a slice's load-command
 /// table in place: commands may move within the table (nothing points at a load command by offset), the table may
 /// grow only into free space before the first section or segment data that reads as zeros on disk, and 16 bytes stay
-/// free for LC_CODE_SIGNATURE when the slice has none yet (zsign adds it, B30). Anything that doesn't fit throws;
-/// nothing is ever written past the free space.
+/// free for LC_CODE_SIGNATURE when the slice has none yet (zsign adds it). Anything that doesn't fit throws; nothing
+/// is ever written past the free space.
 enum MachOEdit {
     struct Failure: Error, CustomStringConvertible {
         var reason: String
@@ -55,7 +55,7 @@ enum MachOEdit {
         var headerSize: Int { is64 ? 32 : 28 }
         var hasSignature: Bool { commands.contains { $0.cmd == MachOEdit.LC_CODE_SIGNATURE } }
         var loads: [(name: String, weak: Bool)] {
-            commands.filter(\.isLoad).compactMap { c in c.string.map { ($0, c.isWeak) } }
+            commands.filter(\.isLoad).compactMap { command in command.string.map { ($0, command.isWeak) } }
         }
         var rpaths: [String] { commands.filter { $0.cmd == MachOEdit.LC_RPATH }.compactMap(\.string) }
         var installName: String? { commands.first { $0.cmd == MachOEdit.LC_ID_DYLIB }?.string }
@@ -87,13 +87,13 @@ enum MachOEdit {
     static func be(_ v: UInt32) -> [UInt8] { [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
 
     /// Reads `count` bytes at `offset`, nil when short.
-    private static func read(_ h: FileHandle, _ offset: Int, _ count: Int) -> [UInt8]? {
+    private static func read(_ handle: FileHandle, _ offset: Int, _ count: Int) -> [UInt8]? {
         guard count >= 0 else { return nil }
         if count == 0 { return [] }
         do {
-            try h.seek(toOffset: UInt64(offset))
-            guard let d = try h.read(upToCount: count), d.count == count else { return nil }
-            return [UInt8](d)
+            try handle.seek(toOffset: UInt64(offset))
+            guard let data = try handle.read(upToCount: count), data.count == count else { return nil }
+            return [UInt8](data)
         } catch { return nil }
     }
 
@@ -103,84 +103,88 @@ enum MachOEdit {
 
     /// Whether the file starts with a Mach-O or fat magic (cheap, 4 bytes).
     static func looksLikeMachO(_ url: URL) -> Bool {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? h.close() }
-        guard let b = read(h, 0, 4) else { return false }
-        let m = u32(b, 0)
-        return m == 0xFEED_FACF || m == 0xFEED_FACE || u32be(b, 0) == 0xCAFE_BABE
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let head = read(handle, 0, 4) else { return false }
+        let magic = u32(head, 0)
+        return magic == 0xFEED_FACF || magic == 0xFEED_FACE || u32be(head, 0) == 0xCAFE_BABE
     }
 
     /// Parses the headers of a thin or fat (FAT_MAGIC) Mach-O. nil when it isn't one or any header doesn't hold up.
     static func read(_ url: URL) -> File? {
         let total = fileSize(url)
-        guard total >= 28, let h = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? h.close() }
-        guard let head = read(h, 0, 8) else { return nil }
+        guard total >= 28, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let head = read(handle, 0, 8) else { return nil }
         if u32be(head, 0) == 0xCAFE_BABE {
-            let n = Int(u32be(head, 4))
-            guard n >= 1, n <= 32, let table = read(h, 8, n * 20) else { return nil }
+            let count = Int(u32be(head, 4))
+            guard count >= 1, count <= 32, let table = read(handle, 8, count * 20) else { return nil }
             var fat: [FatArch] = []
             var slices: [Slice] = []
-            for i in 0..<n {
-                let e = i * 20
-                let off = Int(u32be(table, e + 8)), size = Int(u32be(table, e + 12))
-                guard off >= 8 + n * 20, size >= 28, off + size <= total, let s = slice(h, off, size) else { return nil }
-                fat.append(FatArch(cputype: u32be(table, e), cpusubtype: u32be(table, e + 4), offset: off, size: size))
-                slices.append(s)
+            for i in 0..<count {
+                let entry = i * 20
+                let offset = Int(u32be(table, entry + 8)), size = Int(u32be(table, entry + 12))
+                guard offset >= 8 + count * 20, size >= 28, offset + size <= total,
+                      let slice = slice(handle, offset, size) else { return nil }
+                fat.append(FatArch(cputype: u32be(table, entry), cpusubtype: u32be(table, entry + 4),
+                                   offset: offset, size: size))
+                slices.append(slice)
             }
             return File(fat: fat, slices: slices)
         }
-        guard let s = slice(h, 0, total) else { return nil }
-        return File(fat: [], slices: [s])
+        guard let slice = slice(handle, 0, total) else { return nil }
+        return File(fat: [], slices: [slice])
     }
 
-    private static func slice(_ h: FileHandle, _ off: Int, _ size: Int) -> Slice? {
-        guard let hb = read(h, off, 28) else { return nil }
-        let magic = u32(hb, 0)
+    private static func slice(_ handle: FileHandle, _ offset: Int, _ size: Int) -> Slice? {
+        guard let header = read(handle, offset, 28) else { return nil }
+        let magic = u32(header, 0)
         guard magic == 0xFEED_FACF || magic == 0xFEED_FACE else { return nil }
         let is64 = magic == 0xFEED_FACF
-        let hdr = is64 ? 32 : 28
-        let ncmds = Int(u32(hb, 16)), sizeofcmds = Int(u32(hb, 20))
-        guard hdr + sizeofcmds <= size, ncmds <= 4096, sizeofcmds <= 1 << 20,
-              let table = read(h, off + hdr, sizeofcmds) else { return nil }
-        var cmds: [Command] = []
-        var p = 0
+        let headerSize = is64 ? 32 : 28
+        let ncmds = Int(u32(header, 16)), sizeofcmds = Int(u32(header, 20))
+        guard headerSize + sizeofcmds <= size, ncmds <= 4096, sizeofcmds <= 1 << 20,
+              let table = read(handle, offset + headerSize, sizeofcmds) else { return nil }
+        var commands: [Command] = []
+        var at = 0
         var limit = size
         for _ in 0..<ncmds {
-            guard p + 8 <= sizeofcmds else { return nil }
-            let cmd = u32(table, p), cs = Int(u32(table, p + 4))
-            guard cs >= 8, p + cs <= sizeofcmds else { return nil }
-            let body = Array(table[p..<(p + cs)])
+            guard at + 8 <= sizeofcmds else { return nil }
+            let cmd = u32(table, at), cmdsize = Int(u32(table, at + 4))
+            guard cmdsize >= 8, at + cmdsize <= sizeofcmds else { return nil }
+            let body = Array(table[at..<(at + cmdsize)])
             if cmd == LC_SEGMENT_64 || cmd == LC_SEGMENT {
-                let w = cmd == LC_SEGMENT_64
-                guard body.count >= (w ? 72 : 56) else { return nil }
-                let fileoff = w ? Int(u64(body, 40)) : Int(u32(body, 32))
-                let filesize = w ? Int(u64(body, 48)) : Int(u32(body, 36))
+                let wide = cmd == LC_SEGMENT_64
+                guard body.count >= (wide ? 72 : 56) else { return nil }
+                let fileoff = wide ? Int(u64(body, 40)) : Int(u32(body, 32))
+                let filesize = wide ? Int(u64(body, 48)) : Int(u32(body, 36))
                 if fileoff > 0, filesize > 0 { limit = min(limit, fileoff) }
-                let nsects = Int(u32(body, w ? 64 : 48))
-                let s0 = w ? 72 : 56, ss = w ? 80 : 68, offAt = w ? 48 : 40, flagsAt = w ? 64 : 56
+                let nsects = Int(u32(body, wide ? 64 : 48))
+                let firstSection = wide ? 72 : 56, sectionSize = wide ? 80 : 68
+                let offsetAt = wide ? 48 : 40, flagsAt = wide ? 64 : 56
                 for j in 0..<nsects {
-                    let sp = s0 + j * ss
-                    guard sp + ss <= body.count else { return nil }
-                    let soff = Int(u32(body, sp + offAt))
-                    let type = u32(body, sp + flagsAt) & 0xFF
+                    let section = firstSection + j * sectionSize
+                    guard section + sectionSize <= body.count else { return nil }
+                    let sectionOffset = Int(u32(body, section + offsetAt))
+                    let type = u32(body, section + flagsAt) & 0xFF
                     // Zero-fill sections (S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL) have no file data.
-                    if soff > 0, type != 0x1, type != 0xC, type != 0x12 { limit = min(limit, soff) }
+                    if sectionOffset > 0, type != 0x1, type != 0xC, type != 0x12 { limit = min(limit, sectionOffset) }
                 }
             }
-            cmds.append(Command(cmd: cmd, bytes: body))
-            p += cs
+            commands.append(Command(cmd: cmd, bytes: body))
+            at += cmdsize
         }
-        guard limit >= hdr + sizeofcmds else { return nil }
+        let tableEnd = headerSize + sizeofcmds
+        guard limit >= tableEnd else { return nil }
         // The free space only counts while it reads as zeros: anything else there is data we don't understand.
-        let gap = min(limit - hdr - sizeofcmds, 64 << 10)
-        limit = hdr + sizeofcmds + gap
+        let gap = min(limit - tableEnd, 64 << 10)
+        limit = tableEnd + gap
         if gap > 0 {
-            guard let bytes = read(h, off + hdr + sizeofcmds, gap) else { return nil }
-            if let used = bytes.firstIndex(where: { $0 != 0 }) { limit = hdr + sizeofcmds + used }
+            guard let bytes = read(handle, offset + tableEnd, gap) else { return nil }
+            if let used = bytes.firstIndex(where: { $0 != 0 }) { limit = tableEnd + used }
         }
-        return Slice(offset: off, size: size, is64: is64, cputype: u32(hb, 4), cpusubtype: u32(hb, 8),
-                     filetype: u32(hb, 12), commands: cmds, tableEnd: hdr + sizeofcmds, limit: limit)
+        return Slice(offset: offset, size: size, is64: is64, cputype: u32(header, 4), cpusubtype: u32(header, 8),
+                     filetype: u32(header, 12), commands: commands, tableEnd: tableEnd, limit: limit)
     }
 
     /// A dylib or rpath command carrying `string`, padded to the slice's alignment, timestamps and versions copied
@@ -188,73 +192,78 @@ enum MachOEdit {
     static func command(_ cmd: UInt32, string: String, like: Command?, is64: Bool) -> Command {
         let align = is64 ? 8 : 4
         let header = cmd == LC_RPATH ? 12 : 24
-        let s = Array(string.utf8) + [0]
-        let total = (header + s.count + align - 1) / align * align
-        var b = [UInt8](repeating: 0, count: total)
-        b.replaceSubrange(0..<4, with: le(cmd))
-        b.replaceSubrange(4..<8, with: le(UInt32(total)))
-        b.replaceSubrange(8..<12, with: le(UInt32(header)))
+        let text = Array(string.utf8) + [0]
+        let total = (header + text.count + align - 1) / align * align
+        var bytes = [UInt8](repeating: 0, count: total)
+        bytes.replaceSubrange(0..<4, with: le(cmd))
+        bytes.replaceSubrange(4..<8, with: le(UInt32(total)))
+        bytes.replaceSubrange(8..<12, with: le(UInt32(header)))
         if header == 24 {
-            if let like, like.bytes.count >= 24 { b.replaceSubrange(12..<24, with: like.bytes[12..<24]) }
-            else { b.replaceSubrange(16..<24, with: le(0x10000) + le(0x10000)) }
+            if let like, like.bytes.count >= 24 { bytes.replaceSubrange(12..<24, with: like.bytes[12..<24]) }
+            else { bytes.replaceSubrange(16..<24, with: le(0x10000) + le(0x10000)) }
         }
-        b.replaceSubrange(header..<(header + s.count), with: s)
-        return Command(cmd: cmd, bytes: b)
+        bytes.replaceSubrange(header..<(header + text.count), with: text)
+        return Command(cmd: cmd, bytes: bytes)
     }
 
     /// Sets a slice's new load-command table. Throws when it doesn't fit in front of the first section (keeping 16
     /// bytes for LC_CODE_SIGNATURE when the slice has none).
     static func replaceCommands(_ file: inout File, slice index: Int, with commands: [Command]) throws {
-        var s = file.slices[index]
+        var slice = file.slices[index]
         let size = commands.reduce(0) { $0 + $1.bytes.count }
         let reserve = commands.contains { $0.cmd == LC_CODE_SIGNATURE } ? 0 : 16
-        guard s.headerSize + size + reserve <= s.limit else {
-            let grow = size - (s.tableEnd - s.headerSize)
-            throw Failure(reason: "its header has no room for the change (needs \(grow) more bytes, has \(max(0, s.free)))")
+        guard slice.headerSize + size + reserve <= slice.limit else {
+            let grow = size - (slice.tableEnd - slice.headerSize)
+            throw Failure(reason: "its header has no room for the change (needs \(grow) more bytes, has \(max(0, slice.free)))")
         }
-        s.dirtyEnd = max(s.dirtyEnd, s.tableEnd, s.headerSize + size)
-        s.commands = commands
-        s.tableEnd = s.headerSize + size
-        s.dirty = true
-        file.slices[index] = s
+        slice.dirtyEnd = max(slice.dirtyEnd, slice.tableEnd, slice.headerSize + size)
+        slice.commands = commands
+        slice.tableEnd = slice.headerSize + size
+        slice.dirty = true
+        file.slices[index] = slice
     }
 
     /// Rewrites one load path in every slice. Returns how many slices changed.
     @discardableResult
     static func rewriteLoad(_ file: inout File, from old: String, to new: String) throws -> Int {
-        var n = 0
+        var changedSlices = 0
         for i in file.slices.indices {
-            let s = file.slices[i]
+            let slice = file.slices[i]
             var changed = false
-            let cmds = s.commands.map { c -> Command in
-                guard c.isLoad, c.string == old else { return c }
+            let commands = slice.commands.map { existing -> Command in
+                guard existing.isLoad, existing.string == old else { return existing }
                 changed = true
-                return command(c.cmd, string: new, like: c, is64: s.is64)
+                return command(existing.cmd, string: new, like: existing, is64: slice.is64)
             }
-            if changed { try replaceCommands(&file, slice: i, with: cmds); n += 1 }
+            if changed {
+                try replaceCommands(&file, slice: i, with: commands)
+                changedSlices += 1
+            }
         }
-        return n
+        return changedSlices
     }
 
     /// Sets the install name (LC_ID_DYLIB) in every slice that has one.
     static func setInstallName(_ file: inout File, to new: String) throws {
         for i in file.slices.indices {
-            let s = file.slices[i]
-            guard s.installName != nil, s.installName != new else { continue }
-            let cmds = s.commands.map { c in c.cmd == LC_ID_DYLIB ? command(c.cmd, string: new, like: c, is64: s.is64) : c }
-            try replaceCommands(&file, slice: i, with: cmds)
+            let slice = file.slices[i]
+            guard slice.installName != nil, slice.installName != new else { continue }
+            let commands = slice.commands.map { existing in
+                existing.cmd == LC_ID_DYLIB ? command(existing.cmd, string: new, like: existing, is64: slice.is64) : existing
+            }
+            try replaceCommands(&file, slice: i, with: commands)
         }
     }
 
     /// Adds an LC_RPATH to every slice that lacks it, after the last existing one (else at the end).
     static func addRpath(_ file: inout File, _ path: String) throws {
         for i in file.slices.indices {
-            let s = file.slices[i]
-            guard !s.rpaths.contains(path) else { continue }
-            var cmds = s.commands
-            let at = (cmds.lastIndex { $0.cmd == LC_RPATH }).map { $0 + 1 } ?? cmds.count
-            cmds.insert(command(LC_RPATH, string: path, like: nil, is64: s.is64), at: at)
-            try replaceCommands(&file, slice: i, with: cmds)
+            let slice = file.slices[i]
+            guard !slice.rpaths.contains(path) else { continue }
+            var commands = slice.commands
+            let at = (commands.lastIndex { $0.cmd == LC_RPATH }).map { $0 + 1 } ?? commands.count
+            commands.insert(command(LC_RPATH, string: path, like: nil, is64: slice.is64), at: at)
+            try replaceCommands(&file, slice: i, with: commands)
         }
     }
 
@@ -276,25 +285,24 @@ enum MachOEdit {
     /// Writes the changed headers back. Only the fat table and each dirty slice's header and table are touched.
     static func write(_ file: File, to url: URL) throws {
         guard file.dirty else { return }
-        let h = try FileHandle(forUpdating: url)
-        defer { try? h.close() }
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
         if file.fatDirty {
-            for (i, a) in file.fat.enumerated() {
-                try h.seek(toOffset: UInt64(8 + i * 20 + 4))
-                try h.write(contentsOf: Data(be(a.cpusubtype)))
+            for (i, arch) in file.fat.enumerated() {
+                try handle.seek(toOffset: UInt64(8 + i * 20 + 4))
+                try handle.write(contentsOf: Data(be(arch.cpusubtype)))
             }
         }
-        for s in file.slices where s.dirty {
+        for slice in file.slices where slice.dirty {
             // magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds; flags and reserved stay as they are.
-            let header = le(s.is64 ? 0xFEED_FACF : 0xFEED_FACE) + le(s.cputype) + le(s.cpusubtype) + le(s.filetype)
-                + le(UInt32(s.commands.count)) + le(UInt32(s.tableEnd - s.headerSize))
-            var table: [UInt8] = []
-            for c in s.commands { table += c.bytes }
-            table += [UInt8](repeating: 0, count: max(0, s.dirtyEnd - s.tableEnd))
-            try h.seek(toOffset: UInt64(s.offset))
-            try h.write(contentsOf: Data(header))
-            try h.seek(toOffset: UInt64(s.offset + s.headerSize))
-            try h.write(contentsOf: Data(table))
+            let header = le(slice.is64 ? 0xFEED_FACF : 0xFEED_FACE) + le(slice.cputype) + le(slice.cpusubtype)
+                + le(slice.filetype) + le(UInt32(slice.commands.count)) + le(UInt32(slice.tableEnd - slice.headerSize))
+            var table = slice.commands.flatMap(\.bytes)
+            table += [UInt8](repeating: 0, count: max(0, slice.dirtyEnd - slice.tableEnd))
+            try handle.seek(toOffset: UInt64(slice.offset))
+            try handle.write(contentsOf: Data(header))
+            try handle.seek(toOffset: UInt64(slice.offset + slice.headerSize))
+            try handle.write(contentsOf: Data(table))
         }
     }
 }

@@ -1,4 +1,4 @@
-"""verify.py SIGNED.ipa|APP_DIR [--profile P] [--json OUT] [--keep DIR]: independent structural verifier.
+"""verify.py SIGNED.ipa|APP_DIR [-q] [--json OUT] [--keep DIR]: independent structural verifier.
 
 Checks a signed IPA the way installd and the kernel would care about, without trusting zsign:
   zip      the archive opens with Python zipfile, unzip -t and bsdtar, and all three agree on names, sizes,
@@ -14,7 +14,8 @@ Checks a signed IPA the way installd and the kernel would care about, without tr
            present, embedded profile present and its entitlements cover the signed ones.
   link     every non-weak LC_LOAD_DYLIB with @rpath/@executable_path/@loader_path resolves inside the app; non-weak
            jailbreak-only loads (/Library/..., /var/jb/..., /usr/lib/libsubstrate...) and fat arm64e.old slices warn.
-Exit 0 when there are no FAIL lines. Run with python3 -I.
+-q leaves out INFO lines; --keep DIR keeps the extracted app there. Exit 0 when there are no FAIL lines.
+Run with python3 -I.
 """
 import base64
 import collections
@@ -84,10 +85,10 @@ def safe_extract(ipa, dest, rep):
     return z
 
 
-def zip_checks(ipa, rep, work):
+def zip_checks(ipa, rep):
     """Three unzippers must agree."""
     r = subprocess.run(["unzip", "-tqq", ipa], capture_output=True, text=True, timeout=1800)
-    if r.returncode not in (0,):
+    if r.returncode != 0:
         rep.fail("zip", "unzip -t rc=%d %s" % (r.returncode, (r.stdout + r.stderr).strip()[:200]))
     z = zipfile.ZipFile(ipa)
     py = {}
@@ -101,10 +102,7 @@ def zip_checks(ipa, rep, work):
     if r.returncode != 0:
         rep.fail("zip", "bsdtar -t failed: %s" % r.stderr.strip()[:200])
     else:
-        bsd = 0
-        for line in r.stdout.splitlines():
-            if line.strip():
-                bsd += 1
+        bsd = sum(1 for line in r.stdout.splitlines() if line.strip())
         if bsd != len(py):
             rep.fail("zip", "bsdtar lists %d entries, zipfile %d" % (bsd, len(py)))
     # Entries that would land outside Payload/ (installd ignores them, but they still cost space).
@@ -116,14 +114,13 @@ def zip_checks(ipa, rep, work):
             rep.fail("zip", "encrypted entry %s" % i.filename)
         if i.compress_type not in (0, 8):
             rep.fail("zip", "method %d in %s" % (i.compress_type, i.filename))
-    return z
 
 
 def blob_payload(b):
     return b[8:]
 
 
-def check_slice(path, rel, data, sl, rep, ctx, bundle=None):
+def check_slice(rel, sl, rep, ctx, bundle=None):
     """All code signature checks for one slice."""
     where = "%s[%s]" % (rel, sl.arch)
     if not sl.cs:
@@ -206,8 +203,6 @@ def check_slice(path, rel, data, sl, rep, ctx, bundle=None):
             out["ent"] = plistlib.loads(blob_payload(blobs[5]))
         except Exception as e:  # noqa: BLE001
             rep.fail(where, "entitlements blob is not a plist: %s" % e)
-    if 7 in blobs and 5 in blobs and out["ent"]:
-        pass  # DER form is checked by the hash only.
     # CMS: signature over the primary CD, and the cdhashes attribute lists every CD.
     cms = blobs.get(CS_SLOT_CMS)
     if not cms or len(cms) <= 8:
@@ -221,7 +216,7 @@ def check_slice(path, rel, data, sl, rep, ctx, bundle=None):
                                 "-content", os.path.join(td, "cd.bin"), "-noverify", "-purpose", "any", "-out", os.devnull],
                                capture_output=True, text=True, timeout=60)
             if r.returncode != 0:
-                rep.fail(where, "CMS does not verify over the primary CD: %s" % r.stderr.strip().splitlines()[-1:] )
+                rep.fail(where, "CMS does not verify over the primary CD: %s" % r.stderr.strip().splitlines()[-1:])
         for h in out["cdhashes"]:
             if base64.b64encode(h) not in der and h not in der:
                 rep.fail(where, "CMS cdhashes attribute lacks cdhash %s" % h.hex())
@@ -249,7 +244,7 @@ def read_info(path):
         return None
 
 
-def seal_check(app, b, info, rep, nested_bundles):
+def seal_check(app, b, info, rep):
     """files2 vs disk for one bundle."""
     base = os.path.join(app, b) if b else app
     where = (b or "/") + " seal"
@@ -271,12 +266,11 @@ def seal_check(app, b, info, rep, nested_bundles):
         for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
             p = os.path.join(root, name)
             rel = os.path.relpath(p, base)
-            if rel == exe or rel.startswith("_CodeSignature/") and rel == "_CodeSignature/CodeResources":
+            if rel in (exe, "_CodeSignature/CodeResources"):
                 continue
             if any(rel == n or rel.startswith(n + "/") for n in nested_cdhash):
                 continue
-            omitted = rel in ("Info.plist", "PkgInfo") or rel.endswith(".DS_Store") or rel.endswith(".lproj/locversion.plist")
-            if omitted:
+            if rel in ("Info.plist", "PkgInfo") or rel.endswith((".DS_Store", ".lproj/locversion.plist")):
                 continue
             seen.add(rel)
             e = files2.get(rel)
@@ -306,7 +300,7 @@ def seal_check(app, b, info, rep, nested_bundles):
         rep.fail(where, "no rules2")
 
 
-def run(target, profile=None, json_out=None, keep=None):
+def run(target, json_out=None, keep=None):
     rep = Report()
     tmp_root = keep or os.path.join(os.path.dirname(os.path.abspath(target)), ".verify-tmp")
     os.makedirs(tmp_root, exist_ok=True)
@@ -316,7 +310,7 @@ def run(target, profile=None, json_out=None, keep=None):
         if os.path.isdir(target):
             root = target
         else:
-            zip_checks(target, rep, work)
+            zip_checks(target, rep)
             root = os.path.join(work, "x")
             os.makedirs(root)
             safe_extract(target, root, rep)
@@ -381,39 +375,39 @@ def run(target, profile=None, json_out=None, keep=None):
                 if not mode & 0o111 and (bdir is not None or sls[0].filetype == macho.MH_EXECUTE):
                     rep.fail(rel, "executable without exec bit (mode %o)" % (mode & 0o777))
                 for sl in sls:
-                    res = check_slice(p, rel, data, sl, rep, ctx, os.path.join(app, bdir) if bdir is not None else None)
+                    res = check_slice(rel, sl, rep, ctx, os.path.join(app, bdir) if bdir is not None else None)
                     if res and bdir is not None and res["ent"] is not None:
                         signed_ent[bdir] = res["ent"]
                     if res and bdir is not None:
                         want = (infos.get(bdir) or {}).get("CFBundleIdentifier")
                         if want and res["ident"] != want:
                             rep.fail(rel, "CD identifier %r != CFBundleIdentifier %r" % (res["ident"], want))
-                # B7: what a stock iPhone can't load. The arm64e.old slice is read from the slice header, which
+                # What a stock iPhone can't load. The arm64e.old slice is read from the slice header, which
                 # FastSign keeps in step with the fat entry.
                 if len(sls) > 1:
                     for sl in sls:
                         raw_sub = struct.unpack("<I", data[sl.off + 8:sl.off + 12])[0]   # macho.py masks the ABI bits
-                        if sl.cputype == 0x0100000C and raw_sub == 2:
+                        if sl.cputype == macho.CPU_ARM64 and raw_sub == 2:
                             rep.warn(rel, "arm64e.old slice (cpusubtype 2 without the pointer-auth ABI bit; iOS 26 rejects it)")
                 for dep, weak in sls[0].dylibs:
                     if not weak and jailbreak_only(dep):
                         rep.warn(rel, "jailbreak-only load %s (dyld stops the app at launch on a stock device)" % dep)
                 # Link check.
-                for sl in sls[:1]:
-                    for dep, weak in sl.dylibs:
-                        if weak or not dep.startswith("@") or os.path.basename(dep).startswith("libswift"):
-                            continue
-                        cands = []
-                        if dep.startswith("@executable_path/"):
-                            cands = [os.path.join(app, dep[17:])]
-                        elif dep.startswith("@loader_path/"):
-                            cands = [os.path.join(os.path.dirname(p), dep[13:])]
-                        elif dep.startswith("@rpath/"):
-                            for rp in sl.rpaths + ctx.get("main_rpaths", []):
-                                rp = rp.replace("@executable_path", app).replace("@loader_path", os.path.dirname(p))
-                                cands.append(os.path.join(rp, dep[7:]))
-                        if (cands and not any(os.path.exists(c) for c in cands)) or (dep.startswith("@rpath/") and not cands):
-                            rep.warn(rel, "unresolved %s" % dep + ("" if cands else " (no LC_RPATH)"))
+                first = sls[0]
+                for dep, weak in first.dylibs:
+                    if weak or not dep.startswith("@") or os.path.basename(dep).startswith("libswift"):
+                        continue
+                    cands = []
+                    if dep.startswith("@executable_path/"):
+                        cands = [os.path.join(app, dep[17:])]
+                    elif dep.startswith("@loader_path/"):
+                        cands = [os.path.join(os.path.dirname(p), dep[13:])]
+                    elif dep.startswith("@rpath/"):
+                        for rp in first.rpaths + ctx.get("main_rpaths", []):
+                            rp = rp.replace("@executable_path", app).replace("@loader_path", os.path.dirname(p))
+                            cands.append(os.path.join(rp, dep[7:]))
+                    if (cands and not any(os.path.exists(c) for c in cands)) or (dep.startswith("@rpath/") and not cands):
+                        rep.warn(rel, "unresolved %s" % dep + ("" if cands else " (no LC_RPATH)"))
         rep.info("/", "%d Mach-O files checked" % n_macho)
         # Seals and plists.
         for b in bundles:
@@ -424,11 +418,11 @@ def run(target, profile=None, json_out=None, keep=None):
             if info is None:
                 rep.fail(b or "/", "code bundle without readable Info.plist")
                 continue
-            # Since B36 FastSign seals .xpc services and .bundles with an executable too; seal_check below
-            # fails them if the signer didn't.
+            # FastSign seals .xpc services and .bundles with an executable too; seal_check below fails them if
+            # the signer didn't.
             if not b.endswith(ZSIGN_BUNDLES + (".xpc", ".bundle")) and b:
                 rep.fail(b, "bundle with an executable that FastSign does not treat as a bundle (%s)" % b.rsplit(".", 1)[-1])
-            seal_check(app, b, info, rep, bundles)
+            seal_check(app, b, info, rep)
             if b:
                 bid = info.get("CFBundleIdentifier")
                 if b.endswith((".appex", ".app")):

@@ -16,16 +16,19 @@ let args = CommandLine.arguments
 guard args.count >= 2 else { print("usage: sourcecheck FIXTURE_DIR [SAMPLE_DIR]"); exit(2) }
 let dir = URL(fileURLWithPath: args[1])
 func fixture(_ name: String) -> Data {
-    guard let d = try? Data(contentsOf: dir.appendingPathComponent(name)) else { print("missing fixture \(name)"); exit(2) }
-    return d
+    guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else {
+        print("missing fixture \(name)")
+        exit(2)
+    }
+    return data
 }
 let srcURL = URL(string: "https://nightfall.example/repo.json")!
 
 func parse(_ data: Data, _ url: URL = srcURL, id: String = "src") -> Result<ParsedSource, SourceProblem> {
     do { return .success(try SourceParse.parse(data, sourceURL: url, sourceID: id)) } catch { return .failure(error) }
 }
-func problem(_ r: Result<ParsedSource, SourceProblem>) -> SourceProblem? {
-    if case .failure(let p) = r { return p }
+func problem(_ result: Result<ParsedSource, SourceProblem>) -> SourceProblem? {
+    if case .failure(let found) = result { return found }
     return nil
 }
 

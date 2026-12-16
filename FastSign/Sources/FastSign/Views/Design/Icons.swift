@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UIKit
 
@@ -17,25 +18,27 @@ final class IconStore {
         return URLSession(configuration: config)
     }()
 
+    // Icons that arrive as PNG data (library records, imported IPAs): decoded once, off the main thread. Keyed by
+    // content hash: Data's hashValue only covers the length and first bytes, which same-size PNGs can share.
+    private let dataImages = NSCache<NSString, UIImage>()
+    private var dataPalettes: [String: IconPalette] = [:]
+
+    private static func key(_ data: Data) -> String { SHA256.hash(data: data).hexString }
+
     func cached(_ url: URL) -> UIImage? { images.object(forKey: url as NSURL) }
-
-    // Icons that arrive as PNG data (library records, imported IPAs): decoded once, off the main thread.
-    private let dataImages = NSCache<NSNumber, UIImage>()
-    private var dataPalettes: [Int: IconPalette] = [:]
-
-    func cached(data: Data) -> UIImage? { dataImages.object(forKey: NSNumber(value: data.hashValue)) }
+    func cached(data: Data) -> UIImage? { dataImages.object(forKey: Self.key(data) as NSString) }
 
     func image(data: Data) async -> UIImage? {
-        let key = data.hashValue
-        if let hit = dataImages.object(forKey: NSNumber(value: key)) { return hit }
+        let key = Self.key(data) as NSString
+        if let hit = dataImages.object(forKey: key) { return hit }
         guard let image = await Task.detached(priority: .utility, operation: { IconStore.decode(data) }).value
         else { return nil }
-        dataImages.setObject(image, forKey: NSNumber(value: key))
+        dataImages.setObject(image, forKey: key)
         return image
     }
 
     func palette(data: Data) async -> IconPalette? {
-        let key = data.hashValue
+        let key = Self.key(data)
         if let hit = dataPalettes[key] { return hit }
         guard let image = await image(data: data) else { return nil }
         let palette = IconPalette(image: image)
@@ -78,87 +81,83 @@ final class IconStore {
     }
 }
 
-/// Colours taken from an icon: the dominant saturated hue (for glows) plus four corner tones (for mesh fields).
+/// Colours taken from an icon: the dominant saturated hue (for glows), and whether its corners are transparent
+/// (a glyph that needs a plate behind it).
 struct IconPalette: Hashable, Sendable {
     var dominant: RGB
-    var corners: [RGB]          // top-left, top-right, bottom-left, bottom-right
     var hasTransparentCorners: Bool
 
     struct RGB: Hashable, Sendable {
         var r: Double, g: Double, b: Double
         var color: Color { Color(red: r, green: g, blue: b) }
         var saturation: Double {
-            let mx = max(r, g, b), mn = min(r, g, b)
-            return mx == 0 ? 0 : (mx - mn) / mx
+            let high = max(r, g, b), low = min(r, g, b)
+            return high == 0 ? 0 : (high - low) / high
         }
         var brightness: Double { max(r, g, b) }
         /// Pull a colour into a range that reads as a field on near-black without looking neon.
-        func field(maxBrightness: Double = 0.78) -> RGB {
+        func field(maxBrightness: Double) -> RGB {
             let v = brightness
             guard v > maxBrightness, v > 0 else { return self }
-            let k = maxBrightness / v
-            return RGB(r: r * k, g: g * k, b: b * k)
+            let scale = maxBrightness / v
+            return RGB(r: r * scale, g: g * scale, b: b * scale)
         }
     }
 
-    static let neutral = IconPalette(dominant: RGB(r: 0.35, g: 0.35, b: 0.37),
-                                     corners: Array(repeating: RGB(r: 0.2, g: 0.2, b: 0.22), count: 4),
-                                     hasTransparentCorners: false)
+    static let neutral = IconPalette(dominant: RGB(r: 0.35, g: 0.35, b: 0.37), hasTransparentCorners: false)
+}
 
-    var isSaturated: Bool { dominant.saturation > 0.35 && dominant.brightness > 0.3 }
-
-    init(dominant: RGB, corners: [RGB], hasTransparentCorners: Bool) {
-        self.dominant = dominant
-        self.corners = corners
-        self.hasTransparentCorners = hasTransparentCorners
-    }
-
+extension IconPalette {
     init(image: UIImage) {
-        let n = 24
-        var pixels = [UInt8](repeating: 0, count: n * n * 4)
+        let grid = 24
+        var pixels = [UInt8](repeating: 0, count: grid * grid * 4)
         guard let cg = image.cgImage,
-              let ctx = CGContext(data: &pixels, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+              let ctx = CGContext(data: &pixels, width: grid, height: grid, bitsPerComponent: 8, bytesPerRow: grid * 4,
                                   space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { self = .neutral; return }
         ctx.interpolationQuality = .medium
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: grid, height: grid))
 
         // Hue buckets weighted by saturation x value: picks YouTube red over its white plate.
-        var buckets = Array(repeating: (w: 0.0, r: 0.0, g: 0.0, b: 0.0), count: 12)
-        var avg = (r: 0.0, g: 0.0, b: 0.0, n: 0.0)
-        var quad = Array(repeating: (r: 0.0, g: 0.0, b: 0.0, n: 0.0), count: 4)
+        var buckets = Array(repeating: (weight: 0.0, r: 0.0, g: 0.0, b: 0.0), count: 12)
+        var total = (r: 0.0, g: 0.0, b: 0.0, count: 0.0)
         var transparentCorner = false
-        for y in 0..<n {
-            for x in 0..<n {
-                let i = (y * n + x) * 4
+        for y in 0..<grid {
+            for x in 0..<grid {
+                let i = (y * grid + x) * 4
                 let a = Double(pixels[i + 3]) / 255
-                if (x < 2 || x >= n - 2) && (y < 2 || y >= n - 2) && a < 0.5 { transparentCorner = true }
+                if (x < 2 || x >= grid - 2) && (y < 2 || y >= grid - 2) && a < 0.5 { transparentCorner = true }
                 guard a > 0.5 else { continue }
                 let r = Double(pixels[i]) / 255 / a, g = Double(pixels[i + 1]) / 255 / a, b = Double(pixels[i + 2]) / 255 / a
-                avg.r += r; avg.g += g; avg.b += b; avg.n += 1
-                let q = (y < n / 2 ? 0 : 2) + (x < n / 2 ? 0 : 1)
-                quad[q].r += r; quad[q].g += g; quad[q].b += b; quad[q].n += 1
-                let mx = max(r, g, b), mn = min(r, g, b)
-                let s = mx == 0 ? 0 : (mx - mn) / mx
-                guard s > 0.25, mx > 0.2 else { continue }
-                var h: Double
-                if mx == r { h = (g - b) / (mx - mn) } else if mx == g { h = 2 + (b - r) / (mx - mn) } else { h = 4 + (r - g) / (mx - mn) }
-                h = (h * 60).truncatingRemainder(dividingBy: 360); if h < 0 { h += 360 }
-                let k = min(11, Int(h / 30))
-                let w = s * mx
-                buckets[k].w += w; buckets[k].r += r * w; buckets[k].g += g * w; buckets[k].b += b * w
+                total.r += r; total.g += g; total.b += b; total.count += 1
+                let high = max(r, g, b), low = min(r, g, b)
+                let saturation = high == 0 ? 0 : (high - low) / high
+                guard saturation > 0.25, high > 0.2 else { continue }
+                var hue: Double
+                if high == r { hue = (g - b) / (high - low) } else if high == g { hue = 2 + (b - r) / (high - low) } else { hue = 4 + (r - g) / (high - low) }
+                hue = (hue * 60).truncatingRemainder(dividingBy: 360); if hue < 0 { hue += 360 }
+                let bucket = min(11, Int(hue / 30))
+                let weight = saturation * high
+                buckets[bucket].weight += weight
+                buckets[bucket].r += r * weight; buckets[bucket].g += g * weight; buckets[bucket].b += b * weight
             }
         }
-        let mean = avg.n > 0 ? RGB(r: avg.r / avg.n, g: avg.g / avg.n, b: avg.b / avg.n) : IconPalette.neutral.dominant
-        if let best = buckets.max(by: { $0.w < $1.w }), best.w > Double(n * n) * 0.04 {
-            dominant = RGB(r: best.r / best.w, g: best.g / best.w, b: best.b / best.w)
+        if let best = buckets.max(by: { $0.weight < $1.weight }), best.weight > Double(grid * grid) * 0.04 {
+            dominant = RGB(r: best.r / best.weight, g: best.g / best.weight, b: best.b / best.weight)
+        } else if total.count > 0 {
+            dominant = RGB(r: total.r / total.count, g: total.g / total.count, b: total.b / total.count)
         } else {
-            dominant = mean
+            dominant = IconPalette.neutral.dominant
         }
-        corners = quad.map { $0.n > 0 ? RGB(r: $0.r / $0.n, g: $0.g / $0.n, b: $0.b / $0.n) : mean }
         hasTransparentCorners = transparentCorner
     }
+}
+
+/// What an icon view loads from, so it reloads when either changes. Data wins when both are set.
+private struct IconSource: Equatable {
+    let url: URL?
+    let data: Data?
 }
 
 /// An app icon: continuous squircle, no stroke, no shadow.
@@ -186,7 +185,7 @@ struct AppIcon: View {
         .frame(width: size, height: size)
         .clipShape(Squircle())
         .accessibilityHidden(true)
-        .task(id: url) { await load() }
+        .task(id: IconSource(url: url, data: data)) { await load() }
         .onAppear {
             guard image == nil else { return }
             if let data { image = IconStore.shared.cached(data: data) }
@@ -195,19 +194,19 @@ struct AppIcon: View {
     }
 
     private func load() async {
+        let store = IconStore.shared
         if let data {
-            guard let img = await IconStore.shared.image(data: data) else { return }
-            let pal = await IconStore.shared.palette(data: data)
-            image = img
-            plate = pal?.hasTransparentCorners ?? false
+            guard let loaded = await store.image(data: data) else { return }
+            let palette = await store.palette(data: data)
+            image = loaded
+            plate = palette?.hasTransparentCorners ?? false
             return
         }
-        guard let url else { return }
-        guard let img = await IconStore.shared.image(url) else { return }
-        let pal = await IconStore.shared.palette(url)
+        guard let url, let loaded = await store.image(url) else { return }
+        let palette = await store.palette(url)
         withAnimation(.easeOut(duration: 0.2)) {
-            image = img
-            plate = pal?.hasTransparentCorners ?? false
+            image = loaded
+            plate = palette?.hasTransparentCorners ?? false
         }
     }
 }
@@ -221,14 +220,16 @@ struct PaletteReader<Content: View>: View {
 
     var body: some View {
         content(palette)
-            .task(id: url) {
+            .task(id: IconSource(url: url, data: data)) {
+                let loaded: IconPalette?
                 if let data {
-                    let p = await IconStore.shared.palette(data: data)
-                    withAnimation(Theme.smooth) { palette = p }
+                    loaded = await IconStore.shared.palette(data: data)
                 } else if let url {
-                    let p = await IconStore.shared.palette(url)
-                    withAnimation(Theme.smooth) { palette = p }
+                    loaded = await IconStore.shared.palette(url)
+                } else {
+                    return
                 }
+                withAnimation(Theme.smooth) { palette = loaded }
             }
     }
 }
@@ -237,19 +238,19 @@ struct PaletteReader<Content: View>: View {
 /// Eased stops instead of a blur: a full-screen blur re-rasterises whenever the height animates.
 struct IconGlow: View {
     let palette: IconPalette?
-    var height: CGFloat = 520
+    private let height: CGFloat = 520
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let c = (palette ?? .neutral).dominant.field(maxBrightness: scheme == .dark ? 0.62 : 0.9)
+        let tint = (palette ?? .neutral).dominant.field(maxBrightness: scheme == .dark ? 0.62 : 0.9).color
+        let strength = scheme == .dark ? 1.0 : 0.4
         ZStack(alignment: .top) {
             Theme.canvas
-            let k = scheme == .dark ? 1.0 : 0.4
             RadialGradient(stops: [
-                .init(color: c.color.opacity(0.85 * k), location: 0),
-                .init(color: c.color.opacity(0.6 * k), location: 0.25),
-                .init(color: c.color.opacity(0.3 * k), location: 0.55),
-                .init(color: c.color.opacity(0.1 * k), location: 0.8),
+                .init(color: tint.opacity(0.85 * strength), location: 0),
+                .init(color: tint.opacity(0.6 * strength), location: 0.25),
+                .init(color: tint.opacity(0.3 * strength), location: 0.55),
+                .init(color: tint.opacity(0.1 * strength), location: 0.8),
                 .init(color: .clear, location: 1),
             ], center: .init(x: 0.5, y: 0.05), startRadius: 0, endRadius: height)
                 .frame(height: height * 1.4)
@@ -267,12 +268,12 @@ struct SoftGlow: View {
     var radius: CGFloat = 220
 
     var body: some View {
-        let c = (palette ?? .neutral).dominant.field(maxBrightness: 0.6)
+        let tint = (palette ?? .neutral).dominant.field(maxBrightness: 0.6).color
         RadialGradient(stops: [
-            .init(color: c.color.opacity(0.62), location: 0),
-            .init(color: c.color.opacity(0.36), location: 0.3),
-            .init(color: c.color.opacity(0.14), location: 0.62),
-            .init(color: c.color.opacity(0.04), location: 0.85),
+            .init(color: tint.opacity(0.62), location: 0),
+            .init(color: tint.opacity(0.36), location: 0.3),
+            .init(color: tint.opacity(0.14), location: 0.62),
+            .init(color: tint.opacity(0.04), location: 0.85),
             .init(color: .clear, location: 1),
         ], center: center, startRadius: 0, endRadius: radius)
         .animation(Theme.smooth, value: palette)

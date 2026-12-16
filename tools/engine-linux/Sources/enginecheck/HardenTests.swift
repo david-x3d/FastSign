@@ -1,6 +1,6 @@
 import Foundation
 
-// Tests for the harden branch (B7 and friends). Called from runTests with one line.
+// Tweak fixes (TweakFixer) and bundle hygiene. Called from runTests with one line.
 
 /// Synthetic thin arm64 Mach-O, mirroring tools/corpus-check/gen_synthetic.py mk_macho.
 func synthMachO(filetype: UInt32 = MachOEdit.MH_EXECUTE, lcPad: Int = 0x200, sub: UInt32 = 0, id: String? = nil,
@@ -79,7 +79,7 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
     let ellekitFW = "Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
     let mainExe = synthMachO(loads: ["@executable_path/Tweak.dylib", "/usr/lib/libSystem.B.dylib"], rpaths: ["@executable_path/Frameworks"])
 
-    // MARK: B7 path rewrite: a jailbreak path the IPA carries points at the bundled copy, nothing else moves.
+    // MARK: Path rewrite: a jailbreak path the IPA carries points at the bundled copy, nothing else moves.
     do {
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, id: "/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib",
                                loads: [substrateJB, "/usr/lib/libobjc.A.dylib"])
@@ -88,12 +88,12 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let r = try TweakFixer.run(app: a, remove: [])
         let after = bytes(a, "Tweak.dylib")
         t.check(loads(a, "Tweak.dylib") == ["@rpath/CydiaSubstrate.framework/CydiaSubstrate", "/usr/lib/libobjc.A.dylib"],
-                "B7: jailbreak substrate path rewritten to @rpath", "\(loads(a, "Tweak.dylib"))")
-        t.check(r.changed == ["Tweak.dylib"], "B7: only the tweak dylib changed", "\(r.changed)")
-        t.check(after.count == tweak.count && after[0x400...] == tweak[0x400...], "B7: rewrite touches the header only")
-        t.check(r.notes.isEmpty, "B7: ElleKit-as-CydiaSubstrate gets no old-substrate note", "\(r.notes)")
+                "tweaks: jailbreak substrate path rewritten to @rpath", "\(loads(a, "Tweak.dylib"))")
+        t.check(r.changed == ["Tweak.dylib"], "tweaks: only the tweak dylib changed", "\(r.changed)")
+        t.check(after.count == tweak.count && after[0x400...] == tweak[0x400...], "tweaks: rewrite touches the header only")
+        t.check(r.notes.isEmpty, "tweaks: ElleKit-as-CydiaSubstrate gets no old-substrate note", "\(r.notes)")
         let f = MachOEdit.read(a.appendingPathComponent("Tweak.dylib"))
-        t.check(f?.primary?.installName == "/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib", "B7: install name untouched")
+        t.check(f?.primary?.installName == "/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib", "tweaks: install name untouched")
     }
 
     // Rootless (/var/jb) libsubstrate maps to the bundled CydiaSubstrate framework; a root dylib gets @executable_path.
@@ -104,18 +104,18 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
                                       ellekitFW: synthMachO(filetype: MachOEdit.MH_DYLIB, id: TweakFixer.elleKitInstallName)])
         _ = try TweakFixer.run(app: a, remove: [])
         t.check(loads(a, "Tweak.dylib") == ["@rpath/CydiaSubstrate.framework/CydiaSubstrate", "@executable_path/Helper.dylib"],
-                "B7: rootless libsubstrate and a root dylib rewritten", "\(loads(a, "Tweak.dylib"))")
+                "tweaks: rootless libsubstrate and a root dylib rewritten", "\(loads(a, "Tweak.dylib"))")
     }
 
-    // MARK: B7 refusal: a non-weak jailbreak library the IPA lacks (instagram-pp's RocketLoader case).
+    // MARK: Refusal: a non-weak jailbreak library the IPA lacks.
     do {
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, id: "@rpath/RocketLoader.dylib", loads: [substrateJB])
         let a = try app("missing", ["Syn": synthMachO(loads: ["@executable_path/RocketLoader.dylib"]), "RocketLoader.dylib": tweak])
         let r = refusal { try TweakFixer.run(app: a, remove: []) }
-        t.check(r?.title == "This app needs a jailbreak", "B7: missing jailbreak library refused", "\(String(describing: r))")
+        t.check(r?.title == "This app needs a jailbreak", "tweaks: missing jailbreak library refused", "\(String(describing: r))")
         t.check(r?.reason.contains("RocketLoader needs CydiaSubstrate") == true && r?.reason.contains("\u{2014}") == false,
-                "B7: refusal names the tweak and the library", r?.reason ?? "")
-        t.check(bytes(a, "RocketLoader.dylib") == tweak, "B7: refused app left untouched")
+                "tweaks: refusal names the tweak and the library", r?.reason ?? "")
+        t.check(bytes(a, "RocketLoader.dylib") == tweak, "tweaks: refused app left untouched")
     }
 
     // Weak jailbreak loads, jailbreak loads in an extension and in removed bundles are fine.
@@ -125,26 +125,26 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let a = try app("weak", ["Syn": mainExe, "Tweak.dylib": tweak, "PlugIns/Share.appex/Share": ext,
                                   "PlugIns/Gone.appex/Gone": ext, "Frameworks/Unused.dylib": ext])
         let r = refusal { try TweakFixer.run(app: a, remove: ["PlugIns/Gone.appex"]) }
-        t.check(r == nil, "B7: weak, extension-only and unloaded jailbreak loads aren't refused", "\(String(describing: r))")
-        t.check(loads(a, "PlugIns/Share.appex/Share") == [substrateJB], "B7: extension code not rewritten")
+        t.check(r == nil, "tweaks: weak, extension-only and unloaded jailbreak loads aren't refused", "\(String(describing: r))")
+        t.check(loads(a, "PlugIns/Share.appex/Share") == [substrateJB], "tweaks: extension code not rewritten")
     }
 
-    // MARK: B7 LC_RPATH: an @rpath load into Frameworks with no rpath gets @executable_path/Frameworks.
+    // MARK: LC_RPATH: an @rpath load into Frameworks with no rpath gets @executable_path/Frameworks.
     do {
         let a = try app("rpath", ["Syn": synthMachO(loads: ["@rpath/Foo.framework/Foo"]),
                                    "Frameworks/Foo.framework/Foo": synthMachO(filetype: MachOEdit.MH_DYLIB, id: "@rpath/Foo.framework/Foo")])
         let r = try TweakFixer.run(app: a, remove: [])
-        t.check(MachOEdit.read(a.appendingPathComponent("Syn"))?.primary?.rpaths == ["@executable_path/Frameworks"], "B7: rpath added", "\(r.log)")
+        t.check(MachOEdit.read(a.appendingPathComponent("Syn"))?.primary?.rpaths == ["@executable_path/Frameworks"], "tweaks: rpath added", "\(r.log)")
         let b = try app("rpath-ok", ["Syn": synthMachO(loads: ["@rpath/Foo.framework/Foo"], rpaths: ["@loader_path/Frameworks"]),
                                       "Frameworks/Foo.framework/Foo": synthMachO(filetype: MachOEdit.MH_DYLIB)])
         let r2 = try TweakFixer.run(app: b, remove: [])
-        t.check(r2.changed.isEmpty, "B7: @loader_path/Frameworks rpath already resolves, nothing added", "\(r2.changed)")
+        t.check(r2.changed.isEmpty, "tweaks: @loader_path/Frameworks rpath already resolves, nothing added", "\(r2.changed)")
         let c = try app("swiftlibs", ["Syn": synthMachO(loads: ["@rpath/libswiftCore.dylib"], rpaths: ["/usr/lib/swift"])])
         let r3 = try TweakFixer.run(app: c, remove: [])
-        t.check(r3.log.isEmpty && r3.changed.isEmpty, "B7: OS Swift libraries aren't flagged", "\(r3.log)")
+        t.check(r3.log.isEmpty && r3.changed.isEmpty, "tweaks: OS Swift libraries aren't flagged", "\(r3.log)")
     }
 
-    // MARK: B7 free space: no room refuses by name; non-zero bytes in the gap don't count as room.
+    // MARK: Free space: no room refuses by name; non-zero bytes in the gap don't count as room.
     do {
         // /usr/lib/libsubstrate.dylib (56-byte command) to @rpath/CydiaSubstrate.framework/CydiaSubstrate (72) grows
         // by 16 bytes; 16 more stay free for the signature.
@@ -153,22 +153,22 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let a = try app("tight", ["Syn": mainExe, "Tweak.dylib": tight,
                                    ellekitFW: synthMachO(filetype: MachOEdit.MH_DYLIB, id: TweakFixer.elleKitInstallName)])
         let r = refusal { try TweakFixer.run(app: a, remove: []) }
-        t.check(r?.reason.contains("Tweak.dylib") == true && r?.reason.contains("no room") == true, "B7: full header refused by name", r?.reason ?? "nil")
-        t.check(bytes(a, "Tweak.dylib") == tight, "B7: full header left untouched")
+        t.check(r?.reason.contains("Tweak.dylib") == true && r?.reason.contains("no room") == true, "tweaks: full header refused by name", r?.reason ?? "nil")
+        t.check(bytes(a, "Tweak.dylib") == tight, "tweaks: full header left untouched")
         let fits = synthMachO(filetype: MachOEdit.MH_DYLIB, lcPad: 32, loads: [short])
         let b = try app("fits", ["Syn": mainExe, "Tweak.dylib": fits,
                                   ellekitFW: synthMachO(filetype: MachOEdit.MH_DYLIB, id: TweakFixer.elleKitInstallName)])
-        t.check(refusal { try TweakFixer.run(app: b, remove: []) } == nil, "B7: exactly enough room (16 + 16) fits")
-        t.check(MachOEdit.read(b.appendingPathComponent("Tweak.dylib"))?.primary?.free == 0, "B7: 16 bytes still free for LC_CODE_SIGNATURE")
+        t.check(refusal { try TweakFixer.run(app: b, remove: []) } == nil, "tweaks: exactly enough room (16 + 16) fits")
+        t.check(MachOEdit.read(b.appendingPathComponent("Tweak.dylib"))?.primary?.free == 0, "tweaks: 16 bytes still free for LC_CODE_SIGNATURE")
         var dirty = synthMachO(filetype: MachOEdit.MH_DYLIB, lcPad: 0x200, loads: [short])
         let tableEnd = 32 + Int(MachOEdit.u32(dirty, 20))
         dirty[tableEnd + 4] = 0xAA
         let c = try app("dirtygap", ["Syn": mainExe, "Tweak.dylib": dirty,
                                       ellekitFW: synthMachO(filetype: MachOEdit.MH_DYLIB, id: TweakFixer.elleKitInstallName)])
-        t.check(refusal { try TweakFixer.run(app: c, remove: []) } != nil, "B7: data in the gap isn't free space")
+        t.check(refusal { try TweakFixer.run(app: c, remove: []) } != nil, "tweaks: data in the gap isn't free space")
     }
 
-    // MARK: B7 arm64e.old: fat arm64e slices get the pointer-auth ABI bit, in the fat entry and the slice.
+    // MARK: arm64e.old: fat arm64e slices get the pointer-auth ABI bit, in the fat entry and the slice.
     do {
         let fat = synthFat([synthMachO(filetype: MachOEdit.MH_DYLIB), synthMachO(filetype: MachOEdit.MH_DYLIB, sub: 2)])
         let thinE = synthMachO(filetype: MachOEdit.MH_DYLIB, sub: 2)
@@ -178,34 +178,34 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let after = bytes(a, "Tweak.dylib")
         let slice = Int(MachOEdit.u32be(after, 8 + 20 + 8))
         t.check(MachOEdit.u32be(after, 8 + 20 + 4) == 0x8000_0002 && MachOEdit.u32(after, slice + 8) == 0x8000_0002,
-                "B7: arm64e.old fixed in fat entry and slice header")
-        t.check(MachOEdit.u32be(after, 8 + 4) == 0 && after.count == fat.count, "B7: arm64 slice untouched")
+                "tweaks: arm64e.old fixed in fat entry and slice header")
+        t.check(MachOEdit.u32be(after, 8 + 4) == 0 && after.count == fat.count, "tweaks: arm64 slice untouched")
         var diff = 0
         for i in 0..<fat.count where fat[i] != after[i] { diff += 1 }
-        t.check(diff == 2, "B7: arm64e.old changes exactly two bytes", "\(diff)")
-        t.check(r.changed == ["Tweak.dylib"], "B7: thin arm64e and current-ABI arm64e untouched", "\(r.changed)")
+        t.check(diff == 2, "tweaks: arm64e.old changes exactly two bytes", "\(diff)")
+        t.check(r.changed == ["Tweak.dylib"], "tweaks: thin arm64e and current-ABI arm64e untouched", "\(r.changed)")
     }
 
-    // MARK: B7 old substrate: a note without ElleKit, a swap with it.
+    // MARK: Old substrate: a note without ElleKit, a swap with it.
     do {
         let saurik = synthMachO(filetype: MachOEdit.MH_DYLIB, id: substrateJB, loads: ["/usr/lib/libSystem.B.dylib"])
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, loads: ["@rpath/CydiaSubstrate.framework/CydiaSubstrate"])
         let a = try app("saurik", ["Syn": mainExe, "Tweak.dylib": tweak, ellekitFW: saurik])
         let r = try TweakFixer.run(app: a, remove: [])
         t.check(r.notes.count == 1 && r.notes[0].contains("old version of Cydia Substrate") && !r.notes[0].contains("\u{2014}"),
-                "B7: original Cydia Substrate gets a calm note", "\(r.notes)")
+                "tweaks: original Cydia Substrate gets a calm note", "\(r.notes)")
         let elle = root.appendingPathComponent("ellekit.dylib")
         try Data(synthMachO(filetype: MachOEdit.MH_DYLIB, id: "/usr/lib/libellekit.dylib", textSize: 0x8000)).write(to: elle)
         let b = try app("swap", ["Syn": mainExe, "Tweak.dylib": tweak, ellekitFW: saurik])
         let r2 = try TweakFixer.run(app: b, remove: [], elleKit: elle)
         let swapped = MachOEdit.read(b.appendingPathComponent(ellekitFW))
         t.check(r2.notes.isEmpty && swapped?.primary?.installName == TweakFixer.elleKitInstallName && bytes(b, ellekitFW).count == 0x8100,
-                "B7: ElleKit swapped in with an @rpath install name", "\(r2.log)")
+                "tweaks: ElleKit swapped in with an @rpath install name", "\(r2.log)")
         let c = try app("unloaded", ["Syn": mainExe, ellekitFW: saurik])
-        t.check(try TweakFixer.run(app: c, remove: []).notes.isEmpty, "B7: an unloaded old substrate gets no note")
+        t.check(try TweakFixer.run(app: c, remove: []).notes.isEmpty, "tweaks: an unloaded old substrate gets no note")
     }
 
-    // MARK: B7 ElleKit added: a tweak needs Cydia Substrate and the IPA lacks it.
+    // MARK: ElleKit added: a tweak needs Cydia Substrate and the IPA lacks it.
     let elleSynth = root.appendingPathComponent("ellekit-synth.dylib")
     try Data(synthMachO(filetype: MachOEdit.MH_DYLIB, id: "/usr/local/lib/libellekit.dylib", loads: ["/usr/lib/libSystem.B.dylib"],
                         rpaths: ["/usr/lib/swift"], textSize: 0x8000)).write(to: elleSynth)
@@ -214,28 +214,28 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] } ?? [:]
     }
     do {
-        // instagram-pp's RocketLoader: refused before, now ElleKit goes in and the load points at it.
+        // A RocketLoader-style tweak: ElleKit goes in and the load points at it.
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, id: "@rpath/RocketLoader.dylib", loads: [substrateJB])
         let a = try app("add", ["Syn": synthMachO(loads: ["@executable_path/RocketLoader.dylib"]), "RocketLoader.dylib": tweak])
         let r = try TweakFixer.run(app: a, remove: [], elleKit: elleSynth)
         let added = MachOEdit.read(a.appendingPathComponent(ellekitFW))
         t.check(added?.primary?.installName == TweakFixer.elleKitInstallName && bytes(a, ellekitFW).count == 0x8100,
-                "B7 ElleKit: added as Frameworks/CydiaSubstrate.framework with an @rpath install name", "\(r.log)")
-        t.check(loads(a, "RocketLoader.dylib") == [TweakFixer.elleKitInstallName], "B7 ElleKit: missing substrate load rewritten",
+                "ElleKit: added as Frameworks/CydiaSubstrate.framework with an @rpath install name", "\(r.log)")
+        t.check(loads(a, "RocketLoader.dylib") == [TweakFixer.elleKitInstallName], "ElleKit: missing substrate load rewritten",
                 "\(loads(a, "RocketLoader.dylib"))")
         t.check(MachOEdit.read(a.appendingPathComponent("Syn"))?.primary?.rpaths == ["@executable_path/Frameworks"],
-                "B7 ElleKit: rpath to Frameworks added to the executable")
+                "ElleKit: rpath to Frameworks added to the executable")
         let info = plist(a, "Frameworks/CydiaSubstrate.framework/Info.plist")
         t.check(info["CFBundleExecutable"] as? String == "CydiaSubstrate" && !(info["CFBundleIdentifier"] as? String ?? "").isEmpty
                 && info["CFBundlePackageType"] as? String == "FMWK" && info["CFBundleVersion"] != nil,
-                "B7 ElleKit: the added framework has an Info.plist zsign can sign", "\(info)")
-        t.check(r.notes == [TweakFixer.elleKitNote] && !r.notes[0].contains("\u{2014}"), "B7 ElleKit: one calm note", "\(r.notes)")
-        t.check(Set(r.changed) == ["RocketLoader.dylib", "Syn", ellekitFW], "B7 ElleKit: changed lists the fixes", "\(r.changed)")
-        t.check(bytes(a, "RocketLoader.dylib")[0x400...] == tweak[0x400...], "B7 ElleKit: tweak rewrite touches the header only")
+                "ElleKit: the added framework has an Info.plist zsign can sign", "\(info)")
+        t.check(r.notes == [TweakFixer.elleKitNote] && !r.notes[0].contains("\u{2014}"), "ElleKit: one calm note", "\(r.notes)")
+        t.check(Set(r.changed) == ["RocketLoader.dylib", "Syn", ellekitFW], "ElleKit: changed lists the fixes", "\(r.changed)")
+        t.check(bytes(a, "RocketLoader.dylib")[0x400...] == tweak[0x400...], "ElleKit: tweak rewrite touches the header only")
         let again = try TweakFixer.run(app: a, remove: [], elleKit: elleSynth)
-        t.check(again.changed.isEmpty && again.notes.isEmpty, "B7 ElleKit: a second run changes nothing", "\(again.changed) \(again.notes)")
+        t.check(again.changed.isEmpty && again.notes.isEmpty, "ElleKit: a second run changes nothing", "\(again.changed) \(again.notes)")
         t.check((try fm.contentsOfDirectory(atPath: a.appendingPathComponent("Frameworks/CydiaSubstrate.framework").path)).sorted()
-                    == ["CydiaSubstrate", "Info.plist"], "B7 ElleKit: no temporary files left")
+                    == ["CydiaSubstrate", "Info.plist"], "ElleKit: no temporary files left")
     }
     do {
         // Every name: rootless libsubstrate, the bare /usr/lib one, an @rpath framework load and an @executable_path
@@ -248,9 +248,9 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let r = try TweakFixer.run(app: a, remove: [], elleKit: elleSynth)
         t.check(loads(a, "One.dylib") == [TweakFixer.elleKitInstallName, "/usr/lib/libobjc.A.dylib"]
                 && loads(a, "Frameworks/Two.dylib") == Array(repeating: TweakFixer.elleKitInstallName, count: 3),
-                "B7 ElleKit: every substrate name points at the added framework", "\(loads(a, "One.dylib")) \(loads(a, "Frameworks/Two.dylib"))")
+                "ElleKit: every substrate name points at the added framework", "\(loads(a, "One.dylib")) \(loads(a, "Frameworks/Two.dylib"))")
         t.check(MachOEdit.read(a.appendingPathComponent("Syn"))?.primary?.rpaths == ["@loader_path/Frameworks"] && !r.changed.contains("Syn"),
-                "B7 ElleKit: an rpath already reaching Frameworks is enough", "\(r.log)")
+                "ElleKit: an rpath already reaching Frameworks is enough", "\(r.log)")
     }
     do {
         // Weak substrate loads get it too (a hook through a missing weak symbol crashes anyway); extensions don't.
@@ -259,12 +259,12 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let r = try TweakFixer.run(app: a, remove: [], elleKit: elleSynth)
         t.check(fm.fileExists(atPath: a.appendingPathComponent(ellekitFW).path) && loads(a, "Tweak.dylib") == [TweakFixer.elleKitInstallName]
                 && MachOEdit.read(a.appendingPathComponent("Tweak.dylib"))?.primary?.loads.first?.weak == true,
-                "B7 ElleKit: weak substrate load rewritten, still weak", "\(r.log)")
+                "ElleKit: weak substrate load rewritten, still weak", "\(r.log)")
         let b = try app("add-ext", ["Syn": mainExe, "Tweak.dylib": synthMachO(filetype: MachOEdit.MH_DYLIB),
                                      "PlugIns/Share.appex/Share": synthMachO(loads: [substrateJB])])
         let r2 = try TweakFixer.run(app: b, remove: [], elleKit: elleSynth)
         t.check(r2.changed.isEmpty && !fm.fileExists(atPath: b.appendingPathComponent("Frameworks").path),
-                "B7 ElleKit: extension-only substrate loads add nothing", "\(r2.changed)")
+                "ElleKit: extension-only substrate loads add nothing", "\(r2.changed)")
     }
     do {
         // Another jailbreak library missing next to substrate: still refused, nothing added or rewritten.
@@ -273,21 +273,21 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let r = refusal { try TweakFixer.run(app: a, remove: [], elleKit: elleSynth) }
         t.check(r?.title == "This app needs a jailbreak" && r?.reason.contains("Tweak needs librocketbootstrap") == true
                 && r?.detail.contains("CydiaSubstrate") == false,
-                "B7 ElleKit: a missing non-substrate library is still refused", "\(String(describing: r))")
+                "ElleKit: a missing non-substrate library is still refused", "\(String(describing: r))")
         t.check(bytes(a, "Tweak.dylib") == tweak && !fm.fileExists(atPath: a.appendingPathComponent("Frameworks").path),
-                "B7 ElleKit: refused app left untouched, no ElleKit added")
+                "ElleKit: refused app left untouched, no ElleKit added")
         // No ElleKit to add: missing substrate is refused as before.
         let b = try app("add-none", ["Syn": synthMachO(loads: ["@executable_path/Tweak.dylib"]),
                                       "Tweak.dylib": synthMachO(filetype: MachOEdit.MH_DYLIB, loads: [substrateJB])])
         let r2 = refusal { try TweakFixer.run(app: b, remove: [], elleKit: nil) }
-        t.check(r2?.reason.contains("Tweak needs CydiaSubstrate") == true, "B7 ElleKit: without ElleKit, missing substrate refused", r2?.reason ?? "nil")
+        t.check(r2?.reason.contains("Tweak needs CydiaSubstrate") == true, "ElleKit: without ElleKit, missing substrate refused", r2?.reason ?? "nil")
         // A tweak header with no room for the longer path: refused by name, nothing added.
         let tight = synthMachO(filetype: MachOEdit.MH_DYLIB, lcPad: 16, loads: ["/usr/lib/libsubstrate.dylib"])
         let c = try app("add-tight", ["Syn": mainExe, "Tweak.dylib": tight])
         let r3 = refusal { try TweakFixer.run(app: c, remove: [], elleKit: elleSynth) }
         t.check(r3?.reason.contains("no room") == true && bytes(c, "Tweak.dylib") == tight
                 && !fm.fileExists(atPath: c.appendingPathComponent("Frameworks").path),
-                "B7 ElleKit: no room refused before anything is added", r3?.reason ?? "nil")
+                "ElleKit: no room refused before anything is added", r3?.reason ?? "nil")
     }
     do {
         // The original libsubstrate.dylib bundled next to the tweak is swapped too, named by where it sits.
@@ -298,7 +298,7 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         t.check(loads(a, "Tweak.dylib") == ["@executable_path/libsubstrate.dylib"]
                 && MachOEdit.read(a.appendingPathComponent("libsubstrate.dylib"))?.primary?.installName == "@executable_path/libsubstrate.dylib"
                 && bytes(a, "libsubstrate.dylib").count == 0x8100 && r.notes.isEmpty && !fm.fileExists(atPath: a.appendingPathComponent("Frameworks").path),
-                "B7 ElleKit: a bundled original libsubstrate.dylib swapped in place", "\(r.log)")
+                "ElleKit: a bundled original libsubstrate.dylib swapped in place", "\(r.log)")
     }
     do {
         // The ElleKit build FastSign ships (scripts/third-party.sh pins it): fat arm64 + arm64e, system loads only,
@@ -308,12 +308,12 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let real = repo.appendingPathComponent("FastSign/Sources/FastSign/ElleKit/CydiaSubstrate")
         let f = MachOEdit.read(real)
         t.check(f?.slices.count == 2 && f?.slices.contains { $0.isArm64 && !$0.isArm64e } == true && f?.slices.contains { $0.isArm64e } == true,
-                "B7 ElleKit: shipped build is fat arm64 + arm64e", real.path)
+                "ElleKit: shipped build is fat arm64 + arm64e", real.path)
         let systemOnly = f?.slices.allSatisfy { s in
             s.loads.allSatisfy { l in l.name.hasPrefix("/usr/lib/") || l.name.hasPrefix("/System/Library/") || l.name.hasPrefix("@rpath/libswift") }
                 && s.loads.allSatisfy { TweakFixer.jailbreakPath($0.name) == nil }
         } == true
-        t.check(systemOnly, "B7 ElleKit: shipped build loads only system libraries", "\(f?.primary?.loads.map(\.name) ?? [])")
+        t.check(systemOnly, "ElleKit: shipped build loads only system libraries", "\(f?.primary?.loads.map(\.name) ?? [])")
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, loads: ["/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"])
         let a = try app("add-real", ["Syn": mainExe, "Tweak.dylib": tweak])
         let r = try TweakFixer.run(app: a, remove: [], elleKit: real)
@@ -329,10 +329,10 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         } else { diff = -1 }
         t.check(added?.slices.count == 2 && added?.slices.allSatisfy { $0.installName == TweakFixer.elleKitInstallName } == true
                 && diff == 0 && r.notes == [TweakFixer.elleKitNote],
-                "B7 ElleKit: shipped build added with the @rpath name in both slices, code untouched", "diff \(diff) \(r.log)")
+                "ElleKit: shipped build added with the @rpath name in both slices, code untouched", "diff \(diff) \(r.log)")
     }
 
-    // MARK: B7 determinism: the same input gives the same bytes.
+    // MARK: Determinism: the same input gives the same bytes.
     do {
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, loads: [substrateJB, "/var/jb/usr/lib/libsubstrate.dylib"])
         let fat = synthFat([synthMachO(filetype: MachOEdit.MH_DYLIB), synthMachO(filetype: MachOEdit.MH_DYLIB, sub: 2)])
@@ -340,9 +340,9 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
                      "Frameworks/F.dylib": fat, ellekitFW: synthMachO(filetype: MachOEdit.MH_DYLIB, id: TweakFixer.elleKitInstallName)]
         let a = try app("det1", files), b = try app("det2", files)
         let ra = try TweakFixer.run(app: a, remove: []), rb = try TweakFixer.run(app: b, remove: [])
-        t.check(ra.log == rb.log && files.keys.allSatisfy { bytes(a, $0) == bytes(b, $0) }, "B7: deterministic output")
+        t.check(ra.log == rb.log && files.keys.allSatisfy { bytes(a, $0) == bytes(b, $0) }, "tweaks: deterministic output")
         let again = try TweakFixer.run(app: a, remove: [])
-        t.check(again.changed.isEmpty, "B7: a second run changes nothing", "\(again.changed)")
+        t.check(again.changed.isEmpty, "tweaks: a second run changes nothing", "\(again.changed)")
     }
 
     // Garbage that looks like Mach-O is left alone, never crashes.
@@ -352,10 +352,10 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let a = try app("junk", ["Syn": mainExe, "Tweak.dylib": junk, "Short.dylib": [0xCF, 0xFA, 0xED, 0xFE],
                                   "FakeFat.dylib": MachOEdit.be(0xCAFE_BABE) + MachOEdit.be(2) + [UInt8](repeating: 0xFF, count: 64)])
         let r = refusal { try TweakFixer.run(app: a, remove: []) }
-        t.check(r == nil && bytes(a, "Tweak.dylib") == junk, "B7: unparseable Mach-Os skipped untouched")
+        t.check(r == nil && bytes(a, "Tweak.dylib") == junk, "tweaks: unparseable Mach-Os skipped untouched")
     }
 
-    // MARK: B13/B14 bundle hygiene: removed and listed, or refused, before zsign sees them.
+    // MARK: Bundle hygiene: removed and listed, or refused, before zsign sees them.
     do {
         func info(_ exe: String?, _ extra: [String: Any] = [:]) -> [UInt8] {
             var d: [String: Any] = ["CFBundleIdentifier": "com.fastsign.syn.x"]
@@ -379,25 +379,25 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let r = try BundleHygiene.clean(app: a)
         let gone = ["PlugIns/Empty.appex", "PlugIns/NoPlist.appex", "Syn.app.dSYM", "Watch/W.app",
                     "Frameworks/Script.framework", "Frameworks/Zero.framework"]
-        t.check(r.removed.sorted() == gone.sorted(), "B13/B14: dSYM, plist-less and empty bundles removed", "\(r.removed)")
-        t.check(gone.allSatisfy { !fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "B13/B14: removed from disk")
+        t.check(r.removed.sorted() == gone.sorted(), "hygiene: dSYM, plist-less and empty bundles removed", "\(r.removed)")
+        t.check(gone.allSatisfy { !fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "hygiene: removed from disk")
         t.check(["PlugIns/Good.appex/Good", "Frameworks/Ok.framework/Ok", "Frameworks/Res.framework/Assets.car"].allSatisfy {
-            fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "B13/B14: good and resource-only bundles kept")
+            fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "hygiene: good and resource-only bundles kept")
         t.check(r.notes.count == 5 && r.notes.allSatisfy { $0.hasPrefix("Removed ") && !$0.contains("\u{2014}") },
-                "B13/B14: every removal the user should know about is listed", "\(r.notes)")
-        t.check(r.notes.contains { $0.contains("NoPlist.appex") && $0.contains("no Info.plist") }, "B14: plist-less extension named")
+                "hygiene: every removal the user should know about is listed", "\(r.notes)")
+        t.check(r.notes.contains { $0.contains("NoPlist.appex") && $0.contains("no Info.plist") }, "hygiene: plist-less extension named")
 
         let b = try app("hygiene-main", ["Syn": []])
         let rb: BundleHygiene.Refusal?
         do { _ = try BundleHygiene.clean(app: b); rb = nil } catch let e as BundleHygiene.Refusal { rb = e }
-        t.check(rb?.title == "This app is damaged" && rb?.reason.contains("main code file") == true, "B13: empty main executable refused", "\(String(describing: rb))")
+        t.check(rb?.title == "This app is damaged" && rb?.reason.contains("main code file") == true, "hygiene: empty main executable refused", "\(String(describing: rb))")
         let c = try app("hygiene-fw", ["Syn": mainExe, "Frameworks/Bare.framework/Bare": dylib])
         let rc: BundleHygiene.Refusal?
         do { _ = try BundleHygiene.clean(app: c); rc = nil } catch let e as BundleHygiene.Refusal { rc = e }
-        t.check(rc?.reason.contains("Bare.framework") == true && rc?.reason.contains("no Info.plist") == true, "B14: framework code without Info.plist refused by name", "\(String(describing: rc))")
+        t.check(rc?.reason.contains("Bare.framework") == true && rc?.reason.contains("no Info.plist") == true, "hygiene: framework code without Info.plist refused by name", "\(String(describing: rc))")
     }
 
-    // MARK: B24: nested bundles get the main app's version keys and a name; binary plists stay binary.
+    // MARK: Nested bundles get the main app's version keys and a name; binary plists stay binary.
     do {
         let mainInfo: [String: Any] = ["CFBundleIdentifier": "com.fastsign.syn", "CFBundleExecutable": "Syn",
                                        "CFBundleVersion": "42", "CFBundleShortVersionString": "4.2"]
@@ -411,14 +411,14 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let log = try BundleHygiene.fillVersions(app: a, remove: ["PlugIns/Gone.appex"])
         let share = try readPlist(a.appendingPathComponent("PlugIns/Share.appex/Info.plist"))
         t.check(share.dict["CFBundleVersion"] as? String == "42" && share.dict["CFBundleShortVersionString"] as? String == "4.2"
-                && share.dict["CFBundleName"] as? String == "Share" && share.binary, "B24: missing keys filled, binary kept", "\(share.dict)")
+                && share.dict["CFBundleName"] as? String == "Share" && share.binary, "nested plists: missing keys filled, binary kept", "\(share.dict)")
         let kept = try readPlist(a.appendingPathComponent("PlugIns/Kept.appex/Info.plist"))
         t.check(kept.dict["CFBundleVersion"] as? String == "7" && kept.dict["CFBundleShortVersionString"] as? String == "4.2",
-                "B24: existing CFBundleVersion kept", "\(kept.dict)")
-        t.check(try readPlist(a.appendingPathComponent("PlugIns/Gone.appex/Info.plist")).dict.count == 1, "B24: removed bundles untouched")
-        t.check(log.count == 2, "B24: one log line per changed bundle", "\(log)")
+                "nested plists: existing CFBundleVersion kept", "\(kept.dict)")
+        t.check(try readPlist(a.appendingPathComponent("PlugIns/Gone.appex/Info.plist")).dict.count == 1, "nested plists: removed bundles untouched")
+        t.check(log.count == 2, "nested plists: one log line per changed bundle", "\(log)")
         let again = try BundleHygiene.fillVersions(app: a, remove: [])
-        t.check(again.count == 1 && again[0].contains("Gone.appex"), "B24: idempotent", "\(again)")
+        t.check(again.count == 1 && again[0].contains("Gone.appex"), "nested plists: idempotent", "\(again)")
     }
     try? fm.removeItem(at: root)
 }

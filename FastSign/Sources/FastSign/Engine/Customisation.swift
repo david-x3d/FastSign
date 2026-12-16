@@ -1,22 +1,22 @@
 import Foundation
 
-// Customise and Install a Copy (F21, I2, I4-I9): the engine pieces that need no UI. Pure where possible, so
-// tools/engine-linux checks them without a certificate.
+// Customise and Install a Copy: the engine pieces that need no UI. Pure where possible, so tools/engine-linux checks
+// them without a certificate.
 
 /// Bundle ID and version rules for the Customise editor.
 enum CustomiseRules {
     /// Apple's rule for CFBundleIdentifier: letters, numbers, hyphens and dots, at least two parts, no empty part.
-    static func isValidBundleID(_ s: String) -> Bool {
-        guard !s.isEmpty, s.count <= 155, !s.hasPrefix("."), !s.hasSuffix("."), !s.contains("..") else { return false }
-        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+    static func isValidBundleID(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 155, !id.hasPrefix("."), !id.hasSuffix("."), !id.contains("..") else { return false }
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count >= 2 else { return false }
-        return s.unicodeScalars.allSatisfy { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "-" || $0 == "." }
+        return id.unicodeScalars.allSatisfy { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "-" || $0 == "." }
     }
 
     /// CFBundleShortVersionString: one to four dot-separated numbers ("21.50.4").
-    static func isValidVersion(_ s: String) -> Bool {
-        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
-        guard (1...4).contains(parts.count), s.count <= 24 else { return false }
+    static func isValidVersion(_ version: String) -> Bool {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...4).contains(parts.count), version.count <= 24 else { return false }
         return parts.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }
     }
 }
@@ -65,10 +65,9 @@ enum CustomIcon {
     }
 }
 
-/// I2: which of the profile's App Groups each app owns, per team, persistent. Before this, groups mapped by index,
-/// so every app's first group became the profile's `group.<hash>.1` and two apps (or an app and its copy) shared
-/// one container. Now each final bundle ID keeps the groups it was given, a new app takes free ones, and a copy is
-/// never handed its original's.
+/// Which of the profile's App Groups each app owns, per team, persistent, so two apps (or an app and its copy) never
+/// end up sharing a container by accident. Each final bundle ID keeps the groups it was given, a new app takes free
+/// ones, and a copy is never handed its original's.
 struct AppGroupLedger: Codable, Equatable, Sendable {
     /// team -> final bundle ID (lower-cased) -> the app's own group -> the profile group it was given.
     var teams: [String: [String: [String: String]]] = [:]
@@ -92,11 +91,11 @@ struct AppGroupLedger: Codable, Equatable, Sendable {
 
     /// Who owns each profile group on this team.
     func owners(team: String) -> [String: String] {
-        var out: [String: String] = [:]
+        var owners: [String: String] = [:]
         for (bundle, map) in (teams[team] ?? [:]).sorted(by: { $0.key < $1.key }) {
-            for g in map.values where out[g] == nil { out[g] = bundle }
+            for group in map.values where owners[group] == nil { owners[group] = bundle }
         }
-        return out
+        return owners
     }
 
     struct Allocation: Equatable {
@@ -114,53 +113,54 @@ struct AppGroupLedger: Codable, Equatable, Sendable {
     /// - when none is free, the least shared group not owned by the copy's original, with a note; else dropped.
     mutating func allocate(appGroups: [String], profileGroups: [String], team: String, finalID: String,
                            originalID: String) -> Allocation {
-        var a = Allocation()
-        let me = finalID.lowercased(), original = originalID.lowercased()
+        var result = Allocation()
+        let app = finalID.lowercased(), original = originalID.lowercased()
         let explicit = profileGroups.filter { !$0.contains("*") }
         let patterns = profileGroups.filter { $0.contains("*") }
-        var mine = (teams[team]?[me] ?? [:]).filter { explicit.contains($0.value) }
+        var mine = (teams[team]?[app] ?? [:]).filter { explicit.contains($0.value) }
         var owners = owners(team: team)
-        for (k, v) in owners where v == me && !mine.values.contains(k) { owners[k] = nil }
+        for (group, owner) in owners where owner == app && !mine.values.contains(group) { owners[group] = nil }
         var used = Set<String>()
-        for g in Set(appGroups).sorted() {
-            if explicit.contains(g) || patterns.contains(where: { Entitlements.matches(pattern: $0, value: g) }) {
-                a.map[g] = g
+        for group in Set(appGroups).sorted() {
+            if explicit.contains(group) || patterns.contains(where: { Entitlements.matches(pattern: $0, value: group) }) {
+                result.map[group] = group
                 continue
             }
-            if let had = mine[g], !used.contains(had) {
-                a.map[g] = had
+            if let had = mine[group], !used.contains(had) {
+                result.map[group] = had
                 used.insert(had)
-                a.log.append("App Group \(g) -> \(had) (kept).")
+                result.log.append("App Group \(group) -> \(had) (kept).")
                 continue
             }
             if let free = explicit.first(where: { owners[$0] == nil && !used.contains($0) }) {
-                a.map[g] = free
-                mine[g] = free
-                owners[free] = me
+                result.map[group] = free
+                mine[group] = free
+                owners[free] = app
                 used.insert(free)
-                a.log.append("App Group \(g) -> \(free).")
+                result.log.append("App Group \(group) -> \(free).")
                 continue
             }
             // Out of groups: share the least shared one, never the copy's original's.
             let counts = Dictionary(grouping: (teams[team] ?? [:]).flatMap { $0.value.values }, by: { $0 }).mapValues(\.count)
-            let candidates = explicit.filter { !used.contains($0) && owners[$0] != original && owners[$0] != me }
-            if let pick = candidates.min(by: { (counts[$0] ?? 0, explicit.firstIndex(of: $0)!) < (counts[$1] ?? 0, explicit.firstIndex(of: $1)!) }) {
-                a.map[g] = pick
-                mine[g] = pick
+            let candidates = explicit.filter { !used.contains($0) && owners[$0] != original && owners[$0] != app }
+            let rank = { (group: String) in (counts[group] ?? 0, explicit.firstIndex(of: group)!) }
+            if let pick = candidates.min(by: { rank($0) < rank($1) }) {
+                result.map[group] = pick
+                mine[group] = pick
                 used.insert(pick)
-                if let other = owners[pick], !a.sharesWith.contains(other) { a.sharesWith.append(other) }
-                a.log.append("App Group \(g) -> \(pick), shared with \(owners[pick] ?? "another app"): the profile has no free group.")
+                if let other = owners[pick], !result.sharesWith.contains(other) { result.sharesWith.append(other) }
+                result.log.append("App Group \(group) -> \(pick), shared with \(owners[pick] ?? "another app"): the profile has no free group.")
             } else {
-                a.dropped.append(g)
-                a.log.append("Dropped App Group \(g): the profile has no group left for it.")
+                result.dropped.append(group)
+                result.log.append("Dropped App Group \(group): the profile has no group left for it.")
             }
         }
-        if !mine.isEmpty { teams[team, default: [:]][me] = mine }
-        return a
+        if !mine.isEmpty { teams[team, default: [:]][app] = mine }
+        return result
     }
 }
 
-/// I8: the localised names. Every `*.lproj/InfoPlist.strings` (and an `InfoPlist.loctable`) that names the app gets
+/// The localised names. Every `*.lproj/InfoPlist.strings` (and an `InfoPlist.loctable`) that names the app gets
 /// CFBundleDisplayName set to the new name, in its own format, so non-English phones show the rename too.
 enum LocalizedNames {
     @discardableResult
@@ -176,13 +176,13 @@ enum LocalizedNames {
         }
         let table = app.appendingPathComponent("InfoPlist.loctable")
         if fm.fileExists(atPath: table.path) {
-            try InfoPlistEditor.edit(table, file: "InfoPlist.loctable") { d in
+            try InfoPlistEditor.edit(table, file: "InfoPlist.loctable") { languages in
                 var changed = false
-                for (lang, v) in d {
-                    guard var strings = v as? [String: Any], strings["CFBundleDisplayName"] != nil || strings["CFBundleName"] != nil,
+                for (lang, value) in languages {
+                    guard var strings = value as? [String: Any], strings["CFBundleDisplayName"] != nil || strings["CFBundleName"] != nil,
                           strings["CFBundleDisplayName"] as? String != name else { continue }
                     strings["CFBundleDisplayName"] = name
-                    d[lang] = strings
+                    languages[lang] = strings
                     changed = true
                 }
                 if changed { log.append("InfoPlist.loctable: CFBundleDisplayName -> \(name)") }
@@ -223,15 +223,15 @@ enum LocalizedNames {
     }
 
     /// `"key" = "value";` lines, keys sorted, quotes, backslashes and newlines escaped.
-    static func text(_ d: [String: String], utf16: Bool) -> Data {
-        func q(_ s: String) -> String {
-            "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    static func text(_ strings: [String: String], utf16: Bool) -> Data {
+        func quoted(_ text: String) -> String {
+            "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 .replacingOccurrences(of: "\n", with: "\\n") + "\""
         }
-        let body = d.keys.sorted().map { "\(q($0)) = \(q(d[$0]!));" }.joined(separator: "\n") + "\n"
+        let body = strings.keys.sorted().map { "\(quoted($0)) = \(quoted(strings[$0]!));" }.joined(separator: "\n") + "\n"
         guard utf16 else { return Data(body.utf8) }
         var out = Data([0xFF, 0xFE])
-        for u in body.utf16 { out.append(UInt8(u & 0xFF)); out.append(UInt8(u >> 8)) }
+        for unit in body.utf16 { out.append(UInt8(unit & 0xFF)); out.append(UInt8(unit >> 8)) }
         return out
     }
 }

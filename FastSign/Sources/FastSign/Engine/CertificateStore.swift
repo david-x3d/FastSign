@@ -7,6 +7,8 @@ import Security
 struct CertificateStore: Sendable {
     let root: URL
 
+    private static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+
     static let shared: CertificateStore = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return CertificateStore(root: base.appendingPathComponent("FastSign/Certificates", isDirectory: true))
@@ -26,40 +28,39 @@ struct CertificateStore: Sendable {
     func loadAll() -> [Certificate] {
         let fm = FileManager.default
         guard let ids = try? fm.contentsOfDirectory(atPath: root.path) else { return [] }
-        let dec = JSONDecoder()
+        let decoder = JSONDecoder()
         return ids.compactMap { id in
             guard let data = try? Data(contentsOf: paths(id).meta) else { return nil }
-            return try? dec.decode(Certificate.self, from: data)
+            return try? decoder.decode(Certificate.self, from: data)
         }.sorted { $0.expires > $1.expires }
     }
 
     func save(_ cert: Certificate, p12: Data, profile: Data, leaf: Data, issuer: Data?, password: String) throws {
         let fm = FileManager.default
-        let p = paths(cert.id)
-        try fm.createDirectory(at: p.dir, withIntermediateDirectories: true,
+        let files = paths(cert.id)
+        try fm.createDirectory(at: files.dir, withIntermediateDirectories: true,
                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        let opts: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        try p12.write(to: p.p12, options: opts)
-        try profile.write(to: p.profile, options: opts)
-        try leaf.write(to: p.leaf, options: opts)
-        if let issuer { try issuer.write(to: p.issuer, options: opts) }
+        try p12.write(to: files.p12, options: Self.writeOptions)
+        try profile.write(to: files.profile, options: Self.writeOptions)
+        try leaf.write(to: files.leaf, options: Self.writeOptions)
+        if let issuer { try issuer.write(to: files.issuer, options: Self.writeOptions) }
         try saveMeta(cert)
-        var dir = p.dir
-        var rv = URLResourceValues()
-        rv.isExcludedFromBackup = true
-        try? dir.setResourceValues(rv)
+        var dir = files.dir
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
         try Keychain.set(password, account: cert.id)
     }
 
     /// Same certificate, newer profile: swap the profile and the metadata, keep the .p12 and its password.
     func replaceProfile(_ cert: Certificate, profile: Data) throws {
-        try profile.write(to: paths(cert.id).profile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try profile.write(to: paths(cert.id).profile, options: Self.writeOptions)
         try saveMeta(cert)
     }
 
     func saveMeta(_ cert: Certificate) throws {
         let data = try JSONEncoder().encode(cert)
-        try data.write(to: paths(cert.id).meta, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try data.write(to: paths(cert.id).meta, options: Self.writeOptions)
     }
 
     func remove(_ id: String) {
@@ -70,50 +71,50 @@ struct CertificateStore: Sendable {
     func password(_ id: String) -> String { Keychain.get(account: id) ?? "" }
 }
 
+struct KeychainError: Error {
+    let status: OSStatus
+}
+
 enum Keychain {
     static let service = "dev.fastsign.certificate"
 
-    static func set(_ value: String, account: String) throws {
-        delete(account: account)
-        let q: [String: Any] = [
+    private static func query(_ account: String, _ extra: [String: Any] = [:]) -> CFDictionary {
+        let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+        ]
+        return base.merging(extra) { $1 } as CFDictionary
+    }
+
+    static func set(_ value: String, account: String) throws {
+        delete(account: account)
+        let status = SecItemAdd(query(account, [
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             kSecValueData as String: Data(value.utf8),
-        ]
-        let status = SecItemAdd(q as CFDictionary, nil)
-        if status != errSecSuccess { throw CertificateImportError.invalid("Couldn't save the password in the Keychain (\(status)).") }
+        ]), nil)
+        if status != errSecSuccess { throw KeychainError(status: status) }
     }
 
     static func get(account: String) -> String? {
-        let q: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query(account, [
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        ]), &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     static func delete(account: String) {
-        let q: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(q as CFDictionary)
+        SecItemDelete(query(account))
     }
 }
 
-/// Certificate import plumbing around CertificateIntake: reading picked files, links, saving.
-/// Runs off the main actor.
+/// Certificate import plumbing around CertificateIntake: reading picked files and saving. Runs off the main actor.
 enum CertificateImporter {
-    /// Reads every picked file into memory inside a file coordinator, straight away (Feather #196: a picker URL read
-    /// late can be gone), then tidies Inbox copies. Returns the first file that couldn't be read.
+    /// Reads every picked file into memory inside a file coordinator straight away, since a picker URL read late can
+    /// be gone, then tidies Inbox copies. Also returns the first file that couldn't be read and the first too large.
     static func read(_ urls: [URL]) -> (files: [IntakeFile], unreadable: String?, tooLarge: String?) {
         var files: [IntakeFile] = []
         var unreadable: String?

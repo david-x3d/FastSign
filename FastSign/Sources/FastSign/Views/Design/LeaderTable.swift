@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// Instrument's table: SF label, dotted leader, Plex Mono value, mark in a fixed trailing column.
+/// A table row: SF label, dotted leader, Plex Mono value, mark in a fixed trailing column.
 struct LeaderRow<Mark: View>: View {
     let label: String
     var value: String = ""
-    var emphasised = false
-    var dimmed = false
     var detail: String? = nil
     @ViewBuilder var mark: () -> Mark
 
@@ -15,8 +13,8 @@ struct LeaderRow<Mark: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(label)
-                    .font(emphasised ? .body.weight(.semibold) : .body)
-                    .foregroundStyle(dimmed ? .tertiary : .primary)
+                    .font(.body)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .layoutPriority(2)
                 DottedLeader()
@@ -25,7 +23,7 @@ struct LeaderRow<Mark: View>: View {
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 1 }
                 Text(value)
                     .font(Mono.font(.body))
-                    .foregroundStyle(dimmed ? .tertiary : .secondary)
+                    .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .contentTransition(.numericText())
@@ -48,8 +46,8 @@ struct LeaderRow<Mark: View>: View {
 }
 
 extension LeaderRow where Mark == EmptyView {
-    init(label: String, value: String = "", emphasised: Bool = false, dimmed: Bool = false, detail: String? = nil) {
-        self.init(label: label, value: value, emphasised: emphasised, dimmed: dimmed, detail: detail) { EmptyView() }
+    init(label: String, value: String = "", detail: String? = nil) {
+        self.init(label: label, value: value, detail: detail) { EmptyView() }
     }
 }
 
@@ -137,24 +135,24 @@ struct BlockerLine: View {
         .accessibilityHint(check.detail ?? "")
     }
 
-    static func short(_ c: PreflightCheck) -> String {
-        switch c.id {
+    static func short(_ check: PreflightCheck) -> String {
+        switch check.id {
         case "cert.device": "This certificate isn't for this \(Device.name)"
         case "cert.none": "No certificate yet"
         case "cert.expiry": "Certificate expired"
         case "cert.revoked": "Certificate revoked by Apple"
         case "app.encrypted": "This IPA is still encrypted"
-        case "app.minOS": "Needs iOS \(c.value)"
+        case "app.minOS": "Needs iOS \(check.value)"
         case "device.space": "Not enough free space"
-        case "server.reachable": c.value == "Offline" ? "You're offline" : "FastSign's install server can't be reached"
+        case "server.reachable": check.value == "Offline" ? "You're offline" : "FastSign's install server can't be reached"
         case "app.bundleID": "Would replace FastSign itself"
-        default: c.value.isEmpty ? c.label : "\(c.label): \(c.value)"
+        default: check.value.isEmpty ? check.label : "\(check.label): \(check.value)"
         }
     }
 
     /// Only fixes FastSign can start itself: all of them are a certificate change.
-    static func fix(_ c: PreflightCheck) -> String? {
-        switch c.id {
+    static func fix(_ check: PreflightCheck) -> String? {
+        switch check.id {
         case "cert.device", "app.bundleID": "Change"
         case "cert.none": "Add"
         case "cert.expiry", "cert.revoked": "Replace"
@@ -172,7 +170,7 @@ extension Array where Element == PreflightCheck {
     }
 }
 
-/// Three-or-four fact strip (TestFlight): label on top, value below, hairline dividers.
+/// A strip of three or four facts: label on top, value below, hairline dividers.
 struct FactStrip: View {
     struct Fact: Identifiable {
         var id: String { label }

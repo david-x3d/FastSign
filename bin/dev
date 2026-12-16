@@ -1,8 +1,9 @@
 #!/bin/sh
-# pymobiledevice3 against a paired iPhone over Wi-Fi (iOS 27 RemotePairing, no root, no cable).
-# Usage: bin/dev <pymobiledevice3 subcommand ...>   e.g. bin/dev developer core-device list-apps
-P=$HOME/.local/share/fastsign-signer/pmd3/bin/pymobiledevice3
-UDID=$FS_UDID
-# Device options go after the subcommand path; pass them via env so every subcommand gets them.
-export PYMOBILEDEVICE3_UDID=$UDID
-exec timeout ${DEV_TIMEOUT:-180} "$P" "$@"
+# pymobiledevice3 against the paired iPhone over Wi-Fi (RemotePairing: no root, no cable).
+#   bin/dev <subcommand ...>      e.g. bin/dev developer dvt launch <bundle ID>
+# The iPhone is $FS_UDID, else the UDID in secrets/device-udid.
+. "$(dirname "$0")/lib.sh"
+udid=${FS_UDID:-$(cat "$repo/secrets/device-udid" 2>/dev/null || true)}
+[ -n "$udid" ] || { echo "bin/dev: set FS_UDID or write the iPhone's UDID to secrets/device-udid" >&2; exit 2; }
+export PYMOBILEDEVICE3_UDID=$udid PYMOBILEDEVICE3_REMOTEPAIRING=1
+exec timeout "${DEV_TIMEOUT:-180}" "$HOME/.local/share/fastsign-signer/pmd3/bin/pymobiledevice3" "$@"

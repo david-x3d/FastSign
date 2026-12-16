@@ -1,6 +1,6 @@
-# Host (Linux) build of FastSign's zsign library + a small CLI over the same C API the app uses.
+# Host (Linux) build of FastSign's zsign library and a small CLI over the same C API the app uses.
 #   scripts/build-openssl.sh --host   (once: static OpenSSL 3.5.10 in .ios-cache/openssl-host/out)
-#   make -C tools/zsign-linux -j4
+#   make -C tools/zsign-linux -j5     (OUT=DIR builds elsewhere, EXTRA adds compiler flags)
 ROOT := $(abspath ../..)
 ZS := $(ROOT)/FastSign/Sources/ZSign
 OSSL ?= $(ROOT)/.ios-cache/openssl-host/out

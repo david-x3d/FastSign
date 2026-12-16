@@ -1,4 +1,4 @@
-// Contract between the UI (Views/) and the engine (Engine/). Owned by the lead; change only by agreement.
+// Contract between the UI (Views/) and the engine (Engine/).
 // The engine implements `SigningEngine`; the UI only talks to it through this file's types.
 
 import Foundation
@@ -7,7 +7,7 @@ import Foundation
 public struct Certificate: Codable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case development, adHoc, enterprise, appStore, unknown }
     public var id: String                // sha256 of the leaf cert, hex
-    public var name: String              // leaf CN, e.g. "iPhone Distribution: Amber Genry (V2T5CJNXU7)"
+    public var name: String              // leaf CN, e.g. "iPhone Distribution: Jane Appleseed (A1B2C3D4E5)"
     public var teamID: String
     public var teamName: String
     public var kind: Kind
@@ -37,10 +37,10 @@ public struct AppInspection: Codable, Hashable, Sendable {
     public var iconPNG: Data?
     /// Mach-O files still App Store encrypted, relative to the .app. nil when unknown (feed or preview data).
     public var encryptedParts: [String]? = nil
-    /// C5: UIDeviceFamily (1 iPhone, 2 iPad) and the UIRequiredDeviceCapabilities the app requires. nil when unknown.
+    /// UIDeviceFamily (1 iPhone, 2 iPad) and the UIRequiredDeviceCapabilities the app requires. nil when unknown.
     public var deviceFamily: [Int]? = nil
     public var requiredCapabilities: [String]? = nil
-    /// C5: the main executable has a 64-bit ARM slice. nil when unknown.
+    /// The main executable has a 64-bit ARM slice. nil when unknown.
     public var arm64: Bool? = nil
 }
 
@@ -65,7 +65,7 @@ public struct SignOptions: Codable, Hashable, Sendable {
     /// nil = not known. Set per Get, never remembered.
     public var expectedSHA256: String? = nil
 
-    // Customise (F21, I4-I9). Defaults change nothing.
+    // Customise. Defaults change nothing.
     public var version: String? = nil    // CFBundleShortVersionString, nil = keep
     /// A folder of loose PNGs under CustomIcon.root, nil = the app's own icon.
     public var iconID: String? = nil
@@ -73,7 +73,7 @@ public struct SignOptions: Codable, Hashable, Sendable {
     public var proMotion = false         // CADisableMinimumFrameDurationOnPhone
     public var gameMode = false          // GCSupportsGameMode
     public var liquidGlassOff = false    // UIDesignRequiresCompatibility, experimental
-    /// false removes the app's CFBundleURLTypes (offered for copies, I4). FastSign's own check scheme is added after.
+    /// false removes the app's CFBundleURLTypes (offered for copies). FastSign's own check scheme is added after.
     public var keepURLSchemes = true
     /// false strips aps-environment from every bundle. A changed bundle ID can't get notifications anyway.
     public var notifications = true
@@ -87,20 +87,20 @@ public struct SignOptions: Codable, Hashable, Sendable {
 
     /// Every key optional, so options remembered by an older build still decode.
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        bundleID = try c.decodeIfPresent(String.self, forKey: .bundleID)
-        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
-        secondCopy = try c.decodeIfPresent(Bool.self, forKey: .secondCopy) ?? false
-        removeExtensions = try c.decodeIfPresent([String].self, forKey: .removeExtensions) ?? []
-        expectedSHA256 = try c.decodeIfPresent(String.self, forKey: .expectedSHA256)
-        version = try c.decodeIfPresent(String.self, forKey: .version)
-        iconID = try c.decodeIfPresent(String.self, forKey: .iconID)
-        fileSharing = try c.decodeIfPresent(Bool.self, forKey: .fileSharing) ?? false
-        proMotion = try c.decodeIfPresent(Bool.self, forKey: .proMotion) ?? false
-        gameMode = try c.decodeIfPresent(Bool.self, forKey: .gameMode) ?? false
-        liquidGlassOff = try c.decodeIfPresent(Bool.self, forKey: .liquidGlassOff) ?? false
-        keepURLSchemes = try c.decodeIfPresent(Bool.self, forKey: .keepURLSchemes) ?? true
-        notifications = try c.decodeIfPresent(Bool.self, forKey: .notifications) ?? true
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try container.decodeIfPresent(String.self, forKey: .bundleID)
+        displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        secondCopy = try container.decodeIfPresent(Bool.self, forKey: .secondCopy) ?? false
+        removeExtensions = try container.decodeIfPresent([String].self, forKey: .removeExtensions) ?? []
+        expectedSHA256 = try container.decodeIfPresent(String.self, forKey: .expectedSHA256)
+        version = try container.decodeIfPresent(String.self, forKey: .version)
+        iconID = try container.decodeIfPresent(String.self, forKey: .iconID)
+        fileSharing = try container.decodeIfPresent(Bool.self, forKey: .fileSharing) ?? false
+        proMotion = try container.decodeIfPresent(Bool.self, forKey: .proMotion) ?? false
+        gameMode = try container.decodeIfPresent(Bool.self, forKey: .gameMode) ?? false
+        liquidGlassOff = try container.decodeIfPresent(Bool.self, forKey: .liquidGlassOff) ?? false
+        keepURLSchemes = try container.decodeIfPresent(Bool.self, forKey: .keepURLSchemes) ?? true
+        notifications = try container.decodeIfPresent(Bool.self, forKey: .notifications) ?? true
     }
 
     /// Anything the user changed (the hash is per Get and doesn't count).
@@ -128,7 +128,7 @@ public enum InstallStage: Equatable, Sendable {
     case openingPrompt
     case waitingForApproval              // Apple's "would like to install" alert is up
     case installing(fraction: Double?)   // iOS is pulling the IPA / installing
-    /// `notes`: calm one-liners for the done screen (B26: "Removed the widget: ..."), usually none.
+    /// `notes`: calm one-liners for the done screen ("Removed the widget: ..."), usually none.
     case done(seconds: Double, notes: [String] = [])
     case failed(InstallFailure)
 }
@@ -151,15 +151,13 @@ public protocol SigningEngine: AnyObject {
     /// Import from any mix of files and links (see CertificateImportRequest). Never throws: every way it can go wrong
     /// is a `.problem` with copy and one fix; several equally good certificates come back as `.choose`.
     func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult
-    /// Older entry point: the same import, with problems mapped onto CertificateImportError.
-    func importCertificate(files: [URL], password: String?) async throws -> Certificate
     func setActive(_ certificate: Certificate)
     func remove(_ certificate: Certificate)
     func checkRevocation(_ certificate: Certificate) async -> Certificate
 
     /// Copies a user-provided IPA (security-scoped URL) into our container and inspects it.
     func importIPA(_ url: URL) async throws -> (local: URL, inspection: AppInspection)
-    /// B25 with Reinstall: the Imports/<folder> names Library records still point at. The first call also clears
+    /// For Reinstall: the Imports/<folder> names Library records still point at. The first call also clears
     /// every other leftover import (launch); later calls just update what the next import keeps.
     func keepImports(_ folders: Set<String>)
     func inspect(_ localIPA: URL) async throws -> AppInspection
@@ -183,7 +181,7 @@ public protocol SigningEngine: AnyObject {
 }
 
 /// The installed app as signed: its real bundle ID (the IPA's own, or the one Customise chose) and the private URL
-/// scheme the engine added to see it land (fsck00 to fsck19, A8). The scheme answers `canOpenURL` for as long as
+/// scheme the engine added to see it land (fsck00 to fsck19). The scheme answers `canOpenURL` for as long as
 /// that copy is on the phone, which is public API, so the Library can tell installed from deleted without
 /// LSApplicationWorkspace.
 public struct InstallReceipt: Equatable, Sendable {
@@ -192,29 +190,6 @@ public struct InstallReceipt: Equatable, Sendable {
     public init(bundleID: String, checkScheme: String?) {
         self.bundleID = bundleID
         self.checkScheme = checkScheme
-    }
-}
-
-public extension SigningEngine {
-    func keepImports(_ folders: Set<String>) {}
-    /// Engines that can't say (previews) report nothing; the UI falls back to the request's bundle ID.
-    var lastReceipt: InstallReceipt? { nil }
-}
-
-public enum CertificateImportError: Error, Equatable, Sendable {
-    case needsPassword
-    case wrongPassword
-    case missingFiles(String)
-    case invalid(String)
-
-    /// The older error for a problem (needs profile / needs .p12 are "missing files", the rest "invalid").
-    public init(_ p: CertificateImportProblem) {
-        switch p.kind {
-        case .needsPassword: self = .needsPassword
-        case .wrongPassword: self = .wrongPassword
-        case .needsProfile, .needsP12: self = .missingFiles(p.message)
-        default: self = .invalid("\(p.message) \(p.fix)")
-        }
     }
 }
 
@@ -290,7 +265,7 @@ public struct CertificateImportFound: Sendable, Equatable {
 /// One certificate + profile pair found in the files.
 public struct CertificateCandidate: Sendable, Equatable, Identifiable {
     public var id: String                // leaf SHA-256 + "." + profile UUID
-    public var name: String              // "Amber Genry" (CN without "iPhone Distribution: " and the team)
+    public var name: String              // "Jane Appleseed" (CN without "iPhone Distribution: " and the team)
     public var commonName: String
     public var teamID: String
     public var teamName: String
@@ -328,7 +303,7 @@ public struct CertificateImportProblem: Error, Sendable, Equatable {
     public var found: CertificateImportFound
     /// needsPassword only: a usable pair exists without the locked .p12 (send skipLocked to use it).
     public var canSkip = false
-    /// D17: the pair the problem is about (a blocked pair), or for needsPassword with canSkip the pair that would be
+    /// The pair the problem is about (a blocked pair), or for needsPassword with canSkip the pair that would be
     /// used without the locked .p12, so the blank pass can show the holder and type. nil when no pair is known.
     public var candidate: CertificateCandidate? = nil
 
@@ -357,15 +332,15 @@ public enum ManifestEndpoint {
         #if DEBUG
         if UserDefaults.standard.string(forKey: "dev.fastsign.manifestHost") == "fallback" { bases = [fallback] }
         #endif
-        for b in bases {
-            var req = URLRequest(url: manifestURL(base: b, ipa: ipa, bundleID: bundleID, version: version,
-                                                  title: title, nonce: nonce), timeoutInterval: 4)
-            req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
+        for host in bases {
+            var request = URLRequest(url: manifestURL(base: host, ipa: ipa, bundleID: bundleID, version: version,
+                                                      title: title, nonce: nonce), timeoutInterval: 4)
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               (response as? HTTPURLResponse)?.statusCode == 200,
                String(decoding: data.prefix(512), as: UTF8.self).contains("<plist") {
-                return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: b),
-                        b.host ?? "")
+                return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: host),
+                        host.host ?? "")
             }
         }
         return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: bases[0]),
@@ -373,8 +348,8 @@ public enum ManifestEndpoint {
     }
 
     static func manifestURL(base: URL, ipa: URL, bundleID: String, version: String, title: String, nonce: String) -> URL {
-        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        c.queryItems = [
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        components.queryItems = [
             .init(name: "u", value: ipa.absoluteString),
             .init(name: "b", value: bundleID),
             .init(name: "v", value: version),
@@ -382,8 +357,8 @@ public enum ManifestEndpoint {
             .init(name: "n", value: nonce),
         ]
         // URLComponents leaves "+" alone, which the Worker would read as a space.
-        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return c.url!
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url!
     }
 
     /// itms-services URL for an IPA served by our local server.
@@ -395,31 +370,5 @@ public enum ManifestEndpoint {
         let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-._~"))
         let encoded = manifest.addingPercentEncoding(withAllowedCharacters: allowed)!
         return URL(string: "itms-services://?action=download-manifest&url=\(encoded)")!
-    }
-}
-
-public extension SigningEngine {
-    func reopenPrompt() {}
-
-    /// For engines that only have the older entry point (PreviewEngine).
-    func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult {
-        do {
-            let cert = try await importCertificate(files: request.files, password: request.password)
-            return .ready(cert, CertificateImportReport(outcome: .added, notes: [], alternatives: [], found: .init()))
-        } catch let e as CertificateImportError {
-            let kind: CertificateImportProblem.Kind
-            let message: String
-            switch e {
-            case .needsPassword: (kind, message) = (.needsPassword, "This .p12 needs its password.")
-            case .wrongPassword: (kind, message) = (.wrongPassword, "That password didn't unlock it.")
-            case .missingFiles(let m): (kind, message) = (.needsProfile, m)
-            case .invalid(let m): (kind, message) = (.notACertificate, m)
-            }
-            return .problem(CertificateImportProblem(kind: kind, title: "", message: message, fix: "", file: nil,
-                                                     date: nil, found: .init()))
-        } catch {
-            return .problem(CertificateImportProblem(kind: .unreadableFile, title: "", message: "\(error)", fix: "",
-                                                     file: nil, date: nil, found: .init()))
-        }
     }
 }

@@ -8,8 +8,8 @@ import Foundation
 ///   4. A non-weak jailbreak load with no copy inside the IPA is refused: dyld would kill the app at launch.
 ///      Cydia Substrate is the exception: FastSign ships ElleKit (BSD-3, ElleKit/README.md), which implements its
 ///      API, and adds it as Frameworks/CydiaSubstrate.framework with the loads pointed at it.
-///   5. The original Cydia Substrate (crashes on iOS 26, F#384) is swapped for ElleKit, or, without it, the user
-///      gets a calm note.
+///   5. The original Cydia Substrate (crashes on iOS 26) is swapped for ElleKit, or, without it, the user gets a
+///      calm note.
 /// Edits only ever touch load-command tables (MachOEdit); a header without room is refused, naming the file.
 enum TweakFixer {
     struct Refusal: Error, CustomStringConvertible {
@@ -66,7 +66,7 @@ enum TweakFixer {
         "MinimumOSVersion": "12.0",
     ] }
 
-    // MARK: Paths
+    // MARK: - Paths
 
     /// Known jailbreak libraries that live in /usr/lib on a jailbroken device and nowhere on a stock one.
     static let jailbreakLibs = ["libsubstrate", "libsubstitute", "libhooker", "librocketbootstrap", "libmryipc",
@@ -90,13 +90,13 @@ enum TweakFixer {
 
     /// `a/b/../c` to `a/c`; nil when it climbs out of the app.
     static func normalise(_ path: String) -> String? {
-        var out: [Substring] = []
+        var parts: [Substring] = []
         for part in path.split(separator: "/", omittingEmptySubsequences: true) {
             if part == "." { continue }
-            if part == ".." { if out.isEmpty { return nil }; out.removeLast(); continue }
-            out.append(part)
+            if part == ".." { if parts.isEmpty { return nil }; parts.removeLast(); continue }
+            parts.append(part)
         }
-        return out.joined(separator: "/")
+        return parts.joined(separator: "/")
     }
 
     static func dirname(_ rel: String) -> String {
@@ -111,7 +111,7 @@ enum TweakFixer {
         !rel.split(separator: "/").dropLast().contains { $0.hasSuffix(".appex") || $0.hasSuffix(".app") }
     }
 
-    // MARK: Run
+    // MARK: - Run
 
     static func run(app: URL, remove: [String], elleKit: URL? = nil) throws -> Report {
         var report = Report()
@@ -123,8 +123,8 @@ enum TweakFixer {
             let ext = (rel as NSString).pathExtension.lowercased()
             guard ext.isEmpty || ext == "dylib" || ext == "so" else { continue }
             let url = app.appendingPathComponent(rel)
-            guard MachOEdit.looksLikeMachO(url), let f = MachOEdit.read(url) else { continue }
-            files[rel] = f
+            guard MachOEdit.looksLikeMachO(url), let file = MachOEdit.read(url) else { continue }
+            files[rel] = file
         }
         let rels = files.keys.sorted()
         let mainScope = rels.filter(isMainScope)
@@ -150,17 +150,16 @@ enum TweakFixer {
             // libsubstrate.dylib is CydiaSubstrate under another name on every jailbreak.
             if want.contains(where: { $0.hasPrefix("libsubstrate") }) { want.append("CydiaSubstrate.framework/CydiaSubstrate") }
             if want.contains("CydiaSubstrate.framework/CydiaSubstrate") { want.append("libsubstrate.dylib") }
-            for w in want { if let hit = find(w) { return hit } }
-            return nil
+            return want.lazy.compactMap(find).first
         }
         func reference(_ rel: String) -> String {
             rel.hasPrefix("Frameworks/") ? "@rpath/" + rel.dropFirst("Frameworks/".count) : "@executable_path/" + rel
         }
-        func refuseRoom(_ rel: String, _ e: Error) -> Refusal {
+        func refuseRoom(_ rel: String, _ error: Error) -> Refusal {
             let name = (rel as NSString).lastPathComponent
             return Refusal(title: "Couldn't prepare the app",
                            reason: "\(name) needs a small fix to run on a stock device, but there's no room inside it for the change. The tweak needs rebuilding.",
-                           action: "Choose another file", detail: "\(rel): \(e)")
+                           action: "Choose another file", detail: "\(rel): \(error)")
         }
 
         // 2. Jailbreak paths that the IPA can satisfy.
@@ -178,6 +177,10 @@ enum TweakFixer {
         let info = (try? Data(contentsOf: app.appendingPathComponent("Info.plist")))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] } ?? [:]
         let exe = info["CFBundleExecutable"] as? String ?? ""
+        func addFrameworksRpath() throws {
+            do { try MachOEdit.addRpath(&files[exe]!, "@executable_path/Frameworks") } catch { throw refuseRoom(exe, error) }
+            report.log.append("Tweak fix: added the rpath @executable_path/Frameworks to \(exe).")
+        }
         var missing: [(loader: String, path: String)] = []
         /// Cydia Substrate loads nothing in the IPA satisfies; `framesInPath`: an rpath on the way already
         /// reaches Frameworks/.
@@ -185,10 +188,10 @@ enum TweakFixer {
         var needRpath = false
         let realApp = app.resolvingSymlinksInPath().path
         func canonical(_ rel: String) -> String? {
-            let p = app.appendingPathComponent(rel).resolvingSymlinksInPath().path
-            guard p.hasPrefix(realApp + "/") else { return nil }
-            let r = String(p.dropFirst(realApp.count + 1))
-            return files[r] != nil ? r : nil
+            let resolved = app.appendingPathComponent(rel).resolvingSymlinksInPath().path
+            guard resolved.hasPrefix(realApp + "/") else { return nil }
+            let resolvedRel = String(resolved.dropFirst(realApp.count + 1))
+            return files[resolvedRel] != nil ? resolvedRel : nil
         }
         var visited: Set<String> = []
         if files[exe] != nil {
@@ -202,9 +205,9 @@ enum TweakFixer {
                 return nil
             }
             func walk(_ rel: String, _ stack: [String]) {
-                guard visited.insert(rel).inserted, let s = files[rel]?.primary else { return }
-                let stack = stack + s.rpaths.compactMap { expand($0, declaredBy: rel) }
-                for (path, weak) in s.loads {
+                guard visited.insert(rel).inserted, let slice = files[rel]?.primary else { return }
+                let stack = stack + slice.rpaths.compactMap { expand($0, declaredBy: rel) }
+                for (path, weak) in slice.loads {
                     var hit: String?
                     if path.hasPrefix("@executable_path/") {
                         hit = normalise(String(path.dropFirst("@executable_path/".count))).flatMap(canonical)
@@ -213,9 +216,9 @@ enum TweakFixer {
                     } else if path.hasPrefix("@rpath/") {
                         let rest = String(path.dropFirst("@rpath/".count))
                         hit = stack.lazy.compactMap { normalise(join($0, rest)).flatMap(canonical) }.first
-                        if hit == nil, let f = normalise("Frameworks/" + rest).flatMap(canonical), isMainScope(rel) {
+                        if hit == nil, let framework = normalise("Frameworks/" + rest).flatMap(canonical), isMainScope(rel) {
                             needRpath = true
-                            hit = f
+                            hit = framework
                         }
                         // dyld also takes an image already loaded under that install name.
                         if hit == nil { hit = mainScope.first { files[$0]?.primary?.installName == path } }
@@ -233,10 +236,7 @@ enum TweakFixer {
                 }
             }
             walk(exe, [])
-            if needRpath {
-                do { try MachOEdit.addRpath(&files[exe]!, "@executable_path/Frameworks") } catch { throw refuseRoom(exe, error) }
-                report.log.append("Tweak fix: added the rpath @executable_path/Frameworks to \(exe).")
-            }
+            if needRpath { try addFrameworksRpath() }
         }
         // ElleKit stands in for a missing Cydia Substrate; without it a non-weak load is refused like any other.
         let elleKitFile = elleKit.flatMap { MachOEdit.read($0) }
@@ -254,10 +254,10 @@ enum TweakFixer {
         // 4b. Cydia Substrate loads nothing in the IPA satisfies point at Frameworks/CydiaSubstrate.framework, where
         // ElleKit goes (written below, once nothing else can refuse). All in memory until then.
         var addElleKit = false
-        if !substrate.isEmpty, var f = elleKitFile {
+        if !substrate.isEmpty, var elleKitCopy = elleKitFile {
             if files[elleKitBinary] == nil {
                 // Its header must take the @rpath name; checked now so a refusal still leaves the app untouched.
-                do { try MachOEdit.setInstallName(&f, to: elleKitInstallName) } catch {
+                do { try MachOEdit.setInstallName(&elleKitCopy, to: elleKitInstallName) } catch {
                     throw Refusal(title: "Couldn't prepare the app", reason: "FastSign's copy of ElleKit couldn't be prepared for this app.",
                                   action: "Choose another file", detail: "ElleKit: \(error)")
                 }
@@ -268,17 +268,17 @@ enum TweakFixer {
                 do { try MachOEdit.rewriteLoad(&files[loader]!, from: path, to: elleKitInstallName) } catch { throw refuseRoom(loader, error) }
                 report.log.append("Tweak fix: \(loader) loads \(path); pointed it at \(elleKitInstallName).")
             }
-            if substrate.contains(where: { !$0.framesInPath }), files[exe]?.primary?.rpaths.contains("@executable_path/Frameworks") == false {
-                do { try MachOEdit.addRpath(&files[exe]!, "@executable_path/Frameworks") } catch { throw refuseRoom(exe, error) }
-                report.log.append("Tweak fix: added the rpath @executable_path/Frameworks to \(exe).")
+            if substrate.contains(where: { !$0.framesInPath }),
+               files[exe]?.primary?.rpaths.contains("@executable_path/Frameworks") == false {
+                try addFrameworksRpath()
             }
         }
 
         // 5. The original Cydia Substrate or Substitute (absolute install name; ElleKit's is @rpath), when loaded.
         let legacy = mainScope.filter { rel in
             guard visited.contains(rel), let id = files[rel]?.primary?.installName else { return false }
-            let n = (id as NSString).lastPathComponent.lowercased()
-            return id.hasPrefix("/") && (n == "cydiasubstrate" || n.hasPrefix("libsubstrate") || n.hasPrefix("libsubstitute"))
+            let name = (id as NSString).lastPathComponent.lowercased()
+            return id.hasPrefix("/") && (name == "cydiasubstrate" || name.hasPrefix("libsubstrate") || name.hasPrefix("libsubstitute"))
         }
         var swapped: [String] = []
         if let elleKit, elleKitFile != nil {
@@ -306,11 +306,11 @@ enum TweakFixer {
 
         // 4b, written: ElleKit as Frameworks/CydiaSubstrate.framework, with an Info.plist so zsign signs and seals it.
         if addElleKit, let elleKit {
-            let fw = app.appendingPathComponent(elleKitFramework, isDirectory: true)
+            let framework = app.appendingPathComponent(elleKitFramework, isDirectory: true)
             do {
-                try FileManager.default.createDirectory(at: fw, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: framework, withIntermediateDirectories: true)
                 try placeElleKit(elleKit, at: app.appendingPathComponent(elleKitBinary), installName: elleKitInstallName)
-                let plist = fw.appendingPathComponent("Info.plist")
+                let plist = framework.appendingPathComponent("Info.plist")
                 let old = (try? Data(contentsOf: plist)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
                 if old?["CFBundleExecutable"] as? String != "CydiaSubstrate" || (old?["CFBundleIdentifier"] as? String ?? "").isEmpty {
                     try PropertyListSerialization.data(fromPropertyList: elleKitInfo, format: .xml, options: 0).write(to: plist, options: .atomic)
@@ -325,8 +325,8 @@ enum TweakFixer {
 
         // Write every changed header.
         for rel in rels where !swapped.contains(rel) {
-            guard let f = files[rel], f.dirty else { continue }
-            do { try MachOEdit.write(f, to: app.appendingPathComponent(rel)) } catch {
+            guard let file = files[rel], file.dirty else { continue }
+            do { try MachOEdit.write(file, to: app.appendingPathComponent(rel)) } catch {
                 throw Refusal(title: "Couldn't prepare the app", reason: "Writing a fix into \((rel as NSString).lastPathComponent) failed. Your storage may be full.",
                               action: "Free up space", detail: "\(rel): \(error)")
             }
@@ -343,9 +343,13 @@ enum TweakFixer {
         let tmp = url.deletingLastPathComponent().appendingPathComponent(".ellekit-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmp) }
         try fm.copyItem(at: elleKit, to: tmp)
-        guard var f = MachOEdit.read(tmp) else { throw MachOEdit.Failure(reason: "the ElleKit copy can't be read") }
-        try MachOEdit.setInstallName(&f, to: installName)
-        try MachOEdit.write(f, to: tmp)
-        if (try? fm.attributesOfItem(atPath: url.path)) != nil { _ = try fm.replaceItemAt(url, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: url) }
+        guard var file = MachOEdit.read(tmp) else { throw MachOEdit.Failure(reason: "the ElleKit copy can't be read") }
+        try MachOEdit.setInstallName(&file, to: installName)
+        try MachOEdit.write(file, to: tmp)
+        if (try? fm.attributesOfItem(atPath: url.path)) != nil {
+            _ = try fm.replaceItemAt(url, withItemAt: tmp)
+        } else {
+            try fm.moveItem(at: tmp, to: url)
+        }
     }
 }

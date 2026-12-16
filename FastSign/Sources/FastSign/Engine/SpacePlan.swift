@@ -1,12 +1,14 @@
 import Foundation
 
-/// B18: storage a sign-and-install job needs, stage by stage, from the IPA's central directory (no unpacking).
-/// Replaces "2x the IPA", which every corpus app could pass and still run out of space (SIGNING-SAFETY-AUDIT.md 4.1).
+/// Storage a sign-and-install job needs, stage by stage, from the IPA's central directory (no unpacking). A flat
+/// "2x the IPA" rule lets apps pass and still run out of space.
 ///
-/// I = the IPA, U = unpacked Payload/ as it sits on disk (what zs_unzip writes, B35; every file and folder rounded
-/// up to 4 KB blocks, which matters for apps with tens of thousands of small files, plus the CodeResources zsign
-/// adds), Z = the STORE zip of the signed app (file bytes, seals and headers), L = the largest Mach-O (zsign writes a grown binary next to the old one),
-/// D = installd's own copy, counted as one more U until device proof DP7 measures it.
+/// - I: the IPA.
+/// - U: unpacked Payload/ as it sits on disk (what zs_unzip writes): every file and folder rounded up to 4 KB blocks,
+///   which matters for apps with tens of thousands of small files, plus the CodeResources zsign adds.
+/// - Z: the STORE zip of the signed app (file bytes, seals and headers).
+/// - L: the largest Mach-O (zsign writes a grown binary next to the old one).
+/// - D: installd's own copy, counted as one more U.
 struct SpacePlan: Equatable, Sendable {
     var ipa: Int64
     var unpacked: Int64
@@ -14,7 +16,7 @@ struct SpacePlan: Equatable, Sendable {
     var largestMachO: Int64
     /// The IPA stays on disk after unzipping (local imports); downloads are deleted once unpacked.
     var keepsIPA: Bool
-    /// B20: the signed folder is served as a zip built on the fly, so there is no zip on disk.
+    /// The signed folder is served as a zip built on the fly, so there is no zip on disk.
     var virtualZip: Bool = VirtualZip.enabled
 
     static let fixedHeadroom: Int64 = 50 << 20
@@ -53,18 +55,22 @@ struct SpacePlan: Equatable, Sendable {
         var dirs = Set<Substring>()
         var headers: Int64 = 0
         var seal: Int64 = 0
-        for e in zip.entries where e.name.hasPrefix("Payload/") {
+        for entry in zip.entries where entry.name.hasPrefix("Payload/") {
             // Every parent folder takes at least one block and gets its own zip entry, listed in the input or not.
-            var p = Substring(e.name)
-            while let slash = p.lastIndex(of: "/") { p = p[..<slash]; if !dirs.insert(p).inserted { break } }
-            if e.isDirectory { continue }
-            let n = Int64(e.name.utf8.count)
-            headers += 30 + 46 + 2 * n + (e.size >= 0xFFFF_FFFF || e.localHeaderOffset >= 0xFFFF_FFFF ? 48 : 0)
-            // Its CodeResources entries (files and files2, XML): measured 280 bytes a file on entries_70k.
-            seal += 2 * n + 240
-            sizes[e.name] = e
+            var parent = Substring(entry.name)
+            while let slash = parent.lastIndex(of: "/") {
+                parent = parent[..<slash]
+                if !dirs.insert(parent).inserted { break }
+            }
+            if entry.isDirectory { continue }
+            let nameLength = Int64(entry.name.utf8.count)
+            let zip64 = entry.size >= 0xFFFF_FFFF || entry.localHeaderOffset >= 0xFFFF_FFFF
+            headers += 30 + 46 + 2 * nameLength + (zip64 ? 48 : 0)
+            // Its CodeResources entries (files and files2, XML): measured at 280 bytes a file on a 70,000-file app.
+            seal += 2 * nameLength + 240
+            sizes[entry.name] = entry
         }
-        for d in dirs { headers += 30 + 46 + 2 * Int64(d.utf8.count + 1) }
+        for dir in dirs { headers += 30 + 46 + 2 * Int64(dir.utf8.count + 1) }
         headers += 22 + 56 + 20  // end of central directory, zip64 record and locator
         let files = sizes.values.sorted { $0.size > $1.size }
         let bytes = files.reduce(Int64(0)) { $0 + Int64(clamping: $1.size) } + seal
@@ -72,30 +78,33 @@ struct SpacePlan: Equatable, Sendable {
         // Largest Mach-O: look at the biggest entries first; after 64 non-Mach-Os, the next size bounds any Mach-O
         // left. An entry we can't read counts as a Mach-O (on Linux ZipReader can't inflate, so L = the largest file).
         var largest: Int64 = 0
-        for (i, e) in files.enumerated() {
-            guard i < 64, let head = try? zip.read(e, limit: 4), !isMachOMagic(head) else { largest = Int64(clamping: e.size); break }
+        for (i, entry) in files.enumerated() {
+            guard i < 64, let head = try? zip.read(entry, limit: 4), !isMachOMagic(head) else {
+                largest = Int64(clamping: entry.size)
+                break
+            }
         }
         return SpacePlan(ipa: ipaBytes, unpacked: blocks, zipped: bytes + headers, largestMachO: largest, keepsIPA: keepsIPA)
     }
 
     /// When only one size is known (catalogue IPA size, or an inspection's unpacked size). Unpacked is taken as
-    /// 3.2x the IPA, above the corpus maximum of 3.13x; the IPA as the unpacked size (no compression).
+    /// 3.2x the IPA, above the test corpus maximum of 3.13x; the IPA as the unpacked size (no compression).
     static func estimate(ipaBytes: Int64?, unpackedBytes: Int64?, keepsIPA: Bool) -> SpacePlan? {
-        let i = ipaBytes ?? unpackedBytes
-        let u = unpackedBytes ?? ipaBytes.map { $0 * 32 / 10 }
-        guard let i, let u, i > 0, u > 0 else { return nil }
-        return SpacePlan(ipa: i, unpacked: u, zipped: u + u / 100, largestMachO: u / 4, keepsIPA: keepsIPA)
+        guard let ipa = ipaBytes ?? unpackedBytes, let unpacked = unpackedBytes ?? ipaBytes.map({ $0 * 32 / 10 }),
+              ipa > 0, unpacked > 0 else { return nil }
+        return SpacePlan(ipa: ipa, unpacked: unpacked, zipped: unpacked + unpacked / 100, largestMachO: unpacked / 4,
+                         keepsIPA: keepsIPA)
     }
 
     static func roundUp(_ n: Int64) -> Int64 { (n + block - 1) / block * block }
 
-    static func isMachOMagic(_ d: Data) -> Bool {
-        guard d.count >= 4 else { return false }
-        let m = d.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-        return [0xFEEDFACE, 0xFEEDFACF, 0xCEFAEDFE, 0xCFFAEDFE, 0xCAFEBABE, 0xCAFEBABF, 0xBEBAFECA, 0xBFBAFECA].contains(m)
+    static func isMachOMagic(_ data: Data) -> Bool {
+        guard data.count >= 4 else { return false }
+        let magic = data.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        return [0xFEEDFACE, 0xFEEDFACF, 0xCEFAEDFE, 0xCFFAEDFE, 0xCAFEBABE, 0xCAFEBABF, 0xBEBAFECA, 0xBFBAFECA].contains(magic)
     }
 
-    static func format(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+    static func format(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 
     /// "This app needs about 2.1 GB free to sign and install. 1.2 GB is free: free up 900 MB more."
     func shortfallMessage(free: Int64, onDisk: Int64 = 0) -> String {

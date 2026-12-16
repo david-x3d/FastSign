@@ -1,5 +1,6 @@
-"""rcs_verify.py RCODESIGN SIGNED.ipa SCRATCH: second-opinion oracle. Extracts every Mach-O (by magic) from the
-signed IPA and runs `rcodesign verify` on each. Prints "ok N" or "fail K/N first=<path>". Run with python3 -I."""
+"""rcs_verify.py RCODESIGN SIGNED.ipa SCRATCH: a second opinion from rcodesign, which verifies Mach-O signatures (not
+bundles) on Linux. Extracts every Mach-O (by magic) from the signed IPA and runs `rcodesign verify` on each.
+Prints "ok N" or "fail K/N first=<path>". Run with python3 -I."""
 import os
 import shutil
 import subprocess

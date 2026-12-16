@@ -1,16 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The sleeve the blank pass sits in on the empty sheet (cert-empty-r1 E2 "Either way", D "Sleeve").
-/// Top left, neither way first by weight: ".p12 and .mobileprovision", "or", ".zip with both inside". At the foot,
-/// the headline and my line. #202023, radius 26, a 28 pt thumb notch cut from the top centre so the pass shows
-/// through, a soft shadow up onto the pass. At least 200 tall; it grows with the text (to AX sizes) so nothing clips.
+/// The sleeve the blank pass sits in on the empty Add Certificate sheet. Top left, both ways in at equal weight
+/// (".p12 and .mobileprovision", "or", ".zip with both inside"); the headline at the foot. A thumb notch cut from
+/// the top centre lets the pass show through. At least a pass tall, growing with the text so nothing clips.
 struct CertSleeve: View {
     /// Files are being dragged over the sheet.
     var targeted = false
 
     static let spoken = "Add your cert files. A .p12 and .mobileprovision, or a .zip with both inside."
-    static let fill = Color(red: 32 / 255, green: 32 / 255, blue: 35 / 255)
+    private static let fill = Color(red: 32 / 255, green: 32 / 255, blue: 35 / 255)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -56,16 +55,16 @@ struct CertSleeve: View {
         .accessibilityLabel(Self.spoken)
     }
 
-    /// File extensions in Mono, white (the rule: SF for words, Mono for extensions and numbers).
-    private func ext(_ s: String) -> Text {
-        Text(s).font(Mono.font(.subheadline)).foregroundStyle(.primary)
+    /// File extensions in Mono: SF for words, Mono for extensions and numbers.
+    private func ext(_ name: String) -> Text {
+        Text(name).font(Mono.font(.subheadline)).foregroundStyle(.primary)
     }
 }
 
 /// A rounded card with a half circle cut from its top edge's centre.
 struct SleeveShape: Shape {
-    var radius: CGFloat = Pass.radius
-    var notch: CGFloat = 28
+    private let radius = Pass.radius
+    private let notch: CGFloat = 28
 
     func path(in rect: CGRect) -> Path {
         let card = Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
@@ -81,7 +80,7 @@ extension FileTypes {
     static var certificatePicker: [UTType] {
         var types: [UTType] = [.zip, .pkcs12, mobileProvision, .x509Certificate, .plainText]
         for ext in ["pfx", "pem", "cer", "der", "esigncert"] {
-            if let t = UTType(filenameExtension: ext), !types.contains(t) { types.append(t) }
+            if let type = UTType(filenameExtension: ext), !types.contains(type) { types.append(type) }
         }
         return types + [.folder, .data]
     }
@@ -91,13 +90,13 @@ extension FileTypes {
 /// brackets and quotes chat apps wrap them in. The engine decides which are certificates.
 enum CertLinks {
     static func find(in text: String) -> [URL] {
-        var out: [URL] = []
+        var links: [URL] = []
         for word in text.split(whereSeparator: { $0.isWhitespace }) {
-            let s = word.trimmingCharacters(in: CharacterSet(charactersIn: "<>()[]{}\"'`,;"))
-            guard s.contains("://"), let url = URL(string: s), url.scheme != nil, !url.isFileURL,
-                  !out.contains(url) else { continue }
-            out.append(url)
+            let candidate = word.trimmingCharacters(in: CharacterSet(charactersIn: "<>()[]{}\"'`,;"))
+            guard candidate.contains("://"), let url = URL(string: candidate), url.scheme != nil, !url.isFileURL,
+                  !links.contains(url) else { continue }
+            links.append(url)
         }
-        return out
+        return links
     }
 }

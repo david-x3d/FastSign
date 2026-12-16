@@ -1,8 +1,10 @@
 #!/bin/sh
-# Screenshot the phone to build/shots/<name>.png and a 1/3-scale JPG for quick viewing. Usage: bin/look [name]
+# Screenshot the iPhone to build/shots/<name>.png plus a third-size <name>-small.jpg. Usage: bin/look [name]
 set -eu
-repo=$(cd "$(dirname "$0")/.." && pwd); n=${1:-now}; d="$repo/build/shots"; mkdir -p "$d"
-"$repo/bin/dev" developer core-device screen-capture screenshot --remotepairing --udid "$FS_UDID" "$d/$n.png" >/dev/null 2>&1 \
-  || "$repo/bin/dev" developer core-device screen-capture screenshot --remotepairing --udid "$FS_UDID" "$d/$n.png"
-python3 -c "import sys;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');im.resize((im.width//3,im.height//3)).save(sys.argv[2],quality=82)" "$d/$n.png" "$d/$n-small.jpg"
-echo "$d/$n-small.jpg"
+. "$(dirname "$0")/lib.sh"
+name=${1:-now}; dir="$repo/build/shots"; mkdir -p "$dir"
+# The first capture after a while sometimes fails while the tunnel comes up; the retry shows the error if it's real.
+"$repo/bin/dev" developer core-device screen-capture screenshot "$dir/$name.png" >/dev/null 2>&1 \
+  || "$repo/bin/dev" developer core-device screen-capture screenshot "$dir/$name.png"
+python3 -c "import sys; from PIL import Image; im = Image.open(sys.argv[1]).convert('RGB'); im.resize((im.width // 3, im.height // 3)).save(sys.argv[2], quality=82)" "$dir/$name.png" "$dir/$name-small.jpg"
+echo "$dir/$name-small.jpg"

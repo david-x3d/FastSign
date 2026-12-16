@@ -24,7 +24,6 @@ final class InstallRun {
     private var phase: Phase = .preparing
     private var log: [String] = []
     private let started = Date()
-    private let logLock = NSLock()
 
     private var server: LocalServer?
     private var downloader: Downloader?
@@ -56,7 +55,7 @@ final class InstallRun {
     private var checkScheme: String?
     private var signedProfile: ProvisioningProfile?
     private var before: Workspace.Installed?
-    /// The copy on the iPhone before this install, from the ledger and the proxy.
+    /// A copy was on the iPhone before this install, from the ledger and the proxy.
     private var replacing = false
     private var installedTeam: String?
     private var notes: [String] = []      // SignPipeline.Output.notes, said on the done screen
@@ -81,30 +80,30 @@ final class InstallRun {
 
     init(cont: AsyncStream<InstallStage>.Continuation) { self.cont = cont }
 
-    // MARK: Plumbing
+    // MARK: - Plumbing
 
-    private func emit(_ s: InstallStage) {
+    private func emit(_ stage: InstallStage) {
         guard phase != .finished else { return }
-        cont.yield(s)
-        background?.update(s)
+        cont.yield(stage)
+        background?.update(stage)
     }
 
-    func finish(_ s: InstallStage) {
+    func finish(_ stage: InstallStage) {
         guard phase != .finished else { return }
-        cont.yield(s)
+        cont.yield(stage)
         phase = .finished
         cont.finish()
         // A self-update that failed or was cancelled leaves nothing for the next launch to report.
-        if selfUpdate != nil, case .failed = s { SelfUpdateLive.store.clear() }
+        if selfUpdate != nil, case .failed = stage { SelfUpdateLive.store.clear() }
         // Apple's prompt can't open in the background, so a failure there is the user's only news.
-        if case .failed(let f) = s, !f.isCancellation, UIApplication.shared.applicationState == .background {
-            Notify.post(appTitle.isEmpty ? f.title : "\(appTitle) didn't install", f.reason)
+        if case .failed(let failure) = stage, !failure.isCancellation, UIApplication.shared.applicationState == .background {
+            Notify.post(appTitle.isEmpty ? failure.title : "\(appTitle) didn't install", failure.reason)
         }
         teardown()
     }
 
     /// A line in the install log (BackgroundWork reports here).
-    func log(_ s: String) { note(s) }
+    func log(_ line: String) { note(line) }
 
     /// iOS took the continued processing task back (the user tapped Stop in its Live Activity, or iOS needed the
     /// resources). In the background that stops the Get; in the foreground the Get just carries on.
@@ -131,9 +130,9 @@ final class InstallRun {
     }
     private var pausedInBackground = false
 
-    private func note(_ s: String) {
-        let t = String(format: "%6.1f", Date().timeIntervalSince(started))
-        log.append("[\(t)] \(s)")
+    private func note(_ line: String) {
+        let elapsed = String(format: "%6.1f", Date().timeIntervalSince(started))
+        log.append("[\(elapsed)] \(line)")
     }
 
     private func fail(_ title: String, _ reason: String, _ action: String? = "Try Again", detail: String = "",
@@ -154,7 +153,7 @@ final class InstallRun {
     private func teardown() {
         ticker?.cancel()
         ticker = nil
-        for o in observers { NotificationCenter.default.removeObserver(o) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         server?.stop()
         server = nil
@@ -164,7 +163,7 @@ final class InstallRun {
         work = nil
     }
 
-    // MARK: Pipeline
+    // MARK: - Pipeline
 
     func perform(source: AppSource, title: String, options: SignOptions, cert: Certificate,
                  paths: CertificateStore.Paths, password: String, selfUpdate: SelfUpdate.Target? = nil) async {
@@ -181,14 +180,14 @@ final class InstallRun {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             // Unattended lens runs never raise a system prompt unless asked (-FSLensNotify YES).
-            let d = UserDefaults.standard
-            if d.string(forKey: "FSLens") == nil || d.bool(forKey: "FSLensNotify") { Notify.askOnce() }
+            let defaults = UserDefaults.standard
+            if defaults.string(forKey: "FSLens") == nil || defaults.bool(forKey: "FSLensNotify") { Notify.askOnce() }
         }
         note("FastSign engine \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"), iOS \(UIDevice.current.systemVersion)")
         note("Certificate: \(cert.kind.rawValue), team \(cert.teamID), \(cert.applicationIdentifier)")
-        if let su = selfUpdate {
+        if let target = selfUpdate {
             handOff = SelfUpdateLive.handOff()
-            note("Self-update over FastSign \(su.running) (\(su.bundleID), team \(su.teamID ?? "?")); hand-off \(handOff.action.rawValue), settle \(handOff.settle) s, exit after \(handOff.exitDelay) s")
+            note("Self-update over FastSign \(target.running) (\(target.bundleID), team \(target.teamID ?? "?")); hand-off \(handOff.action.rawValue), settle \(handOff.settle) s, exit after \(handOff.exitDelay) s")
         }
 
         guard let profileData = try? Data(contentsOf: paths.profile),
@@ -216,17 +215,17 @@ final class InstallRun {
             emit(.downloading(received: 0, total: nil))
             let cont = self.cont
             let throttle = Throttle(interval: 0.15)
-            let bg = background
-            let d = Downloader(destination: work.appendingPathComponent("download.ipa"), title: title) { [weak self] got, total in
+            let background = self.background
+            let download = Downloader(destination: work.appendingPathComponent("download.ipa"), title: title) { [weak self] received, total in
                 guard throttle.ready() else { return }
                 if let total, total > 0 { Task { @MainActor in self?.checkDownloadSpace(total: total) } }
-                let s = InstallStage.downloading(received: got, total: total)
-                cont.yield(s)
-                bg?.update(s)
+                let stage = InstallStage.downloading(received: received, total: total)
+                cont.yield(stage)
+                background?.update(stage)
             }
-            downloader = d
+            downloader = download
             do {
-                ipa = try await d.run(url)
+                ipa = try await download.run(url)
                 deleteAfterUnzip = true
                 note("Downloaded \(ByteCountFormatter.string(fromByteCount: Self.size(ipa), countStyle: .file))")
             } catch {
@@ -235,7 +234,7 @@ final class InstallRun {
                 case Downloader.DownloadError.http(let code):
                     let copy = DownloadCopy.http(code)
                     fail("Download failed", copy.reason, copy.action, detail: "HTTP \(code) from \(url.host ?? "")")
-                case let e as URLError where e.code == .notConnectedToInternet:
+                case let error as URLError where error.code == .notConnectedToInternet:
                     fail("Download failed", "You're offline.", "Try Again when you're connected")
                 default:
                     fail("Download failed", "The download stopped before it finished.", detail: error.localizedDescription)
@@ -276,8 +275,8 @@ final class InstallRun {
 
         // 2. Completion scheme: one from our pool that no installed app answers yet.
         // Never for FastSign itself: it would answer its own check scheme and hold one of the 20 for good.
-        checkScheme = selfUpdate != nil ? nil : (0..<20).map { String(format: "fsck%02d", $0) }.first { s in
-            !UIApplication.shared.canOpenURL(URL(string: "\(s)://")!)
+        checkScheme = selfUpdate != nil ? nil : SelfUpdate.checkSchemes.first { scheme in
+            !UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!)
         }
 
         // 3. Unzip, plan, sign, verify, zip (off the main actor).
@@ -289,13 +288,13 @@ final class InstallRun {
         signInput.selfUpdate = selfUpdate
         let input = signInput
         let cont = self.cont
-        let bg = background
+        let background = self.background
         let lines = LineBuffer()
         let result: Result<SignPipeline.Output, InstallFailure> = await Task.detached(priority: .userInitiated) {
             do {
-                return .success(try SignPipeline.run(input, report: { cont.yield($0); bg?.update($0) }, log: { lines.append($0) }))
-            } catch let f as InstallFailure {
-                return .failure(f)
+                return .success(try SignPipeline.run(input, report: { cont.yield($0); background?.update($0) }, log: { lines.append($0) }))
+            } catch let failure as InstallFailure {
+                return .failure(failure)
             } catch {
                 return .failure(InstallFailure(title: "Signing failed", reason: "Something unexpected went wrong.", action: "Try Again", log: "\(error)"))
             }
@@ -304,17 +303,17 @@ final class InstallRun {
         if phase == .finished { return }
         let out: SignPipeline.Output
         switch result {
-        case .success(let o): out = o
-        case .failure(let f):
-            fail(f.title, f.reason, f.action, detail: f.log)
+        case .success(let output): out = output
+        case .failure(let failure):
+            fail(failure.title, failure.reason, failure.action, detail: failure.log)
             return
         }
-        // I2: the groups this app was given stay its own on the next sign (update, reinstall).
+        // The groups this app was given stay its own on the next sign (update, reinstall).
         if out.groupLedger != input.groupLedger, selfUpdate == nil { out.groupLedger.save() }
         note("Signed \(out.name) \(out.version) (\(out.build)) as \(out.bundleID), \(ByteCountFormatter.string(fromByteCount: out.sizeBytes, countStyle: .file))")
-        if let su = selfUpdate {
-            guard out.bundleID == su.bundleID else {
-                fail("Signing failed", "The update wasn't signed as this FastSign.", detail: "signed \(out.bundleID), running \(su.bundleID)")
+        if let target = selfUpdate {
+            guard out.bundleID == target.bundleID else {
+                fail("Signing failed", "The update wasn't signed as this FastSign.", detail: "signed \(out.bundleID), running \(target.bundleID)")
                 return
             }
             updateVersion = SelfUpdate.Version(short: out.version, build: out.build)
@@ -329,7 +328,7 @@ final class InstallRun {
         signedBytes = out.sizeBytes
         riskyEntitlements = out.riskyEntitlements
         if !out.riskyEntitlements.isEmpty { note("Kept because the profile grants them: " + out.riskyEntitlements.joined(separator: ", ")) }
-        // A16: Apple's prompt with an empty title fails; the signed app's names back up the catalogue's.
+        // Apple's prompt with an empty title fails; the signed app's names back up the catalogue's.
         appTitle = InstallTitle.pick([title, out.name], bundleID: out.bundleID)
         before = Workspace.installed(out.bundleID)
         let copy = Workspace.copy(out.bundleID)
@@ -358,7 +357,7 @@ final class InstallRun {
             if Task.isCancelled || phase == .finished { return }
         }
         Notify.clear()
-        // H8: signed; from here until Apple's prompt is up the screen says so instead of sitting on "Checking".
+        // Signed; from here until Apple's prompt is up the screen says so instead of sitting on "Checking".
         emit(.openingPrompt)
 
         // 4. Serve on loopback and check it answers.
@@ -368,15 +367,15 @@ final class InstallRun {
             case .zip(let ipa):
                 body = try FileBody(ipa)
             case .folder(let folder):
-                // B20 (flag, off by default): CRC pass and layout over the signed folder, no zip on disk.
+                // Virtual zip (off by default): CRC pass and layout over the signed folder, no zip on disk.
                 body = try await Task.detached(priority: .userInitiated) { try VirtualZipBody(folder: folder) }.value
                 note("Virtual zip: \(body.size) bytes")
             }
-            let s = LocalServer(body: body, name: "app.ipa") { [weak self] ev in
-                Task { @MainActor in self?.serverEvent(ev) }
+            let localServer = LocalServer(body: body, name: "app.ipa") { [weak self] event in
+                Task { @MainActor in self?.serverEvent(event) }
             }
-            try await s.start()
-            server = s
+            try await localServer.start()
+            server = localServer
         } catch {
             fail("Install didn't start", "FastSign couldn't start its local server.", detail: "\(error)")
             return
@@ -390,22 +389,18 @@ final class InstallRun {
         // 5. Stay alive, watch the app state, open Apple's prompt.
         keepAlive.start()
         watchAppState()
-        let nonce = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        let nonce = (0..<8).map { _ in UInt8.random(in: 0...255) }.hexString
         let (itms, host) = await ManifestEndpoint.reachableItmsURL(ipa: server.url, bundleID: out.bundleID,
                                                                     version: out.version, title: appTitle, nonce: nonce)
         note("Manifest host: \(host)")
         itmsURL = itms
-        // E11: from here FastSign may be closed by iOS at any moment, so the next launch must know what to check.
+        // From here FastSign may be closed by iOS at any moment, so the next launch must know what to check.
         if selfUpdate != nil { savePending(.prompt) }
         setPhase(.opened)
         let opened = await UIApplication.shared.open(itms)
         if !opened {
-            let v = InstallDiagnosis.verdict(.init(moment: .notFetched, iOS: UIDevice.current.systemVersion))
-            if v.cause == .unexplained {
-                fail("Install didn't start", "iOS didn't open the install link.", "Try Again; if it happens twice, restart this \(Device.name)")
-            } else {
-                fail(v.title, v.reason, v.action, detail: InstallDiagnosis.logLines(v).joined(separator: "\n"))
-            }
+            failNotFetched(title: "Install didn't start", reason: "iOS didn't open the install link.",
+                           action: "Try Again; if it happens twice, restart this \(Device.name)")
             return
         }
         note("Opened the install link")
@@ -421,7 +416,7 @@ final class InstallRun {
         }
     }
 
-    // MARK: Watchdog
+    // MARK: - Watchdog
 
     /// The user dismissed or missed Apple's alert: show it again. Only before iOS starts fetching.
     func reopenPrompt() {
@@ -434,11 +429,11 @@ final class InstallRun {
         Task { _ = await UIApplication.shared.open(itmsURL) }
     }
 
-    private func setPhase(_ p: Phase) {
+    private func setPhase(_ newPhase: Phase) {
         guard phase != .finished else { return }
-        phase = p
+        phase = newPhase
         phaseSince = Date()
-        switch p {
+        switch newPhase {
         case .prompt: emit(.waitingForApproval)
         case .transfer: emit(.installing(fraction: 0))
         case .installing: emit(.installing(fraction: 0.5))
@@ -447,14 +442,14 @@ final class InstallRun {
     }
 
     private func watchAppState() {
-        let nc = NotificationCenter.default
-        observers.append(nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.resigned() }
         })
-        observers.append(nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameActive() }
         })
-        observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.enteredBackground() }
         })
     }
@@ -475,7 +470,7 @@ final class InstallRun {
     }
 
     /// Before iOS 27, tapping Install can send FastSign to the Home Screen before the first request arrives
-    /// (ForgeSign README). That's Install, not Cancel, so the cancel rule below must not fire.
+    /// (as the ForgeSign README notes). That's Install, not Cancel, so the cancel rule below must not fire.
     private func enteredBackground() {
         if selfUpdate != nil, phase == .transfer || phase == .installing { note("FastSign is in the background") }
         if phase == .prompt && promptResigned { enteredBackgroundFromPrompt = true; note("Left for the Home Screen from the prompt") }
@@ -486,9 +481,9 @@ final class InstallRun {
         if phase == .prompt { note(requested ? "Back from the prompt (Install)" : "Back from the prompt") }
     }
 
-    private func serverEvent(_ ev: LocalServer.Event) {
+    private func serverEvent(_ event: LocalServer.Event) {
         guard phase != .finished else { return }
-        switch ev {
+        switch event {
         case .request(let range, let head):
             if !requested { note("iOS asked for the app (\(head ? "HEAD" : "GET")\(range.map { " " + $0 } ?? ""))") }
             requested = true
@@ -498,10 +493,10 @@ final class InstallRun {
             lastByte = Date()
             if phase == .opened || phase == .prompt { setPhase(.transfer) }
             if phase == .transfer, total > 0 {
-                let f = 0.5 * Double(sent) / Double(total)
-                if f - transferFraction >= 0.005 || f >= 0.5 {
-                    transferFraction = f
-                    emit(.installing(fraction: f))
+                let fraction = 0.5 * Double(sent) / Double(total)
+                if fraction - transferFraction >= 0.005 || fraction >= 0.5 {
+                    transferFraction = fraction
+                    emit(.installing(fraction: fraction))
                 }
             }
         case .finished:
@@ -529,27 +524,22 @@ final class InstallRun {
                      "Check your connection, VPN or DNS filter, then Try Again", detail: "open() never returned")
             }
         case .prompt:
-            // E11: iOS working on FastSign with no request yet is Install, not Cancel (it may wait for FastSign to leave).
+            // iOS working on FastSign with no request yet is Install, not Cancel (it may wait for FastSign to leave).
             if selfUpdate != nil, selfUpdatePromptTick(inPhase: inPhase) { break }
             // Before iOS 27 the alert makes FastSign inactive; back with no request and no trip to the Home Screen
             // means Cancel. 15 s, not 5, so a slow first request after Install isn't taken for Cancel.
             if promptResigned, !enteredBackgroundFromPrompt, let back = activeAgainAt, Date().timeIntervalSince(back) > 15, !requested {
                 fail("Install cancelled", "Cancelled in Apple's prompt.", nil, cancellation: true)
             } else if inPhase > 300 {
-                let v = InstallDiagnosis.verdict(.init(moment: .notFetched, iOS: UIDevice.current.systemVersion))
-                if v.cause == .unexplained {
-                    fail("Install didn't start", "Apple's prompt wasn't answered.", "Try Again and tap Install")
-                } else {
-                    fail(v.title, v.reason, v.action, detail: InstallDiagnosis.logLines(v).joined(separator: "\n"))
-                }
+                failNotFetched(title: "Install didn't start", reason: "Apple's prompt wasn't answered.", action: "Try Again and tap Install")
             }
         case .transfer:
             if selfUpdate != nil { selfUpdateTransferTick() }
             // A self-update may have gone to the Home Screen for iOS to carry on: give it longer.
             if Date().timeIntervalSince(lastByte) > (selfUpdate != nil ? 120 : 60) {
-                let free = LiveEngine.freeSpace()
-                if let free, Double(free) < Double(signedBytes) * 1.1 + 200_000_000 {
-                    let (title, reason, action) = InstallDiagnosis.copy(.storage, .init(moment: .refused, freeBytes: free, appBytes: signedBytes))
+                let facts = InstallDiagnosis.Facts(moment: .refused, freeBytes: LiveEngine.freeSpace(), appBytes: signedBytes)
+                if let free = facts.freeBytes, Double(free) < facts.spaceNeeded {
+                    let (title, reason, action) = InstallDiagnosis.copy(.storage, facts)
                     fail(title, reason, action, detail: "Stalled at \(Int(transferFraction * 200))%, \(SpacePlan.format(free)) free")
                 } else {
                     fail("Install stalled", "iOS stopped fetching the app.", "Keep FastSign open and Try Again",
@@ -562,28 +552,29 @@ final class InstallRun {
         }
     }
 
-    // MARK: Self-update
+    // MARK: - Self-update
 
     /// The record the next launch reads. Saved at each stage with the log so far (Copy Log after the relaunch).
     private func savePending(_ stage: SelfUpdate.Pending.Stage?) {
-        guard let su = selfUpdate else { return }
+        guard let target = selfUpdate else { return }
         if pending == nil, let to = updateVersion {
-            pending = SelfUpdate.Pending(bundleID: su.bundleID, from: su.running, to: to, startedAt: Date())
+            pending = SelfUpdate.Pending(bundleID: target.bundleID, from: target.running, to: to, startedAt: Date())
         }
-        guard var p = pending else { return }
-        if let stage { p.stage = stage }
-        p.log = log
-        pending = p
-        do { try SelfUpdateLive.store.save(p) } catch { note("Couldn't save the update record: \(error)") }
+        guard var record = pending else { return }
+        if let stage { record.stage = stage }
+        record.log = log
+        pending = record
+        do { try SelfUpdateLive.store.save(record) } catch { note("Couldn't save the update record: \(error)") }
     }
 
-    /// iOS's own progress for FastSign (private API, best effort), logged as device evidence for the hand-off.
+    /// iOS's own progress for FastSign (private API, best effort), logged to explain how the hand-off went.
     private func noteInstalldProgress() {
-        guard let p = Workspace.installProgress(bundleID) else { return }
+        guard let progress = Workspace.installProgress(bundleID) else { return }
         if installdSeenAt == nil { installdSeenAt = Date() }
-        if installdProgress == nil || abs(p - (installdProgress ?? 0)) >= 0.1 || (p >= 1 && (installdProgress ?? 0) < 1) {
-            note("iOS install progress \(Int((p * 100).rounded()))%")
-            installdProgress = p
+        let last = installdProgress ?? 0
+        if installdProgress == nil || abs(progress - last) >= 0.1 || (progress >= 1 && last < 1) {
+            note("iOS install progress \(Int((progress * 100).rounded()))%")
+            installdProgress = progress
         }
     }
 
@@ -629,13 +620,13 @@ final class InstallRun {
     private func scheduleHandOff(_ why: String) {
         guard selfUpdate != nil, !handedOff, phase != .finished else { return }
         handedOff = true
-        let h = handOff
-        note("Hand-off: \(h.action.rawValue) in \(h.settle) s (\(why))")
+        let plan = handOff
+        note("Hand-off: \(plan.action.rawValue) in \(plan.settle) s (\(why))")
         savePending(.handedOff)
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(h.settle))
+            try? await Task.sleep(for: .seconds(plan.settle))
             guard let self, self.phase != .finished else { return }
-            switch h.action {
+            switch plan.action {
             case .stay:
                 self.note("Hand-off: staying open; close FastSign to finish")
                 self.savePending(nil)
@@ -645,7 +636,7 @@ final class InstallRun {
                 self.exitForUpdate()
             case .suspendThenExit:
                 self.goHome()
-                try? await Task.sleep(for: .seconds(h.exitDelay))
+                try? await Task.sleep(for: .seconds(plan.exitDelay))
                 self.exitForUpdate()
             }
         }
@@ -665,21 +656,22 @@ final class InstallRun {
         exit(0)
     }
 
-    /// D11: a confirmed install proves this iPhone is in the profile. Never called on the assumed path.
+    /// A confirmed install proves this iPhone is in the profile. Never called on the assumed path.
     private func learnDevice() {
-        if let p = signedProfile { DeviceContext.recordInstall(with: p) }
-        // H4: remember this build's check scheme, so "is it installed, and whose" works where the proxy doesn't.
-        if let scheme = checkScheme, let p = signedProfile {
-            InstallLedger.record(bundleID: bundleID, scheme: scheme, teamID: p.teamID, appID: p.applicationIdentifier)
+        guard let profile = signedProfile else { return }
+        DeviceContext.recordInstall(with: profile)
+        // Remember this build's check scheme, so "is it installed, and whose" works where the proxy doesn't.
+        if let scheme = checkScheme {
+            InstallLedger.record(bundleID: bundleID, scheme: scheme, teamID: profile.teamID, appID: profile.applicationIdentifier)
         }
     }
 
     private func checkInstalled(elapsed: TimeInterval) {
         let schemeAnswers = checkScheme.map { UIApplication.shared.canOpenURL(URL(string: "\($0)://")!) } ?? false
         let progress = Workspace.installProgress(bundleID)
-        if let p = progress {
-            let f = 0.5 + 0.5 * min(max(p, 0), 1)
-            if f > (installFraction ?? 0) + 0.005 { installFraction = f; emit(.installing(fraction: f)) }
+        if let progress {
+            let fraction = 0.5 + 0.5 * min(max(progress, 0), 1)
+            if fraction > (installFraction ?? 0) + 0.005 { installFraction = fraction; emit(.installing(fraction: fraction)) }
         }
         var proxyNew = false
         if watch.proxyReliable, let now = Workspace.installed(bundleID), !now.isPlaceholder {
@@ -707,7 +699,7 @@ final class InstallRun {
         }
     }
 
-    /// A11: work out the most likely reason, asking Apple about the certificate again first (revocations land
+    /// Works out the most likely reason, asking Apple about the certificate again first (revocations land
     /// between pre-flight and install), then end on one plain sentence and what to do.
     private func diagnoseAndFail(_ moment: InstallDiagnosis.Moment) {
         guard !diagnosing, phase != .finished else { return }
@@ -715,8 +707,8 @@ final class InstallRun {
         Task { @MainActor in
             var revoked = certificate?.revoked
             if let paths = certPaths, let leaf = try? Data(contentsOf: paths.leaf) {
-                let r = await RevocationCheck.check(leaf: leaf, issuer: try? Data(contentsOf: paths.issuer), timeout: 5)
-                if let rv = r.revoked { revoked = rv; note("Revocation re-checked: \(rv ? "revoked" : "valid")") }
+                let result = await RevocationCheck.check(leaf: leaf, issuer: try? Data(contentsOf: paths.issuer), timeout: 5)
+                if let answer = result.revoked { revoked = answer; note("Revocation re-checked: \(answer ? "revoked" : "valid")") }
             }
             if phase == .finished { return }
             // Late landing while we asked Apple: still a success.
@@ -725,7 +717,6 @@ final class InstallRun {
                 learnDevice()
                 return done()
             }
-            let own = ProvisioningProfile.own
             let facts = InstallDiagnosis.Facts(
                 moment: moment,
                 revoked: revoked,
@@ -735,18 +726,28 @@ final class InstallRun {
                 installedTeam: installedTeam,
                 replacing: replacing,
                 kind: certificate?.kind ?? .unknown,
-                developerModeOn: own.map { !$0.provisionsAllDevices && !$0.devices.isEmpty } ?? false,
+                developerModeOn: ProvisioningProfile.own?.needsDeveloperMode ?? false,
                 freeBytes: LiveEngine.freeSpace(),
                 appBytes: signedBytes,
                 riskyEntitlements: riskyEntitlements,
                 iOS: UIDevice.current.systemVersion)
-            let v = InstallDiagnosis.verdict(facts)
+            let verdict = InstallDiagnosis.verdict(facts)
             diagnosing = false
-            fail(v.title, v.reason, v.action, detail: InstallDiagnosis.logLines(v).joined(separator: "\n"))
+            fail(verdict.title, verdict.reason, verdict.action, detail: InstallDiagnosis.logLines(verdict).joined(separator: "\n"))
         }
     }
 
-    /// B18, B19: the download's size is known from its first bytes; stop early if the whole job can't fit, rather
+    /// iOS never asked for the app: InstallDiagnosis's reason when it has one, else the given copy.
+    private func failNotFetched(title: String, reason: String, action: String) {
+        let verdict = InstallDiagnosis.verdict(.init(moment: .notFetched, iOS: UIDevice.current.systemVersion))
+        if verdict.cause == .unexplained {
+            fail(title, reason, action)
+        } else {
+            fail(verdict.title, verdict.reason, verdict.action, detail: InstallDiagnosis.logLines(verdict).joined(separator: "\n"))
+        }
+    }
+
+    /// The download's size is known from its first bytes; stop early if the whole job can't fit, rather
     /// than after minutes of downloading.
     private func checkDownloadSpace(total: Int64) {
         guard !downloadSpaceChecked, phase == .preparing else { return }
@@ -763,13 +764,13 @@ final class InstallRun {
     }
 
     private func done() {
-        let s = Date().timeIntervalSince(started)
-        note(String(format: "Done in %.1f s", s))
+        let seconds = Date().timeIntervalSince(started)
+        note(String(format: "Done in %.1f s", seconds))
         if phase != .finished { onDone?(InstallReceipt(bundleID: bundleID, checkScheme: checkScheme)) }
-        finish(.done(seconds: s, notes: notes))
+        finish(.done(seconds: seconds, notes: notes))
     }
 
-    // MARK: Helpers
+    // MARK: - Helpers
 
     nonisolated private static func size(_ url: URL) -> Int64 {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
@@ -783,15 +784,15 @@ final class InstallRun {
     }
 
     private static func selfCheck(_ url: URL) async -> Bool {
-        var req = URLRequest(url: url, timeoutInterval: 3)
-        req.httpMethod = "HEAD"
-        req.setValue("1", forHTTPHeaderField: LocalServer.selfCheckHeader)
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: cfg)
+        var request = URLRequest(url: url, timeoutInterval: 3)
+        request.httpMethod = "HEAD"
+        request.setValue("1", forHTTPHeaderField: LocalServer.selfCheckHeader)
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
-        guard let (_, resp) = try? await session.data(for: req) else { return false }
-        return (resp as? HTTPURLResponse)?.statusCode == 200
+        guard let (_, response) = try? await session.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
     }
 }
 
@@ -807,7 +808,7 @@ extension InstallRun {
             guard let chunk, !chunk.isEmpty else { break }
             hasher.update(data: chunk)
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return hasher.finalize().hexString
     }
 }
 
@@ -818,10 +819,12 @@ final class Throttle: @unchecked Sendable {
     private let lock = NSLock()
     init(interval: TimeInterval) { self.interval = interval }
     func ready() -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        let now = Date()
-        if now.timeIntervalSince(last) >= interval { last = now; return true }
-        return false
+        lock.withLock {
+            let now = Date()
+            guard now.timeIntervalSince(last) >= interval else { return false }
+            last = now
+            return true
+        }
     }
 }
 
@@ -829,6 +832,6 @@ final class Throttle: @unchecked Sendable {
 final class LineBuffer: @unchecked Sendable {
     private var lines: [String] = []
     private let lock = NSLock()
-    func append(_ s: String) { lock.lock(); lines.append(s); lock.unlock() }
-    func drain() -> [String] { lock.lock(); defer { lines = []; lock.unlock() }; return lines }
+    func append(_ line: String) { lock.withLock { lines.append(line) } }
+    func drain() -> [String] { lock.withLock { defer { lines = [] }; return lines } }
 }

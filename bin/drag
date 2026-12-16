@@ -1,6 +1,5 @@
 #!/bin/sh
-# Drag/swipe in 1/3-scale points. Usage: bin/drag X1 Y1 X2 Y2
+# Drag or swipe on the iPhone in screenshot points. Usage: bin/drag X1 Y1 X2 Y2
 set -eu
-repo=$(cd "$(dirname "$0")/.." && pwd)
-n() { python3 -c "print(min(1,max(0,$1/$2)))"; }
-"$repo/bin/dev" developer core-device hid drag --remotepairing --udid "$FS_UDID" "$(n $1 440)" "$(n $2 956)" "$(n $3 440)" "$(n $4 956)" >/dev/null
+. "$(dirname "$0")/lib.sh"
+"$repo/bin/dev" developer core-device hid drag "$(unit "$1" 440)" "$(unit "$2" 956)" "$(unit "$3" 440)" "$(unit "$4" 956)" >/dev/null

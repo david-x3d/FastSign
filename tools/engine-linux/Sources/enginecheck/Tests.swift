@@ -1,7 +1,7 @@
 import Foundation
 
 // enginecheck tests WORKDIR: unit tests for the Swift engine pieces that need no certificate.
-// InfoPlistEditor, EncryptedPolicy, the seal check. Prints one line per check.
+// InfoPlistEditor, EncryptedPolicy, the seal check and more. Prints one line per check.
 
 final class TestRun {
     var failures = 0
@@ -90,7 +90,7 @@ func runTests(work: URL) throws -> Int32 {
         t.check(log.count >= 3, "\(tag): changes logged", "\(log)")
     }
 
-    // MARK: B15 references, App Groups, .appexpt, prefix rule.
+    // MARK: References, App Groups, .appexpt, prefix rule.
     do {
         let app = work.appendingPathComponent("b15/App.app")
         try writePlist(["CFBundleIdentifier": "com.orig", "CFBundleExecutable": "App",
@@ -116,21 +116,21 @@ func runTests(work: URL) throws -> Int32 {
         _ = try InfoPlistEditor.apply(app: app, options: opts, plan: plan, checkScheme: nil)
         let main = try readPlist(app.appendingPathComponent("Info.plist")).dict
         t.check(main["BGTaskSchedulerPermittedIdentifiers"] as? [String] == ["com.new.refresh", "com.other.task"],
-                "B15: BGTaskSchedulerPermittedIdentifiers re-prefixed, others kept", "\(main["BGTaskSchedulerPermittedIdentifiers"] ?? "nil")")
-        t.check(main["AppGroup"] as? String == "group.com.new", "B4: App Group string mapped")
+                "references: BGTaskSchedulerPermittedIdentifiers re-prefixed, others kept", "\(main["BGTaskSchedulerPermittedIdentifiers"] ?? "nil")")
+        t.check(main["AppGroup"] as? String == "group.com.new", "references: App Group string mapped")
         let w = try readPlist(app.appendingPathComponent("PlugIns/W.appex/Info.plist"))
         let ext = w.dict["NSExtension"] as? [String: Any]
         t.check((ext?["NSExtensionAttributes"] as? [String: Any])?["WKAppBundleIdentifier"] as? String == "com.new.watchkitapp",
-                "B15: WKAppBundleIdentifier (nested deep) re-prefixed")
-        t.check(ext?["NSExtensionFileProviderDocumentGroup"] as? String == "group.com.new", "B15: FileProvider document group mapped")
-        t.check(w.dict["CFBundleIdentifier"] as? String == "com.new.watchext" && !w.binary, "B15: nested ID set, XML kept")
+                "references: WKAppBundleIdentifier (nested deep) re-prefixed")
+        t.check(ext?["NSExtensionFileProviderDocumentGroup"] as? String == "group.com.new", "references: FileProvider document group mapped")
+        t.check(w.dict["CFBundleIdentifier"] as? String == "com.new.watchext" && !w.binary, "references: nested ID set, XML kept")
         let o = try readPlist(app.appendingPathComponent("Extensions/O.appex/Info.plist")).dict
         t.check((o["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String == "com.new.point",
-                "B15: EXExtensionPointIdentifier re-prefixed")
-        t.check(o["WKCompanionAppBundleIdentifier"] as? String == "com.origx", "B15: com.origx is not under com.orig (prefix + dot)")
+                "references: EXExtensionPointIdentifier re-prefixed")
+        t.check(o["WKCompanionAppBundleIdentifier"] as? String == "com.origx", "references: com.origx is not under com.orig (prefix + dot)")
         t.check(o["CFBundleIdentifier"] as? String == "com.original.other", "unprefixed nested ID kept")
         let pt = try readPlist(app.appendingPathComponent("Extensions/P.appexpt/Info.plist")).dict
-        t.check(pt["EXExtensionPointIdentifier"] as? String == "com.new.point", "B15: .appexpt point re-prefixed")
+        t.check(pt["EXExtensionPointIdentifier"] as? String == "com.new.point", "references: .appexpt point re-prefixed")
     }
 
     // MARK: Failures name the file.
@@ -153,26 +153,26 @@ func runTests(work: URL) throws -> Int32 {
     // MARK: EncryptedPolicy: both policies, one switch point, plain names.
     do {
         typealias P = EncryptedPolicy
-        t.check(P.decide(encryptedParts: []) == .fine, "B26: nothing encrypted is fine")
+        t.check(P.decide(encryptedParts: []) == .fine, "encrypted: nothing encrypted is fine")
         for policy in [P.refuseApp, .removeEncryptedExtensions] {
             for parts in [["App"], ["Frameworks/F.framework/F", "PlugIns/S.appex/S"], ["libtweak.dylib"]] {
                 if case let .refuse(title, _, _, _) = P.decide(encryptedParts: parts, policy: policy) {
-                    t.check(title == "App is encrypted", "B26 \(policy): encrypted app code \(parts) refuses")
-                } else { t.check(false, "B26 \(policy): encrypted app code \(parts) refuses") }
+                    t.check(title == "App is encrypted", "encrypted: \(policy): encrypted app code \(parts) refuses")
+                } else { t.check(false, "encrypted: \(policy): encrypted app code \(parts) refuses") }
             }
         }
         if case let .refuse(title, reason, _, _) = P.decide(encryptedParts: ["PlugIns/Share.appex/Share"], policy: .refuseApp) {
             t.check(title == "Extension is encrypted" && reason == "Its share extension is still encrypted from the App Store, so FastSign can't sign this IPA.",
-                    "B26 refuseApp: names the extension", reason)
-        } else { t.check(false, "B26 refuseApp: names the extension") }
+                    "encrypted refuseApp: names the extension", reason)
+        } else { t.check(false, "encrypted refuseApp: names the extension") }
         let d = P.decide(encryptedParts: ["PlugIns/B.appex/B", "PlugIns/A.appex/Frameworks/X.framework/X", "Watch/W.app/W"],
                          policy: .removeEncryptedExtensions)
         if case let .remove(bundles, names, note, _) = d {
-            t.check(bundles == ["PlugIns/A.appex", "PlugIns/B.appex", "Watch"], "B26 remove: bundles to drop", "\(bundles)")
-            t.check(names == ["the A extension", "the B extension", "the Apple Watch app"], "B26 remove: names", "\(names)")
+            t.check(bundles == ["PlugIns/A.appex", "PlugIns/B.appex", "Watch"], "encrypted remove: bundles to drop", "\(bundles)")
+            t.check(names == ["the A extension", "the B extension", "the Apple Watch app"], "encrypted remove: names", "\(names)")
             t.check(note == "Removed the A and B extensions and the Apple Watch app: they're still encrypted from the App Store. The app works without them.",
-                    "B26 remove: user note", note)
-        } else { t.check(false, "B26 remove policy returns .remove", "\(d)") }
+                    "encrypted remove: user note", note)
+        } else { t.check(false, "encrypted: remove policy returns .remove", "\(d)") }
         // The corpus apps, named from their extension points (pipeline) and from folder names alone (preflight).
         let corpus: [(String, [String: String], String)] = [
             ("discord", ["PlugIns/BroadcastUpload.appex": "com.apple.broadcast-services-upload",
@@ -194,33 +194,33 @@ func runTests(work: URL) throws -> Int32 {
             let parts = points.keys.map { $0 + "/" + (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
             for (how, pts) in [("points", points), ("folder names", [:])] {
                 if case let .remove(_, _, note, _) = P.decide(encryptedParts: parts, points: pts, policy: .removeEncryptedExtensions) {
-                    t.check(note == want, "B26 note \(name) from \(how)", note)
-                } else { t.check(false, "B26 note \(name) from \(how) returns .remove") }
+                    t.check(note == want, "encrypted: note \(name) from \(how)", note)
+                } else { t.check(false, "encrypted: note \(name) from \(how) returns .remove") }
             }
         }
         if case let .remove(_, _, _, preflight) = P.decide(encryptedParts: ["PlugIns/Share.appex/Share", "PlugIns/W.appex/W"],
                                                             points: ["PlugIns/W.appex": "com.apple.widgetkit-extension"]) {
             t.check(preflight == "Its share extension and its widget are still encrypted from the App Store, so FastSign removes them. The app works without them.",
-                    "B26 remove: preflight copy", preflight)
-        } else { t.check(false, "B26 remove: preflight copy") }
-        t.check(P.label(of: "AppClips/C.app") == .init(what: nil, noun: "App Clip"), "B26: App Clip label")
-        t.check(P.label(of: "PlugIns/FooBarExtension.appex") == .init(what: "FooBar", noun: "extension"), "B26: unknown extension keeps its name")
-        t.check(P.phrase([.init(what: nil, noun: "widget"), .init(what: nil, noun: "widget")], det: "the") == "the widgets", "B26: two widgets")
+                    "encrypted remove: preflight copy", preflight)
+        } else { t.check(false, "encrypted remove: preflight copy") }
+        t.check(P.label(of: "AppClips/C.app") == .init(what: nil, noun: "App Clip"), "encrypted: App Clip label")
+        t.check(P.label(of: "PlugIns/FooBarExtension.appex") == .init(what: "FooBar", noun: "extension"), "encrypted: unknown extension keeps its name")
+        t.check(P.phrase([.init(what: nil, noun: "widget"), .init(what: nil, noun: "widget")], article: "the") == "the widgets", "encrypted: two widgets")
         let all = ([P.refuseApp, .removeEncryptedExtensions].flatMap { pol in
             [["PlugIns/S.appex/S"], ["App"], ["PlugIns/A.appex/A", "Watch/W.app/W"]].map { P.decide(encryptedParts: $0, policy: pol) }
         }).map { "\($0)" }.joined()
-        t.check(!all.contains("\u{2014}") && !all.contains("\u{2013}"), "B26: no dashes in the copy")
-        t.check(P.current == .removeEncryptedExtensions, "B26: shipped policy removes encrypted extensions")
+        t.check(!all.contains("\u{2014}") && !all.contains("\u{2013}"), "encrypted: no dashes in the copy")
+        t.check(P.current == .removeEncryptedExtensions, "encrypted: shipped policy removes encrypted extensions")
         var insp = AppInspection(name: "a", bundleID: "b", version: "", build: "", minimumOS: "", sizeBytes: 0, encrypted: true,
                                  injectedLibraries: [], extensions: [], iconPNG: nil)
-        t.check(insp.blockedByEncryption, "B26: feed data (main binary encrypted, no part detail) blocks")
+        t.check(insp.blockedByEncryption, "encrypted: feed data (main binary encrypted, no part detail) blocks")
         insp.encryptedParts = ["PlugIns/S.appex/S"]
-        t.check(!insp.blockedByEncryption, "B26: extension-only doesn't block")
+        t.check(!insp.blockedByEncryption, "encrypted: extension-only doesn't block")
         insp.encryptedParts = ["App", "PlugIns/S.appex/S"]
-        t.check(insp.blockedByEncryption, "B26: main executable plus extension blocks")
+        t.check(insp.blockedByEncryption, "encrypted: main executable plus extension blocks")
     }
 
-    // MARK: B26 with the planner: which encrypted extensions are worth a note.
+    // MARK: EncryptedPolicy with the planner: which encrypted extensions are worth a note.
     do {
         let app = work.appendingPathComponent("b26/Syn.app")
         try writePlist(["CFBundleIdentifier": "com.fastsign.syn"], app.appendingPathComponent("Info.plist"), .xml)
@@ -236,25 +236,25 @@ func runTests(work: URL) throws -> Int32 {
         }
         let parts = ["PlugIns/Share.appex/Share", "Watch/W.app/W"]
         let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: parts)
-        t.check(points == ["PlugIns/Share.appex": "com.apple.share-services"], "B26: extension points read from Info.plist", "\(points)")
+        t.check(points == ["PlugIns/Share.appex": "com.apple.share-services"], "encrypted: extension points read from Info.plist", "\(points)")
         var bundles: [String] = []
         if case let .remove(b, _, _, _) = EncryptedPolicy.decide(encryptedParts: parts, points: points) { bundles = b }
-        t.check(bundles == ["PlugIns/Share.appex", "Watch"], "B26 planner: decide removes the share extension and Watch", "\(bundles)")
+        t.check(bundles == ["PlugIns/Share.appex", "Watch"], "encrypted planner: decide removes the share extension and Watch", "\(bundles)")
         let wild = try profile("*")
         var options = SignOptions()
         let first = EntitlementPlanner.plan(app: app, profile: wild, options: options)
         let extra = EncryptedPolicy.keptBy(planRemoving: first.remove, bundles)
-        t.check(extra == ["PlugIns/Share.appex"], "B26 wildcard: only the share extension needs removing (Watch goes anyway)", "\(extra)")
+        t.check(extra == ["PlugIns/Share.appex"], "encrypted wildcard: only the share extension needs removing (Watch goes anyway)", "\(extra)")
         options.removeExtensions += extra
         let second = EntitlementPlanner.plan(app: app, profile: wild, options: options)
-        t.check(EncryptedPolicy.keptBy(planRemoving: second.remove, bundles).isEmpty, "B26 wildcard: replan removes every encrypted bundle", "\(second.remove)")
+        t.check(EncryptedPolicy.keptBy(planRemoving: second.remove, bundles).isEmpty, "encrypted wildcard: replan removes every encrypted bundle", "\(second.remove)")
         t.check(second.remove.contains("PlugIns/Share.appex") && !second.remove.contains("PlugIns/Widget.appex"),
-                "B26 wildcard: the decrypted widget stays", "\(second.remove)")
+                "encrypted wildcard: the decrypted widget stays", "\(second.remove)")
         t.check(EncryptedPolicy.removalNote(bundles: extra, points: points)
-                == "Removed the share extension: it's still encrypted from the App Store. The app works without it.", "B26 wildcard: note")
+                == "Removed the share extension: it's still encrypted from the App Store. The app works without it.", "encrypted wildcard: note")
         let explicit = try profile("com.fastsign.syn")
         let ex = EntitlementPlanner.plan(app: app, profile: explicit, options: SignOptions())
-        t.check(EncryptedPolicy.keptBy(planRemoving: ex.remove, bundles).isEmpty, "B26 explicit: every extension goes anyway, no note", "\(ex.remove)")
+        t.check(EncryptedPolicy.keptBy(planRemoving: ex.remove, bundles).isEmpty, "encrypted explicit: every extension goes anyway, no note", "\(ex.remove)")
     }
 
     // MARK: SpacePlan: stage arithmetic.
@@ -262,36 +262,36 @@ func runTests(work: URL) throws -> Int32 {
         let mb: Int64 = 1 << 20
         var p = SpacePlan(ipa: 1000 * mb, unpacked: 2500 * mb, zipped: 2501 * mb, largestMachO: 100 * mb, keepsIPA: false, virtualZip: false)
         // Download: unzip I+U 3500, sign U 2500, package U+Z 5001, install Z+D 5001; headroom 100+25+50.
-        t.check(p.peak == (5001 + 175) * mb, "B18 download peak = U+Z + L + 1% + 50 MB", "\(p.peak / mb) MB")
-        t.check(p.needFree(onDisk: p.ipa) == (4001 + 175) * mb, "B18 the downloaded IPA already on disk counts", "\(p.needFree(onDisk: p.ipa) / mb)")
-        t.check(p.peak > 2 * p.ipa, "B18 the audit's case: 1 GB IPA, 2.5 GB unpacked, beats the old 2x check")
+        t.check(p.peak == (5001 + 175) * mb, "space: download peak = U+Z + L + 1% + 50 MB", "\(p.peak / mb) MB")
+        t.check(p.needFree(onDisk: p.ipa) == (4001 + 175) * mb, "space: the downloaded IPA already on disk counts", "\(p.needFree(onDisk: p.ipa) / mb)")
+        t.check(p.peak > 2 * p.ipa, "space: 1 GB IPA, 2.5 GB unpacked, beats a plain 2x check")
         p.keepsIPA = true
-        t.check(p.peak == (6001 + 175) * mb, "B18 local import keeps the IPA through packaging", "\(p.peak / mb)")
+        t.check(p.peak == (6001 + 175) * mb, "space: local import keeps the IPA through packaging", "\(p.peak / mb)")
         p.virtualZip = true
-        t.check(p.peak == (6000 + 175) * mb, "B18 virtual zip: I + U + installd", "\(p.peak / mb)")
+        t.check(p.peak == (6000 + 175) * mb, "space: virtual zip: I + U + installd", "\(p.peak / mb)")
         p.keepsIPA = false
-        t.check(p.peak == (5000 + 175) * mb && p.needBeforePackaging == (2500 + 175) * mb, "B18 virtual zip download", "\(p.peak / mb)")
+        t.check(p.peak == (5000 + 175) * mb && p.needBeforePackaging == (2500 + 175) * mb, "space: virtual zip download", "\(p.peak / mb)")
         let e = SpacePlan.estimate(ipaBytes: 100 * mb, unpackedBytes: nil, keepsIPA: false)
-        t.check(e?.unpacked == 320 * mb, "B18 estimate from the IPA size assumes 3.2x unpacked")
+        t.check(e?.unpacked == 320 * mb, "space: estimate from the IPA size assumes 3.2x unpacked")
         t.check(SpacePlan.roundUp(0) == 0 && SpacePlan.roundUp(1) == 4096 && SpacePlan.roundUp(4097) == 8192,
-                "B18 unpacked files count whole 4 KB blocks")
-        t.check(VirtualZip.enabled == false, "B20 virtual zip is off by default")
+                "space: unpacked files count whole 4 KB blocks")
+        t.check(VirtualZip.enabled == false, "virtual zip: virtual zip is off by default")
         var c = ByteCoverage()
         c.add(900, 1000)               // a suffix range first
-        t.check(!c.covers(1000), "B39 a suffix range alone isn't the whole file")
+        t.check(!c.covers(1000), "ranges: a suffix range alone isn't the whole file")
         c.add(0, 400); c.add(600, 900)
-        t.check(!c.covers(1000) && c.ranges.count == 2, "B39 a gap keeps it unfinished", "\(c.ranges)")
+        t.check(!c.covers(1000) && c.ranges.count == 2, "ranges: a gap keeps it unfinished", "\(c.ranges)")
         c.add(350, 650)
-        t.check(c.covers(1000) && c.ranges == [0...999], "B39 covered once every byte went out", "\(c.ranges)")
-        t.check(VirtualZipBody.crc32(Data("123456789".utf8)) == 0xCBF4_3926, "B20 CRC-32 check value")
+        t.check(c.covers(1000) && c.ranges == [0...999], "ranges: covered once every byte went out", "\(c.ranges)")
+        t.check(VirtualZipBody.crc32(Data("123456789".utf8)) == 0xCBF4_3926, "virtual zip: CRC-32 check value")
     }
 
     try customiseTests(t, work: work)
     try runInstallTests(t, work: work)
-    try runHardenTests(t, work: work)   // harden branch: B7 and friends (HardenTests.swift)
-    try runStorageTests(t, work: work)  // B25, D7, E10 (StorageTests.swift)
-    runDownloadCheckTests(t)            // D6 (StorageTests.swift)
-    try runDeviceFitTests(t, work: work) // C5 (DeviceFitTests.swift)
+    try runHardenTests(t, work: work)   // HardenTests.swift
+    try runStorageTests(t, work: work)  // StorageTests.swift
+    runDownloadCheckTests(t)            // StorageTests.swift
+    try runDeviceFitTests(t, work: work) // DeviceFitTests.swift
     try runSelfUpdateTests(t, work: work)
 
     print("\(t.count - t.failures)/\(t.count) passed")

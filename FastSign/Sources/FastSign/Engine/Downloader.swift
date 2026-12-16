@@ -1,15 +1,15 @@
 import CryptoKit
 import Foundation
 
-/// One HTTPS download with progress on the app's background URLSession: it keeps going while FastSign is
-/// suspended, and a drop is resumed from resume data up to twice. API unchanged for InstallRun.
+/// One HTTPS download with progress on the app's background URLSession: it keeps going while FastSign is suspended,
+/// and a drop is resumed from resume data up to twice.
 final class Downloader: @unchecked Sendable {
     enum DownloadError: Error { case http(Int), cancelled }
 
     let destination: URL
     let title: String
     private let progress: @Sendable (Int64, Int64?) -> Void
-    private var cont: CheckedContinuation<URL, Error>?
+    private var continuation: CheckedContinuation<URL, Error>?
     private var task: URLSessionDownloadTask?
     private var resumeData: Data?
     private var cancelled = false
@@ -23,21 +23,21 @@ final class Downloader: @unchecked Sendable {
     }
 
     func run(_ url: URL) async throws -> URL {
-        // A copy that finished after FastSign was closed (still the file the server describes, E9), or a transfer
-        // still running from that time.
+        // A copy that finished after FastSign was closed (if it's still the file the server describes), or a
+        // transfer still running from that time.
         if await BackgroundDownloads.shared.takeFinished(url, to: destination) {
-            let n = BackgroundDownloads.size(destination)
-            progress(n, n)
+            let size = BackgroundDownloads.size(destination)
+            progress(size, size)
             return destination
         }
         var attempt = 0
-        var adopt = await BackgroundDownloads.shared.orphan(for: url)
+        var orphan = await BackgroundDownloads.shared.orphan(for: url)
         while true {
             do {
-                let a = adopt
-                adopt = nil
+                let adopting = orphan
+                orphan = nil
                 return try await withTaskCancellationHandler {
-                    try await once(url, adopting: a)
+                    try await once(url, adopting: adopting)
                 } onCancel: { self.cancel() }
             } catch {
                 attempt += 1
@@ -49,32 +49,35 @@ final class Downloader: @unchecked Sendable {
     }
 
     func cancel() {
-        lock.lock(); cancelled = true; let t = task; lock.unlock()
-        t?.cancel()
+        let running = lock.withLock { cancelled = true; return task }
+        running?.cancel()
     }
 
     private func once(_ url: URL, adopting: URLSessionDownloadTask?) async throws -> URL {
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<URL, Error>) in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
             let session: URLSession = BackgroundDownloads.shared.session
             lock.lock()
-            cont = c
-            let t: URLSessionDownloadTask
-            if let adopting { t = adopting }
-            else if let r = resumeData { t = session.downloadTask(withResumeData: r) }
-            else { t = session.downloadTask(with: url) }
+            self.continuation = continuation
+            let download: URLSessionDownloadTask
+            if let adopting { download = adopting }
+            else if let resumeData { download = session.downloadTask(withResumeData: resumeData) }
+            else { download = session.downloadTask(with: url) }
             resumeData = nil
-            task = t
+            task = download
             let isCancelled = cancelled
             lock.unlock()
             if isCancelled { finish(.failure(DownloadError.cancelled)); return }
-            BackgroundDownloads.shared.attach(self, to: t)
-            if t.state == .suspended { t.resume() }
+            BackgroundDownloads.shared.attach(self, to: download)
+            if download.state == .suspended { download.resume() }
         }
     }
 
-    private func finish(_ r: Result<URL, Error>) {
-        lock.lock(); let c = cont; cont = nil; lock.unlock()
-        c?.resume(with: r)
+    private func finish(_ result: Result<URL, Error>) {
+        let waiting = lock.withLock { () -> CheckedContinuation<URL, Error>? in
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(with: result)
     }
 
     // Called by BackgroundDownloads on its delegate queue.
@@ -83,8 +86,7 @@ final class Downloader: @unchecked Sendable {
 
     fileprivate func didComplete(_ error: Error?, moveError: Error?) {
         if let error {
-            let ns = error as NSError
-            lock.lock(); resumeData = ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data; lock.unlock()
+            lock.withLock { resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data }
             finish(.failure(error))
         } else if let moveError {
             finish(.failure(moveError))
@@ -117,12 +119,12 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
 
     private override init() {
         super.init()
-        let cfg = URLSessionConfiguration.background(withIdentifier: Self.identifier)
-        cfg.sessionSendsLaunchEvents = true
-        cfg.isDiscretionary = false          // started from a tap: run now, not when iOS finds it convenient
-        cfg.timeoutIntervalForRequest = 60
-        cfg.timeoutIntervalForResource = 6 * 3600
-        session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        let config = URLSessionConfiguration.background(withIdentifier: Self.identifier)
+        config.sessionSendsLaunchEvents = true
+        config.isDiscretionary = false          // started from a tap: run now, not when iOS finds it convenient
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 6 * 3600
+        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         DispatchQueue.global(qos: .utility).async { Self.pruneFinished() }
     }
 
@@ -133,17 +135,17 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     func handleEvents(_ identifier: String, completion: @escaping () -> Void) {
         guard identifier == Self.identifier else { completion(); return }
         // The events may already have been delivered (the session reconnects at launch).
-        let now = lock.withLock { () -> Bool in
+        let alreadyDone = lock.withLock { () -> Bool in
             if eventsFinishedEarly { eventsFinishedEarly = false; return true }
             eventsDone = completion
             return false
         }
-        if now { completion() }
+        if alreadyDone { completion() }
     }
 
-    func attach(_ d: Downloader, to task: URLSessionDownloadTask) {
-        task.taskDescription = Self.describe(destination: d.destination, title: d.title)
-        lock.withLock { waiting[task.taskIdentifier] = d }
+    func attach(_ downloader: Downloader, to task: URLSessionDownloadTask) {
+        task.taskDescription = Self.describe(destination: downloader.destination, title: downloader.title)
+        lock.withLock { waiting[task.taskIdentifier] = downloader }
     }
 
     /// A transfer of this URL still running from before FastSign was last closed, with nobody waiting on it.
@@ -157,18 +159,19 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     }
 
     /// Moves a finished orphan of this URL to `destination`. False when there is none, or when the server now
-    /// describes a different file (E9: DownloadCheck.reuse); a stale copy is deleted.
+    /// describes a different file (DownloadCheck.reuse); a stale copy is deleted.
     func takeFinished(_ url: URL, to destination: URL) async -> Bool {
-        let f = Self.finishedFile(for: url)
-        guard FileManager.default.fileExists(atPath: f.path) else { return false }
-        let side = Self.validatorsFile(for: f)
+        let finished = Self.finishedFile(for: url)
+        guard FileManager.default.fileExists(atPath: finished.path) else { return false }
+        let side = Self.validatorsFile(for: finished)
+        let modified = (try? finished.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         let saved = (try? Data(contentsOf: side)).flatMap { try? JSONDecoder().decode(DownloadCheck.Validators.self, from: $0) }
-            ?? DownloadCheck.Validators(savedAt: (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
+            ?? DownloadCheck.Validators(savedAt: modified ?? .distantPast)
         var current: DownloadCheck.Validators?
         if saved.comparable {
             var req = URLRequest(url: url, timeoutInterval: 10)
             req.httpMethod = "HEAD"
-            if let (_, resp) = try? await URLSession.shared.data(for: req), let http = resp as? HTTPURLResponse,
+            if let (_, response) = try? await URLSession.shared.data(for: req), let http = response as? HTTPURLResponse,
                (200...299).contains(http.statusCode) {
                 current = DownloadCheck.Validators(http)
             }
@@ -177,11 +180,11 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         }
         try? FileManager.default.removeItem(at: side)
         guard DownloadCheck.reuse(saved: saved, now: current) else {
-            try? FileManager.default.removeItem(at: f)
+            try? FileManager.default.removeItem(at: finished)
             return false
         }
         try? FileManager.default.removeItem(at: destination)
-        return (try? FileManager.default.moveItem(at: f, to: destination)) != nil
+        return (try? FileManager.default.moveItem(at: finished, to: destination)) != nil
     }
 
     static func validatorsFile(for finished: URL) -> URL { finished.deletingPathExtension().appendingPathExtension("json") }
@@ -190,8 +193,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        let d = lock.withLock { waiting[downloadTask.taskIdentifier] }
-        d?.didWrite(totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil)
+        let downloader = lock.withLock { waiting[downloadTask.taskIdentifier] }
+        downloader?.didWrite(totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -201,23 +204,22 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             lock.withLock { moveErrors[id] = Downloader.DownloadError.http(http.statusCode) }
             return
         }
-        let d = lock.withLock { waiting[id] }
-        let url = downloadTask.originalRequest?.url
-        let dest: URL
-        if let d { dest = d.destination }
-        else if let url {
-            dest = Self.finishedFile(for: url)
+        let downloader = lock.withLock { waiting[id] }
+        let destination: URL
+        if let downloader { destination = downloader.destination }
+        else if let url = downloadTask.originalRequest?.url {
+            destination = Self.finishedFile(for: url)
             try? FileManager.default.createDirectory(at: Self.finishedDir, withIntermediateDirectories: true)
         } else { return }
         do {
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.moveItem(at: location, to: dest)
-            // D6: shorter than the server said is a failed download, never a damaged app.
-            if let short = DownloadCheck.problem(fileSize: Self.size(dest), response: downloadTask.response) {
-                try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: location, to: destination)
+            // Shorter than the server said is a failed download, never a damaged app.
+            if let short = DownloadCheck.problem(fileSize: Self.size(destination), response: downloadTask.response) {
+                try? FileManager.default.removeItem(at: destination)
                 lock.withLock { moveErrors[id] = short }
-            } else if d == nil, let data = try? JSONEncoder().encode(DownloadCheck.Validators(downloadTask.response)) {
-                try? data.write(to: Self.validatorsFile(for: dest))   // E9: what the server said this file was
+            } else if downloader == nil, let data = try? JSONEncoder().encode(DownloadCheck.Validators(downloadTask.response)) {
+                try? data.write(to: Self.validatorsFile(for: destination))   // what the server said this file was
             }
         } catch {
             lock.withLock { moveErrors[id] = error }
@@ -226,21 +228,20 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let id = task.taskIdentifier
-        let (d, moveError) = lock.withLock { (waiting.removeValue(forKey: id), moveErrors.removeValue(forKey: id)) }
-        if let d {
-            d.didComplete(error, moveError: moveError)
+        let (downloader, moveError) = lock.withLock { (waiting.removeValue(forKey: id), moveErrors.removeValue(forKey: id)) }
+        if let downloader {
+            downloader.didComplete(error, moveError: moveError)
         } else if error == nil, moveError == nil {
             let title = Self.title(from: task.taskDescription)
-            if let cb = orphanFinished { Task { @MainActor in cb(title) } }
+            if let orphanFinished { Task { @MainActor in orphanFinished(title) } }
         }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         let done = lock.withLock { () -> (() -> Void)? in
-            let d = eventsDone
-            eventsDone = nil
-            if d == nil { eventsFinishedEarly = true }
-            return d
+            defer { eventsDone = nil }
+            if eventsDone == nil { eventsFinishedEarly = true }
+            return eventsDone
         }
         if let done { DispatchQueue.main.async { done() } }
     }
@@ -252,29 +253,29 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     }
 
     static func finishedFile(for url: URL) -> URL {
-        let h = SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-        return finishedDir.appendingPathComponent("\(h).ipa")
+        let hash = SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(12).hexString
+        return finishedDir.appendingPathComponent("\(hash).ipa")
     }
 
     private static func describe(destination: URL, title: String) -> String {
-        let d = ["t": title, "d": destination.path]
-        guard let data = try? JSONSerialization.data(withJSONObject: d) else { return "" }
+        let fields = ["t": title, "d": destination.path]
+        guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return "" }
         return String(data: data, encoding: .utf8) ?? ""
     }
 
     private static func title(from description: String?) -> String {
         guard let data = description?.data(using: .utf8),
-              let d = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return "" }
-        return d["t"] ?? ""
+              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return "" }
+        return fields["t"] ?? ""
     }
 
     /// Finished orphans older than a day go.
     private static func pruneFinished() {
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(at: finishedDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for u in items {
-            let date = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            if date < Date().addingTimeInterval(-86_400) { try? fm.removeItem(at: u) }
+        for item in items {
+            let date = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if date < Date().addingTimeInterval(-86_400) { try? fm.removeItem(at: item) }
         }
     }
 }

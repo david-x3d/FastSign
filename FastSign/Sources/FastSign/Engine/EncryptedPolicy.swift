@@ -1,21 +1,19 @@
 import Foundation
 
-/// B26: what to do when the app's own code is decrypted but an extension (appex, Watch app, App Clip) is still
-/// encrypted from the App Store. Three of the 16 tweaked corpus IPAs look like this (Discord, Instagram, Spotify).
+/// What to do when the app's own code is decrypted but an extension (appex, Watch app, App Clip) is still encrypted
+/// from the App Store, which is common in tweaked IPAs. Other signers sign such apps and they install, but the
+/// encrypted extension can't run, so FastSign removes it, signs the rest and says so in one line on the done screen.
+/// Encrypted code in the app itself (main executable, frameworks, loose dylibs) always refuses. `current` is the
+/// single switch point: preflight (LiveEngine) and the pipeline (SignPipeline) both ask `decide`, and the copy for
+/// both policies lives here.
 ///
-/// Shipped policy: `.removeEncryptedExtensions`. Feather and ESign (upstream zsign only logs
-/// the encryption) sign such apps and they install; the encrypted extension just can't run. FastSign removes it
-/// instead, signs the rest and says so in one line on the done screen. Encrypted code in the app itself (main
-/// executable, frameworks, loose dylibs) always refuses. `current` is the single switch point: preflight
-/// (LiveEngine) and the pipeline (SignPipeline) both ask `decide`, and the copy for both policies lives here.
-///
-/// The feed's `encrypted` fact covers the main binary only, so feed data still
-/// blocks before download when it is true and an encrypted extension shows up only after download.
+/// The feed's `encrypted` fact covers the main binary only, so feed data still blocks before
+/// download when it is true, and an encrypted extension shows up only after download.
 enum EncryptedPolicy: Sendable {
-    /// Any encrypted binary refuses the whole app (the behaviour before B26).
+    /// Any encrypted binary refuses the whole app.
     case refuseApp
     /// Remove each encrypted extension, sign the rest and say which extension won't work. Encrypted code in the
-    /// app itself still refuses the app. Device proof DP8.
+    /// app itself still refuses the app.
     case removeEncryptedExtensions
 
     static let current: EncryptedPolicy = .removeEncryptedExtensions
@@ -38,7 +36,7 @@ enum EncryptedPolicy: Sendable {
         return nil
     }
 
-    // MARK: Names people know
+    // MARK: - Names people know
 
     /// What people call an extension: an optional word plus a noun ("share" + "extension", nil + "widget").
     struct Label: Hashable, Sendable {
@@ -47,12 +45,12 @@ enum EncryptedPolicy: Sendable {
     }
 
     /// From the extension point when known (the pipeline reads it from the bundle's Info.plist), else a guess from
-    /// the folder name (preflight only has paths). Every corpus extension gets the same label both ways.
+    /// the folder name (preflight only has paths). Every extension in the test corpus gets the same label both ways.
     static func label(of bundle: String, point: String? = nil) -> Label {
         let last = (bundle as NSString).lastPathComponent
         if last == "Watch" || last == "com.apple.WatchPlaceholder" { return Label(what: nil, noun: "Apple Watch app") }
         if bundle.hasPrefix("AppClips/") { return Label(what: nil, noun: "App Clip") }
-        if let point, let l = label(point: point) { return l }
+        if let point, let known = label(point: point) { return known }
         let name = (last as NSString).deletingPathExtension
         let lower = name.lowercased()
         let guesses: [(String, Label)] = [
@@ -68,7 +66,7 @@ enum EncryptedPolicy: Sendable {
             ("message", Label(what: nil, noun: "iMessage app")),
             ("safari", Label(what: "Safari", noun: "extension")),
         ]
-        for (key, l) in guesses where lower.contains(key) { return l }
+        for (key, guess) in guesses where lower.contains(key) { return guess }
         var stem = name
         for suffix in ["Extension", "Ext"] where stem.hasSuffix(suffix) && stem.count > suffix.count {
             stem.removeLast(suffix.count)
@@ -99,20 +97,20 @@ enum EncryptedPolicy: Sendable {
     }
 
     /// "the widget", "the screen sharing, notification and share extensions", "the Siri and notification extensions
-    /// and the iMessage app". `det` is "the" or "its".
-    static func phrase(_ labels: [Label], det: String) -> String {
+    /// and the iMessage app". `article` is "the" or "its".
+    static func phrase(_ labels: [Label], article: String) -> String {
         var groups: [(noun: String, whats: [String], count: Int)] = []
-        for l in labels {
-            if let i = groups.firstIndex(where: { $0.noun == l.noun }) {
-                if let w = l.what, !groups[i].whats.contains(w) { groups[i].whats.append(w) }
+        for label in labels {
+            if let i = groups.firstIndex(where: { $0.noun == label.noun }) {
+                if let what = label.what, !groups[i].whats.contains(what) { groups[i].whats.append(what) }
                 groups[i].count += 1
             } else {
-                groups.append((l.noun, l.what.map { [$0] } ?? [], 1))
+                groups.append((label.noun, label.what.map { [$0] } ?? [], 1))
             }
         }
-        return list(groups.map { g in
-            let noun = g.count > 1 ? g.noun + "s" : g.noun
-            return g.whats.isEmpty ? "\(det) \(noun)" : "\(det) \(list(g.whats)) \(noun)"
+        return list(groups.map { group in
+            let noun = group.count > 1 ? group.noun + "s" : group.noun
+            return group.whats.isEmpty ? "\(article) \(noun)" : "\(article) \(list(group.whats)) \(noun)"
         })
     }
 
@@ -124,7 +122,7 @@ enum EncryptedPolicy: Sendable {
         }
     }
 
-    private static func capitalised(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+    private static func capitalised(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
 
     private static func labels(_ bundles: [String], _ points: [String: String]) -> [Label] {
         bundles.map { label(of: $0, point: points[$0]) }
@@ -133,50 +131,48 @@ enum EncryptedPolicy: Sendable {
     /// The done screen's line for bundles FastSign removed because they're encrypted.
     static func removalNote(bundles: [String], points: [String: String] = [:]) -> String {
         let one = bundles.count == 1
-        return "Removed \(phrase(labels(bundles, points), det: "the")): \(one ? "it's" : "they're") still encrypted "
+        return "Removed \(phrase(labels(bundles, points), article: "the")): \(one ? "it's" : "they're") still encrypted "
             + "from the App Store. The app works without \(one ? "it" : "them")."
     }
 
     /// The extension point of each encrypted extension bundle, read from its Info.plist (missing ones are left out).
     static func extensionPoints(app: URL, encryptedParts: [String]) -> [String: String] {
-        var out: [String: String] = [:]
+        var points: [String: String] = [:]
         for bundle in Set(encryptedParts.compactMap(extensionBundle(of:))) where bundle.hasSuffix(".appex") {
             guard let data = try? Data(contentsOf: app.appendingPathComponent(bundle).appendingPathComponent("Info.plist")),
                   let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
             else { continue }
             let point = ((info["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String)
                 ?? ((info["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String)
-            if let point { out[bundle] = point }
+            if let point { points[bundle] = point }
         }
-        return out
+        return points
     }
 
     /// The bundles a plan that removes `remove` would still keep. Only these encrypted extensions change anything
     /// (Watch apps, App Clips and, under an explicit profile, every extension go anyway), so only these are told.
     static func keptBy(planRemoving remove: [String], _ bundles: [String]) -> [String] {
-        bundles.filter { b in !remove.contains { b == $0 || b.hasPrefix($0 + "/") } }
+        bundles.filter { bundle in !remove.contains { bundle == $0 || bundle.hasPrefix($0 + "/") } }
     }
 
-    // MARK: Decision
+    // MARK: - Decision
 
     /// `encryptedParts`: Mach-O files still encrypted, relative to the app (AppInspection.encryptedParts).
     /// `points`: extension point per bundle when known, for the names in the copy.
     static func decide(encryptedParts: [String], points: [String: String] = [:], policy: EncryptedPolicy = current) -> Decision {
         guard !encryptedParts.isEmpty else { return .fine }
         let bundles = encryptedParts.map(extensionBundle(of:))
-        let core = bundles.contains { $0 == nil }
-        let ext = Array(Set(bundles.compactMap { $0 })).sorted()
-        let ls = labels(ext, points)
-        let names = ls.map { phrase([$0], det: "the") }
-        if core {
+        let extensions = Array(Set(bundles.compactMap { $0 })).sorted()
+        let extensionLabels = labels(extensions, points)
+        if bundles.contains(where: { $0 == nil }) {
             return .refuse(
                 title: "App is encrypted",
                 reason: "This IPA comes from the App Store and is still encrypted, so it can't run when re-signed.",
                 action: "Use a decrypted IPA",
                 preflight: "This IPA comes from the App Store and is still encrypted, so it won't open. Use a decrypted IPA.")
         }
-        let one = ext.count == 1
-        let what = "\(capitalised(phrase(ls, det: "its"))) \(one ? "is" : "are") still encrypted from the App Store"
+        let one = extensions.count == 1
+        let what = "\(capitalised(phrase(extensionLabels, article: "its"))) \(one ? "is" : "are") still encrypted from the App Store"
         switch policy {
         case .refuseApp:
             return .refuse(
@@ -187,8 +183,8 @@ enum EncryptedPolicy: Sendable {
         case .removeEncryptedExtensions:
             let them = one ? "it" : "them"
             return .remove(
-                bundles: ext, names: names,
-                note: removalNote(bundles: ext, points: points),
+                bundles: extensions, names: extensionLabels.map { phrase([$0], article: "the") },
+                note: removalNote(bundles: extensions, points: points),
                 preflight: "\(what), so FastSign removes \(them). The app works without \(them).")
         }
     }

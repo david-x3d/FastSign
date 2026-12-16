@@ -25,7 +25,7 @@ final class LiveEngine: SigningEngine {
     @ObservationIgnored private var current: InstallRun?
     /// Set by the run just before it reports `.done` (Contract: lastReceipt).
     @ObservationIgnored private(set) var lastReceipt: InstallReceipt?
-    /// B25: the Imports/<uuid> folder the current Get reads, kept when newer imports clear old ones.
+    /// The Imports/<uuid> folder the current Get reads, kept when newer imports clear old ones.
     @ObservationIgnored private var importInUse: String?
     /// Imports Library records point at (ImportedIPA): kept so Reinstall can sign them again. nil until the app says.
     @ObservationIgnored private var keptImports: Set<String>?
@@ -37,7 +37,7 @@ final class LiveEngine: SigningEngine {
         Self.cleanStaleWork()
     }
 
-    // MARK: Certificates
+    // MARK: - Certificates
 
     /// The import: read files and links, unlock and pair (CertificateIntake), check revocation for every
     /// candidate, decide, save. Never throws; every outcome is a result the sheet can act on.
@@ -46,24 +46,24 @@ final class LiveEngine: SigningEngine {
         let existing = certificates
         let device = DeviceContext.current
         let storePassword = CertificateImporter.newStorePassword()
-        func problem(_ k: CertificateImportProblem.Kind, file: String? = nil) -> CertificateImportResult {
-            .problem(Copy.problem(k, file: file, date: nil, found: .init()))
+        func problem(_ kind: CertificateImportProblem.Kind, file: String? = nil) -> CertificateImportResult {
+            .problem(Copy.problem(kind, file: file, date: nil, found: .init()))
         }
 
         // 1. Files, read now, inside the coordinator.
         let picked = await Task.detached(priority: .userInitiated) { CertificateImporter.read(request.files) }.value
-        if let f = picked.tooLarge { return problem(.tooLarge, file: f) }
-        if let f = picked.unreadable { return problem(.unreadableFile, file: f) }
+        if let file = picked.tooLarge { return problem(.tooLarge, file: file) }
+        if let file = picked.unreadable { return problem(.unreadableFile, file: file) }
         var files = picked.files
         var linkPasswords: [String] = []
 
         // 2. Links: Feather's inline form only, so a link never makes FastSign fetch anything. The
         //    decoded .p12 and profile meet the same size and type checks as files (CertificateIntake.gather).
-        for (i, url) in request.links.enumerated() {
+        for (index, url) in request.links.enumerated() {
             switch CertificateLink.parse(url) {
             case .inline(let p12, let profile, let password):
-                files += [IntakeFile(path: "link \(i + 1)/certificate.p12", data: p12),
-                          IntakeFile(path: "link \(i + 1)/profile.mobileprovision", data: profile)]
+                files += [IntakeFile(path: "link \(index + 1)/certificate.p12", data: p12),
+                          IntakeFile(path: "link \(index + 1)/profile.mobileprovision", data: profile)]
                 linkPasswords.append(password)
             case nil: return problem(.linkInvalid)
             }
@@ -81,16 +81,16 @@ final class LiveEngine: SigningEngine {
         let leaves = analysis.pairs.map(\.identity).filter { seen.insert($0.info.sha256).inserted }
             .map { (sha256: $0.info.sha256, leaf: $0.leafDER, issuer: $0.issuerDER) }
         let revocation = leaves.isEmpty ? [:] : await RevocationCheck.check(leaves)
-        let ctx = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
+        let context = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
 
         // 5. Decide and save.
-        switch CertificateIntake.decide(analysis, ctx, choice: request.choice, skipLocked: request.skipLocked) {
-        case .problem(let p): return .problem(p)
-        case .choose(let c, let found): return .choose(c, found)
+        switch CertificateIntake.decide(analysis, context, choice: request.choice, skipLocked: request.skipLocked) {
+        case .problem(let problem): return .problem(problem)
+        case .choose(let candidates, let found): return .choose(candidates, found)
         case .ready(let pair, let found, let notes, let alternatives):
-            // D16: the sheet was closed or cancelled while this ran: save nothing.
+            // The sheet was closed or cancelled while this ran: save nothing.
             if Task.isCancelled { return problem(.couldNotSave) }
-            let cert = CertificateIntake.certificate(pair, ctx: ctx)
+            let cert = CertificateIntake.certificate(pair, ctx: context)
             let saved: CertificateImporter.Saved
             do {
                 saved = try await Task.detached(priority: .userInitiated) {
@@ -102,10 +102,10 @@ final class LiveEngine: SigningEngine {
             }
             let (final, outcome): (Certificate, CertificateImportReport.Outcome) = switch saved {
             case .added: (cert, .added)
-            case .alreadyAdded(let c): (c, .alreadyAdded)
-            case .profileUpdated(let c): (c, .profileUpdated)
+            case .alreadyAdded(let existing): (existing, .alreadyAdded)
+            case .profileUpdated(let updated): (updated, .profileUpdated)
             }
-            // D16: cancelled during the save: a certificate that's new is taken out again. (One that was already
+            // Cancelled during the save: a certificate that's new is taken out again. (One that was already
             // there stays; a newer profile for it is kept, as the user meant to add exactly that.)
             if Task.isCancelled, outcome == .added {
                 store.remove(final.id)
@@ -118,21 +118,6 @@ final class LiveEngine: SigningEngine {
             if final.revoked == nil { Task { _ = await self.checkRevocation(final) } }
             return .ready(final, CertificateImportReport(outcome: outcome, notes: notes, alternatives: alternatives,
                                                          found: found))
-        }
-    }
-
-    /// Older entry point: the recommended pair when there's a choice, problems as CertificateImportError.
-    func importCertificate(files: [URL], password: String?) async throws -> Certificate {
-        var request = CertificateImportRequest(files: files, password: password)
-        var result = await importCertificate(request)
-        if case .choose(let candidates, _) = result, let pick = candidates.first(where: \.recommended) ?? candidates.first {
-            request.choice = pick.id
-            result = await importCertificate(request)
-        }
-        switch result {
-        case .ready(let cert, _): return cert
-        case .problem(let p): throw CertificateImportError(p)
-        case .choose: throw CertificateImportError.invalid("Choose one of the certificates.")
         }
     }
 
@@ -156,18 +141,23 @@ final class LiveEngine: SigningEngine {
     /// OCSP straight to Apple. Best effort: nil means unknown (Engine/Revocation.swift).
     func checkRevocation(_ certificate: Certificate) async -> Certificate {
         var cert = certificates.first { $0.id == certificate.id } ?? certificate
-        let p = store.paths(cert.id)
-        guard let leaf = try? Data(contentsOf: p.leaf) else { return cert }
-        let result = await RevocationCheck.check(leaf: leaf, issuer: try? Data(contentsOf: p.issuer), timeout: 8)
+        let paths = store.paths(cert.id)
+        guard let leaf = try? Data(contentsOf: paths.leaf) else { return cert }
+        let result = await RevocationCheck.check(leaf: leaf, issuer: try? Data(contentsOf: paths.issuer), timeout: 8)
         guard result.revoked != nil else { return cert }
         cert.revoked = result.revoked
         cert.checkedAt = Date()
         try? store.saveMeta(cert)
-        if let i = certificates.firstIndex(where: { $0.id == cert.id }) { certificates[i] = cert }
+        if let index = certificates.firstIndex(where: { $0.id == cert.id }) { certificates[index] = cert }
         return cert
     }
 
-    // MARK: Apps
+    /// The profile saved with a certificate, nil when it's missing or unreadable.
+    private func storedProfile(_ cert: Certificate) -> ProvisioningProfile? {
+        (try? Data(contentsOf: store.paths(cert.id).profile)).flatMap { try? ProvisioningProfile(data: $0) }
+    }
+
+    // MARK: - Apps
 
     static var importsDir: URL {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Imports", isDirectory: true)
@@ -181,7 +171,7 @@ final class LiveEngine: SigningEngine {
         let imports = Self.importsDir
         let local: URL = try await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
-            // B25: imports nothing can use any more go first, so they never add up.
+            // Imports nothing can use any more go first, so they never add up.
             LibraryStorage.pruneImports(imports, keeping: keep, olderThan: LibraryStorage.importGrace)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             var name = url.lastPathComponent
@@ -189,16 +179,16 @@ final class LiveEngine: SigningEngine {
             let dest = dir.appendingPathComponent(name)
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            // D7: one copy at a time, retried when the provider is busy.
+            // One copy at a time, retried when the provider is busy.
             do {
                 try await LibraryStorage.copyIn(to: dest) { dest in
                     var copyError: Error?
-                    var coordError: NSError?
+                    var coordinationError: NSError?
                     // copyItem clones on APFS, so even big IPAs copy instantly when they're on the same volume.
-                    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
+                    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { readURL in
                         do { try FileManager.default.copyItem(at: readURL, to: dest) } catch { copyError = error }
                     }
-                    if let e = copyError ?? coordError { throw e }
+                    if let error = copyError ?? coordinationError { throw error }
                     if !FileManager.default.fileExists(atPath: dest.path) { throw CocoaError(.fileReadNoSuchFile) }
                 }
             } catch {
@@ -206,10 +196,10 @@ final class LiveEngine: SigningEngine {
                 throw EngineError(message: "Couldn't read \(url.lastPathComponent). Choose the file again.")
             }
             CertificateImporter.removeInboxCopy(url)
-            var rv = URLResourceValues()
-            rv.isExcludedFromBackup = true
-            var d = dir
-            try? d.setResourceValues(rv)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var folder = dir
+            try? folder.setResourceValues(values)
             return dest
         }.value
         do {
@@ -222,35 +212,35 @@ final class LiveEngine: SigningEngine {
 
     func inspect(_ localIPA: URL) async throws -> AppInspection {
         try await Task.detached(priority: .userInitiated) {
-            do { return try AppInspector.inspect(ipa: localIPA) } catch let e as AppInspector.InspectError {
-                throw EngineError(message: e.errorDescription ?? "This file isn't a valid IPA. Download it again.")
+            do { return try AppInspector.inspect(ipa: localIPA) } catch let error as AppInspector.InspectError {
+                throw EngineError(message: error.errorDescription ?? "This file isn't a valid IPA. Download it again.")
             } catch {
                 throw EngineError(message: "This file isn't a valid IPA. Download it again.")
             }
         }.value
     }
 
-    // MARK: Preflight
+    // MARK: - Preflight
 
     func preflight(_ inspection: AppInspection?, sizeBytes: Int64?, minimumOS: String?, bundleID: String) async -> [PreflightCheck] {
-        var out: [PreflightCheck] = []
+        var checks: [PreflightCheck] = []
         func add(_ id: String, _ label: String, _ value: String, _ level: PreflightCheck.Level, _ detail: String? = nil) {
-            out.append(PreflightCheck(id: id, label: label, value: value, level: level, detail: detail))
+            checks.append(PreflightCheck(id: id, label: label, value: value, level: level, detail: detail))
         }
 
         // Start the network checks now, read them at the end.
         async let reachable = Self.manifestReachable()
         var cert = activeCertificate
-        if let c = cert, RevocationCheck.due(checkedAt: c.checkedAt, triedAt: revocationTried[c.id]) {
-            revocationTried[c.id] = Date()
-            cert = await checkRevocation(c)
+        if let due = cert, RevocationCheck.due(checkedAt: due.checkedAt, triedAt: revocationTried[due.id]) {
+            revocationTried[due.id] = Date()
+            cert = await checkRevocation(due)
         }
 
         guard let cert else {
             add("cert.none", "Certificate", "None", .blocker, "There's no certificate to sign with. Add one in Library.")
-            return out
+            return checks
         }
-        let profile = (try? Data(contentsOf: store.paths(cert.id).profile)).flatMap { try? ProvisioningProfile(data: $0) }
+        let profile = storedProfile(cert)
 
         // Expiry
         let days = Int(floor(cert.expires.timeIntervalSinceNow / 86_400))
@@ -283,8 +273,8 @@ final class LiveEngine: SigningEngine {
         case .unknown: typeName = "Unknown"
         }
         if cert.kind == .development || cert.kind == .adHoc {
-            let ownNeedsDevMode = ProvisioningProfile.own.map { !$0.provisionsAllDevices && !$0.devices.isEmpty } ?? false
-            if ownNeedsDevMode {
+            // FastSign itself running from a device-listed profile means Developer Mode is already on.
+            if ProvisioningProfile.own?.needsDeveloperMode == true {
                 add("cert.type", "Type", typeName, .ok)
             } else {
                 add("cert.type", "Type", typeName, .info,
@@ -306,7 +296,7 @@ final class LiveEngine: SigningEngine {
 
         // App
         if let inspection, inspection.encrypted {
-            // B26: EncryptedPolicy holds the rule and the copy (refuse the app, or remove encrypted extensions).
+            // EncryptedPolicy holds the rule and the copy (refuse the app, or remove encrypted extensions).
             switch EncryptedPolicy.decide(encryptedParts: inspection.encryptedParts ?? ["(app)"]) {
             case let .refuse(_, _, _, preflight):
                 add("app.encrypted", "Encryption", "Encrypted", .blocker, preflight)
@@ -330,7 +320,7 @@ final class LiveEngine: SigningEngine {
             }
         }
 
-        // C5: an iPad-only app on an iPhone, or capabilities this device can't have.
+        // An iPad-only app on an iPhone, or capabilities this device can't have.
         if let fit = AppInspector.deviceFit(family: inspection?.deviceFamily, capabilities: inspection?.requiredCapabilities,
                                             arm64: inspection?.arm64, isPad: Device.isPad) {
             add("app.device", "Made for", fit.value, fit.blocker ? .blocker : .warning, fit.detail)
@@ -340,17 +330,18 @@ final class LiveEngine: SigningEngine {
         let finalID = inspection?.bundleID ?? bundleID
         add("app.bundleID", "Bundle ID", finalID, .ok)
 
-        if let ext = inspection?.extensions, !ext.isEmpty {
+        if let extensions = inspection?.extensions, !extensions.isEmpty {
             if profile?.isWildcard == false {
-                add("app.extensions", "Extensions", "\(ext.count) removed", .info,
+                add("app.extensions", "Extensions", "\(extensions.count) removed", .info,
                     "Widgets and other extensions are removed because this certificate covers one app only.")
             } else {
-                add("app.extensions", "Extensions", "\(ext.count)", .ok)
+                add("app.extensions", "Extensions", "\(extensions.count)", .ok)
             }
         }
 
-        if let inj = inspection?.injectedLibraries, !inj.isEmpty {
-            add("app.injected", "Tweaks", "\(inj.count)", .info, "Includes \(inj.prefix(3).joined(separator: ", "))\(inj.count > 3 ? " and more" : "").")
+        if let injected = inspection?.injectedLibraries, !injected.isEmpty {
+            add("app.injected", "Tweaks", "\(injected.count)", .info,
+                "Includes \(injected.prefix(3).joined(separator: ", "))\(injected.count > 3 ? " and more" : "").")
         }
 
         // Installed copy: the ledger's check scheme first, so iOS 27's proxy can't hide another team's copy.
@@ -366,7 +357,6 @@ final class LiveEngine: SigningEngine {
         case nil: break   // can't tell on this iOS; the UI adds what Library knows (AppModel.libraryChecks)
         }
 
-        // Space
         // Space. Callers pass the catalogue's IPA size (download, deleted after unzip) or, for a local
         // import, the inspection's unpacked size (the IPA is kept). SignPipeline rechecks with the exact plan.
         let local = inspection != nil && sizeBytes == inspection?.sizeBytes
@@ -388,37 +378,37 @@ final class LiveEngine: SigningEngine {
             add("server.reachable", "Install server", "Unreachable", .blocker,
                 "Apple's install prompt needs FastSign's install server, and it can't be reached. A VPN or DNS filter may be blocking it.")
         }
-        return out
+        return checks
     }
 
-    /// A11: said before Install when another developer's copy is on the iPhone.
+    /// Said before Install when another developer's copy is on the iPhone.
     static let otherTeamDetail = "A copy from another developer is installed, and iOS won't replace it. Delete the old copy first; that clears its data. Or install a second copy."
 
-    /// Either manifest host answering is enough.
+    /// Either manifest host answering is enough: the install picks whichever works.
     enum Reach: Sendable { case ok, offline, blocked }
 
     nonisolated static func manifestReachable() async -> Reach {
         var offline = true
-        for b in [ManifestEndpoint.base, ManifestEndpoint.fallback] {
-            var req = URLRequest(url: b, timeoutInterval: 4)
-            req.httpMethod = "HEAD"
+        for host in [ManifestEndpoint.base, ManifestEndpoint.fallback] {
+            var request = URLRequest(url: host, timeoutInterval: 4)
+            request.httpMethod = "HEAD"
             // Any HTTP answer (even 400 for missing parameters) proves the host is reachable.
             do {
-                if try await URLSession.shared.data(for: req).1 is HTTPURLResponse { return .ok }
+                if try await URLSession.shared.data(for: request).1 is HTTPURLResponse { return .ok }
                 offline = false
-            } catch let e as URLError {
-                if ![.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(e.code) { offline = false }
+            } catch let error as URLError {
+                let noNetwork: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff]
+                if !noNetwork.contains(error.code) { offline = false }
             } catch { offline = false }
         }
         return offline ? .offline : .blocked
     }
 
     nonisolated static func freeSpace() -> Int64? {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        return (try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        SignPipeline.freeSpace(URL(fileURLWithPath: NSHomeDirectory()))
     }
 
-    // MARK: Install
+    // MARK: - Install
 
     func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage> {
         start(source, title: title, options: options, cert: activeCertificate, selfUpdate: nil)
@@ -428,12 +418,12 @@ final class LiveEngine: SigningEngine {
     private func start(_ source: AppSource, title: String, options: SignOptions, cert: Certificate?,
                        selfUpdate: SelfUpdate.Target?, refusal: SelfUpdate.Problem? = nil) -> AsyncStream<InstallStage> {
         current?.cancel()
-        let (stream, cont) = AsyncStream<InstallStage>.makeStream(bufferingPolicy: .bufferingNewest(16))
-        let run = InstallRun(cont: cont)
+        let (stream, continuation) = AsyncStream<InstallStage>.makeStream(bufferingPolicy: .bufferingNewest(16))
+        let run = InstallRun(cont: continuation)
         current = run
         lastReceipt = nil
         run.onDone = { [weak self] receipt in self?.lastReceipt = receipt }
-        cont.onTermination = { reason in
+        continuation.onTermination = { reason in
             if case .cancelled = reason { Task { @MainActor in run.cancel() } }
         }
         guard let cert else {
@@ -458,13 +448,13 @@ final class LiveEngine: SigningEngine {
         // period. Notification permission is asked once the Get is underway (InstallRun.perform).
         var hasDownload = false
         if case .remote = source { hasDownload = true }
-        let bg = BackgroundWork(title: title, hasDownload: hasDownload) { [weak run] line in
+        let background = BackgroundWork(title: title, hasDownload: hasDownload) { [weak run] line in
             Task { @MainActor in run?.log(line) }
         }
-        bg.onExpire = { [weak run] in run?.backgroundExpired() }
-        bg.onGraceExpired = { [weak run] in run?.gracePeriodEnded() }
-        run.background = bg
-        bg.start()
+        background.onExpire = { [weak run] in run?.backgroundExpired() }
+        background.onGraceExpired = { [weak run] in run?.gracePeriodEnded() }
+        run.background = background
+        background.start()
         run.task = Task { [weak self] in
             await run.perform(source: source, title: title, options: options, cert: cert, paths: paths, password: password,
                               selfUpdate: selfUpdate)
@@ -492,16 +482,16 @@ final class LiveEngine: SigningEngine {
     private static func cleanStaleWork() {
         let tmp = FileManager.default.temporaryDirectory
         let items = (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
-        for u in items where u.lastPathComponent.hasPrefix("install-") || u.lastPathComponent.hasPrefix("inspect-")
-            || u.lastPathComponent.hasPrefix("cert-import-") {
-            try? FileManager.default.removeItem(at: u)
+        let prefixes = ["install-", "inspect-", "cert-import-"]
+        for item in items where prefixes.contains(where: { item.lastPathComponent.hasPrefix($0) }) {
+            try? FileManager.default.removeItem(at: item)
         }
     }
 
     func keepImports(_ folders: Set<String>) {
         let first = keptImports == nil
         keptImports = folders
-        // B25 at launch: only imports a Library record still points at survive (the inspector and the Get live in
+        // At launch only imports a Library record still points at survive (the inspector and the Get live in
         // memory). Waits for the app's list, so a kept IPA is never cleared before Library has loaded.
         if first {
             let dir = Self.importsDir
@@ -510,7 +500,7 @@ final class LiveEngine: SigningEngine {
     }
 }
 
-// MARK: Self-update
+// MARK: - Self-update
 
 extension LiveEngine: SelfUpdating {
     /// The certificate FastSign is signed with when it's one of yours, else the active one; and what iOS would say.
@@ -521,20 +511,20 @@ extension LiveEngine: SelfUpdating {
         }
         let pick = SelfUpdate.pickCertificate(candidates, signerIDs: SelfUpdateLive.signerIDs,
                                               ownProfileUUID: ProvisioningProfile.own?.uuid, activeID: activeCertificate?.id)
-        let cert = pick.flatMap { p in certificates.first { $0.id == p.id } }
+        let cert = pick.flatMap { pick in certificates.first { $0.id == pick.id } }
         var problems: [SelfUpdate.Problem] = []
-        if let cert, let profile = (try? Data(contentsOf: store.paths(cert.id).profile)).flatMap({ try? ProvisioningProfile(data: $0) }) {
+        if let cert, let profile = storedProfile(cert) {
             problems = SelfUpdate.problems(target: target, profileTeam: profile.teamID, profileAppID: profile.applicationIdentifier)
         }
         return SelfUpdateReadiness(certificate: cert, reason: pick?.reason, problems: problems, target: target)
     }
 
     func installSelf(_ source: AppSource, sha256: String?) -> AsyncStream<InstallStage> {
-        let r = selfUpdateReadiness()
+        let readiness = selfUpdateReadiness()
         var base = SignOptions()
         base.expectedSHA256 = sha256
-        return start(source, title: "FastSign", options: SelfUpdate.signOptions(base, target: r.target), cert: r.certificate,
-                     selfUpdate: r.target, refusal: r.problems.first)
+        return start(source, title: "FastSign", options: SelfUpdate.signOptions(base, target: readiness.target),
+                     cert: readiness.certificate, selfUpdate: readiness.target, refusal: readiness.problems.first)
     }
 }
 

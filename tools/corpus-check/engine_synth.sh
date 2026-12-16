@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# The synthetic cases FastSign handles in Swift around zsign (TweakFixer B7, BundleHygiene B13/B14, B17 names, D8 refusals)
-# through the app's real pipeline (engine_run.sh) and then verify.py on what it produced.
-# Every case runs with FastSign's bundled ElleKit (--ellekit), as the app does.
-# Prints PASS/FAIL per case; exit 1 if any fails.
+# The synthetic cases FastSign handles in Swift around zsign (TweakFixer, BundleHygiene, Unicode names, refusals)
+# through the app's real pipeline (engine_run.sh), then verify.py on what it produced. Every case runs with
+# FastSign's bundled ElleKit (--ellekit), as the app does. Prints PASS or FAIL per case; exits 1 if any fails.
 #   python3 -I tools/corpus-check/gen_synthetic.py build/synthetic
-#   bin/ios 'cd /work/tools/engine-linux && swift build -c release --scratch-path /work/.ios-cache/engine-linux'
 #   tools/corpus-check/engine_synth.sh
 set -uo pipefail
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+. "$(dirname "$0")/lib.sh"
 OUT=$ROOT/build/corpus-check/engine-synth; mkdir -p "$OUT"
 # case | what the pipeline log must say (grep -E) | verify.py must show none of these (grep -E), or REFUSED
 CASES=(
@@ -29,7 +27,7 @@ bad=0
 for row in "${CASES[@]}"; do
   IFS='|' read -r n first want avoid1 avoid2 <<< "$row"
   KEEP_WORK=1 IPA_DIR=build/synthetic ENGINE_ARGS="--tamper --ellekit /work/FastSign/Sources/FastSign/ElleKit/CydiaSubstrate" \
-    "$ROOT/tools/corpus-check/engine_run.sh" "$n" > /dev/null 2>&1
+    "$HARNESS/engine_run.sh" "$n" > /dev/null 2>&1
   log=$ROOT/build/corpus-check/engine/$n.log
   ok=1; why=""
   grep -qE "$want" "$log" || { ok=0; why="pipeline log lacks: $want"; }
@@ -40,13 +38,13 @@ for row in "${CASES[@]}"; do
     ipa=$ROOT/build/corpus-check/work/$n.engine/out/app.ipa   # the signed output, never an IPA inside the app
     [ -s "$ipa" ] || ipa=""
     if [ -n "$ipa" ]; then
-      timeout 600 python3 -I "$ROOT/tools/corpus-check/verify.py" "$ipa" > "$OUT/$n.verify.txt" 2>&1
+      timeout 600 python3 -I "$HARNESS/verify.py" "$ipa" > "$OUT/$n.verify.txt" 2>&1
       for a in "$avoid1" ${avoid2:+"$avoid2"}; do
         [ "$a" = "^OK " ] && continue
         if grep -E "^(FAIL|WARN)" "$OUT/$n.verify.txt" | grep -qE "$a"; then ok=0; why="verify.py: $(grep -E "^(FAIL|WARN)" "$OUT/$n.verify.txt" | grep -m1 -E "$a")"; fi
       done
       grep -q "SUMMARY fail=0" "$OUT/$n.verify.txt" || { ok=0; why="verify.py: $(grep -m1 '^FAIL' "$OUT/$n.verify.txt")"; }
-      if [ "$n" = unicode_app ]; then   # B17: names and multi-line strings come out exactly as they went in
+      if [ "$n" = unicode_app ]; then   # names and multi-line strings come out exactly as they went in
         python3 -I - "$ipa" <<'PY' || { ok=0; why="unicode names or plist strings changed"; }
 import plistlib, sys, zipfile
 app = "Payload/My App & 中文 العربية 😀.app/"

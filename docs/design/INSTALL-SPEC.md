@@ -1,13 +1,10 @@
 # Install screen spec
 
-Concept B "Ring" is the default. Concept C "Full colour" is the alternative, chosen under Library >
-Appearance > Install screen.
+Two styles: "Ring" is the default, "Full colour" the alternative, chosen under Library > Appearance > Install screen.
 
-Written 2026-12-15 before any code. Numbers are points on iPhone 17 Pro Max (440 x 956, safe area 62 to 922)
-unless a formula says otherwise. The code (`InstallMetrics` in `Views/Install/InstallSheet.swift`) computes every
-position from these formulas, so other iPhones keep the same relationships. Revised the same day after measuring
-on device: the toolbar row ends at 116, not 106, so the home ring centre is 392 and the wait gap under the
-toolbar is 8.
+Numbers are points on iPhone 17 Pro Max (440 x 956, safe area 62 to 922, toolbar row ending at 116) unless a formula
+says otherwise. The code (`InstallMetrics` in `Views/Install/InstallSheet.swift`) computes every position from these
+formulas, so other iPhones keep the same relationships.
 
 ## Grid
 
@@ -51,7 +48,7 @@ states, so nothing jumps when an install finishes or fails.
 - Group spans 280 to 634 (measured: title 534 to 559, status line 615 to 627). It sits optically high: the 2-button stack fills the bottom on done and failed, and
   running states leave that band empty on purpose (calm, nothing to press).
 - Extra subtitle lines (failure reasons) grow downwards; up to 3 lines still clear the stack by 96+.
-- Done with a note (B26: "Removed the share extension: ..." replaces the build line) allows a 4th line, which
+- Done with a note ("Removed the share extension: ..." replaces the build line) allows a 4th line, which
   still clears the stack by 74+.
 
 **Waiting for Apple's prompt** (`.waitingForApproval`). Apple's alert floats over FastSign in the keep-out band,
@@ -132,7 +129,7 @@ duration once done. Footer row: Total.
   buttons rise 16 and fade in.
 - Failed: the icon and arc drain to grey over 0.4 s, title and subtitle cross-fade, buttons rise in.
 
-## Full colour (concept C)
+## Full colour
 
 Same grid, landmarks, hero, type, buttons and transitions as Ring; measured identical to the pixel on device.
 Only the colour changes:

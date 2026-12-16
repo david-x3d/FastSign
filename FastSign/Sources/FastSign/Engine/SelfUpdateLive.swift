@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import UIKit
 
@@ -22,28 +21,26 @@ enum SelfUpdateLive {
     /// Who the new build has to be: the bundle ID iOS knows FastSign by, its team, application-identifier,
     /// keychain groups and App Groups as signed.
     static func target() -> SelfUpdate.Target {
-        let ents = signedEntitlements
+        let entitlements = signedEntitlements
         let own = ProvisioningProfile.own
         let bundleID = Bundle.main.bundleIdentifier ?? ""
-        var appID = ents["application-identifier"] as? String
+        var appID = entitlements["application-identifier"] as? String
         if appID == nil, let own { appID = own.isWildcard ? "\(own.teamID).\(bundleID)" : own.applicationIdentifier }
-        var t = SelfUpdate.Target(
+        var target = SelfUpdate.Target(
             bundleID: bundleID,
             running: runningVersion,
-            teamID: ents["com.apple.developer.team-identifier"] as? String ?? own?.teamID,
+            teamID: entitlements["com.apple.developer.team-identifier"] as? String ?? own?.teamID,
             applicationIdentifier: appID,
-            keychainGroups: ents["keychain-access-groups"] as? [String] ?? [],
-            appGroups: ents["com.apple.security.application-groups"] as? [String] ?? [])
+            keychainGroups: entitlements["keychain-access-groups"] as? [String] ?? [],
+            appGroups: entitlements["com.apple.security.application-groups"] as? [String] ?? [])
         #if DEBUG
-        t.allowSameVersion = UserDefaults.standard.bool(forKey: "FSSelfUpdateAllowSame")
+        target.allowSameVersion = UserDefaults.standard.bool(forKey: "FSSelfUpdateAllowSame")
         #endif
-        return t
+        return target
     }
 
     /// SHA-256 of each certificate in FastSign's embedded profile: the same hex as Certificate.id.
-    static var signerIDs: [String] {
-        (ProvisioningProfile.own?.developerCertificates ?? []).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
-    }
+    static var signerIDs: [String] { SelfSigner.mine?.certificateIDs ?? [] }
 
     /// The hand-off for this iOS, with DEBUG overrides (-FSSelfUpdateHandOff, -FSSelfUpdateSettle,
     /// -FSSelfUpdateExitDelay).
@@ -51,16 +48,16 @@ enum SelfUpdateLive {
         let major = Int(UIDevice.current.systemVersion.split(separator: ".").first ?? "") ?? 0
         let base = SelfUpdate.HandOff.standard(iOSMajor: major)
         #if DEBUG
-        let d = UserDefaults.standard
-        func number(_ k: String) -> Double? { d.object(forKey: k) == nil ? nil : d.double(forKey: k) }
-        return base.overridden(action: d.string(forKey: "FSSelfUpdateHandOff"), settle: number("FSSelfUpdateSettle"),
+        let defaults = UserDefaults.standard
+        func number(_ key: String) -> Double? { defaults.object(forKey: key) == nil ? nil : defaults.double(forKey: key) }
+        return base.overridden(action: defaults.string(forKey: "FSSelfUpdateHandOff"), settle: number("FSSelfUpdateSettle"),
                                exitDelay: number("FSSelfUpdateExitDelay"))
         #else
         return base
         #endif
     }
 
-    // MARK: Where updates come from
+    // MARK: - Where updates come from
 
     /// Info.plist key for the feed (https JSON, see SelfUpdate.parseFeed): https://fastsign.dev/ios/latest.json,
     /// DEBUG builds also take `-FSSelfUpdate <link, feed, file URL or Documents/…>`.
@@ -72,7 +69,7 @@ enum SelfUpdateLive {
             return SelfUpdate.source(fromArgument: arg, home: NSHomeDirectory())
         }
         #endif
-        if let s = Bundle.main.object(forInfoDictionaryKey: feedInfoKey) as? String, let url = URL(string: s),
+        if let link = Bundle.main.object(forInfoDictionaryKey: feedInfoKey) as? String, let url = URL(string: link),
            url.scheme?.lowercased() == "https" {
             return .feed(url)
         }
@@ -98,20 +95,20 @@ enum SelfUpdateLive {
             return .init(version: .init(short: inspection.version, build: inspection.build), location: .file(url),
                          sizeBytes: size, sha256: sha)
         case .feed(let url):
-            let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = 10
-            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-            let session = URLSession(configuration: cfg)
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 10
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            let session = URLSession(configuration: config)
             defer { session.finishTasksAndInvalidate() }
-            guard let (data, resp) = try? await session.data(from: url),
-                  (resp as? HTTPURLResponse)?.statusCode == 200 else { throw LookupError.unreachable }
+            guard let (data, response) = try? await session.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { throw LookupError.unreachable }
             var allowHTTP = false
             #if DEBUG
             allowHTTP = true
             #endif
-            guard var o = SelfUpdate.parseFeed(data, feedURL: url, allowHTTP: allowHTTP) else { throw LookupError.badFeed }
-            if o.sha256 == nil { o.sha256 = sha }
-            return o
+            guard var offer = SelfUpdate.parseFeed(data, feedURL: url, allowHTTP: allowHTTP) else { throw LookupError.badFeed }
+            if offer.sha256 == nil { offer.sha256 = sha }
+            return offer
         }
     }
 
@@ -125,7 +122,7 @@ enum SelfUpdateLive {
         return nil
     }
 
-    // MARK: Hand-off actions
+    // MARK: - Hand-off actions
 
     /// To the Home Screen, as if the user swiped up. The process carries on while the keep-alive runs.
     @MainActor static func suspendToHomeScreen() {

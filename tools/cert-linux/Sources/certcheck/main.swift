@@ -6,12 +6,12 @@ import Foundation
 
 let args = CommandLine.arguments
 guard args.count >= 2 else { print("usage: certcheck FIXTURES [--real DIR]"); exit(2) }
-let fx = URL(fileURLWithPath: args[1])
+let fixtures = URL(fileURLWithPath: args[1])
 let realDir = args.firstIndex(of: "--real").map { URL(fileURLWithPath: args[$0 + 1]) }
 
 func load(_ name: String) -> Data {
-    guard let d = try? Data(contentsOf: fx.appendingPathComponent(name)) else { fatalError("missing fixture \(name)") }
-    return d
+    guard let data = try? Data(contentsOf: fixtures.appendingPathComponent(name)) else { fatalError("missing fixture \(name)") }
+    return data
 }
 let rootPEM = String(decoding: load("root.pem"), as: UTF8.self)
 let thisUDID = String(decoding: load("THIS_UDID"), as: UTF8.self)
@@ -33,57 +33,57 @@ func intake(_ names: [String], typed: String? = nil, device: DeviceContext = her
             extra: [IntakeFile] = [], links: [String] = []) -> Run {
     let files = names.map { IntakeFile(path: $0, data: load($0)) } + extra
     let inputs = CertificateIntake.gather(files, linkPasswords: links)
-    let a = CertificateIntake.analyse(inputs, typed: typed, exportPassword: "export-test", trustRootPEM: rootPEM)
-    let ctx = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
-    return Run(analysis: a, decision: CertificateIntake.decide(a, ctx, choice: choice, skipLocked: skipLocked))
+    let analysis = CertificateIntake.analyse(inputs, typed: typed, exportPassword: "export-test", trustRootPEM: rootPEM)
+    let context = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
+    return Run(analysis: analysis, decision: CertificateIntake.decide(analysis, context, choice: choice, skipLocked: skipLocked))
 }
 
-func describe(_ d: CertificateIntake.Decision) -> String {
-    switch d {
-    case .ready(let p, let f, let notes, let alts):
-        "ready(\(p.identity.info.commonName) / \(p.profile.profile.name), pw=\(f.password?.rawValue ?? "-"), notes=\(notes.map(\.kind.rawValue)), alts=\(alts.count))"
-    case .choose(let c, _): "choose(\(c.map(\.name)))"
-    case .problem(let p): "problem(\(p.kind.rawValue): \(p.message) | \(p.fix) | file=\(p.file ?? "-") canSkip=\(p.canSkip))"
+func describe(_ decision: CertificateIntake.Decision) -> String {
+    switch decision {
+    case .ready(let pair, let found, let notes, let alts):
+        "ready(\(pair.identity.info.commonName) / \(pair.profile.profile.name), pw=\(found.password?.rawValue ?? "-"), notes=\(notes.map(\.kind.rawValue)), alts=\(alts.count))"
+    case .choose(let candidates, _): "choose(\(candidates.map(\.name)))"
+    case .problem(let problem): "problem(\(problem.kind.rawValue): \(problem.message) | \(problem.fix) | file=\(problem.file ?? "-") canSkip=\(problem.canSkip))"
     }
 }
 
 @discardableResult
-func expectReady(_ name: String, _ r: Run, cn: String? = nil, profile: String? = nil,
+func expectReady(_ name: String, _ run: Run, cn: String? = nil, profile: String? = nil,
                  password: CertificateImportFound.PasswordSource? = nil, kind: Certificate.Kind? = nil,
                  alternatives: Int? = nil, note: CertificateImportNote.Kind? = nil, noNote: CertificateImportNote.Kind? = nil,
                  includes: Bool?? = nil) -> CertificateIntake.Pair? {
-    guard case .ready(let p, let f, let notes, let alts) = r.decision else {
-        check(false, name, describe(r.decision)); return nil
+    guard case .ready(let pair, let found, let notes, let alts) = run.decision else {
+        check(false, name, describe(run.decision)); return nil
     }
     var ok = true
-    if let cn, !p.identity.info.commonName.contains(cn) { ok = false }
-    if let profile, p.profile.profile.name != profile { ok = false }
-    if let password, f.password != password { ok = false }
-    if let kind, p.profile.profile.kind(leafCommonName: p.identity.info.commonName) != kind { ok = false }
+    if let cn, !pair.identity.info.commonName.contains(cn) { ok = false }
+    if let profile, pair.profile.profile.name != profile { ok = false }
+    if let password, found.password != password { ok = false }
+    if let kind, pair.profile.profile.kind(leafCommonName: pair.identity.info.commonName) != kind { ok = false }
     if let alternatives, alts.count != alternatives { ok = false }
     if let note, !notes.contains(where: { $0.kind == note }) { ok = false }
     if let noNote, notes.contains(where: { $0.kind == noNote }) { ok = false }
-    if let includes, here.includes(p.profile.profile) != includes { ok = false }
-    check(ok, name, describe(r.decision))
+    if let includes, here.includes(pair.profile.profile) != includes { ok = false }
+    check(ok, name, describe(run.decision))
     // Every opened identity re-exports to a p12 the export password opens (modern encryption, no RC2).
-    if case .opened = CertCrypto.open(p.identity.p12, password: "export-test", exportPassword: "x") {} else {
+    if case .opened = CertCrypto.open(pair.identity.p12, password: "export-test", exportPassword: "x") {} else {
         check(false, name + " re-export opens")
     }
-    return p
+    return pair
 }
 
-func expectProblem(_ name: String, _ r: Run, _ kind: CertificateImportProblem.Kind, canSkip: Bool? = nil,
+func expectProblem(_ name: String, _ run: Run, _ kind: CertificateImportProblem.Kind, canSkip: Bool? = nil,
                    contains: String? = nil, hasCandidate: Bool? = nil, holder: String? = nil) {
-    guard case .problem(let p) = r.decision else { check(false, name, describe(r.decision)); return }
-    var ok = p.kind == kind
-    if let canSkip, p.canSkip != canSkip { ok = false }
-    // D17: the pair the problem is about, so the blank pass can show the holder (nil = no pair known).
-    if let hasCandidate, (p.candidate != nil) != hasCandidate { ok = false }
-    if let holder, p.candidate?.name != holder { ok = false }
-    if let contains, !(p.message + " " + p.fix).contains(contains) { ok = false }
+    guard case .problem(let problem) = run.decision else { check(false, name, describe(run.decision)); return }
+    var ok = problem.kind == kind
+    if let canSkip, problem.canSkip != canSkip { ok = false }
+    // The pair the problem is about, so the blank pass can show the holder (nil = no pair known).
+    if let hasCandidate, (problem.candidate != nil) != hasCandidate { ok = false }
+    if let holder, problem.candidate?.name != holder { ok = false }
+    if let contains, !(problem.message + " " + problem.fix).contains(contains) { ok = false }
     // House style: no em dashes, nothing empty.
-    if (p.title + p.message + p.fix).contains("\u{2014}") || p.title.isEmpty || p.message.isEmpty || p.fix.isEmpty { ok = false }
-    check(ok, name, describe(r.decision))
+    if (problem.title + problem.message + problem.fix).contains("\u{2014}") || problem.title.isEmpty || problem.message.isEmpty || problem.fix.isEmpty { ok = false }
+    check(ok, name, describe(run.decision))
 }
 
 // MARK: Single files and pairs
@@ -123,7 +123,7 @@ expectProblem("renewed certificate (same key)", intake(["distA_1.p12", "renewedA
               contains: "older or newer copy")
 expectProblem("this iPhone not in profile", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
               contains: "won't install here")
-expectProblem("D17: a blocked pair names its holder", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
+expectProblem("holder: a blocked pair names its holder", intake(["distA_1.p12", "excludedA.mobileprovision"]), .deviceNotIncluded,
               holder: "Test Seller A")
 expectProblem("App Store profile", intake(["distA_1.p12", "storeA.mobileprovision"]), .appStoreProfile)
 expectProblem("macOS profile", intake(["distA_1.p12", "macA.mobileprovision"]), .wrongPlatform, contains: "OSX")
@@ -180,14 +180,14 @@ expectReady("duplicates collapse", intake(["duplicates.zip"]), alternatives: 0)
 expectReady("ZIP + the p12 added again", intake(["seller.zip", "distA_1.p12"]), cn: "iPhone Distribution")
 
 let two = intake(["two_sellers.zip"])
-if case .choose(let c, _) = two.decision {
-    check(c.count == 2 && c.filter(\.recommended).count == 1, "two sellers: choose", describe(two.decision))
-    let other = c.first { !$0.recommended }!
+if case .choose(let candidates, _) = two.decision {
+    check(candidates.count == 2 && candidates.filter(\.recommended).count == 1, "two sellers: choose", describe(two.decision))
+    let other = candidates.first { !$0.recommended }!
     expectReady("two sellers: pick the other", intake(["two_sellers.zip"], choice: other.id), cn: other.commonName)
 } else { check(false, "two sellers: choose", describe(two.decision)) }
 
 expectProblem("locked dist next to a dev pair", intake(["locked_dist.zip"]), .needsPassword, canSkip: true)
-expectProblem("D17: canSkip names the pair it would use", intake(["locked_dist.zip"]), .needsPassword, canSkip: true,
+expectProblem("holder: canSkip names the pair it would use", intake(["locked_dist.zip"]), .needsPassword, canSkip: true,
               hasCandidate: true)
 expectReady("locked dist skipped", intake(["locked_dist.zip"], skipLocked: true), kind: .development)
 expectReady("locked dist with password", intake(["locked_dist.zip"], typed: "zq9-unknown"), kind: .adHoc)
@@ -195,7 +195,7 @@ expectReady("locked dist with password", intake(["locked_dist.zip"], typed: "zq9
 expectReady("dev wins when dist leaves this iPhone out", intake(["device_split.zip"]), kind: .development, alternatives: 1)
 expectReady("device unknown: dist wins", intake(["device_split.zip"], device: .unknown), cn: "Distribution")
 
-// MARK: Folders (cert-empty E2: one picker takes folders, read like a ZIP by IntakeFolder)
+// MARK: Folders (one picker takes folders, read like a ZIP by IntakeFolder)
 
 do {
     let fm = FileManager.default
@@ -254,19 +254,19 @@ do {
 // MARK: Device context
 
 do {
-    let p = try ProvisioningProfile(data: load("adhocA.mobileprovision"))   // THIS + OTHER
+    let profile = try ProvisioningProfile(data: load("adhocA.mobileprovision"))   // THIS + OTHER
     let other = "00008030-0000000000000002"
-    check(DeviceContext(ownDevices: [thisUDID, other]).includes(p) == true, "own list subset")
-    check(DeviceContext(ownDevices: ["X1", "X2"]).includes(p) == false, "own list disjoint")
-    check(DeviceContext(ownDevices: [thisUDID, "X2"]).includes(p) == nil, "own list partial overlap")
-    check(DeviceContext(ownDevices: [thisUDID.lowercased()]).includes(p) == true, "case-insensitive")
-    check(DeviceContext.unknown.includes(p) == nil, "unknown device")
+    check(DeviceContext(ownDevices: [thisUDID, other]).includes(profile) == true, "own list subset")
+    check(DeviceContext(ownDevices: ["X1", "X2"]).includes(profile) == false, "own list disjoint")
+    check(DeviceContext(ownDevices: [thisUDID, "X2"]).includes(profile) == nil, "own list partial overlap")
+    check(DeviceContext(ownDevices: [thisUDID.lowercased()]).includes(profile) == true, "case-insensitive")
+    check(DeviceContext.unknown.includes(profile) == nil, "unknown device")
     // Installs narrow the candidates: own list of three, one install with a profile listing two, then one.
     let own = [thisUDID, other, "00008101-00000000000000AA"]
-    let r1 = DeviceContext.resolve(own: own, confirmed: [[thisUDID, other]])
-    check(r1.udid == nil && r1.ownDevices?.count == 2 && r1.includes(p) == true, "install narrows to two")
-    let r2 = DeviceContext.resolve(own: own, confirmed: [[thisUDID, other], [thisUDID.lowercased(), "X"]])
-    check(r2.udid == thisUDID.uppercased(), "installs pin the UDID", "\(r2)")
+    let first = DeviceContext.resolve(own: own, confirmed: [[thisUDID, other]])
+    check(first.udid == nil && first.ownDevices?.count == 2 && first.includes(profile) == true, "install narrows to two")
+    let second = DeviceContext.resolve(own: own, confirmed: [[thisUDID, other], [thisUDID.lowercased(), "X"]])
+    check(second.udid == thisUDID.uppercased(), "installs pin the UDID", "\(second)")
     check(DeviceContext.resolve(own: own, confirmed: [["Z"]]).ownDevices?.count == 3, "contradicting record ignored")
     check(DeviceContext.resolve(own: nil, confirmed: [[thisUDID]]).udid == thisUDID, "no own profile, one install")
     check(DeviceContext.resolve(own: nil, confirmed: []) == .unknown, "nothing known")
@@ -281,7 +281,7 @@ check(CertificateIntake.passwordHints(fromPath: "Pass 7788/cert.p12") == ["7788"
       "\(CertificateIntake.passwordHints(fromPath: "Pass 7788/cert.p12"))")
 check(CertificateIntake.passwordHints(fromPath: "certs/pw-abc.txt") == ["abc"], "file hint")
 check(CertificateIntake.passwordHints(fromPath: "dist/cert.p12").isEmpty, "no hint")
-check(CertificateIntake.displayName("iPhone Distribution: Amber Genry (V2T5CJNXU7)") == "Amber Genry", "display name")
+check(CertificateIntake.displayName("iPhone Distribution: Jane Appleseed (A1B2C3D4E5)") == "Jane Appleseed", "display name")
 
 // MARK: Links
 
@@ -306,43 +306,43 @@ check(CertificateLink.parse(URL(string: huge)!) == nil, "oversized link refused 
 
 // MARK: Copy rules (every problem kind has a title, message and fix with no em dash and no seller names)
 
-for k in CertificateImportProblem.Kind.allCases {
-    let p = Copy.problem(k, file: "x.p12", date: Date(), found: .init())
-    let all = p.title + p.message + p.fix
-    check(!all.contains("\u{2014}") && !p.title.isEmpty && !p.message.isEmpty && !p.fix.isEmpty, "copy \(k.rawValue)")
+for kind in CertificateImportProblem.Kind.allCases {
+    let problem = Copy.problem(kind, file: "x.p12", date: Date(), found: .init())
+    let all = problem.title + problem.message + problem.fix
+    check(!all.contains("\u{2014}") && !problem.title.isEmpty && !problem.message.isEmpty && !problem.fix.isEmpty, "copy \(kind.rawValue)")
 }
 
-// MARK: One real pair. Prints facts only.
+// MARK: One real pair (a local test certificate, read-only). Prints facts only.
 
 if let dir = realDir {
-    let files = ["cert.p12", "cert.mobileprovision", "password.txt"].compactMap { n -> IntakeFile? in
-        (try? Data(contentsOf: dir.appendingPathComponent(n))).map { IntakeFile(path: n, data: $0) }
+    let files = ["cert.p12", "cert.mobileprovision", "password.txt"].compactMap { name -> IntakeFile? in
+        (try? Data(contentsOf: dir.appendingPathComponent(name))).map { IntakeFile(path: name, data: $0) }
     }
     let inputs = CertificateIntake.gather(files)
-    let a = CertificateIntake.analyse(inputs, typed: nil, exportPassword: "export-test")
-    check(a.profiles.first?.appleSigned == true, "real: profile signed by Apple (built-in roots)")
-    check(a.opened.count == 1, "real: p12 opens with the password file")
-    check(a.pairs.count == 1, "real: p12 and profile pair")
-    let d = CertificateIntake.decide(a, .init(device: .unknown))
-    switch d {
-    case .ready(let p, let f, let notes, _):
-        print("real: ready, kind=\(p.profile.profile.kind(leafCommonName: p.identity.info.commonName)), password from \(f.password?.rawValue ?? "-"), notes=\(notes.map(\.kind.rawValue))")
-    case .problem(let p): print("real: problem \(p.kind.rawValue)")
+    let analysis = CertificateIntake.analyse(inputs, typed: nil, exportPassword: "export-test")
+    check(analysis.profiles.first?.appleSigned == true, "real: profile signed by Apple (built-in roots)")
+    check(analysis.opened.count == 1, "real: p12 opens with the password file")
+    check(analysis.pairs.count == 1, "real: p12 and profile pair")
+    let decision = CertificateIntake.decide(analysis, .init(device: .unknown))
+    switch decision {
+    case .ready(let pair, let found, let notes, _):
+        print("real: ready, kind=\(pair.profile.profile.kind(leafCommonName: pair.identity.info.commonName)), password from \(found.password?.rawValue ?? "-"), notes=\(notes.map(\.kind.rawValue))")
+    case .problem(let problem): print("real: problem \(problem.kind.rawValue)")
     case .choose: print("real: choose")
     }
 }
 
-// MARK: C10 / H1: OCSP answers are believed only when the issuer signed them and they're current; nothing crashes.
+// MARK: OCSP answers are believed only when the issuer signed them and they're current; nothing crashes.
 do {
     let leaf = load("distA.cer"), wwdr = load("wwdr.cer")
     func parse(_ name: String) -> Int? { ZS.ocspParse(load(name), leaf: leaf, issuer: wwdr)?.status }
-    check(parse("ocsp_good.der") == 0, "H1: issuer-signed good is good")
+    check(parse("ocsp_good.der") == 0, "OCSP: issuer-signed good is good")
     let rev = ZS.ocspParse(load("ocsp_revoked.der"), leaf: leaf, issuer: wwdr)
-    check(rev?.status == 1 && rev?.revokedAt == Date(timeIntervalSince1970: 1_780_056_000), "H1: issuer-signed revoked, with its date",
+    check(rev?.status == 1 && rev?.revokedAt == Date(timeIntervalSince1970: 1_780_056_000), "OCSP: issuer-signed revoked, with its date",
           "\(String(describing: rev))")
-    check(parse("ocsp_unknown.der") == 2, "H1: responder's own unknown stays unknown")
-    check(parse("ocsp_delegated.der") == 0, "H1: good from a responder certificate the issuer made for OCSP")
-    check(parse("ocsp_delegated_revoked.der") == 1, "H1: revoked from the delegated responder")
+    check(parse("ocsp_unknown.der") == 2, "OCSP: responder's own unknown stays unknown")
+    check(parse("ocsp_delegated.der") == 0, "OCSP: good from a responder certificate the issuer made for OCSP")
+    check(parse("ocsp_delegated_revoked.der") == 1, "OCSP: revoked from the delegated responder")
     for (name, what) in [("ocsp_noeku.der", "signed by an issuer certificate not meant for OCSP"),
                          ("ocsp_forged_good.der", "forged good (same name as the issuer, other key)"),
                          ("ocsp_forged_revoked.der", "forged revoked"),
@@ -350,10 +350,10 @@ do {
                          ("ocsp_future.der", "good dated in the future"),
                          ("ocsp_other_cert.der", "answer about another certificate"),
                          ("ocsp_unauthorized.der", "unsuccessful response")] {
-        check(parse(name) == nil, "H1: \(what) is unknown", "\(String(describing: parse(name)))")
+        check(parse(name) == nil, "OCSP: \(what) is unknown", "\(String(describing: parse(name)))")
     }
-    check(parse("ocsp_no_next.der") == 0, "H1: no nextUpdate is still current")
-    check(ZS.ocspParse(load("ocsp_good.der"), leaf: leaf, issuer: load("distB.cer")) == nil, "H1: wrong issuer given is unknown")
+    check(parse("ocsp_no_next.der") == 0, "OCSP: no nextUpdate is still current")
+    check(ZS.ocspParse(load("ocsp_good.der"), leaf: leaf, issuer: load("distB.cer")) == nil, "OCSP: wrong issuer given is unknown")
 
     // Fuzz: bit flips, overwrites, cuts and inserts on a good and a revoked answer, plus noise. Whatever comes back
     // must never turn good into revoked or revoked into good; most become unknown.
@@ -363,38 +363,38 @@ do {
     for (base, from) in [("ocsp_good.der", 0), ("ocsp_delegated_revoked.der", 1)] {
         let src = [UInt8](load(base))
         for n in 0..<2500 {
-            var b = src
+            var bytes = src
             switch n % 4 {
-            case 0: for _ in 0...(next() % 3) { let i = next() % b.count; b[i] ^= UInt8(1 << (next() % 8)) }
-            case 1: b[next() % b.count] = UInt8(next() % 256)
-            case 2: b = Array(b.prefix(next() % b.count))
-            default: b.insert(UInt8(next() % 256), at: next() % b.count)
+            case 0: for _ in 0...(next() % 3) { let i = next() % bytes.count; bytes[i] ^= UInt8(1 << (next() % 8)) }
+            case 1: bytes[next() % bytes.count] = UInt8(next() % 256)
+            case 2: bytes = Array(bytes.prefix(next() % bytes.count))
+            default: bytes.insert(UInt8(next() % 256), at: next() % bytes.count)
             }
             total += 1
-            let st = ZS.ocspParse(Data(b), leaf: leaf, issuer: wwdr)?.status
-            if let st, st != from, st != 2 { flipped += 1 }
-            if st != nil { survived += 1 }
+            let status = ZS.ocspParse(Data(bytes), leaf: leaf, issuer: wwdr)?.status
+            if let status, status != from, status != 2 { flipped += 1 }
+            if status != nil { survived += 1 }
         }
         for len in 0..<src.count { _ = ZS.ocspParse(Data(src.prefix(len)), leaf: leaf, issuer: wwdr); total += 1 }
     }
     for n in 0..<500 { _ = ZS.ocspParse(Data((0..<(n * 7 % 3000)).map { _ in UInt8(next() % 256) }), leaf: leaf, issuer: wwdr); total += 1 }
-    check(flipped == 0, "C10: \(total) mutated or random OCSP answers, none flips good and revoked", "\(flipped) flipped")
+    check(flipped == 0, "OCSP: \(total) mutated or random answers, none flips good and revoked", "\(flipped) flipped")
     print("ocsp fuzz: \(total) inputs, \(survived) still verified (unsigned parts touched), \(flipped) flipped")
 
     // At most one automatic check an hour per certificate, answered or not.
-    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-    check(RevocationCheck.due(checkedAt: nil, triedAt: nil, now: t0), "C10: never checked: due")
-    check(!RevocationCheck.due(checkedAt: t0.addingTimeInterval(-600), triedAt: nil, now: t0), "C10: answered 10 minutes ago: not due")
-    check(!RevocationCheck.due(checkedAt: t0.addingTimeInterval(-7200), triedAt: t0.addingTimeInterval(-60), now: t0),
-          "C10: no answer a minute ago (offline): not due, even with an old answer")
-    check(RevocationCheck.due(checkedAt: t0.addingTimeInterval(-7200), triedAt: t0.addingTimeInterval(-3600), now: t0), "C10: both an hour old: due")
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    check(RevocationCheck.due(checkedAt: nil, triedAt: nil, now: now), "revocation timing: never checked: due")
+    check(!RevocationCheck.due(checkedAt: now.addingTimeInterval(-600), triedAt: nil, now: now), "revocation timing: answered 10 minutes ago: not due")
+    check(!RevocationCheck.due(checkedAt: now.addingTimeInterval(-7200), triedAt: now.addingTimeInterval(-60), now: now),
+          "revocation timing: no answer a minute ago (offline): not due, even with an old answer")
+    check(RevocationCheck.due(checkedAt: now.addingTimeInterval(-7200), triedAt: now.addingTimeInterval(-3600), now: now), "revocation timing: both an hour old: due")
 }
 if let i = args.firstIndex(of: "--ocsp") {
     let dir = URL(fileURLWithPath: args[i + 1])
-    func f(_ n: String) -> Data { (try? Data(contentsOf: dir.appendingPathComponent(n))) ?? Data() }
-    let st = ZS.ocspParse(f("resp.der"), leaf: f("leaf.der"), issuer: f("issuer.der"))?.status
-    check(st == 0 || st == 1, "H1: Apple's real OCSP answer verifies", "\(String(describing: st))")
-    print("real ocsp: status \(st.map(String.init) ?? "unknown")")
+    func file(_ name: String) -> Data { (try? Data(contentsOf: dir.appendingPathComponent(name))) ?? Data() }
+    let status = ZS.ocspParse(file("resp.der"), leaf: file("leaf.der"), issuer: file("issuer.der"))?.status
+    check(status == 0 || status == 1, "OCSP: Apple's real answer verifies", "\(String(describing: status))")
+    print("real ocsp: status \(status.map(String.init) ?? "unknown")")
 }
 
 

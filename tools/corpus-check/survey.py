@@ -12,7 +12,6 @@ import json
 import os
 import plistlib
 import stat
-import struct
 import sys
 import unicodedata
 import zipfile
@@ -83,7 +82,8 @@ def survey(path):
         entry = {"zsign_signs_as_bundle": (b == "" or b.endswith(ZSIGN_BUNDLES))}
         if ip in files:
             try:
-                info = plistlib.loads(z.read(files[ip]))
+                raw = z.read(files[ip])
+                info = plistlib.loads(raw)
                 bundle_info[b] = info
                 for k in ("CFBundleIdentifier", "CFBundleExecutable", "CFBundleVersion", "CFBundleShortVersionString", "CFBundleName", "CFBundlePackageType", "MinimumOSVersion"):
                     if k not in info:
@@ -97,9 +97,7 @@ def survey(path):
                 pt = ext.get("NSExtensionPointIdentifier") or (info.get("EXAppExtensionAttributes") or {}).get("EXExtensionPointIdentifier")
                 if pt:
                     entry["point"] = pt
-                with open(os.devnull, "wb"):
-                    pass
-                entry["plist_format"] = "binary" if z.read(files[ip])[:6] == b"bplist" else "xml"
+                entry["plist_format"] = "binary" if raw[:6] == b"bplist" else "xml"
             except Exception as e:  # noqa: BLE001
                 entry["plist_error"] = str(e)[:80]
         else:

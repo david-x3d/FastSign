@@ -1,0 +1,403 @@
+import Foundation
+import Observation
+
+/// FastSign's public catalogue files. The store (Feed/FeedClient.swift)
+/// replaces them; these stay as the fallback while the feed is missing, refusing or unreachable.
+enum FastSignFeeds {
+    static let home = URL(string: "https://fastsign.dev/home.json")!          // picks, trending, latest (~30 KB)
+    static let repoLite = URL(string: "https://fastsign.dev/repo.lite.json")! // AltStore format, newest 1,000 builds
+    static let repoFull = URL(string: "https://fastsign.dev/repo.json")!      // AltStore format, every build (~5.8 MB gz)
+    static let sourceName = "FastSign"
+}
+
+struct TrendingItem: Identifiable, Hashable, Sendable {
+    var id: String { trend.appId }
+    var rank: Int
+    var trend: HomeFeed.Trend
+    var build: CatalogueBuild?
+
+    /// The same app with `build` moved to the newest build on its line, so the row, its app page and its Get
+    /// never offer the version behind (the trending row is whichever upload got this week's downloads).
+    func resolved(in groups: [String: AppGroup]) -> TrendingItem {
+        var item = self
+        item.build = build.map { Grouping.current($0, in: groups) }
+        return item
+    }
+}
+
+/// The catalogue: FastSign's app feed (or, as a fallback, its public home feed and repo) plus every user source,
+/// grouped by bundle ID.
+@MainActor
+@Observable
+final class CatalogueStore {
+    enum Phase: Equatable { case idle, loading, ready, failed(String) }
+
+    private(set) var phase: Phase = .idle
+    private(set) var home: HomeFeed?
+    private(set) var picks: [CatalogueBuild] = []
+    private(set) var latest: [CatalogueBuild] = []
+    private(set) var trending: [TrendingItem] = []
+    /// The feed's categories, each with its apps ranked by how many builds they have. Empty without the feed.
+    private(set) var categories: [CategoryShelf] = []
+    private(set) var groups: [String: AppGroup] = [:]
+    private(set) var buildCount = 0
+    private(set) var fullyLoaded = false
+    /// `groups` are built from the complete catalogue. Grouping runs off the main actor, so this follows
+    /// `fullyLoaded` by a moment; until then groups may hold only the index's builds.
+    private(set) var groupsComplete = false
+    /// User-added AltStore sources (CatalogueStore+Sources.swift), in the order they were added.
+    var sources: [SourceRecord] = []
+    /// Apps each source lists that FastSign left out, by SourceRecord.id.
+    var sourceSkipped: [String: [SkippedApp]] = [:]
+    /// Sources being fetched right now, by SourceRecord.id.
+    var refreshingSources: Set<String> = []
+    /// The store is what's showing (false = the plain files).
+    private(set) var usingFeed = false
+    private(set) var feedIndex: FeedIndex?
+    /// A line the user can act on ("Update FastSign ..."), else nil.
+    private(set) var feedNotice: String?
+
+    /// Discover has something to show.
+    var hasBrowse: Bool { home != nil || feedIndex != nil }
+
+    @ObservationIgnored private var fastSignBuilds: [CatalogueBuild] = []
+    /// Every build each source lists, by SourceRecord.id: all of them join the catalogue.
+    @ObservationIgnored var sourceBuilds: [String: [CatalogueBuild]] = [:]
+    /// What each source's page lists: one build per app and build line (ParsedSource.rows).
+    @ObservationIgnored var sourceRows: [String: [CatalogueBuild]] = [:]
+    @ObservationIgnored var sourcesRestored = false
+    /// A DEBUG lens's fake sources are showing: nothing is fetched or written to disk.
+    @ObservationIgnored var sourcesFixture = false
+    @ObservationIgnored private let feed = FeedClient()
+    @ObservationIgnored private var feedTrending: [TrendingItem]?
+    @ObservationIgnored private var inFlight = false
+    @ObservationIgnored private var searchIndex = SearchIndex()
+
+    init() {
+        sources = Disk.load([SourceRecord].self, "sources.json") ?? []
+    }
+
+    // MARK: Lookup
+
+    func group(for bundleID: String) -> AppGroup? { groups[bundleID.lowercased()] }
+
+    /// The fallback is only worked out when the app has no group yet.
+    func displayName(for bundleID: String, fallback: @autoclosure () -> String) -> String {
+        groups[bundleID.lowercased()]?.name ?? fallback()
+    }
+
+    /// The app's best icon (AppGroup.bestIcon), so every row and card shows the same real artwork.
+    func iconURL(for build: CatalogueBuild) -> URL? {
+        group(for: build.bundleID)?.iconURL ?? build.iconURL
+    }
+
+    /// Cached per group when the catalogue is built (AppGroup.variant(of:)).
+    func variant(of build: CatalogueBuild) -> String? {
+        if let group = group(for: build.bundleID) { return group.variant(of: build) }
+        return NameCleaner.variant(build, groupName: NameCleaner.base(build.rawName))
+    }
+
+    /// The build a Get installs when a row or card names `build` (AppGroup.freshest(like:)): never a version
+    /// behind what the update check would offer.
+    func current(_ build: CatalogueBuild) -> CatalogueBuild { Grouping.current(build, in: groups) }
+
+    /// Fill gaps a home-feed build has (min iOS) from the full catalogue.
+    func enriched(_ build: CatalogueBuild) -> CatalogueBuild {
+        guard build.minOS == nil, let group = group(for: build.bundleID),
+              let match = group.builds.first(where: { $0.id == build.id }) else { return build }
+        var filled = build
+        filled.minOS = match.minOS
+        return filled
+    }
+
+    var fastSignAppCount: Int {
+        Set(fastSignBuilds.map(\.groupKey)).count
+    }
+
+    /// Matching runs off the main actor on the prebuilt index. Cancelling the calling task (a newer keystroke)
+    /// stops the scan; the caller should drop the result when cancelled.
+    func search(_ query: String, limit: Int = 60) async -> [SearchHit] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let index = searchIndex
+        let task = Task.detached(priority: .userInitiated) { index.search(query, limit: limit) }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    // MARK: Loading
+
+    func load(force: Bool = false) async {
+        if inFlight { return }
+        if phase == .ready && !force { return }
+        inFlight = true
+        defer { inFlight = false }
+        if !hasBrowse { phase = .loading }
+        await restoreSources()   // the last good copy of every user source paints before any request
+
+        if let feed {
+            // Cache first: the last good index and catalogue paint before any request.
+            if feedIndex == nil {
+                await feed.restore { event in await self.handle(event) }
+            }
+            do {
+                try await feed.refresh(force: force) { event in await self.handle(event) }
+                feedNotice = nil
+            } catch {
+                feedNotice = error.notice
+            }
+            if usingFeed {
+                phase = .ready
+                if fastSignBuilds.isEmpty {
+                    // Discover came from the feed but the catalogue didn't: search the public repo meanwhile.
+                    await loadPublicRepos()
+                } else {
+                    await loadUserSources()
+                }
+                return
+            }
+        }
+        await loadPublic(force: force)
+    }
+
+    /// Foreground check: cheap (If-None-Match, throttled in FeedClient), and only when the feed is in use.
+    func revalidate() async {
+        Task { await refreshSources(olderThan: SourceRules.staleAfter) }
+        guard usingFeed, !inFlight, let feed else { return }
+        inFlight = true
+        defer { inFlight = false }
+        do {
+            try await feed.refresh(force: false) { event in await self.handle(event) }
+            feedNotice = nil
+        } catch {
+            feedNotice = error.notice
+        }
+    }
+
+    private func handle(_ event: FeedClient.Event) {
+        switch event {
+        case .index(let index):
+            feedIndex = index
+            usingFeed = true
+            home = nil
+            let base = index.hostedBase
+            picks = (index.picks ?? []).compactMap { FeedParse.build(from: $0, hostedBase: base) }
+            latest = (index.newest ?? []).compactMap { FeedParse.build(from: $0, hostedBase: base) }
+            feedTrending = (index.trending ?? []).enumerated().compactMap { position, row in
+                guard let build = FeedParse.build(from: row, hostedBase: base) else { return nil }
+                return TrendingItem(rank: position + 1,
+                                    trend: .init(appId: row.id, name: build.rawName, downloads: row.downloads ?? 0),
+                                    build: build)
+            }
+            if phase != .ready { phase = .ready }
+            regroup()
+        case .builds(let builds, let complete):
+            fastSignBuilds = builds
+            // Streaming sends many of these: only notify observers when the flag really changes.
+            let full = complete && !builds.isEmpty
+            if fullyLoaded != full { fullyLoaded = full }
+            regroup()
+        }
+    }
+
+    /// The public files (home.json, repo.lite.json, repo.json): the app works before the feed is deployed.
+    private func loadPublic(force: Bool) async {
+        // 1. Cached copies first, so Discover paints instantly on later launches.
+        if !force, home == nil {
+            if let cached = Disk.loadData("home.json", in: .caches), let feed = try? JSONDecoder().decode(HomeFeed.self, from: cached) {
+                apply(home: feed)
+            }
+            if let cached = await Task.detached(priority: .utility, operation: { Disk.loadData("repo.json", in: .caches) }).value {
+                let builds = await Self.decodeRepo(cached, sourceURL: FastSignFeeds.repoFull, fallback: FastSignFeeds.sourceName)
+                if !builds.isEmpty { fastSignBuilds = builds; fullyLoaded = true; regroup() }
+            }
+        }
+
+        // 2. Home feed (small).
+        do {
+            let data = try await Net.get(FastSignFeeds.home)
+            let feed = try JSONDecoder().decode(HomeFeed.self, from: data)
+            Disk.saveData(data, "home.json", in: .caches)
+            apply(home: feed)
+        } catch {
+            if home == nil {
+                phase = .failed(feedNotice ?? "Couldn't reach fastsign.dev. Check your connection and try again.")
+                return
+            }
+        }
+        phase = .ready
+        await loadPublicRepos()
+    }
+
+    /// Lite repo for grouping, then the full repo for search and every build.
+    private func loadPublicRepos() async {
+        if !fullyLoaded, let data = try? await Net.get(FastSignFeeds.repoLite) {
+            let builds = await Self.decodeRepo(data, sourceURL: FastSignFeeds.repoLite, fallback: FastSignFeeds.sourceName)
+            if !builds.isEmpty { fastSignBuilds = builds; regroup() }
+        }
+        await loadUserSources()
+        if let data = try? await Net.get(FastSignFeeds.repoFull, timeout: 120) {
+            let builds = await Self.decodeRepo(data, sourceURL: FastSignFeeds.repoFull, fallback: FastSignFeeds.sourceName)
+            if !builds.isEmpty {
+                fastSignBuilds = builds
+                fullyLoaded = true
+                regroup()
+                Task.detached(priority: .utility) { Disk.saveData(data, "repo.json", in: .caches) }
+            }
+        }
+    }
+
+    private func apply(home feed: HomeFeed) {
+        home = feed
+        picks = feed.picks.compactMap(FeedParse.build(from:))
+        latest = feed.apps.compactMap(FeedParse.build(from:))
+        regroup()
+    }
+
+    nonisolated private static func decodeRepo(_ data: Data, sourceURL: URL, fallback: String?) async -> [CatalogueBuild] {
+        await Task.detached(priority: .utility) {
+            guard let feed = try? JSONDecoder().decode(AltSource.self, from: data) else { return [] }
+            return FeedParse.builds(from: feed, sourceURL: sourceURL, fallbackSource: fallback)
+        }.value
+    }
+
+    @ObservationIgnored private var regrouping = false
+    @ObservationIgnored private var regroupAgain = false
+
+    /// Grouping ~20,000 builds (plus names, variants and the search index) runs off the main actor. One pass
+    /// at a time: requests that arrive meanwhile collapse into one more pass with the newest inputs. Each pass
+    /// lands on the main actor in a single update, never row by row.
+    func regroup() {
+        if regrouping { regroupAgain = true; return }
+        regrouping = true
+        Task {
+            repeat {
+                regroupAgain = false
+                // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
+                let input = RegroupInput(complete: fullyLoaded, picks: picks, latest: latest, fastSign: fastSignBuilds,
+                                         sources: Array(sourceBuilds.values),
+                                         trends: home?.trending ?? [], presetTrending: feedTrending,
+                                         categoryLabels: usingFeed ? (feedIndex?.categories ?? []) : [])
+                let result = await Task.detached(priority: .userInitiated) { Self.compute(input) }.value
+                publish(result)
+            } while regroupAgain
+            regrouping = false
+        }
+    }
+
+    private func publish(_ result: Computed) {
+        searchIndex = result.searchIndex
+        groups = result.groups
+        if buildCount != result.buildCount { buildCount = result.buildCount }
+        if trending != result.trending { trending = result.trending }
+        if categories != result.categories { categories = result.categories }
+        if groupsComplete != result.complete { groupsComplete = result.complete }
+    }
+
+    private struct RegroupInput: Sendable {
+        var complete: Bool
+        var picks: [CatalogueBuild]
+        var latest: [CatalogueBuild]
+        var fastSign: [CatalogueBuild]
+        var sources: [[CatalogueBuild]]
+        var trends: [HomeFeed.Trend]
+        var presetTrending: [TrendingItem]?
+        var categoryLabels: [[String]]
+    }
+
+    private struct Computed: Sendable {
+        var complete = false
+        var groups: [String: AppGroup]
+        var buildCount: Int
+        var trending: [TrendingItem]
+        var searchIndex: SearchIndex
+        var categories: [CategoryShelf] = []
+    }
+
+    nonisolated private static func compute(_ input: RegroupInput) -> Computed {
+        // Home builds first so picks keep their pick note when deduplicated by download URL.
+        var all = input.picks + input.latest + input.fastSign
+        for list in input.sources { all += list }
+        let groups = Grouping.groups(all)
+        let count = groups.values.reduce(0) { $0 + $1.builds.count }
+        let index = SearchIndex.build(groups)
+        let shelves = CategoryShelf.shelves(labels: input.categoryLabels, groups: groups)
+        // Trending names the upload that got the downloads, which can be a version behind (TrendingItem.resolved).
+        let trending: [TrendingItem]
+        if let presetTrending = input.presetTrending {
+            trending = presetTrending.map { $0.resolved(in: groups) }
+        } else {
+            var byName: [String: CatalogueBuild] = [:]
+            for build in input.fastSign where byName[build.rawName] == nil { byName[build.rawName] = build }
+            // Trending lists only appId, name and downloads: resolve each by its exact raw name in the catalogue.
+            trending = input.trends.enumerated().map { position, trend in
+                TrendingItem(rank: position + 1, trend: trend, build: byName[trend.name]).resolved(in: groups)
+            }
+        }
+        return Computed(complete: input.complete, groups: groups, buildCount: count, trending: trending,
+                        searchIndex: index, categories: shelves)
+    }
+}
+
+// MARK: - Small helpers
+
+enum Net {
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .reloadRevalidatingCacheData
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
+    static func get(_ url: URL, timeout: TimeInterval = 30) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+}
+
+/// Codable JSON in Documents (records) or Caches (feeds). No SwiftData: its macros don't build here.
+enum Disk {
+    enum Place { case documents, caches }
+
+    static func url(_ name: String, in place: Place) -> URL {
+        let dir = place == .documents ? URL.documentsDirectory : URL.cachesDirectory
+        return dir.appending(path: name)
+    }
+
+    static func load<T: Decodable>(_ type: T.Type, _ name: String, in place: Place = .documents) -> T? {
+        let file = url(name, in: place)
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        if let value = try? JSONDecoder().decode(T.self, from: data) { return value }
+        LibraryStorage.quarantine(file)   // set aside, so the next save can't destroy it
+        return nil
+    }
+
+    /// A list keeps every record that still decodes; the original is kept aside when any were dropped.
+    static func loadList<T: Decodable>(_ type: T.Type, _ name: String, in place: Place = .documents) -> [T]? {
+        let file = url(name, in: place)
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        if let list = try? JSONDecoder().decode([T].self, from: data) { return list }
+        guard let partial = LibraryStorage.decodeList(T.self, from: data) else {
+            LibraryStorage.quarantine(file)
+            return nil
+        }
+        LibraryStorage.quarantine(file, keepOriginal: true)
+        return partial.items
+    }
+
+    static func save<T: Encodable>(_ value: T, _ name: String, in place: Place = .documents) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        try? data.write(to: url(name, in: place), options: .atomic)
+    }
+
+    static func loadData(_ name: String, in place: Place) -> Data? {
+        try? Data(contentsOf: url(name, in: place))
+    }
+
+    static func saveData(_ data: Data, _ name: String, in place: Place) {
+        try? data.write(to: url(name, in: place), options: .atomic)
+    }
+}

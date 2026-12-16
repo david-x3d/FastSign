@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 import UserNotifications
 
-/// Keeps one Get going when the user leaves FastSign.
+/// Keeps one Get going when the user leaves FastSign .
 ///
 /// iOS 26+: a `BGContinuedProcessingTask` submitted from the Get tap. While FastSign is in the background iOS shows
 /// its progress (download, unzip, sign) in a system Live Activity, where the user can also stop it. It ends once the
@@ -56,17 +56,16 @@ final class BackgroundWork: @unchecked Sendable {
 
     /// Ends both. `success` false tells iOS the work didn't finish. Safe to call more than once.
     @MainActor func end(success: Bool) {
-        let t: BGTask? = lock.withLock {
+        let running: BGTask? = lock.withLock {
             if ended { return nil }
             ended = true
             if success { fraction = 1; subtitle = "Ready" }
-            let t = task
-            task = nil
-            return t
+            defer { task = nil }
+            return task
         }
-        if let t {
-            if success { push(force: true, to: t) }
-            t.setTaskCompleted(success: success)
+        if let running {
+            if success { push(force: true, to: running) }
+            running.setTaskCompleted(success: success)
             logLine(success ? "Background: task finished" : "Background: task ended early")
         }
         endGrace()
@@ -74,17 +73,17 @@ final class BackgroundWork: @unchecked Sendable {
 
     /// Any thread. Moves the system progress on (never backwards) and, at most once a second, its subtitle.
     func update(_ stage: InstallStage) {
-        guard let (f, sub) = describe(stage) else { return }
-        let t: BGTask? = lock.withLock {
+        guard let (stageFraction, stageSubtitle) = describe(stage) else { return }
+        let running: BGTask? = lock.withLock {
             if ended { return nil }
-            fraction = max(fraction, f)
-            subtitle = sub
+            fraction = max(fraction, stageFraction)
+            subtitle = stageSubtitle
             return task
         }
-        if let t { push(force: false, to: t) }
+        if let running { push(force: false, to: running) }
     }
 
-    // MARK: Continued processing (iOS 26+)
+    // MARK: - Continued processing (iOS 26+)
 
     /// From Info.plist: the BGTaskSchedulerPermittedIdentifiers entry ending in `.install.*`, minus the `*`.
     /// iOS wants it to start with the running bundle ID, which changes whenever FastSign is re-signed.
@@ -112,16 +111,16 @@ final class BackgroundWork: @unchecked Sendable {
         let log = logLine
         // iOS 27's submit may block, so it runs off the main thread; the request is made there too (not Sendable).
         DispatchQueue.global(qos: .userInitiated).async {
-            let req = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: "Starting")
-            req.strategy = .fail     // run now or not at all: a Get that starts minutes later would be confusing
+            let request = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: "Starting")
+            request.strategy = .fail     // run now or not at all: a Get that starts minutes later would be confusing
             if #available(iOS 27, *) {
-                BGTaskScheduler.shared.submitTaskRequest(req) { error in
+                BGTaskScheduler.shared.submitTaskRequest(request) { error in
                     log(error.map { "Background: task refused (\(Self.explain($0))), grace period only" }
                         ?? "Background: task submitted \(id)")
                 }
             } else {
                 do {
-                    try BGTaskScheduler.shared.submit(req)
+                    try BGTaskScheduler.shared.submit(request)
                     log("Background: task submitted \(id)")
                 } catch {
                     log("Background: task refused (\(Self.explain(error))), grace period only")
@@ -131,78 +130,81 @@ final class BackgroundWork: @unchecked Sendable {
     }
 
     /// Made outside the main actor: iOS calls it on a background queue, and a closure formed in a @MainActor
-    /// method would inherit that isolation and trap there (seen on device).
+    /// method would inherit that isolation and trap there.
     private func launchHandler() -> @Sendable (BGTask) -> Void {
-        { [weak self] t in
-            guard let self else { t.setTaskCompleted(success: false); return }
-            self.attach(t)
+        { [weak self] task in
+            guard let self else { task.setTaskCompleted(success: false); return }
+            self.attach(task)
         }
     }
 
-    private func attach(_ t: BGTask) {
-        let already: Bool = lock.withLock {
+    private func attach(_ newTask: BGTask) {
+        let alreadyEnded: Bool = lock.withLock {
             if ended { return true }
-            task = t
+            task = newTask
             return false
         }
-        if already { t.setTaskCompleted(success: true); return }
-        if #available(iOS 26, *), let c = t as? BGContinuedProcessingTask {
-            c.progress.totalUnitCount = 1000
+        if alreadyEnded { newTask.setTaskCompleted(success: true); return }
+        if #available(iOS 26, *), let continued = newTask as? BGContinuedProcessingTask {
+            continued.progress.totalUnitCount = 1000
         }
-        t.expirationHandler = { [weak self] in self?.expired() }
+        newTask.expirationHandler = { [weak self] in self?.expired() }
         logLine("Background: continued processing running")
-        push(force: true, to: t)
+        push(force: true, to: newTask)
     }
 
     private func expired() {
-        let t: BGTask? = lock.withLock { let t = task; task = nil; return t }
-        t?.setTaskCompleted(success: false)
+        let running: BGTask? = lock.withLock { defer { task = nil }; return task }
+        running?.setTaskCompleted(success: false)
         logLine("Background: iOS stopped the task")
         Task { @MainActor in self.onExpire?() }
     }
 
-    private func push(force: Bool, to t: BGTask) {
-        guard #available(iOS 26, *), let c = t as? BGContinuedProcessingTask else { return }
-        let (f, sub, due): (Double, String, Bool) = lock.withLock {
+    private func push(force: Bool, to running: BGTask) {
+        guard #available(iOS 26, *), let continued = running as? BGContinuedProcessingTask else { return }
+        let (current, currentSubtitle, due): (Double, String, Bool) = lock.withLock {
             let due = force || Date().timeIntervalSince(lastTitleUpdate) >= 1
             if due { lastTitleUpdate = Date() }
             return (fraction, subtitle, due)
         }
         // iOS reads completedUnitCount (not a child progress) to judge whether the task is stuck.
-        let units = Int64((f * 1000).rounded())
-        if units > c.progress.completedUnitCount { c.progress.completedUnitCount = units }
-        if due { c.updateTitle(c.title, subtitle: sub) }
+        let units = Int64((current * 1000).rounded())
+        if units > continued.progress.completedUnitCount { continued.progress.completedUnitCount = units }
+        if due { continued.updateTitle(continued.title, subtitle: currentSubtitle) }
     }
 
     /// Overall fraction and subtitle. The download takes the first 60% when there is one.
-    private func describe(_ s: InstallStage) -> (Double, String)? {
+    private func describe(_ stage: InstallStage) -> (Double, String)? {
         let base = hasDownload ? 0.6 : 0.0
-        let pct = { (x: Double) in "\(Int((min(max(x, 0), 1) * 100).rounded()))%" }
-        switch s {
-        case .downloading(let r, let t):
-            guard let t, t > 0 else { return (0, "Downloading \(ByteCountFormatter.string(fromByteCount: r, countStyle: .file))") }
-            let x = Double(r) / Double(t)
-            return (base * min(1, x), "Downloading \(pct(x))")
+        let percent = { (value: Double) in "\(Int((min(max(value, 0), 1) * 100).rounded()))%" }
+        switch stage {
+        case .downloading(let received, let total):
+            guard let total, total > 0 else {
+                return (0, "Downloading \(ByteCountFormatter.string(fromByteCount: received, countStyle: .file))")
+            }
+            let done = Double(received) / Double(total)
+            return (base * min(1, done), "Downloading \(percent(done))")
         case .preparing: return (base + 0.02, "Preparing")
-        case .signing(let f): return (base + 0.05 + (0.97 - base - 0.05) * (f ?? 0), f.map { "Signing \(pct($0))" } ?? "Signing")
+        case .signing(let signed):
+            return (base + 0.05 + (0.97 - base - 0.05) * (signed ?? 0), signed.map { "Signing \(percent($0))" } ?? "Signing")
         case .verifying: return (0.97, "Checking the signature")
         default: return nil
         }
     }
 
     private static func explain(_ error: Error) -> String {
-        let ns = error as NSError
-        guard ns.domain == BGTaskScheduler.errorDomain else { return "\(ns.domain) \(ns.code)" }
-        switch ns.code {
+        let nsError = error as NSError
+        guard nsError.domain == BGTaskScheduler.errorDomain else { return "\(nsError.domain) \(nsError.code)" }
+        switch nsError.code {
         case 1: return "unavailable: Background App Refresh may be off"
         case 2: return "too many pending tasks"
         case 3: return "not permitted: identifier or background mode"
         case 4: return "iOS is busy, can't start now"
-        default: return "error \(ns.code)"
+        default: return "error \(nsError.code)"
         }
     }
 
-    // MARK: Grace period (every iOS)
+    // MARK: - Grace period (every iOS)
 
     @MainActor private func beginGrace() {
         guard grace == .invalid else { return }
@@ -235,8 +237,8 @@ enum Notify {
     @MainActor static var opened: (() -> Void)?
 
     static func askOnce() {
-        UNUserNotificationCenter.current().getNotificationSettings { s in
-            guard s.authorizationStatus == .notDetermined else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
     }

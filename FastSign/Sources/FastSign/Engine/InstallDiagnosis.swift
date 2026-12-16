@@ -7,15 +7,15 @@ import Foundation
 //   SignerSelfCheck   FastSign's own bundle ID against its profile
 //   DownloadCopy      HTTP failures without codes on screen
 
-// MARK: - A16: the install title
+// MARK: - The install title
 
 enum InstallTitle {
-    /// The first candidate with something in it once trimmed. Apple's prompt with an empty title fails the install
-    /// (F#556), so the last resort is the bundle ID's last part, then "App".
+    /// The first candidate with something in it once trimmed. Apple's prompt with an empty title fails the install,
+    /// so the last resort is the bundle ID's last part, then "App".
     static func pick(_ candidates: [String?], bundleID: String = "") -> String {
-        for c in candidates {
-            let t = (c ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { return t }
+        for candidate in candidates {
+            let trimmed = (candidate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
         }
         let tail = bundleID.split(separator: ".").last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
         return tail.isEmpty ? "App" : tail
@@ -28,12 +28,12 @@ enum InstallTitle {
     }
 }
 
-// MARK: - H4, H6: watching iOS install the app
+// MARK: - Watching iOS install the app
 
 /// After iOS has every byte, decides between "landed", "refused" and "still going" from what FastSign can see.
 ///
-/// Trust order: the check scheme injected into the signed app answering is proof; LSApplicationProxy showing
-/// the new build is proof only where the proxy works for FastSign itself (it doesn't on some iOS 27 builds).
+/// Trust order: the check scheme injected into the signed app answering is proof; LSApplicationProxy showing the new
+/// build is proof only where the proxy works for FastSign itself (it doesn't on some iOS 27 builds).
 /// "Unable to Install" has no direct signal, so it's inferred, and only from evidence that can't come from a
 /// successful install: iOS's progress for the app appeared and then vanished without the app landing, or FastSign
 /// went inactive (iOS's alert), came back and nothing is installing or landing.
@@ -73,34 +73,35 @@ struct InstallWatch {
         self.limit = limit
     }
 
-    /// Bytes per second iOS takes, roughly: 60 s plus 60 s per GB (RyukSign's figure).
+    /// How long iOS may take to install an app of `bytes`: 60 s plus 60 s per GB (RyukSign's figure).
     static func limit(bytes: Int64) -> TimeInterval { 60 + 60 * Double(max(0, bytes)) / 1_000_000_000 }
 
-    mutating func step(_ t: Tick) -> Verdict {
-        if t.schemeAnswers { return .installed("check scheme answers") }
-        if proxyReliable && t.proxyShowsNewBuild { return .installed("new build installed") }
+    mutating func step(_ tick: Tick) -> Verdict {
+        if tick.schemeAnswers { return .installed("check scheme answers") }
+        if proxyReliable && tick.proxyShowsNewBuild { return .installed("new build installed") }
         let canConfirm = hasScheme || proxyReliable
-        if !canConfirm { return t.elapsed > 5 ? .assumed : .waiting }
+        if !canConfirm { return tick.elapsed > 5 ? .assumed : .waiting }
 
-        if let p = t.progress, p >= 0 {
+        if let progress = tick.progress, progress >= 0 {
             sawProgress = true
             progressGoneAt = nil
         } else if sawProgress {
-            if progressGoneAt == nil { progressGoneAt = t.elapsed }
-            if let gone = progressGoneAt, t.elapsed - gone >= vanishGrace {
+            let gone = progressGoneAt ?? tick.elapsed
+            progressGoneAt = gone
+            if tick.elapsed - gone >= vanishGrace {
                 return .refused("iOS's progress ended and the app didn't land")
             }
         }
         // Back from iOS's alert: only when progress reporting works on this iOS, so a long install with no
         // progress API isn't called refused just because the user looked away.
-        if sawProgress, t.progress == nil, let back = t.sinceActiveAgain, back >= alertGrace {
+        if sawProgress, tick.progress == nil, let back = tick.sinceActiveAgain, back >= alertGrace {
             return .refused("back in FastSign and nothing is installing")
         }
-        return t.elapsed > limit ? .timedOut : .waiting
+        return tick.elapsed > limit ? .timedOut : .waiting
     }
 }
 
-// MARK: - A11, A13, A15: why iOS refused
+// MARK: - Why iOS refused
 
 enum InstallDiagnosis {
     /// Where the install stopped.
@@ -130,6 +131,9 @@ enum InstallDiagnosis {
         var appBytes: Int64 = 0              // the signed app, about what installd unpacks
         var riskyEntitlements: [String] = [] // kept because the profile grants them, but installd has refused them
         var iOS = ""                         // "27.2"
+
+        /// Free space installd wants: the app plus 10% and 200 MB.
+        var spaceNeeded: Double { Double(appBytes) * 1.1 + 200_000_000 }
     }
 
     struct Verdict: Equatable, Sendable {
@@ -142,38 +146,38 @@ enum InstallDiagnosis {
 
     /// Every cause that fits, most likely first. Certain facts (revoked, expired, not in the profile, another
     /// team's copy) beat likely ones; "unexplained" closes the list so there is always one answer.
-    static func rank(_ f: Facts) -> [Cause] {
-        var out: [Cause] = []
-        let fetched = f.moment != .notFetched
-        if fetched {
-            if f.revoked == true { out.append(.revoked) }
-            if f.expired { out.append(.expired) }
-            if f.deviceIncluded == false { out.append(.deviceNotInProfile) }
-            if let t = f.installedTeam, !t.isEmpty, !f.signingTeam.isEmpty, t != f.signingTeam { out.append(.otherTeam) }
-            if let free = f.freeBytes, f.appBytes > 0, Double(free) < Double(f.appBytes) * 1.1 + 200_000_000 {
-                out.append(.storage)
+    static func rank(_ facts: Facts) -> [Cause] {
+        var causes: [Cause] = []
+        if facts.moment != .notFetched {
+            if facts.revoked == true { causes.append(.revoked) }
+            if facts.expired { causes.append(.expired) }
+            if facts.deviceIncluded == false { causes.append(.deviceNotInProfile) }
+            if let installed = facts.installedTeam, !installed.isEmpty, !facts.signingTeam.isEmpty,
+               installed != facts.signingTeam {
+                causes.append(.otherTeam)
             }
-            if !f.riskyEntitlements.isEmpty { out.append(.entitlement) }
-            if (f.kind == .development || f.kind == .adHoc) && !f.developerModeOn { out.append(.developerMode) }
-            if f.replacing && (f.installedTeam ?? "").isEmpty { out.append(.maybeOtherTeam) }
+            if let free = facts.freeBytes, facts.appBytes > 0, Double(free) < facts.spaceNeeded { causes.append(.storage) }
+            if !facts.riskyEntitlements.isEmpty { causes.append(.entitlement) }
+            if (facts.kind == .development || facts.kind == .adHoc) && !facts.developerModeOn { causes.append(.developerMode) }
+            if facts.replacing && (facts.installedTeam ?? "").isEmpty { causes.append(.maybeOtherTeam) }
         } else {
-            if version(f.iOS, is: 27, 0) { out.append(.iOS270) }
-            if atLeast(f.iOS, 27, 2) { out.append(.iOS272) }
+            if version(facts.iOS, is: 27, 0) { causes.append(.iOS270) }
+            if atLeast(facts.iOS, 27, 2) { causes.append(.iOS272) }
         }
-        out.append(.unexplained)
-        return out
+        causes.append(.unexplained)
+        return causes
     }
 
-    static func verdict(_ f: Facts) -> Verdict {
-        let ranked = rank(f)
+    static func verdict(_ facts: Facts) -> Verdict {
+        let ranked = rank(facts)
         let top = ranked[0]
-        let (title, reason, action) = copy(top, f)
+        let (title, reason, action) = copy(top, facts)
         return Verdict(cause: top, title: title, reason: reason, action: action, others: Array(ranked.dropFirst()))
     }
 
     /// Title, one-sentence reason and what to do. No error codes, no jargon.
-    static func copy(_ c: Cause, _ f: Facts) -> (String, String, String) {
-        switch c {
+    static func copy(_ cause: Cause, _ facts: Facts) -> (String, String, String) {
+        switch cause {
         case .revoked:
             return ("Certificate revoked", "Apple has revoked this certificate, so iOS refused the app.",
                     "Add a new certificate in Library")
@@ -188,9 +192,9 @@ enum InstallDiagnosis {
                     "Delete the old copy first; that clears its data")
         case .storage:
             return ("Not enough space", "iOS ran out of space while installing the app.",
-                    "Free up \(SpacePlan.format(max(0, Int64(Double(f.appBytes) * 1.1) + 200_000_000 - (f.freeBytes ?? 0)))) and Try Again")
+                    "Free up \(SpacePlan.format(max(0, Int64(facts.spaceNeeded) - (facts.freeBytes ?? 0)))) and Try Again")
         case .entitlement:
-            let what = f.riskyEntitlements.first.map(friendlyEntitlement) ?? "a capability"
+            let what = facts.riskyEntitlements.first.map(friendlyEntitlement) ?? "a capability"
             return ("iOS refused the app", "The app asks for \(what), which iOS can refuse even when the profile allows it.",
                     "Try another build of the app, or a different certificate")
         case .developerMode:
@@ -212,9 +216,10 @@ enum InstallDiagnosis {
     }
 
     /// One line per cause for the copyable log.
-    static func logLines(_ v: Verdict) -> [String] {
-        ["Most likely: \(v.cause.rawValue)"] + (v.others.filter { $0 != .unexplained }.isEmpty ? []
-            : ["Also possible: " + v.others.filter { $0 != .unexplained }.map(\.rawValue).joined(separator: ", ")])
+    static func logLines(_ verdict: Verdict) -> [String] {
+        let others = verdict.others.filter { $0 != .unexplained }
+        return ["Most likely: \(verdict.cause.rawValue)"]
+            + (others.isEmpty ? [] : ["Also possible: " + others.map(\.rawValue).joined(separator: ", ")])
     }
 
     static func friendlyEntitlement(_ key: String) -> String {
@@ -226,25 +231,28 @@ enum InstallDiagnosis {
         }
     }
 
-    static func version(_ v: String, is major: Int, _ minor: Int) -> Bool {
-        let p = v.split(separator: ".").compactMap { Int($0) }
-        return p.count >= 1 && p[0] == major && (p.count > 1 ? p[1] : 0) == minor
+    /// Major and minor of a dotted version ("27" is 27.0), nil when there's no number.
+    private static func majorMinor(_ version: String) -> (Int, Int)? {
+        let parts = version.split(separator: ".").compactMap { Int($0) }
+        guard let major = parts.first else { return nil }
+        return (major, parts.count > 1 ? parts[1] : 0)
     }
 
-    static func atLeast(_ v: String, _ major: Int, _ minor: Int) -> Bool {
-        let p = v.split(separator: ".").compactMap { Int($0) }
-        guard let a = p.first else { return false }
-        let b = p.count > 1 ? p[1] : 0
-        return a > major || (a == major && b >= minor)
+    static func version(_ version: String, is major: Int, _ minor: Int) -> Bool {
+        majorMinor(version).map { $0 == (major, minor) } ?? false
+    }
+
+    static func atLeast(_ version: String, _ major: Int, _ minor: Int) -> Bool {
+        majorMinor(version).map { $0 >= (major, minor) } ?? false
     }
 }
 
-// MARK: - C8: FastSign's own identity
+// MARK: - FastSign's own identity
 
 enum SignerSelfCheck {
     /// nil when FastSign's own profile covers its bundle ID (or there's no profile to read). Otherwise one plain
     /// paragraph: Open in, the share sheet and file pickers key on application-identifier, so they reach the wrong
-    /// app or nothing (F#571, F#581, K#5).
+    /// app or nothing.
     static func problem(bundleID: String, profileAppID: String?, teamID: String?) -> String? {
         guard let appID = profileAppID, let team = teamID, !appID.isEmpty, !team.isEmpty else { return nil }
         if Entitlements.matches(pattern: appID, value: team + "." + bundleID) { return nil }

@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# B22 fault injection: runs the app's real Swift pipeline (enginecheck) with its work folder on a small tmpfs, at
-# sizes from "can't even unzip" to "plenty", so the disk fills mid-unzip, mid-sign and mid-package. Every run must
-# end in either OK or a plain "Not enough space" failure (never "damaged", never a crash, never silence).
-#   bin/ios 'cd /work/tools/engine-linux && swift build -c release --scratch-path /work/.ios-cache/engine-linux'
+# Fault injection: runs the app's real Swift pipeline (enginecheck) with its work folder on a small tmpfs, at sizes
+# from "can't even unzip" to "plenty", so the disk fills mid-unzip, mid-sign and mid-package. Every run must end in
+# either OK or a plain "Not enough space" failure (never "damaged", never a crash, never silence).
 #   tools/corpus-check/enospc.sh
 # The tmpfs is tiny (a few MB of RAM) and goes with the container.
 set -uo pipefail
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-CERT=${FASTSIGN_TEST_CERT:-$HOME/.local/share/fastsign-signer/test-cert}
+. "$(dirname "$0")/lib.sh"
 OUT=$ROOT/build/corpus-check/enospc; mkdir -p "$OUT"
 IPA=$OUT/bulk.ipa
 # 4 MB of incompressible resources, a 1 MB executable and a 1 MB fat dylib, so each stage needs a few MB.
 python3 -I -c '
-import os, random, sys, zipfile
+import random, sys
 sys.path.insert(0, sys.argv[1])
 import gen_synthetic as g
 f = g.base_files()
@@ -24,18 +22,16 @@ r = random.Random(7)
 for i in range(256):
     f[g.APP + "Resources/r%03d.bin" % i] = bytes(r.getrandbits(8) for _ in range(16384))
 g.write(sys.argv[2], f)
-' "$ROOT/tools/corpus-check" "$IPA"
+' "$HARNESS" "$IPA"
 U=$(python3 -I -c 'import sys, zipfile; print(sum(i.file_size for i in zipfile.ZipFile(sys.argv[1]).infolist()))' "$IPA")
 echo "bulk.ipa: $(stat -c %s "$IPA") bytes, unpacked $U"
-bad=0; n=0
-sizes=""
+bad=0; n=0; sizes=""
 for pct in 10 40 70 95 100 103 106 110 115 120 130 160 190 205 215 220 300; do
   size=$(( U * pct / 100 / 1024 + 64 ))k
   log=$OUT/t$pct.log
-  echo | timeout 600 docker run -i --rm -u 1000:1000 -e HOME=/tmp --memory 2g \
-    --tmpfs /fill:rw,size=$size,uid=1000,gid=1000,mode=0755 \
-    -v /opt/ios-toolkit:/opt/ios:ro -v "$ROOT":/work:ro -v "$CERT":/cert:ro -w /work ios-toolkit \
-    bash -c 'export PATH=/opt/ios/bin:$PATH; . /opt/ios/bin/ios-env; stdbuf -oL /work/.ios-cache/engine-linux/release/enginecheck /work/build/corpus-check/enospc/bulk.ipa /cert/cert.p12 "$(cat /cert/password.txt)" /cert/cert.mobileprovision /fill/work' \
+  toolkit 600 --memory 2g --tmpfs /fill:rw,size=$size,uid=1000,gid=1000,mode=0755 \
+    -v "$ROOT":/work:ro -v "$CERT":/cert:ro -- \
+    "stdbuf -oL $ENGINECHECK /work/build/corpus-check/enospc/bulk.ipa /cert/cert.p12 \"\$(cat /cert/password.txt)\" /cert/cert.mobileprovision /fill/work" \
     > "$log" 2>&1
   echo "rc=$?" >> "$log"
   n=$((n + 1))

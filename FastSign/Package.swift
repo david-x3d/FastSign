@@ -23,8 +23,7 @@ let package = Package(
         .target(
             name: "FastSign",
             dependencies: ["ZSign"],
-            exclude: ["ElleKit/README.md"],
-            // ElleKit/CydiaSubstrate (B7, pinned by scripts/third-party.sh) and the licence texts keep their folders.
+            // ElleKit/CydiaSubstrate (pinned by scripts/third-party.sh) and the licence texts keep their folders.
             resources: [.process("Assets"), .copy("ElleKit"), .copy("Notices")]
         ),
         // Upstream zsign v1.1.3 (MIT) + FastSign's C API (include/zsign_api.h). Patches: Sources/ZSign/PATCHES.md.

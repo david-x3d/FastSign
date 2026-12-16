@@ -13,7 +13,7 @@ if [ "$1" = "--real" ]; then
   mount="-v $(cd "$2" && pwd):/real:ro"
   real="--real /real"
 fi
-# H1: a saved answer from Apple's responder (leaf.der, issuer.der, resp.der) must pass the same check.
+# A saved answer from Apple's responder must pass the same checks as the fixtures.
 if [ "$1" = "--ocsp" ]; then
   mount="-v $(cd "$2" && pwd):/ocsp:ro"
   real="--ocsp /ocsp"

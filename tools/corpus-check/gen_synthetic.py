@@ -6,39 +6,43 @@ They are for testing the signer and the archive code, not for running on a devic
 Every case is described in CASES (name -> what it proves). --big adds a 4.1 GB entry (zip64 by size).
 Run with python3 -I.
 """
+import datetime
 import io
 import os
 import plistlib
 import struct
 import sys
 import unicodedata
+import warnings
 import zipfile
-import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from macho import (CPU_ARM64, LC_CODE_SIGNATURE, LC_ENCRYPTION_INFO_64, LC_ID_DYLIB, LC_LOAD_DYLIB,  # noqa: E402
+                   LC_LOAD_WEAK_DYLIB, LC_RPATH, LC_SEGMENT_64, MH_BUNDLE, MH_DYLIB, MH_EXECUTE)
 
 PAGE = 0x4000
-CPU_ARM64, SUB_ALL, SUB_E = 0x0100000C, 0, 2
-MH_EXECUTE, MH_DYLIB, MH_BUNDLE = 2, 6, 8
+SUB_ALL, SUB_E = 0, 2
+MH_DSYM = 0xA
 PATTERN = bytes(range(256))
 
 
 def seg64(name, vmaddr, vmsize, fileoff, filesize, sects=(), prot=5):
-    cmd = struct.pack("<II16sQQQQiiII", 0x19, 72 + 80 * len(sects), name.encode(), vmaddr, vmsize, fileoff, filesize, prot, prot, len(sects), 0)
+    cmd = struct.pack("<II16sQQQQiiII", LC_SEGMENT_64, 72 + 80 * len(sects), name.encode(), vmaddr, vmsize, fileoff, filesize, prot, prot, len(sects), 0)
     for sname, segname, addr, size, off in sects:
         cmd += struct.pack("<16s16sQQIIIIIIII", sname.encode(), segname.encode(), addr, size, off, 2, 0, 0, 0x80000400, 0, 0, 0)
     return cmd
 
 
-def strcmd(cmd, s, extra=b""):
-    body = extra + s.encode() + b"\0"
-    hdr = 8 + 4 if cmd != 0x8000001C else 12
-    total = (hdr + len(body) + 7) & ~7
-    return struct.pack("<III", cmd, total, hdr) + body + b"\0" * (total - hdr - len(body))
+def rpath_cmd(path):
+    body = path.encode() + b"\0"
+    total = (12 + len(body) + 7) & ~7
+    return struct.pack("<III", LC_RPATH, total, 12) + body + b"\0" * (total - 12 - len(body))
 
 
 def dylib_cmd(cmd, name):
     body = struct.pack("<III", 2, 0x10000, 0x10000) + name.encode() + b"\0"
-    total = (24 + len(name) + 1 + 7) & ~7
-    return struct.pack("<III", cmd, total, 24) + body[:12] + body[12:] + b"\0" * (total - 24 - len(name) - 1)
+    total = (12 + len(body) + 7) & ~7
+    return struct.pack("<III", cmd, total, 24) + body + b"\0" * (total - 12 - len(body))
 
 
 def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200, sub=SUB_ALL, dylib_id=None,
@@ -49,22 +53,21 @@ def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200
     if filetype == MH_EXECUTE:
         cmds.append(seg64("__PAGEZERO", 0, 0x100000000, 0, 0, prot=0))
     text_vmsize = text_vmsize or text_size
-    # Section offset is filled in after we know sizeofcmds.
-    cmds.append(None)
+    cmds.append(None)   # __TEXT, filled in once sizeofcmds (and so the section offset) is known
     cmds.append(seg64("__LINKEDIT", base + text_vmsize, PAGE, text_size, linkedit, prot=1))
     if dylib_id:
-        cmds.append(dylib_cmd(0xD, dylib_id))
-    for l in loads:
-        cmds.append(dylib_cmd(0xC, l))
-    for l in weak:
-        cmds.append(dylib_cmd(0x80000018, l))
+        cmds.append(dylib_cmd(LC_ID_DYLIB, dylib_id))
+    for name in loads:
+        cmds.append(dylib_cmd(LC_LOAD_DYLIB, name))
+    for name in weak:
+        cmds.append(dylib_cmd(LC_LOAD_WEAK_DYLIB, name))
     if signed:
         # LC_CODE_SIGNATURE over the whole of __LINKEDIT, which then holds an empty SuperBlob (an old signature).
-        cmds.append(struct.pack("<IIII", 0x1D, 16, text_size, linkedit))
-    for r in rpaths:
-        cmds.append(strcmd(0x8000001C, r))
+        cmds.append(struct.pack("<IIII", LC_CODE_SIGNATURE, 16, text_size, linkedit))
+    for path in rpaths:
+        cmds.append(rpath_cmd(path))
     if encrypted:
-        cmds.append(struct.pack("<IIIIII", 0x2C, 24, PAGE, PAGE, 1, 0))
+        cmds.append(struct.pack("<IIIIII", LC_ENCRYPTION_INFO_64, 24, PAGE, PAGE, 1, 0))
     text_cmd_size = 72 + (80 if text_section else 0)
     sizeofcmds = sum(len(c) for c in cmds if c) + text_cmd_size
     sect_off = 32 + sizeofcmds + lc_pad
@@ -80,6 +83,7 @@ def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200
 
 
 def mk_fat(slices):
+    """A FAT_MAGIC file of thin slices, each page aligned."""
     out = struct.pack(">II", 0xCAFEBABE, len(slices))
     off = PAGE
     table = b""
@@ -96,6 +100,7 @@ def mk_fat(slices):
 
 
 def info(bid, exe=None, **extra):
+    """An Info.plist dict; an extra key set to None removes that key."""
     d = {"CFBundleIdentifier": bid, "CFBundleName": bid.split(".")[-1], "CFBundlePackageType": "APPL",
          "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "15.0",
          "CFBundleSupportedPlatforms": ["iPhoneOS"]}
@@ -123,6 +128,8 @@ def base_files():
 
 
 def write(path, files, modes=None, method=zipfile.ZIP_DEFLATED, symlinks=None, made_by=3, stream=False, extra_entries=(), dir_modes=None):
+    """Writes an IPA with a folder entry for every parent folder, like a real one. stream=True writes through an
+    unseekable file, so every entry gets a data descriptor."""
     modes = modes or {}
     dir_modes = dir_modes or {}
     symlinks = symlinks or {}
@@ -328,33 +335,29 @@ def c_names(p):
 
 @case("names_cp437", "a non-ASCII name stored without the UTF-8 flag (CP437 per the spec)")
 def c_cp437(p):
-    f = base_files()
-    raw = io.BytesIO()
-    write(p, f)
-    # Rewrite one entry name as raw UTF-8 bytes without flag 0x800.
-    data = open(p, "rb").read()
+    write(p, base_files())
+    # Rename PkgInfo in place to a same-length raw UTF-8 name, leaving flag 0x800 clear.
+    with open(p, "rb") as f:
+        data = f.read()
     old = (APP + "PkgInfo").encode()
-    new = (APP + "PkgInfö").encode("utf-8")
-    assert len(new) == len(old) + 1
-    # Same length is easier: replace 'PkgInfo' (7) with 'PkgInf\xf6' (UTF-8 8 bytes) is not same length; use 'Pkg\xe9nf' instead.
     new = (APP + "Pkénfo").encode("utf-8")
     assert len(new) == len(old)
-    open(p, "wb").write(data.replace(old, new))
+    with open(p, "wb") as f:
+        f.write(data.replace(old, new))
 
 
-@case("duplicates", "the same entry name twice with different content (last one wins in zsign, first in others?)")
-def c_dup(p):
-    f = base_files()
-    zi = zipfile.ZipInfo(APP + "dup.txt", (2024, 1, 1, 0, 0, 0))
+def raw_entry(name, data):
+    zi = zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0))
     zi.create_system = 3
     zi.external_attr = 0o100644 << 16
-    zi2 = zipfile.ZipInfo(APP + "dup.txt", (2024, 1, 1, 0, 0, 0))
-    zi2.create_system = 3
-    zi2.external_attr = 0o100644 << 16
-    import warnings
+    return zi, data
+
+
+@case("duplicates", "the same entry name twice with different content (readers disagree on which one wins)")
+def c_dup(p):
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        write(p, f, extra_entries=[(zi, b"first"), (zi2, b"second")])
+        warnings.simplefilter("ignore")   # zipfile warns about the duplicate name
+        write(p, base_files(), extra_entries=[raw_entry(APP + "dup.txt", b"first"), raw_entry(APP + "dup.txt", b"second")])
 
 
 @case("outside_payload", "entries outside Payload/ (__MACOSX, a top-level file, SC_Info) are ignored, not signed into the app")
@@ -409,7 +412,7 @@ def c_cd(p):
     write(p, f, method=zipfile.ZIP_STORED)
     data = bytearray(open(p, "rb").read())
     nb = (APP + "Resources/c.txt").encode()
-    i = data.find(b"PK\x01\x02" + b"")
+    i = data.find(b"PK\x01\x02")
     while i >= 0:
         ln = struct.unpack("<H", data[i + 28:i + 30])[0]
         if bytes(data[i + 46:i + 46 + ln]) == nb:
@@ -429,7 +432,6 @@ def c_70k(p):
 
 @case("plist_fidelity", "Info.plist with dates, data, reals, big ints, unicode, escapes, empty containers, binary format, then a bundle ID change")
 def c_plist(p):
-    import datetime
     f = base_files()
     d = info(BID, "Syn", Date=datetime.datetime(2020, 1, 2, 3, 4, 5), Data=b"\x00\x01\xff", Real=1.5, RealWhole=2.0, Big=2 ** 40, Neg=-7,
              Uni="café \U0001F600", Esc="a & b < c > d \" '", Empty={}, EmptyArr=[], Bool=False, Nested={"a": [1, {"b": "c"}]},
@@ -461,19 +463,12 @@ def c_symesc(p):
     write(p, base_files(), symlinks={APP + "Resources/evil": "../../../outside.txt"})
 
 
-def raw_entry(name, data):
-    zi = zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0))
-    zi.create_system = 3
-    zi.external_attr = 0o100644 << 16
-    return zi, data
-
-
-@case("zipslip_dotdot", "D8: an entry named Payload/Syn.app/../../../fs-zipslip.txt (zip slip) must be refused, naming it; nothing lands outside")
+@case("zipslip_dotdot", "an entry named Payload/Syn.app/../../../fs-zipslip.txt (zip slip) must be refused, naming it; nothing lands outside")
 def c_slip(p):
     write(p, base_files(), extra_entries=[raw_entry("Payload/Syn.app/../../../fs-zipslip.txt", b"slip")])
 
 
-@case("zipslip_abs", "D8: an entry with an absolute name (/tmp/fs-zipslip-abs.txt) is never written anywhere")
+@case("zipslip_abs", "an entry with an absolute name (/tmp/fs-zipslip-abs.txt) is never written anywhere")
 def c_slipabs(p):
     write(p, base_files(), extra_entries=[raw_entry("/tmp/fs-zipslip-abs.txt", b"slip")])
 
@@ -522,41 +517,41 @@ def tweak_files(tweak_loads=(), substrate=True, exe_rpaths=("@executable_path/Fr
     return f
 
 
-@case("tweak_jb_path", "B7: a tweak dylib loads CydiaSubstrate by its jailbreak path (/Library/Frameworks/...) while the IPA bundles it")
+@case("tweak_jb_path", "a tweak dylib loads CydiaSubstrate by its jailbreak path (/Library/Frameworks/...) while the IPA bundles it")
 def c_tweak_jb(p):
     write(p, tweak_files([SUBSTRATE_JB, "/usr/lib/libobjc.A.dylib"]))
 
 
-@case("tweak_missing_substrate", "B7: a tweak dylib needs CydiaSubstrate at its jailbreak path and the IPA doesn't carry it (instagram-pp's RocketLoader)")
+@case("tweak_missing_substrate", "a tweak dylib needs CydiaSubstrate at its jailbreak path and the IPA doesn't carry it (instagram-pp's RocketLoader)")
 def c_tweak_missing(p):
     write(p, tweak_files([SUBSTRATE_JB], substrate=False))
 
 
-@case("tweak_missing_jblib", "B7: a tweak dylib needs CydiaSubstrate and librocketbootstrap, the IPA carries neither (ElleKit covers only Substrate)")
+@case("tweak_missing_jblib", "a tweak dylib needs CydiaSubstrate and librocketbootstrap, the IPA carries neither (ElleKit covers only Substrate)")
 def c_tweak_missing_jb(p):
     write(p, tweak_files([SUBSTRATE_JB, "/usr/lib/librocketbootstrap.dylib"], substrate=False))
 
 
-@case("tweak_old_substrate", "B7: the IPA bundles the original Cydia Substrate (absolute install name), which closes apps on iOS 26")
+@case("tweak_old_substrate", "the IPA bundles the original Cydia Substrate (absolute install name), which closes apps on iOS 26")
 def c_tweak_old(p):
     f = tweak_files([SUBSTRATE_JB])
     f[APP + "Frameworks/CydiaSubstrate.framework/CydiaSubstrate"] = mk_macho(MH_DYLIB, dylib_id=SUBSTRATE_JB)
     write(p, f)
 
 
-@case("tweak_arm64e_old", "B7: a fat tweak dylib with an arm64e.old slice (cpusubtype 2, no pointer-auth ABI bit)")
+@case("tweak_arm64e_old", "a fat tweak dylib with an arm64e.old slice (cpusubtype 2, no pointer-auth ABI bit)")
 def c_tweak_e(p):
     f = tweak_files()
     f[APP + "Tweak.dylib"] = mk_fat([mk_macho(MH_DYLIB, dylib_id="@rpath/Tweak.dylib"), mk_macho(MH_DYLIB, sub=SUB_E, dylib_id="@rpath/Tweak.dylib")])
     write(p, f)
 
 
-@case("tweak_no_rpath", "B7: the main executable loads @rpath/Foo from Frameworks but has no LC_RPATH")
+@case("tweak_no_rpath", "the main executable loads @rpath/Foo from Frameworks but has no LC_RPATH")
 def c_tweak_rpath(p):
     write(p, tweak_files(exe_rpaths=()))
 
 
-@case("readonly_dirs", "B12: a 0555 framework folder holding a 0555 binary and a 0444 Info.plist (F#96): signing must write into it")
+@case("readonly_dirs", "a 0555 framework folder holding a 0555 binary and a 0444 Info.plist: signing must write into it")
 def c_rodirs(p):
     f = base_files()
     fw = APP + "Frameworks/RO.framework/"
@@ -565,7 +560,7 @@ def c_rodirs(p):
     write(p, f, modes={fw + "RO": 0o555, fw + "Info.plist": 0o444}, dir_modes={fw: 0o555, APP + "Frameworks/": 0o555})
 
 
-@case("empty_exec", "B13: a framework whose binary is 0 bytes and one whose 'binary' is a shell script (zsign refuses; Swift removes them first)")
+@case("empty_exec", "a framework whose binary is 0 bytes and one whose 'binary' is a shell script (zsign refuses; Swift removes them first)")
 def c_emptyexec(p):
     f = base_files()
     z = APP + "Frameworks/Zero.framework/"
@@ -577,18 +572,18 @@ def c_emptyexec(p):
     write(p, f)
 
 
-@case("mixed_sig_dsym", "B13: a fat dylib with one old-signed and one unsigned slice, and a .dSYM bundle with an MH_DSYM file")
+@case("mixed_sig_dsym", "a fat dylib with one old-signed and one unsigned slice, and a .dSYM bundle with an MH_DSYM file")
 def c_mixed(p):
     f = base_files()
     f[APP + "Frameworks/mixed.dylib"] = mk_fat([mk_macho(MH_DYLIB, dylib_id="@rpath/mixed.dylib", signed=True),
                                                mk_macho(MH_DYLIB, sub=SUB_E, dylib_id="@rpath/mixed.dylib")])
     d = APP + "Syn.app.dSYM/Contents/"
     f[d + "Info.plist"] = plistlib.dumps({"CFBundleIdentifier": "com.apple.xcode.dsym.com.fastsign.syn", "CFBundlePackageType": "dSYM"})
-    f[d + "Resources/DWARF/Syn"] = mk_macho(0xA)
+    f[d + "Resources/DWARF/Syn"] = mk_macho(MH_DSYM)
     write(p, f)
 
 
-@case("nested_no_plist", "B14: an appex and a Watch app without Info.plist (F#414)")
+@case("nested_no_plist", "an appex and a Watch app without Info.plist")
 def c_noplist(p):
     f = base_files()
     f[APP + "PlugIns/Broken.appex/Broken"] = mk_macho(MH_EXECUTE)
@@ -599,7 +594,7 @@ def c_noplist(p):
 UNI_APP = "Payload/My App & 中文 العربية 😀.app/"
 
 
-@case("unicode_app", "B17: app folder and executable with spaces, CJK, Arabic, emoji and '&', a framework with a space, multi-line plist strings")
+@case("unicode_app", "app folder and executable with spaces, CJK, Arabic, emoji and '&', a framework with a space, multi-line plist strings")
 def c_uni(p):
     exe = "My App & 中文"
     f = {
@@ -617,7 +612,7 @@ def c_uni(p):
 ESCAPE_GROUP = "FSTEST.a&b <c> \"d\" 'e' &amp;"
 
 
-@case("ent_escape", "B2 (zsign #419): entitlement strings with & < > \" ' and a literal '&amp;' survive zsign's plist reader and writer, XML and DER")
+@case("ent_escape", "zsign #419: entitlement strings with & < > \" ' and a literal '&amp;' survive zsign's plist reader and writer, XML and DER")
 def c_ent_escape(p):
     write(p, base_files())
     with open(p[:-4] + ".entitlements.plist", "wb") as f:

@@ -1,1 +1,1 @@
-../../../../FastSign/Sources/FastSign/Views/Model/Catalogue.swift
+../../../../FastSign/Sources/FastSign/Model/Catalogue.swift

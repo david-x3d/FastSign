@@ -21,29 +21,31 @@ struct SourcesView: View {
     @State private var adding = false
 
     var body: some View {
-        let c = model.catalogue
+        let catalogue = model.catalogue
         List {
             Section {
-                SourceRowLabel(name: FastSignFeeds.sourceName, iconURL: nil, count: c.fastSignAppCount,
+                SourceRowLabel(name: FastSignFeeds.sourceName, iconURL: nil, count: catalogue.fastSignAppCount,
                                detail: "built in", problem: nil, refreshing: false)
             }
             Section {
-                if c.sources.isEmpty {
+                if catalogue.sources.isEmpty {
                     Text("Add any AltStore source and its apps join Discover and Search.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
                 }
-                ForEach(c.sources) { s in
-                    NavigationLink(value: SourceRoute(id: s.id)) {
-                        SourceRowLabel(source: s, refreshing: c.refreshingSources.contains(s.id))
+                ForEach(catalogue.sources) { source in
+                    NavigationLink(value: SourceRoute(id: source.id)) {
+                        SourceRowLabel(source: source, refreshing: catalogue.refreshingSources.contains(source.id))
                     }
                     .swipeActions {
-                        Button("Remove", role: .destructive) { withAnimation { c.removeSource(s) } }
+                        Button("Remove", role: .destructive) { withAnimation { catalogue.removeSource(source) } }
                     }
                     .contextMenu {
-                        Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = s.url }
-                        Button("Remove", systemImage: "trash", role: .destructive) { withAnimation { c.removeSource(s) } }
+                        Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = source.url }
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            withAnimation { catalogue.removeSource(source) }
+                        }
                     }
                 }
                 Button { adding = true } label: {
@@ -65,8 +67,8 @@ struct SourcesView: View {
             }
         }
         .sheet(isPresented: $adding) { AddSourceSheet().padSheet() }
-        .refreshable { await c.refreshSources(force: true) }
-        .animation(Theme.smooth, value: c.sources)
+        .refreshable { await catalogue.refreshSources(force: true) }
+        .animation(Theme.smooth, value: catalogue.sources)
     }
 }
 
@@ -79,21 +81,6 @@ struct SourceRowLabel: View {
     let problem: String?
     let refreshing: Bool
 
-    init(name: String, iconURL: URL?, count: Int, detail: String, problem: String?, refreshing: Bool) {
-        self.name = name
-        self.iconURL = iconURL
-        self.count = count
-        self.detail = detail
-        self.problem = problem
-        self.refreshing = refreshing
-    }
-
-    init(source s: SourceRecord, refreshing: Bool) {
-        self.init(name: s.name, iconURL: s.iconURL, count: s.appCount,
-                  detail: s.refreshedAt.map { "checked " + SourceDates.short($0) } ?? "not checked yet",
-                  problem: s.problem, refreshing: refreshing)
-    }
-
     var body: some View {
         HStack(spacing: 12) {
             SourceIcon(url: iconURL, name: name, size: 40)
@@ -102,7 +89,7 @@ struct SourceRowLabel: View {
                 if let problem {
                     Text(problem).font(.subheadline).foregroundStyle(Theme.failure).lineLimit(2)
                 } else {
-                    (Text("\(count)").font(Mono.font(.subheadline)) + Text(count == 1 ? " app, " : " apps, ") + Text(detail))
+                    (SourceText.appCount(count) + Text(", ") + Text(detail))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -113,6 +100,14 @@ struct SourceRowLabel: View {
         }
         .frame(minHeight: 52)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension SourceRowLabel {
+    init(source: SourceRecord, refreshing: Bool) {
+        self.init(name: source.name, iconURL: source.iconURL, count: source.appCount,
+                  detail: source.refreshedAt.map { "checked " + SourceDates.short($0) } ?? "not checked yet",
+                  problem: source.problem, refreshing: refreshing)
     }
 }
 
@@ -139,10 +134,10 @@ struct SourceIcon: View {
 enum SourceDates {
     /// 14:05 today, else 3 Dec (Mono-friendly digits; no relative words to translate).
     static func short(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "d MMM"
-        return f.string(from: date)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "d MMM"
+        return formatter.string(from: date)
     }
 }
 
@@ -156,9 +151,8 @@ struct SourceAppsView: View {
     @State private var confirmRemove = false
 
     var body: some View {
-        let c = model.catalogue
         Group {
-            if let source = c.sources.first(where: { $0.id == sourceID }) {
+            if let source = model.catalogue.sources.first(where: { $0.id == sourceID }) {
                 content(source)
             } else {
                 EmptyState(title: "Source removed").frame(maxHeight: .infinity)
@@ -168,13 +162,13 @@ struct SourceAppsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func content(_ s: SourceRecord) -> some View {
-        let c = model.catalogue
-        let apps = c.sourceApps(s.id)
-        let skipped = c.sourceSkipped[s.id] ?? []
+    private func content(_ source: SourceRecord) -> some View {
+        let catalogue = model.catalogue
+        let apps = catalogue.sourceApps(source.id)
+        let skipped = catalogue.sourceSkipped[source.id] ?? []
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header(s)
+                header(source)
                     .padding(.horizontal, layout.margin)
                     .padding(.top, 8)
                     .padding(.bottom, Theme.groupGap)
@@ -206,14 +200,14 @@ struct SourceAppsView: View {
             }
             .padding(.bottom, 32)
         }
-        .refreshable { await c.refreshSources(force: true, only: [s.id]) }
+        .refreshable { await catalogue.refreshSources(force: true, only: [source.id]) }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text(s.name).font(.headline).lineLimit(1)
+                Text(source.name).font(.headline).lineLimit(1)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = s.url }
+                    Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = source.url }
                     Button("Remove Source", systemImage: "trash", role: .destructive) { confirmRemove = true }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -221,73 +215,89 @@ struct SourceAppsView: View {
                 .accessibilityLabel("More")
             }
         }
-        .confirmationDialog("Remove \(s.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
+        .confirmationDialog("Remove \(source.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove Source", role: .destructive) {
                 dismiss()
-                c.removeSource(s)
+                catalogue.removeSource(source)
             }
         } message: {
             Text("Its apps leave Discover and Search. Apps you've installed stay.")
         }
     }
 
-    private func header(_ s: SourceRecord) -> some View {
+    private func header(_ source: SourceRecord) -> some View {
+        SourceHeader(name: source.name, iconURL: source.iconURL, url: source.url, nameIsHeading: true) {
+            if let problem = source.problem {
+                Text(problem + " Showing the last copy.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.failure)
+            } else if let checked = source.refreshedAt {
+                (SourceText.appCount(source.appCount) + Text(", checked ")
+                    + Text(SourceDates.short(checked)).font(Mono.font(.subheadline)))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The newest build on the app's line from any source, as every list does (AppGroup.freshest(like:)).
+    private func row(_ upload: CatalogueBuild, last: Bool) -> some View {
+        let catalogue = model.catalogue
+        let build = catalogue.current(upload)
+        return BuildRow(build: build,
+                        subtitle: SourceText.subtitle(build, in: catalogue, showSource: build.sourceID != upload.sourceID),
+                        showsSeparator: !last) {
+            RowGetButton(build: build)
+        }
+    }
+}
+
+/// A source's icon, name and host, with whatever line the page adds under them.
+private struct SourceHeader<Detail: View>: View {
+    let name: String
+    let iconURL: URL?
+    let url: URL
+    var nameIsHeading = false
+    @ViewBuilder var detail: () -> Detail
+
+    var body: some View {
         HStack(alignment: .center, spacing: 16) {
-            SourceIcon(url: s.iconURL, name: s.name, size: 64)
+            SourceIcon(url: iconURL, name: name, size: 64)
             VStack(alignment: .leading, spacing: 4) {
-                Text(s.name)
+                Text(name)
                     .font(.title2.bold())
                     .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                Text(s.url.host() ?? s.url.absoluteString)
+                    .accessibilityAddTraits(nameIsHeading ? .isHeader : [])
+                Text(url.host() ?? url.absoluteString)
                     .font(Mono.font(.subheadline))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if let problem = s.problem {
-                    Text(problem + " Showing the last copy.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.failure)
-                } else if let at = s.refreshedAt {
-                    (Text("\(s.appCount)").font(Mono.font(.subheadline)) + Text(s.appCount == 1 ? " app, checked " : " apps, checked ")
-                        + Text(SourceDates.short(at)).font(Mono.font(.subheadline)))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+                detail()
             }
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
     }
-
-    /// The newest build on the app's line from any source, as every list does (AppGroup.freshest(like:)).
-    private func row(_ upload: CatalogueBuild, last: Bool) -> some View {
-        let c = model.catalogue
-        let build = c.current(upload)
-        return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-            AppRow(iconURL: c.iconURL(for: build),
-                   title: c.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
-                   subtitle: SourceText.subtitle(build, in: c, showSource: build.sourceID != upload.sourceID),
-                   showsSeparator: !last) {
-                RowGetButton(build: build)
-            }
-        }
-        .buttonStyle(.plain)
-    }
 }
 
-/// Row subtitles for source builds: "1.10.0 · Nightfall Repo".
 enum SourceText {
+    /// Row subtitles for source builds: "1.10.0 · Nightfall Repo".
     @MainActor
-    static func subtitle(_ build: CatalogueBuild, in c: CatalogueStore, showSource: Bool) -> String {
-        let base = c.variant(of: build) ?? build.version
+    static func subtitle(_ build: CatalogueBuild, in catalogue: CatalogueStore, showSource: Bool) -> String {
+        let base = catalogue.variant(of: build) ?? build.version
         guard showSource, !build.sourceName.isEmpty else { return base }
         let source = build.sourceID != nil ? build.sourceName : FastSignFeeds.sourceName
         return base.isEmpty ? source : base + " \u{00B7} " + source
     }
+
+    /// "12 apps", the number in Mono.
+    static func appCount(_ count: Int, style: Font.TextStyle = .subheadline) -> Text {
+        Text("\(count)").font(Mono.font(style)) + Text(count == 1 ? " app" : " apps")
+    }
 }
 
-// MARK: - Browse: From your sources
+// MARK: - Discover: From your sources
 
 /// The newest apps across the user's sources, under Latest. Only when there are sources.
 struct FromYourSources: View {
@@ -295,8 +305,8 @@ struct FromYourSources: View {
     let margin: CGFloat
 
     var body: some View {
-        let c = model.catalogue
-        let items = c.newestFromSources(limit: 5)
+        let catalogue = model.catalogue
+        let items = catalogue.newestFromSources(limit: 5)
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 NavigationLink(value: ListRoute.sources) { SectionHeader(title: "From your sources", chevron: true) }
@@ -304,18 +314,11 @@ struct FromYourSources: View {
                     .padding(.bottom, 4)
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, upload in
-                        let build = c.current(upload)
-                        NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
-                            AppRow(iconURL: c.iconURL(for: build),
-                                   title: c.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
-                                   subtitle: SourceText.subtitle(build, in: c, showSource: true),
-                                   showsSeparator: i < items.count - 1) {
-                                Image(systemName: "chevron.forward")
-                                    .font(.system(.footnote, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
+                        let build = catalogue.current(upload)
+                        BuildRow(build: build, subtitle: SourceText.subtitle(build, in: catalogue, showSource: true),
+                                 showsSeparator: i < items.count - 1) {
+                            RowChevron()
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, margin)
@@ -347,7 +350,7 @@ struct AddSourceSheet: View {
                 switch stage {
                 case .entering: entering
                 case .checking: checking
-                case .ready(let c): ready(c)
+                case .ready(let candidate): ready(candidate)
                 }
             }
             .background(Theme.sheet)
@@ -364,12 +367,12 @@ struct AddSourceSheet: View {
 
     private func start() {
         clipboardHasText = UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs
-        if let c = request?.candidate {
-            text = c.url.absoluteString
-            stage = .ready(c)
+        if let candidate = request?.candidate {
+            text = candidate.url.absoluteString
+            stage = .ready(candidate)
             detent = .large
-        } else if let t = request?.text, !t.isEmpty {
-            text = t
+        } else if let requested = request?.text, !requested.isEmpty {
+            text = requested
             check()
         } else {
             focused = true
@@ -395,9 +398,9 @@ struct AddSourceSheet: View {
                 if text.isEmpty && clipboardHasText {
                     // The system paste control reads the clipboard only when tapped, so iOS never asks to allow it.
                     PasteButton(payloadType: String.self) { strings in
-                        guard let s = strings.first else { return }
+                        guard let pasted = strings.first else { return }
                         Task { @MainActor in
-                            text = s
+                            text = pasted
                             check()
                         }
                     }
@@ -440,21 +443,21 @@ struct AddSourceSheet: View {
     }
 
     private func check() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else { return }
         if case .checking = stage { return }
         problem = nil
         focused = false
         withAnimation(Theme.smooth) { stage = .checking }
         Task {
-            let result = await model.catalogue.checkSource(t)
+            let result = await model.catalogue.checkSource(link)
             withAnimation(Theme.smooth) {
                 switch result {
-                case .success(let c):
-                    stage = .ready(c)
+                case .success(let candidate):
+                    stage = .ready(candidate)
                     detent = .large
-                case .failure(let p):
-                    problem = p
+                case .failure(let failure):
+                    problem = failure
                     stage = .entering
                 }
             }
@@ -463,56 +466,45 @@ struct AddSourceSheet: View {
 
     // MARK: Ready
 
-    private func ready(_ c: SourceCandidate) -> some View {
-        let p = c.parsed
-        let shown = Array(p.rows.prefix(5))
+    private func ready(_ candidate: SourceCandidate) -> some View {
+        let parsed = candidate.parsed
+        let shown = Array(parsed.rows.prefix(5))
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 16) {
-                    SourceIcon(url: p.iconURL, name: p.name, size: 64)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(p.name).font(.title2.bold()).lineLimit(2)
-                        Text(c.url.host() ?? c.url.absoluteString)
-                            .font(Mono.font(.subheadline))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        (Text("\(p.appCount)").font(Mono.font(.subheadline)) + Text(p.appCount == 1 ? " app" : " apps"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
+                SourceHeader(name: parsed.name, iconURL: parsed.iconURL, url: candidate.url) {
+                    SourceText.appCount(parsed.appCount)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .accessibilityElement(children: .combine)
                 .padding(.bottom, Theme.groupGap)
 
                 VStack(spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, b in
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, build in
                         // Clean names as rows show them ("Stremio-2.0.7" -> Stremio), the tweak or version on the right.
-                        let title = model.catalogue.displayName(for: b.bundleID, fallback: NameCleaner.base(b.rawName))
+                        let title = model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName))
                         HStack(spacing: 12) {
-                            AppIcon(url: b.iconURL, size: 40)
+                            AppIcon(url: build.iconURL, size: 40)
                             Text(title).font(.body).lineLimit(1)
                             Spacer(minLength: 8)
-                            Text(NameCleaner.variant(b, groupName: title) ?? b.version)
+                            Text(NameCleaner.variant(build, groupName: title) ?? build.version)
                                 .font(Mono.font(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .frame(minHeight: 56)
                         .overlay(alignment: .bottom) {
-                            if i < shown.count - 1 { Rectangle().fill(Theme.hairline.opacity(0.5)).frame(height: 0.5) }
+                            if i < shown.count - 1 { RowSeparator() }
                         }
                         .accessibilityElement(children: .combine)
                     }
                 }
-                if p.appCount > shown.count {
-                    (Text("and ") + Text("\(p.appCount - shown.count)").font(Mono.font(.footnote)) + Text(" more"))
+                if parsed.appCount > shown.count {
+                    (Text("and ") + Text("\(parsed.appCount - shown.count)").font(Mono.font(.footnote)) + Text(" more"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.top, 8)
                 }
-                if !p.skipped.isEmpty {
-                    Text(p.skipped.count == 1 ? "1 app in it couldn't be read and will be left out."
-                                              : "\(p.skipped.count) apps in it couldn't be read and will be left out.")
+                if !parsed.skipped.isEmpty {
+                    Text(parsed.skipped.count == 1 ? "1 app in it couldn't be read and will be left out."
+                                                   : "\(parsed.skipped.count) apps in it couldn't be read and will be left out.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.top, 16)
@@ -528,7 +520,7 @@ struct AddSourceSheet: View {
         }
         .safeAreaInset(edge: .bottom) {
             PrimaryButton(title: "Add Source") {
-                model.catalogue.addSource(c)
+                model.catalogue.addSource(candidate)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 dismiss()
             }

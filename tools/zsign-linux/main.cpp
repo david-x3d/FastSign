@@ -48,7 +48,6 @@ int main(int argc, char** argv) {
         printf("OK\n%s\n", ent ? ent : ""); free(ent); return 0;
     }
     if (cmd == "sign") {
-        // fszsign sign IN.ipa OUT.ipa WORKDIR p12 password profile [--strict] [--id X] [--ent BUNDLE=PATH]...
         if (argc < 8) { fprintf(stderr, "usage: fszsign sign IN.ipa OUT.ipa WORKDIR P12 PASSWORD PROFILE [--strict] [--id X] [--name X] [--ent BUNDLE=PATH]...\n"); return 2; }
         string in = argv[2], out = argv[3], work = argv[4];
         vector<string> keys, paths; const char* bid = NULL; const char* name = NULL; bool strict = false;
@@ -70,12 +69,12 @@ int main(int argc, char** argv) {
         double t2 = now();
         vector<string> files; walk(work, files); int n = 0;
         for (auto& f : files) {
+            if (f.find(".dSYM/") != string::npos) continue; // zsign never signs debug symbols
             zs_macho_info mi; zs_macho_inspect(f.c_str(), &mi); bool mach = mi.is_macho; zs_macho_info_free(&mi);
             if (!mach) continue;
             string dir = f.substr(0, f.rfind('/'));
-            // Main executable of a bundle: same name as the bundle folder minus extension (good enough here).
-            if (f.find(".dSYM/") != string::npos) continue; // zsign never signs debug symbols
             string base = f.substr(f.rfind('/') + 1), folder = dir.substr(dir.rfind('/') + 1);
+            // A bundle's main executable shares the bundle folder's name minus its extension (close enough here).
             bool mainExe = folder.substr(0, folder.rfind('.')) == base;
             rc = zs_verify_macho(f.c_str(), mainExe ? dir.c_str() : NULL, NULL, &e); if (rc) return fail("verify", rc, e);
             n++;

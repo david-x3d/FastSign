@@ -117,6 +117,8 @@ def profile(out, certs, devices=None, all_devices=False, get_task_allow=False, d
 
 def zip_(out, entries, password=None):
     """entries: [(name in zip, file in OUT or bytes)]"""
+    def read(src):
+        return src if isinstance(src, bytes) else open(os.path.join(OUT, src), "rb").read()
     path = os.path.join(OUT, out)
     if password:
         stage = os.path.join(OUT, "_stage")
@@ -125,15 +127,13 @@ def zip_(out, entries, password=None):
         for n, src in entries:
             dst = os.path.join(stage, n)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            data = src if isinstance(src, bytes) else open(os.path.join(OUT, src), "rb").read()
-            open(dst, "wb").write(data)
+            open(dst, "wb").write(read(src))
         subprocess.run(["zip", "-q", "-r", "-P", password, path, "."], cwd=stage, check=True)
         shutil.rmtree(stage)
         return
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for n, src in entries:
-            data = src if isinstance(src, bytes) else open(os.path.join(OUT, src), "rb").read()
-            z.writestr(n, data)
+            z.writestr(n, read(src))
 
 
 def ocsp_responder(name, cn, eku):
@@ -149,7 +149,7 @@ def ocsp_responder(name, cn, eku):
 
 
 def ocsp_fixtures():
-    """C10/H1: OCSP responses for distA, honest and hostile. Built with cryptography (throwaway keys only)."""
+    """OCSP responses for distA, honest and hostile. Built with cryptography (throwaway keys only)."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.x509 import ocsp
@@ -200,7 +200,6 @@ def main():
 
     # Trust: root (stands in for Apple Root CA), WWDR issues leaves, signer signs profiles.
     ca("root", "FastSign Test Root CA")
-    key("wwdr")
     ca("wwdr", "FastSign Test WWDR", issuer="root")
     leaf("signer", "FastSign Test Profile Signer", "root")
 

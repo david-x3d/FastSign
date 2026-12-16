@@ -69,39 +69,28 @@ struct SettingsSheet: View {
         }
     }
 
-    /// E11: only when an update source is configured (none in release builds yet).
+    /// Only when an update source is configured (none in release builds yet). docs/SELF-UPDATE.md has the detail.
     private var updateSection: some View {
-        let su = model.selfUpdate
-        let available = if case .available = su.state { true } else { false }
+        let update = model.selfUpdate
+        let available = if case .available = update.state { true } else { false }
         return Section {
             Button {
                 switch model.prepareSelfUpdate() {
-                case .ready(let request):
-                    dismiss()
-                    // The install screen is RootView's cover: let this sheet go first.
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(450))
-                        model.start(request)
-                    }
-                case .blocked(let problem): su.blocked = problem
-                case .noCertificate:
-                    dismiss()
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(450))
-                        model.showCertificateSheet = true
-                    }
+                case .ready(let request): afterDismissing { model.start(request) }
+                case .blocked(let problem): update.blocked = problem
+                case .noCertificate: afterDismissing { model.showCertificateSheet = true }
                 case .nothing: break
                 }
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Update FastSign").foregroundStyle(available ? .primary : .secondary)
-                        Text(su.line).font(.subheadline).foregroundStyle(.secondary)
+                        Text(update.line).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
-                    if su.state == .checking {
+                    if update.state == .checking {
                         ProgressView()
-                    } else if let figure = su.figure {
+                    } else if let figure = update.figure {
                         Text(figure).font(Mono.font(.body)).foregroundStyle(.secondary)
                     }
                 }
@@ -112,6 +101,16 @@ struct SettingsSheet: View {
             .accessibilityHint(available ? "Signs the update with your certificate. FastSign closes to finish it." : "")
         } footer: {
             Text("FastSign signs the update on this \(Device.name) with your certificate, then closes to finish it. Your certificates and apps stay.")
+        }
+    }
+
+    /// Closes this sheet, then runs `action` once it has gone: the install screen and Add Certificate are
+    /// presented from RootView and can't open over it.
+    private func afterDismissing(_ action: @escaping @MainActor () -> Void) {
+        dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            action()
         }
     }
 
@@ -127,7 +126,7 @@ struct AboutView: View {
     var body: some View {
         List {
             if let problem = model.selfCheckProblem {
-                // C8: said once at launch too; kept here so it can be read again.
+                // Said once at launch too; kept here so it can be read again.
                 Section {
                     Text(problem).font(.body).foregroundStyle(.secondary)
                 } header: {
@@ -151,7 +150,6 @@ struct AboutView: View {
                     }
                 }
             } footer: {
-                // E11: docs/SELF-UPDATE.md has the whole story.
                 Text("Apps are signed on this \(Device.name). Your certificate never leaves it. A new build of FastSign keeps your certificates and apps when it has the same bundle ID and team as this one.")
             }
         }
@@ -164,8 +162,8 @@ struct AboutView: View {
 
     private var version: String {
         let info = Bundle.main.infoDictionary
-        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let b = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(v) (\(b))"
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 }

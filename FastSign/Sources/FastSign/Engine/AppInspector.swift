@@ -5,7 +5,7 @@ enum AppInspector {
     enum InspectError: Error, LocalizedError {
         case notAnApp(String)
         var errorDescription: String? {
-            switch self { case .notAnApp(let s): return s }
+            switch self { case .notAnApp(let message): return message }
         }
     }
 
@@ -24,32 +24,33 @@ enum AppInspector {
         let scratch: URL
 
         init(url: URL, scratch: URL) throws {
-            let z: ZipReader
-            do { z = try ZipReader(url: url) } catch {
+            let zip: ZipReader
+            do { zip = try ZipReader(url: url) } catch {
                 throw InspectError.notAnApp("This file isn't a valid IPA. Download it again.")
             }
-            zip = z
-            guard let app = z.entries.lazy.map(\.name).first(where: { n in
-                n.hasPrefix("Payload/") && n.split(separator: "/").count >= 2 && n.split(separator: "/")[1].hasSuffix(".app")
-            }) else { throw InspectError.notAnApp("This IPA has no app inside (no Payload folder).") }
-            let comps = app.split(separator: "/")
-            prefix = "Payload/\(comps[1])/"
-            let pre = prefix
-            files = z.entries.filter { !$0.isDirectory && $0.name.hasPrefix(pre) }.map { (String($0.name.dropFirst(pre.count)), $0.size) }
+            guard let appFolder = zip.entries.lazy.filter({ $0.name.hasPrefix("Payload/") })
+                .map({ $0.name.split(separator: "/") })
+                .first(where: { $0.count >= 2 && $0[1].hasSuffix(".app") })?[1]
+            else { throw InspectError.notAnApp("This IPA has no app inside (no Payload folder).") }
+            let prefix = "Payload/\(appFolder)/"
+            self.zip = zip
+            self.prefix = prefix
+            files = zip.entries.filter { !$0.isDirectory && $0.name.hasPrefix(prefix) }
+                .map { (String($0.name.dropFirst(prefix.count)), $0.size) }
             self.scratch = scratch
         }
 
         func read(_ path: String, limit: Int) throws -> Data {
-            guard let e = zip.entry(prefix + path) else { throw InspectError.notAnApp("Missing \(path).") }
-            return try zip.read(e, limit: limit)
+            guard let entry = zip.entry(prefix + path) else { throw InspectError.notAnApp("Missing \(path).") }
+            return try zip.read(entry, limit: limit)
         }
 
         func machOFile(_ path: String) throws -> (url: URL, temporary: Bool) {
-            guard let e = zip.entry(prefix + path) else { throw InspectError.notAnApp("Missing \(path).") }
+            guard let entry = zip.entry(prefix + path) else { throw InspectError.notAnApp("Missing \(path).") }
             // Thin binaries keep their load commands at the start; fat ones need the whole file.
-            let head = try zip.read(e, limit: 4)
+            let head = try zip.read(entry, limit: 4)
             let fat = head == Data([0xca, 0xfe, 0xba, 0xbe]) || head == Data([0xca, 0xfe, 0xba, 0xbf])
-            let data = try zip.read(e, limit: fat ? Int.max : 4 << 20)
+            let data = try zip.read(entry, limit: fat ? Int.max : 4 << 20)
             let out = scratch.appendingPathComponent(UUID().uuidString)
             try data.write(to: out)
             return (out, true)
@@ -64,21 +65,23 @@ enum AppInspector {
             root = app
             var list: [(String, UInt64)] = []
             let base = app.standardizedFileURL.path + "/"
-            if let e = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) {
-                for case let u as URL in e {
-                    let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                    guard v?.isRegularFile == true else { continue }
-                    let p = u.standardizedFileURL.path
-                    list.append((p.hasPrefix(base) ? String(p.dropFirst(base.count)) : u.lastPathComponent, UInt64(v?.fileSize ?? 0)))
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+            if let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: Array(keys)) {
+                for case let url as URL in walk {
+                    let values = try? url.resourceValues(forKeys: keys)
+                    guard values?.isRegularFile == true else { continue }
+                    let path = url.standardizedFileURL.path
+                    let relative = path.hasPrefix(base) ? String(path.dropFirst(base.count)) : url.lastPathComponent
+                    list.append((relative, UInt64(values?.fileSize ?? 0)))
                 }
             }
             files = list
         }
 
         func read(_ path: String, limit: Int) throws -> Data {
-            let fh = try FileHandle(forReadingFrom: root.appendingPathComponent(path))
-            defer { try? fh.close() }
-            return try fh.read(upToCount: limit) ?? Data()
+            let handle = try FileHandle(forReadingFrom: root.appendingPathComponent(path))
+            defer { try? handle.close() }
+            return try handle.read(upToCount: limit) ?? Data()
         }
 
         func machOFile(_ path: String) throws -> (url: URL, temporary: Bool) { (root.appendingPathComponent(path), false) }
@@ -115,7 +118,7 @@ enum AppInspector {
         guard let bundleID = info["CFBundleIdentifier"] as? String, let exe = info["CFBundleExecutable"] as? String else {
             throw InspectError.notAnApp("The app's Info.plist has no bundle ID or executable.")
         }
-        let name = InstallTitle.fromInfo(info)   // A16: empty strings skipped
+        let name = InstallTitle.fromInfo(info)
         let total = source.files.reduce(UInt64(0)) { $0 + $1.size }
 
         // Executables to check: the app's, each nested bundle's, and every loose dylib.
@@ -136,28 +139,28 @@ enum AppInspector {
         var injected: [String] = []
         var arm64: Bool?
 
-        func checkMachO(_ rel: String, main: Bool) {
-            guard let (url, temp) = try? source.machOFile(rel) else { return }
-            defer { if temp { try? FileManager.default.removeItem(at: url) } }
-            let f = ZS.inspectMachO(url)
-            guard f.isMachO else { return }
-            if f.encrypted { encryptedParts.append(rel) }
+        func checkMachO(_ path: String, main: Bool) {
+            guard let (url, temporary) = try? source.machOFile(path) else { return }
+            defer { if temporary { try? FileManager.default.removeItem(at: url) } }
+            let macho = ZS.inspectMachO(url)
+            guard macho.isMachO else { return }
+            if macho.encrypted { encryptedParts.append(path) }
             if main {
-                arm64 = f.hasArm64 || f.hasArm64e
-                if !f.minimumOS.isEmpty, compareVersions(f.minimumOS, minOS) > 0 { minOS = f.minimumOS }
-                for d in f.dylibs where isTweakLoad(d) { injected.append((d as NSString).lastPathComponent) }
+                arm64 = macho.hasArm64 || macho.hasArm64e
+                if !macho.minimumOS.isEmpty, compareVersions(macho.minimumOS, minOS) > 0 { minOS = macho.minimumOS }
+                for dylib in macho.dylibs where isTweakLoad(dylib) { injected.append((dylib as NSString).lastPathComponent) }
             }
         }
         checkMachO(exe, main: true)
-        for b in bundles {
-            guard let d = try? source.read(b + "/Info.plist", limit: 1 << 20),
-                  let e = plist(d)["CFBundleExecutable"] as? String else { continue }
-            checkMachO(b + "/" + e, main: false)
+        for bundle in bundles {
+            guard let data = try? source.read(bundle + "/Info.plist", limit: 1 << 20),
+                  let bundleExe = plist(data)["CFBundleExecutable"] as? String else { continue }
+            checkMachO(bundle + "/" + bundleExe, main: false)
         }
-        for d in dylibFiles {
-            checkMachO(d, main: false)
-            let n = (d as NSString).lastPathComponent
-            if !n.hasPrefix("libswift") { injected.append(n) }
+        for dylib in dylibFiles {
+            checkMachO(dylib, main: false)
+            let fileName = (dylib as NSString).lastPathComponent
+            if !fileName.hasPrefix("libswift") { injected.append(fileName) }
         }
 
         return AppInspection(
@@ -178,21 +181,22 @@ enum AppInspector {
         )
     }
 
-    // MARK: C5: will it install on this kind of device
+    // MARK: - Will it install on this kind of device
 
     /// UIDeviceFamily as numbers (a single number or strings are accepted too). nil when absent.
     static func deviceFamily(_ info: [String: Any]) -> [Int]? {
         let raw = info["UIDeviceFamily"]
         let list: [Any] = (raw as? [Any]) ?? (raw.map { [$0] } ?? [])
-        let out = list.compactMap { v -> Int? in (v as? Int) ?? (v as? String).flatMap { Int($0) } }
-        return out.isEmpty ? nil : out
+        let families = list.compactMap { value -> Int? in (value as? Int) ?? (value as? String).flatMap { Int($0) } }
+        return families.isEmpty ? nil : families
     }
 
     /// UIRequiredDeviceCapabilities: an array of names, or a dictionary where true means required.
     static func requiredCapabilities(_ info: [String: Any]) -> [String]? {
-        if let a = info["UIRequiredDeviceCapabilities"] as? [String] { return a.sorted() }
-        if let d = info["UIRequiredDeviceCapabilities"] as? [String: Any] {
-            return d.compactMap { k, v in (v as? Bool) == true ? k : nil }.sorted()
+        let raw = info["UIRequiredDeviceCapabilities"]
+        if let names = raw as? [String] { return names.sorted() }
+        if let flags = raw as? [String: Any] {
+            return flags.compactMap { name, value in (value as? Bool) == true ? name : nil }.sorted()
         }
         return nil
     }
@@ -233,10 +237,12 @@ enum AppInspector {
 
     /// Tweak frameworks and substrate shims (CydiaSubstrate, ElleKit, Orion, Cephei, ...).
     static func isTweakLoad(_ path: String) -> Bool {
-        let p = path.lowercased()
-        if p.hasPrefix("/system/") || p.hasPrefix("/usr/lib/") { return p.contains("substrate") || p.contains("ellekit") }
+        let path = path.lowercased()
+        if path.hasPrefix("/system/") || path.hasPrefix("/usr/lib/") {
+            return path.contains("substrate") || path.contains("ellekit")
+        }
         let known = ["cydiasubstrate", "substrate", "ellekit", "orion", "cephei", "libhooker", "substitute"]
-        return known.contains { p.contains($0) } || (p.hasSuffix(".dylib") && !p.contains("libswift"))
+        return known.contains { path.contains($0) } || (path.hasSuffix(".dylib") && !path.contains("libswift"))
     }
 
     private static func icon(info: [String: Any], source: Source) -> Data? {
@@ -244,15 +250,15 @@ enum AppInspector {
         for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
             if let icons = info[key] as? [String: Any], let primary = icons["CFBundlePrimaryIcon"] as? [String: Any] {
                 names += primary["CFBundleIconFiles"] as? [String] ?? []
-                if let n = primary["CFBundleIconName"] as? String { names.append(n) }
+                if let name = primary["CFBundleIconName"] as? String { names.append(name) }
             }
         }
         names += info["CFBundleIconFiles"] as? [String] ?? []
-        if let n = info["CFBundleIconFile"] as? String { names.append(n) }
+        if let name = info["CFBundleIconFile"] as? String { names.append(name) }
         if names.isEmpty { names = ["AppIcon", "Icon"] }
         // Largest top-level PNG whose name starts with a declared icon name.
-        let pngs = source.files.filter { f in
-            !f.path.contains("/") && f.path.lowercased().hasSuffix(".png") && names.contains { f.path.hasPrefix($0) }
+        let pngs = source.files.filter { file in
+            !file.path.contains("/") && file.path.lowercased().hasSuffix(".png") && names.contains { file.path.hasPrefix($0) }
         }
         guard let best = pngs.max(by: { $0.size < $1.size }), best.size < 4 << 20 else { return nil }
         return try? source.read(best.path, limit: Int(best.size))
@@ -260,10 +266,10 @@ enum AppInspector {
 
     /// -1, 0, 1 like strcmp for dotted versions.
     static func compareVersions(_ a: String, _ b: String) -> Int {
-        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(x.count, y.count) {
-            let p = i < x.count ? x[i] : 0, q = i < y.count ? y[i] : 0
-            if p != q { return p < q ? -1 : 1 }
+        let lhs = a.split(separator: ".").map { Int($0) ?? 0 }, rhs = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(lhs.count, rhs.count) {
+            let x = i < lhs.count ? lhs[i] : 0, y = i < rhs.count ? rhs[i] : 0
+            if x != y { return x < y ? -1 : 1 }
         }
         return 0
     }

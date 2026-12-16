@@ -5,7 +5,7 @@
 #   scripts/third-party.sh fetch-ellekit    download the pinned ElleKit .deb, check it and extract CydiaSubstrate
 #                                           and LICENSE into FastSign/Sources/FastSign/ElleKit
 # Updating ElleKit: read the new release, set VERSION and the three sums, run fetch-ellekit, then the engine tests,
-# bin/build and a device proof. FastSign/Sources/FastSign/ElleKit/README.md says where it comes from.
+# bin/build and a tweaked app on a device. FastSign/Sources/FastSign/ElleKit/README.md says where it comes from.
 set -eu
 VERSION=1.1.3
 URL=https://ellekit.space/pool/ellekit_${VERSION}_iphoneos-arm64.deb

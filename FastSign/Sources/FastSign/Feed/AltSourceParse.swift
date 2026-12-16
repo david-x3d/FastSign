@@ -7,7 +7,7 @@ import Foundation
 /// Limits for fetching a source. Sources are a few KB to a couple of MB; FastSign's own repo.json, the biggest
 /// AltStore file we know of, is about 40 MB unpacked and isn't fetched through this path.
 enum SourceRules {
-    /// Bigger than this and it isn't treated as a source (memory on older phones; D9).
+    /// Bigger than this and it isn't treated as a source (memory on older phones).
     static let maxBytes = 20 * 1024 * 1024
     /// Idle timeout per request, and the most one fetch may take in all.
     static let requestTimeout: TimeInterval = 20
@@ -76,15 +76,16 @@ enum SourceLink {
         } else {
             return .failure(.notALink)
         }
-        guard var c = URLComponents(string: token), let scheme = c.scheme?.lowercased(),
-              let host = c.host, !host.isEmpty, host.contains(".") || host == "localhost" else { return .failure(.notALink) }
+        guard var components = URLComponents(string: token), let scheme = components.scheme?.lowercased(),
+              let host = components.host, !host.isEmpty, host.contains(".") || host == "localhost"
+        else { return .failure(.notALink) }
         if scheme == "http" { return .failure(.notHTTPS) }
         guard scheme == "https" else { return .failure(.notALink) }
-        c.scheme = "https"
-        c.host = host.lowercased()
-        c.fragment = nil
-        if c.path.isEmpty { c.path = "/" }
-        guard let url = c.url else { return .failure(.notALink) }
+        components.scheme = "https"
+        components.host = host.lowercased()
+        components.fragment = nil
+        if components.path.isEmpty { components.path = "/" }
+        guard let url = components.url else { return .failure(.notALink) }
         if isBuiltIn(url) { return .failure(.builtIn) }
         return .success(url)
     }
@@ -97,38 +98,37 @@ enum SourceLink {
     }
 
     static func isBuiltIn(_ url: URL) -> Bool {
-        let h = url.host?.lowercased() ?? ""
-        return h == "fastsign.dev" || h == "www.fastsign.dev"
+        let host = url.host?.lowercased() ?? ""
+        return host == "fastsign.dev" || host == "www.fastsign.dev"
     }
 
     /// The first word that looks like a link: "Add my repo: https://x/y.json" -> the link.
     private static func firstLinkToken(_ text: String) -> String? {
         let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).map(String.init)
         let picked = words.first(where: { $0.contains("://") }) ?? (words.count == 1 ? words[0] : nil)
-        guard var t = picked else { return nil }
-        // Trailing punctuation from a sentence or a chat message.
-        while let last = t.last, "\"'<>).,;".contains(last) { t.removeLast() }
-        while let first = t.first, "\"'<(".contains(first) { t.removeFirst() }
-        return t.isEmpty ? nil : t
+        guard var token = picked else { return nil }
+        // Punctuation from a sentence or a chat message.
+        while let last = token.last, "\"'<>).,;".contains(last) { token.removeLast() }
+        while let first = token.first, "\"'<(".contains(first) { token.removeFirst() }
+        return token.isEmpty ? nil : token
     }
 
     /// The address inside another app's link: after `url=`, `addRepo=`, `source/`, or else the first http(s).
     private static func innerAddress(_ link: String, after start: String.Index) -> String? {
-        let rest = String(link[start...])
-        let lower = rest.lowercased()
+        let rest = link[start...]
         var raw: Substring?
         for marker in ["url=", "addrepo=", "repo=", "source/", "add-source/", "addsource/"] {
-            if let r = lower.range(of: marker) {
-                raw = rest[rest.index(rest.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))...]
+            if let found = rest.range(of: marker, options: .caseInsensitive) {
+                raw = rest[found.upperBound...]
                 break
             }
         }
-        if raw == nil, let r = lower.range(of: "http") {
-            raw = rest[rest.index(rest.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.lowerBound))...]
+        if raw == nil, let found = rest.range(of: "http", options: .caseInsensitive) {
+            raw = rest[found.lowerBound...]
         }
         guard var inner = raw.map(String.init), !inner.isEmpty else { return nil }
-        let l = inner.lowercased()
-        if l.hasPrefix("http%3a") || l.hasPrefix("https%3a") {
+        let lower = inner.lowercased()
+        if lower.hasPrefix("http%3a") || lower.hasPrefix("https%3a") {
             // Encoded: a raw & ends the parameter. Unencoded: the address keeps its own query, & and all.
             if let amp = inner.firstIndex(of: "&") { inner = String(inner[..<amp]) }
             inner = inner.removingPercentEncoding ?? inner
@@ -197,18 +197,19 @@ enum SourceParse {
         var skipped: [SkippedApp] = []
         var links = Set<String>()         // downloads already kept: the same file listed twice is one build
         var repeated = 0
-        for (i, item) in rawApps.enumerated() {
+        for (position, item) in rawApps.enumerated() {
+            let fallbackName = "App \(position + 1)"
             guard let app = item else {
-                skipped.append(SkippedApp(name: "App \(i + 1)", reason: .unreadable))
+                skipped.append(SkippedApp(name: fallbackName, reason: .unreadable))
                 continue
             }
             switch build(from: app, sourceName: name, sourceURL: sourceURL, sourceID: sourceID) {
-            case .success(let b):
+            case .success(let build):
                 // The same bundle ID listed again (a tweak, an older version, another name) is another build, as in
                 // Feather; the catalogue's build lines decide what a row shows and what an update moves to.
-                if links.insert(b.id).inserted { builds.append(b) } else { repeated += 1 }
+                if links.insert(build.id).inserted { builds.append(build) } else { repeated += 1 }
             case .failure(let reason):
-                skipped.append(SkippedApp(name: label(app.name) ?? label(app.bundleIdentifier) ?? "App \(i + 1)", reason: reason))
+                skipped.append(SkippedApp(name: label(app.name) ?? label(app.bundleIdentifier) ?? fallbackName, reason: reason))
             }
         }
         return ParsedSource(name: name, identifier: shortLabel(doc.identifier), iconURL: httpsURL(doc.iconURL),
@@ -221,8 +222,10 @@ enum SourceParse {
     static func rows(_ builds: [CatalogueBuild]) -> [CatalogueBuild] {
         guard builds.count > 1 else { return builds }
         var picked = Set<String>()
-        for g in Grouping.groups(builds).values {
-            for l in g.lineNames { if let b = g.newest(onLine: l.line) { picked.insert(b.id) } }
+        for group in Grouping.groups(builds).values {
+            for line in group.lineNames {
+                if let newest = group.newest(onLine: line.line) { picked.insert(newest.id) }
+            }
         }
         var seen = Set<String>()
         return builds.filter { picked.contains($0.id) && seen.insert($0.id).inserted }
@@ -232,7 +235,7 @@ enum SourceParse {
     /// legacy top-level fields when it has none.
     static func build(from app: RawApp, sourceName: String, sourceURL: URL, sourceID: String) -> Result<CatalogueBuild, SkippedApp.Reason> {
         guard let bundleID = label(app.bundleIdentifier), !bundleID.contains(where: \.isWhitespace) else { return .failure(.noBundleID) }
-        if let m = label(app.marketplaceID), !m.isEmpty { return .failure(.marketplace) }
+        if label(app.marketplaceID) != nil { return .failure(.marketplace) }
         var candidates = (app.versions ?? []).compactMap { $0 }
         if candidates.isEmpty || !candidates.contains(where: { label($0.downloadURL) != nil }) {
             candidates = [RawVersion(version: app.version, buildVersion: nil, date: app.versionDate, downloadURL: app.downloadURL,
@@ -243,16 +246,16 @@ enum SourceParse {
         let usable = withLink.filter { httpsURL($0.downloadURL) != nil }
         guard !usable.isEmpty else { return .failure(.notHTTPS) }
         var best = usable[0]
-        for v in usable.dropFirst() where compare(v, best) > 0 { best = v }
+        for version in usable.dropFirst() where compare(version, best) > 0 { best = version }
         guard let downloadURL = httpsURL(best.downloadURL) else { return .failure(.notHTTPS) }
-        let build = label(best.buildVersion)
+        let buildNumber = label(best.buildVersion)
         return .success(CatalogueBuild(
             rawName: label(app.name) ?? bundleID,
             bundleID: bundleID,
             developer: label(app.developerName) ?? "",
             version: label(best.version) ?? label(app.version) ?? "",
             date: day(best.date).isEmpty ? day(app.versionDate) : day(best.date),
-            size: best.size.flatMap { $0 > 0 ? $0 : nil } ?? app.size.flatMap { $0 > 0 ? $0 : nil },
+            size: positive(best.size) ?? positive(app.size),
             minOS: label(best.minOSVersion) ?? label(app.minOSVersion) ?? minOS(inName: app.name),
             iconURL: httpsURL(app.iconURL),
             downloadURL: downloadURL,
@@ -260,8 +263,12 @@ enum SourceParse {
             sourceURL: sourceURL,
             appURL: nil,
             pickNote: nil,
-            facts: build.map { BuildFacts(build: $0) },
+            facts: buildNumber.map { BuildFacts(build: $0) },
             sourceID: sourceID))
+    }
+
+    private static func positive(_ size: Int64?) -> Int64? {
+        size.flatMap { $0 > 0 ? $0 : nil }
     }
 
     private static func compare(_ a: RawVersion, _ b: RawVersion) -> Int {
@@ -273,46 +280,46 @@ enum SourceParse {
     /// "RyukGram (No Plugins, iOS 16)", "ASJTube (2.1 - iOS 16+ Support)" -> "15.0", "16.0", "16.0". The engine
     /// checks the real one inside the IPA; this lets pre-flight say so before the download.
     static func minOS(inName name: String?) -> String? {
-        guard let name, let r = name.range(of: #"(?i)(?<![a-z])ios\s?\d{2}(?:\.\d)?\s*(?:\+|(?=[),]))"#, options: .regularExpression) else { return nil }
-        let digits = name[r].split(whereSeparator: { !$0.isNumber })
+        guard let name,
+              let match = name.range(of: #"(?i)(?<![a-z])ios\s?\d{2}(?:\.\d)?\s*(?:\+|(?=[),]))"#, options: .regularExpression)
+        else { return nil }
+        let digits = name[match].split(whereSeparator: { !$0.isNumber })
         guard let major = digits.first.flatMap({ Int($0) }), (9...40).contains(major) else { return nil }
         return "\(major).\(digits.count > 1 ? String(digits[1]) : "0")"
     }
 
     /// A date as yyyy-MM-dd, or "" when it can't be read. Sources write "2026-12-01T10:00:00Z", "2026-1-5" and
     /// Unix seconds (Feather reads all three); anything else ("unknown") would sort above every real date.
-    static func day(_ s: String?) -> String {
-        guard let t = label(s) else { return "" }
-        let parts = t.prefix(10).split(separator: "-", maxSplits: 2).map { $0.prefix { $0.isNumber } }
+    static func day(_ text: String?) -> String {
+        guard let text = label(text) else { return "" }
+        let parts = text.prefix(10).split(separator: "-", maxSplits: 2).map { $0.prefix { $0.isNumber } }
         if parts.count == 3, parts[0].count == 4, (1...2).contains(parts[1].count), (1...2).contains(parts[2].count),
-           let m = Int(parts[1]), let d = Int(parts[2]), (1...12).contains(m), (1...31).contains(d) {
-            return parts[0] + "-" + (m < 10 ? "0" : "") + String(m) + "-" + (d < 10 ? "0" : "") + String(d)
+           let month = Int(parts[1]), let day = Int(parts[2]), (1...12).contains(month), (1...31).contains(day) {
+            return parts[0] + "-" + (month < 10 ? "0" : "") + String(month) + "-" + (day < 10 ? "0" : "") + String(day)
         }
-        if let n = Double(t), n > 1e8, n < 1e11 {
-            var cal = Calendar(identifier: .gregorian)
-            cal.timeZone = TimeZone(identifier: "UTC")!
-            let c = cal.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: n))
-            if let y = c.year, let m = c.month, let d = c.day { return String(format: "%04d-%02d-%02d", y, m, d) }
+        if let seconds = Double(text), seconds > 1e8, seconds < 1e11 {
+            return FeedRules.utcDay(Date(timeIntervalSince1970: seconds))
         }
         return ""
     }
 
     /// Trimmed, single-line, capped; nil when empty.
-    static func label(_ s: String?) -> String? {
-        guard let s else { return nil }
-        var t = s.split(whereSeparator: { $0.isNewline }).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        if t.count > SourceRules.maxNameLength * 4 { t = String(t.prefix(SourceRules.maxNameLength * 4)) }
-        return t.isEmpty ? nil : t
+    static func label(_ text: String?) -> String? {
+        guard let text else { return nil }
+        var line = text.split(whereSeparator: { $0.isNewline }).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if line.count > SourceRules.maxNameLength * 4 { line = String(line.prefix(SourceRules.maxNameLength * 4)) }
+        return line.isEmpty ? nil : line
     }
 
     /// Source names are labels: capped at SourceRules.maxNameLength.
-    static func shortLabel(_ s: String?) -> String? {
-        label(s).map { $0.count > SourceRules.maxNameLength ? String($0.prefix(SourceRules.maxNameLength)) : $0 }
+    static func shortLabel(_ text: String?) -> String? {
+        label(text).map { $0.count > SourceRules.maxNameLength ? String($0.prefix(SourceRules.maxNameLength)) : $0 }
     }
 
-    static func httpsURL(_ s: String?) -> URL? {
-        guard let s = s?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty,
-              let url = URL(string: s) ?? s.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)),
+    static func httpsURL(_ text: String?) -> URL? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              let url = URL(string: text)
+                ?? text.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)),
               url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return nil }
         return url
     }
@@ -331,11 +338,11 @@ struct RawSource: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case name, identifier, iconURL, apps }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = c.loose(.name)
-        identifier = c.loose(.identifier)
-        iconURL = c.loose(.iconURL)
-        apps = c.lossyArray(RawApp.self, .apps)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = container.loose(.name)
+        identifier = container.loose(.identifier)
+        iconURL = container.loose(.iconURL)
+        apps = container.lossyArray(RawApp.self, .apps)
     }
 }
 
@@ -360,18 +367,18 @@ struct RawApp: Decodable, Sendable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = c.loose(.name)
-        bundleIdentifier = c.loose(.bundleIdentifier)
-        developerName = c.loose(.developerName)
-        iconURL = c.loose(.iconURL)
-        version = c.loose(.version)
-        versionDate = c.loose(.versionDate)
-        downloadURL = c.loose(.downloadURL)
-        size = c.looseInt(.size)
-        minOSVersion = c.loose(.minOSVersion)
-        versions = c.lossyArray(RawVersion.self, .versions)
-        marketplaceID = c.loose(.marketplaceID)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = container.loose(.name)
+        bundleIdentifier = container.loose(.bundleIdentifier)
+        developerName = container.loose(.developerName)
+        iconURL = container.loose(.iconURL)
+        version = container.loose(.version)
+        versionDate = container.loose(.versionDate)
+        downloadURL = container.loose(.downloadURL)
+        size = container.looseInt(.size)
+        minOSVersion = container.loose(.minOSVersion)
+        versions = container.lossyArray(RawVersion.self, .versions)
+        marketplaceID = container.loose(.marketplaceID)
     }
 }
 
@@ -395,13 +402,13 @@ struct RawVersion: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case version, buildVersion, date, downloadURL, size, minOSVersion }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        version = c.loose(.version)
-        buildVersion = c.loose(.buildVersion)
-        date = c.loose(.date)
-        downloadURL = c.loose(.downloadURL)
-        size = c.looseInt(.size)
-        minOSVersion = c.loose(.minOSVersion)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = container.loose(.version)
+        buildVersion = container.loose(.buildVersion)
+        date = container.loose(.date)
+        downloadURL = container.loose(.downloadURL)
+        size = container.looseInt(.size)
+        minOSVersion = container.loose(.minOSVersion)
     }
 }
 
@@ -411,36 +418,40 @@ private struct SkipValue: Decodable { init(from decoder: Decoder) throws {} }
 extension KeyedDecodingContainer {
     /// A string, or a number as text; nil for anything else. Never throws.
     func loose(_ key: Key) -> String? {
-        if let s = try? decodeIfPresent(String.self, forKey: key) { return s }
-        if let i = try? decodeIfPresent(Int64.self, forKey: key) { return String(i) }
-        if let d = try? decodeIfPresent(Double.self, forKey: key) { return String(d) }
+        if let string = try? decodeIfPresent(String.self, forKey: key) { return string }
+        if let int = try? decodeIfPresent(Int64.self, forKey: key) { return String(int) }
+        if let double = try? decodeIfPresent(Double.self, forKey: key) { return String(double) }
         return nil
     }
 
     /// A whole number, or one written as text ("12598584", "12.5"); nil otherwise. Never throws.
     func looseInt(_ key: Key) -> Int64? {
-        if let i = try? decodeIfPresent(Int64.self, forKey: key) { return i }
-        if let d = try? decodeIfPresent(Double.self, forKey: key), d.isFinite, abs(d) < 9e18 { return Int64(d) }
-        if let s = try? decodeIfPresent(String.self, forKey: key) {
-            let t = s.trimmingCharacters(in: .whitespaces)
-            if let i = Int64(t) { return i }
-            if let d = Double(t), d.isFinite, abs(d) < 9e18 { return Int64(d) }
+        if let int = try? decodeIfPresent(Int64.self, forKey: key) { return int }
+        if let double = try? decodeIfPresent(Double.self, forKey: key) { return Self.whole(double) }
+        if let string = try? decodeIfPresent(String.self, forKey: key) {
+            let text = string.trimmingCharacters(in: .whitespaces)
+            if let int = Int64(text) { return int }
+            if let double = Double(text) { return Self.whole(double) }
         }
         return nil
+    }
+
+    private static func whole(_ value: Double) -> Int64? {
+        value.isFinite && abs(value) < 9e18 ? Int64(value) : nil
     }
 
     /// An array whose unreadable elements come back as nil instead of failing the whole array. nil when the key
     /// is missing or isn't an array.
     func lossyArray<T: Decodable>(_ type: T.Type, _ key: Key) -> [T?]? {
-        guard var u = try? nestedUnkeyedContainer(forKey: key) else { return nil }
+        guard var items = try? nestedUnkeyedContainer(forKey: key) else { return nil }
         var out: [T?] = []
-        while !u.isAtEnd {
-            if let v = try? u.decode(T.self) {
-                out.append(v)
+        while !items.isAtEnd {
+            if let value = try? items.decode(T.self) {
+                out.append(value)
             } else {
                 out.append(nil)
                 // Step past the bad element; if even that fails, stop rather than loop forever.
-                if (try? u.decode(SkipValue.self)) == nil { break }
+                if (try? items.decode(SkipValue.self)) == nil { break }
             }
         }
         return out

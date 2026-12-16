@@ -5,8 +5,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// iPad in a regular window: the install shows as a centred form sheet. Chosen when it
-    /// opens and held while it's up, so a resize never re-presents it. Always false on iPhone.
+    /// iPad in a regular window: the install shows as a centred form sheet. Chosen when it opens and held while it's
+    /// up, so a resize never re-presents it. Always false on iPhone.
     @State private var installAsSheet = false
 
     var body: some View {
@@ -15,7 +15,7 @@ struct RootView: View {
             .background(Theme.canvas.ignoresSafeArea())
             .task { await model.catalogue.load() }
             .task {
-                // E11: "FastSign 1.3 is available", at most once a day, never over onboarding, a lens or a Get.
+                // "FastSign 1.3 is available", at most once a day, never over onboarding, a lens or a Get.
                 try? await Task.sleep(for: .seconds(3))
                 await model.launchSelfUpdateCheck()
             }
@@ -28,12 +28,12 @@ struct RootView: View {
                 }
                 // `-FSOpenURL <link>`: the link as if tapped in Safari (onOpenURL's own path), for on-device checks
                 // of fastsign:// links; pymobiledevice3 can launch an app but not open a URL.
-                // `-FSSelfUpdate <link> -FSSelfUpdateAuto YES`: the self-update starts by itself (E11 device tests).
+                // `-FSSelfUpdate <link> -FSSelfUpdateAuto YES`: the self-update starts by itself.
                 if UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto"), !model.lensStarted {
                     model.lensStarted = true
                     Task { await model.autoStartSelfUpdate() }
                 }
-                if let s = UserDefaults.standard.string(forKey: "FSOpenURL"), let url = URL(string: s), !model.lensStarted {
+                if let link = UserDefaults.standard.string(forKey: "FSOpenURL"), let url = URL(string: link), !model.lensStarted {
                     model.lensStarted = true
                     Task {
                         try? await Task.sleep(for: .milliseconds(600))
@@ -49,9 +49,9 @@ struct RootView: View {
                     Task { await model.catalogue.revalidate() }
                     Task { await model.launchSelfUpdateCheck() }
                 }
-                // F20: FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts
-                // on Browse. Without this, iOS shows the last screen's snapshot while FastSign starts, which looked
-                // like FastSign reopening an app page by itself.
+                // FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts on
+                // Discover. Without this, iOS shows the last screen's snapshot while FastSign starts, which looks like
+                // FastSign reopening an app page by itself.
                 if phase == .background { UIApplication.shared.ignoreSnapshotOnNextApplicationLaunch() }
             }
             .fullScreenCover(isPresented: Binding(get: { model.showInstallSheet && !installAsSheet },
@@ -65,10 +65,10 @@ struct RootView: View {
             .modifier(PadInstallSheet(isPresented: Binding(get: { model.showInstallSheet && installAsSheet },
                                                            set: { model.showInstallSheet = $0 })))
             .onChange(of: sizeClass, initial: true) { _, _ in
-                if !model.showInstallSheet { installAsSheet = Device.isPad && sizeClass == .regular }
+                if !model.showInstallSheet { choosePresentation() }
             }
             .onChange(of: model.showInstallSheet) { _, shown in
-                if !shown { installAsSheet = Device.isPad && sizeClass == .regular }
+                if !shown { choosePresentation() }
             }
             .fullScreenCover(isPresented: $model.showOnboarding) {
                 WelcomeView()
@@ -91,8 +91,7 @@ struct RootView: View {
                 }
                 .padSheet()
             }
-            .alert("Install didn't finish", isPresented: Binding(get: { model.interruptedNotice != nil },
-                                                                set: { if !$0 { model.interruptedNotice = nil } })) {
+            .alert("Install didn't finish", isPresented: Binding(isPresent: $model.interruptedNotice)) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(model.interruptedNotice ?? "")
@@ -111,7 +110,7 @@ struct RootView: View {
                                             && model.interruptedNotice == nil },
                                         set: { if !$0 { model.selfUpdate.prompt = nil } })) {
                 Button("Update") { model.startPromptedSelfUpdate() }
-                Button("Skip This Version") { if let o = model.selfUpdate.prompt { model.selfUpdate.skip(o) } }
+                Button("Skip This Version") { if let offer = model.selfUpdate.prompt { model.selfUpdate.skip(offer) } }
                 Button("Later", role: .cancel) {}
             } message: {
                 Text(model.selfUpdate.prompt?.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
@@ -123,8 +122,7 @@ struct RootView: View {
             } message: {
                 Text(model.selfCheckProblem ?? "")
             }
-            .alert("Couldn't open that", isPresented: Binding(get: { model.importError != nil },
-                                                             set: { if !$0 { model.importError = nil } })) {
+            .alert("Couldn't open that", isPresented: Binding(isPresent: $model.importError)) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(model.importError ?? "")
@@ -149,13 +147,17 @@ struct RootView: View {
             .modifier(WindowDrop())
     }
 
+    private func choosePresentation() {
+        installAsSheet = Device.isPad && sizeClass == .regular
+    }
+
     @ViewBuilder private var tabs: some View {
         @Bindable var model = model
         if #available(iOS 18, *), Device.isPad {
             PadTabView()
         } else if #available(iOS 18, *) {
             TabView(selection: $model.tab) {
-                Tab("Discover", systemImage: "square.grid.2x2.fill", value: AppTab.browse) { BrowseView() }
+                Tab("Discover", systemImage: "square.grid.2x2.fill", value: AppTab.browse) { DiscoverView() }
                 Tab("Library", systemImage: "square.stack.3d.up.fill", value: AppTab.library) { LibraryView() }
                 Tab(value: AppTab.search, role: .search) { SearchView() }
             }
@@ -163,7 +165,7 @@ struct RootView: View {
             .modifier(TabBarSearch())
         } else {
             TabView(selection: $model.tab) {
-                BrowseView()
+                DiscoverView()
                     .tabItem { Label("Discover", systemImage: "square.grid.2x2.fill") }
                     .tag(AppTab.browse)
                 LibraryView()
@@ -224,21 +226,21 @@ private struct InstallAccessory: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let s = model.session {
+        if let session = model.session {
             Button { model.showInstallSheet = true } label: {
                 HStack(spacing: 10) {
-                    AppIcon(url: s.request.iconURL, data: s.request.iconPNG, size: 28)
-                    Text(s.request.title)
+                    AppIcon(url: session.request.iconURL, data: session.request.iconPNG, size: 28)
+                    Text(session.request.title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Group {
-                        if s.failure != nil {
+                        if session.failure != nil {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.failure)
-                        } else if s.isDone {
+                        } else if session.isDone {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.limeText)
                         } else {
-                            LiveRing(session: s, size: 22, lineWidth: 2.5)
+                            LiveRing(session: session, size: 22, lineWidth: 2.5)
                         }
                     }
                     .font(.system(size: 20))
@@ -248,7 +250,7 @@ private struct InstallAccessory: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(s.request.title), show install")
+            .accessibilityLabel("\(session.request.title), show install")
         }
     }
 }
@@ -265,7 +267,7 @@ private struct GlassPanel: ViewModifier {
     }
 }
 
-// MARK: - iPad (direction A, Sidebar)
+// MARK: - iPad
 
 /// The iPad's tab view: the phone's three tabs plus a sidebar-only Categories section. `.sidebarAdaptable` turns it
 /// into a sidebar in a regular window and back into the phone's bottom tab bar in a compact one (the sidebar-only
@@ -284,7 +286,7 @@ private struct PadTabView: View {
         @Bindable var model = model
         TabView(selection: $model.tab) {
             Tab("Discover", systemImage: "square.grid.2x2.fill", value: AppTab.browse) {
-                BrowseView().modifier(PadTabContent(sidebarShown: $sidebarShown))
+                DiscoverView().modifier(PadTabContent(sidebarShown: $sidebarShown))
             }
             Tab("Library", systemImage: "square.stack.3d.up.fill", value: AppTab.library) {
                 LibraryView().modifier(PadTabContent(sidebarShown: $sidebarShown))
@@ -292,7 +294,7 @@ private struct PadTabView: View {
             Tab(value: AppTab.search, role: .search) {
                 SearchView().modifier(PadTabContent(sidebarShown: $sidebarShown))
             }
-            // Round 2, decision 1: on iPad the categories live here, by name, and each opens its shelf.
+            // On iPad the categories live in the sidebar, by name, and each opens its page.
             TabSection("Categories") {
                 ForEach(model.catalogue.tabShelves) { shelf in
                     Tab(shelf.label, systemImage: shelf.symbol, value: AppTab.category(shelf.id)) {
@@ -304,7 +306,7 @@ private struct PadTabView: View {
             .tabPlacement(.sidebarOnly)
         }
         .tabViewStyle(.sidebarAdaptable)
-        // Design A: the sidebar shows by default in a regular window (the user can still collapse it).
+        // The sidebar shows by default in a regular window (the user can still collapse it).
         .defaultAdaptableTabBarPlacement(.sidebar)
         .modifier(MinimiseTabBar(inSidebar: sidebarShown))
         .modifier(TabBarSearch())
@@ -329,7 +331,7 @@ private struct PadTabView: View {
     }
 
     /// Narrowed to compact with a sidebar category open: the phone has no sidebar, so the category's page and the
-    /// app pages above it go on top of Browse's stack, and the tab bar shows Browse. Widening leaves them there.
+    /// app pages above it go on top of Discover's stack, and the tab bar shows Discover. Widening leaves them there.
     private func foldCategoryIntoBrowse() {
         guard let slug = openCategory else { return }
         openCategory = nil
@@ -362,8 +364,8 @@ private struct CategoryTab: View {
         NavigationStack(path: Binding(get: { model.categoryPaths[slug] ?? [] },
                                       set: { model.categoryPaths[slug] = $0 })) {
             CategoryPageView(slug: slug) { next in
-                // Up next: the next category's own sidebar row, or Browse when it's one of the few beyond seven
-                // that only Browse's menu reaches.
+                // Up next: the next category's own sidebar row, or Discover when it's one of the few beyond seven
+                // that only Discover's menu reaches.
                 if model.catalogue.tabShelves.contains(where: { $0.id == next }) {
                     model.tab = .category(next)
                 } else {
@@ -371,7 +373,7 @@ private struct CategoryTab: View {
                     model.tab = .browse
                 }
             }
-                .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
+            .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
         }
     }
 }

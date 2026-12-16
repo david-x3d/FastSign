@@ -1,6 +1,5 @@
 #!/bin/sh
-# Tap at X Y in 1/3-scale screenshot points (440 x 956 on this iPhone). Usage: bin/tap X Y
+# Tap the iPhone at X Y in screenshot points (bin/look's small JPG). Usage: bin/tap X Y
 set -eu
-repo=$(cd "$(dirname "$0")/.." && pwd)
-x=$(python3 -c "print(min(1,max(0,$1/440)))"); y=$(python3 -c "print(min(1,max(0,$2/956)))")
-"$repo/bin/dev" developer core-device hid tap --remotepairing --udid "$FS_UDID" "$x" "$y" >/dev/null
+. "$(dirname "$0")/lib.sh"
+"$repo/bin/dev" developer core-device hid tap "$(unit "$1" 440)" "$(unit "$2" 956)" >/dev/null

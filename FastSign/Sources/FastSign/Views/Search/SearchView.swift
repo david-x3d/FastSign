@@ -142,7 +142,7 @@ private struct ResultRow: View {
     }
 }
 
-/// Recent searches (this phone only, clearable) and the feed's categories. No "Trending": Discover has that.
+/// Recent searches (this phone only, clearable) and the feed's categories. No most downloaded list: Discover has that.
 private struct BeforeTyping: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout

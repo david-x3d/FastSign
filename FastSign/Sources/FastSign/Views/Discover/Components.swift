@@ -247,7 +247,7 @@ struct DiscoverSkeleton: View {
             }
             .padding(.horizontal, layout.margin)
             .padding(.bottom, Theme.groupGap)
-            SectionHeader(title: "Top this week").unredacted().padding(.bottom, 16)
+            SectionHeader(title: "Most downloaded", detail: "This week").unredacted().padding(.bottom, 16)
             VStack(spacing: 0) { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
                 .padding(.horizontal, Theme.margin)
                 .cardBackground(Theme.quietCard)

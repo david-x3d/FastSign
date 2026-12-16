@@ -112,7 +112,7 @@ struct DiscoverView: View {
                             .padding(.bottom, Theme.groupGap)
                     }
                 }
-                // Under the categories, a section like Top this week: the picks are second to browsing, not a banner.
+                // Under the categories, a section like Most downloaded: the picks are second to browsing, not a banner.
                 if !catalogue.picks.isEmpty {
                     picks
                         .padding(.bottom, Theme.groupGap)
@@ -147,7 +147,7 @@ struct DiscoverView: View {
     @ViewBuilder private func topThisWeek(margin: CGFloat) -> some View {
         let top = model.catalogue.trending.filter { $0.build != nil }.prefix(5)
         if !top.isEmpty {
-            NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Top this week", chevron: true) }
+            NavigationLink(value: ListRoute.trending) { SectionHeader(title: "Most downloaded", chevron: true, detail: "This week") }
                 .buttonStyle(.plain)
                 .padding(.bottom, 16)
             VStack(spacing: 0) {
@@ -212,7 +212,7 @@ struct DiscoverView: View {
         }
     }
 
-    // MARK: Top this week
+    // MARK: Most downloaded this week
 
     /// This week's real download count in Mono instead of a Get: Get stays on the cover rows, and the number is
     /// the reason the app is on this list.
@@ -350,7 +350,7 @@ struct TrendingListView: View {
             .padding(.horizontal, layout.margin)
         }
         .background(Theme.canvas)
-        .navigationTitle("Trending")
+        .navigationTitle("Most downloaded")
         .navigationBarTitleDisplayMode(.large)
     }
 }

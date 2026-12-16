@@ -15,7 +15,7 @@ struct PageLayout: Equatable {
     /// A regular-width window. False on every iPhone and in compact iPad windows.
     var regular = false
 
-    /// Room for two lists side by side (Top this week and Latest, two category shelves across).
+    /// Room for two lists side by side (Most downloaded and Latest, two category shelves across).
     var twoUp: Bool { regular && width >= 700 }
     /// Room for the app page's two columns: 400 + 48 + a right column of at least about 360.
     var columns: Bool { regular && width >= 872 }

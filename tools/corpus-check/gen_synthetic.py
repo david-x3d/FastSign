@@ -532,6 +532,18 @@ def c_tweak_missing(p):
     write(p, tweak_files([SUBSTRATE_JB], substrate=False))
 
 
+@case("tweak_missing_jblib", "B7: a tweak dylib needs CydiaSubstrate and librocketbootstrap, the IPA carries neither (ElleKit covers only Substrate)")
+def c_tweak_missing_jb(p):
+    write(p, tweak_files([SUBSTRATE_JB, "/usr/lib/librocketbootstrap.dylib"], substrate=False))
+
+
+@case("tweak_old_substrate", "B7: the IPA bundles the original Cydia Substrate (absolute install name), which closes apps on iOS 26")
+def c_tweak_old(p):
+    f = tweak_files([SUBSTRATE_JB])
+    f[APP + "Frameworks/CydiaSubstrate.framework/CydiaSubstrate"] = mk_macho(MH_DYLIB, dylib_id=SUBSTRATE_JB)
+    write(p, f)
+
+
 @case("tweak_arm64e_old", "B7: a fat tweak dylib with an arm64e.old slice (cpusubtype 2, no pointer-auth ABI bit)")
 def c_tweak_e(p):
     f = tweak_files()

@@ -21,6 +21,8 @@ enum SignPipeline {
         var groupLedger = AppGroupLedger()
         /// E11: FastSign signing a newer FastSign over itself (SelfUpdate.swift). nil for every other app.
         var selfUpdate: SelfUpdate.Target? = nil
+        /// B7: the ElleKit build for tweaks that need Cydia Substrate (FastSign's bundled copy; the harness passes one).
+        var elleKit: URL? = TweakFixer.bundledElleKit()
     }
 
     /// The signed app: a STORE zip on disk, or the signed folder (holding Payload/) to serve as a virtual zip.
@@ -172,7 +174,7 @@ enum SignPipeline {
         }
         // B7: tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
         do {
-            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: TweakFixer.bundledElleKit())
+            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit)
             tweaks.log.forEach(log)
             notes += tweaks.notes
         } catch let r as TweakFixer.Refusal {

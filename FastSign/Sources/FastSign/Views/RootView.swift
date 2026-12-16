@@ -14,6 +14,11 @@ struct RootView: View {
         tabs
             .background(Theme.canvas.ignoresSafeArea())
             .task { await model.catalogue.load() }
+            .task {
+                // E11: "FastSign 1.3 is available", at most once a day, never over onboarding, a lens or a Get.
+                try? await Task.sleep(for: .seconds(3))
+                await model.launchSelfUpdateCheck()
+            }
             #if DEBUG
             .task {
                 // Unstructured, so a re-render that restarts this task can't cancel the lens halfway.
@@ -42,6 +47,7 @@ struct RootView: View {
                 if phase == .active {
                     model.refreshEngine()   // apps deleted or installed while away, certificates checked
                     Task { await model.catalogue.revalidate() }
+                    Task { await model.launchSelfUpdateCheck() }
                 }
                 // F20: FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts
                 // on Browse. Without this, iOS shows the last screen's snapshot while FastSign starts, which looked
@@ -99,6 +105,16 @@ struct RootView: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(model.selfUpdate.notice?.message ?? "")
+            }
+            .alert("FastSign \(model.selfUpdate.prompt?.version?.short ?? "") is available",
+                   isPresented: Binding(get: { model.selfUpdate.prompt != nil && model.selfUpdate.notice == nil
+                                            && model.interruptedNotice == nil },
+                                        set: { if !$0 { model.selfUpdate.prompt = nil } })) {
+                Button("Update") { model.startPromptedSelfUpdate() }
+                Button("Skip This Version") { if let o = model.selfUpdate.prompt { model.selfUpdate.skip(o) } }
+                Button("Later", role: .cancel) {}
+            } message: {
+                Text(model.selfUpdate.prompt?.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
             }
             .alert("This copy of FastSign", isPresented: Binding(get: { model.showSelfCheck && model.interruptedNotice == nil
                                                                     && model.selfUpdate.notice == nil },

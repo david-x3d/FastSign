@@ -23,6 +23,31 @@ final class SelfUpdateModel {
     /// The last self-update's log (kept after the alert closes, for Copy Log).
     @ObservationIgnored private(set) var lastLog = ""
     @ObservationIgnored private var lastCheck: Date?
+    /// The launch alert's offer ("FastSign 1.3 is available"): Update, Later or Skip This Version.
+    var prompt: SelfUpdate.Offer?
+
+    private static let lastPromptKey = "selfUpdate.lastPrompt"
+    private static let skippedKey = "selfUpdate.skipped"
+
+    /// At launch: ask the source quietly and raise the alert when SelfUpdate.shouldPrompt says so.
+    func launchCheck() async {
+        guard SelfUpdateLive.configuredSource != nil else { return }
+        let d = UserDefaults.standard
+        let last = d.object(forKey: Self.lastPromptKey) as? Date
+        // Nothing to do inside a day of the last alert: don't even ask the server.
+        if let last, Date().timeIntervalSince(last) < 86_400 { return }
+        await refresh(force: true)
+        guard case .available(let o) = state,
+              SelfUpdate.shouldPrompt(o, running: running, skipped: d.string(forKey: Self.skippedKey), lastPrompt: last, now: Date())
+        else { return }
+        d.set(Date(), forKey: Self.lastPromptKey)
+        prompt = o
+    }
+
+    func skip(_ offer: SelfUpdate.Offer) {
+        if let v = offer.version { UserDefaults.standard.set(v.description, forKey: Self.skippedKey) }
+        prompt = nil
+    }
 
     var running: SelfUpdate.Version { SelfUpdateLive.runningVersion }
 
@@ -131,6 +156,24 @@ extension AppModel {
                                      iconURL: nil, iconPNG: SelfUpdateLive.iconPNG, sourceName: nil, downloadURL: nil,
                                      options: options, isSelfUpdate: true)
         return .ready(request)
+    }
+
+    func launchSelfUpdateCheck() async {
+        guard !showOnboarding, !showInstallSheet, session == nil,
+              UserDefaults.standard.string(forKey: "FSLens") == nil,
+              !UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto") else { return }
+        await selfUpdate.launchCheck()
+    }
+
+    /// The launch alert's Update: the same path as the Settings row.
+    func startPromptedSelfUpdate() {
+        selfUpdate.prompt = nil
+        switch prepareSelfUpdate() {
+        case .ready(let request): start(request)
+        case .blocked(let problem): importError = problem.title + ". " + problem.reason
+        case .noCertificate: showCertificateSheet = true
+        case .nothing: break
+        }
     }
 
     #if DEBUG

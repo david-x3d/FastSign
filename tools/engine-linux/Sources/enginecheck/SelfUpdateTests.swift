@@ -201,6 +201,25 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
     t.check(SelfUpdate.parseFeed(plain, feedURL: feed, allowHTTP: true)?.sha256 == nil, "E11 feed: http for a local test, a bad hash dropped")
     t.check(SelfUpdate.parseFeed(Data(#"{"url":"https://x/F.ipa"}"#.utf8), feedURL: feed) == nil, "E11 feed: no version, no offer")
     t.check(SelfUpdate.parseFeed(Data("not json".utf8), feedURL: feed) == nil, "E11 feed: junk, no offer")
+    let noted = SelfUpdate.parseFeed(Data(#"{"version":"1.3","url":"F.ipa","notes":"  Faster signing.  "}"#.utf8), feedURL: feed)
+    t.check(noted?.notes == "Faster signing." && offer?.notes == nil, "E11 feed: notes trimmed, absent is nil")
+
+    do {
+    // The launch alert: newer, not skipped, at most once a day.
+    let pNow = Date(timeIntervalSince1970: 2_000_000_000)
+    let run = V(short: "1.2", build: "7")
+    let newer = SelfUpdate.Offer(version: V(short: "1.3", build: "9"), location: .remote(feed), sizeBytes: nil, sha256: nil)
+    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, lastPrompt: nil, now: pNow), "E11 prompt: newer version asks")
+    t.check(!SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.3 (9)", lastPrompt: nil, now: pNow), "E11 prompt: skipped version stays quiet")
+    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.2 (8)", lastPrompt: nil, now: pNow), "E11 prompt: a later version than the skipped one asks")
+    t.check(!SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, lastPrompt: pNow.addingTimeInterval(-3600), now: pNow), "E11 prompt: Later waits a day")
+    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, lastPrompt: pNow.addingTimeInterval(-90_000), now: pNow), "E11 prompt: asks again after a day")
+    var sameV = newer; sameV.version = run
+    t.check(!SelfUpdate.shouldPrompt(sameV, running: run, skipped: nil, lastPrompt: nil, now: pNow), "E11 prompt: same version never asks")
+    var bare = newer; bare.version = nil
+    t.check(!SelfUpdate.shouldPrompt(bare, running: run, skipped: nil, lastPrompt: nil, now: pNow), "E11 prompt: a bare IPA link never asks")
+
+    }
 
     let home = work.appendingPathComponent("e11/home").path
     try FileManager.default.createDirectory(atPath: home + "/Documents", withIntermediateDirectories: true)

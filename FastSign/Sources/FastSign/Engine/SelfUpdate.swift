@@ -352,6 +352,17 @@ enum SelfUpdate {
         var location: Location
         var sizeBytes: Int64?
         var sha256: String?
+        /// A line or two about what's new, from the feed's "notes".
+        var notes: String? = nil
+    }
+
+    /// The launch check's alert ("FastSign 1.3 is available"): only for a real, newer version the user hasn't
+    /// skipped, and at most once a day (Later waits a day; Skip This Version waits for the next one).
+    static func shouldPrompt(_ offer: Offer, running: Version, skipped: String?, lastPrompt: Date?, now: Date) -> Bool {
+        guard let v = offer.version, order(v, against: running) == .newer else { return false }
+        if let skipped, skipped == v.description { return false }
+        if let lastPrompt, now.timeIntervalSince(lastPrompt) < 86_400 { return false }
+        return true
     }
 
     enum Location: Equatable, Sendable {
@@ -366,7 +377,8 @@ enum SelfUpdate {
         case file(URL)
     }
 
-    /// The feed's JSON: {"version": "1.2", "build": "7", "url": "FastSign-1.2.ipa", "size": 123, "sha256": "…"}.
+    /// The feed's JSON: {"version": "1.2", "build": "7", "url": "FastSign-1.2.ipa", "size": 123, "sha256": "…",
+    /// "notes": "What's new, a line or two"}.
     /// `url` may be relative to the feed. https only (http only for a local network test feed, `allowHTTP`).
     static func parseFeed(_ data: Data, feedURL: URL, allowHTTP: Bool = false) -> Offer? {
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -377,7 +389,9 @@ enum SelfUpdate {
         let size = (o["size"] as? Int).map(Int64.init) ?? (o["size"] as? Int64)
         let sha = (o["sha256"] as? String)?.lowercased()
         let validSHA = sha.flatMap { $0.count == 64 && $0.allSatisfy(\.isHexDigit) ? $0 : nil }
-        return Offer(version: Version(short: short, build: build), location: .remote(url), sizeBytes: size, sha256: validSHA)
+        let notes = (o["notes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Offer(version: Version(short: short, build: build), location: .remote(url), sizeBytes: size, sha256: validSHA,
+                     notes: notes?.isEmpty == false ? String(notes!.prefix(400)) : nil)
     }
 
     /// The DEBUG `-FSSelfUpdate` value: an http(s) link to an IPA or a .json feed, a file URL, or a path relative to

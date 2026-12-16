@@ -62,8 +62,8 @@ enum SelfUpdateLive {
 
     // MARK: Where updates come from
 
-    /// Info.plist key for a release build's feed (https JSON, see SelfUpdate.parseFeed). Not set yet: hosting
-    /// isn't decided. DEBUG builds also take `-FSSelfUpdate <link, feed, file URL or Documents/…>`.
+    /// Info.plist key for the feed (https JSON, see SelfUpdate.parseFeed): https://fastsign.dev/ios/latest.json,
+    /// DEBUG builds also take `-FSSelfUpdate <link, feed, file URL or Documents/…>`.
     static let feedInfoKey = "FSSelfUpdateFeedURL"
 
     static var configuredSource: SelfUpdate.Source? {

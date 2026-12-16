@@ -44,6 +44,7 @@ struct SettingsSheet: View {
                 if model.selfUpdate.state != .unconfigured { updateSection }
                 Section {
                     NavigationLink("About FastSign") { AboutView() }
+                    NavigationLink("Acknowledgements") { AcknowledgementsView() }
                 }
             }
             .listSectionSpacing(Theme.groupGap)

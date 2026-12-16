@@ -66,7 +66,9 @@ struct BrowseView: View {
                 BrowseSkeleton()
             }
         } else {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // A plain VStack: the page is short and fixed, and a LazyVStack re-measures the rows above as you scroll
+            // back up, which made the top snap into place.
+            VStack(alignment: .leading, spacing: 0) {
                 if !c.picks.isEmpty {
                     picks
                         .padding(.bottom, Theme.groupGap)

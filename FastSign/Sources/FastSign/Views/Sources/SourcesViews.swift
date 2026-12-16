@@ -257,7 +257,7 @@ struct SourceAppsView: View {
                             row(upload, last: i == apps.count - 1)
                         }
                     }
-                    .quietCard(margin: layout.margin)
+                    .rowCard(margin: layout.margin)
                 }
                 if !skipped.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {

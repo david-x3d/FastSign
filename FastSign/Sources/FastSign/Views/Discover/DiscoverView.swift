@@ -157,7 +157,7 @@ struct DiscoverView: View {
                     }
                 }
             }
-            .quietCard(margin: margin)
+            .rowCard(margin: margin)
             .padding(.bottom, Theme.groupGap)
         }
     }
@@ -174,7 +174,7 @@ struct DiscoverView: View {
                     latestRow(build, last: i == min(latest.count, 10) - 1)
                 }
             }
-            .quietCard(margin: margin)
+            .rowCard(margin: margin)
         }
     }
 
@@ -273,6 +273,12 @@ extension View {
         padding(.horizontal, Theme.margin)
             .cardBackground(Theme.quietCard)
             .padding(.horizontal, margin)
+    }
+
+    /// A list of 64 pt rows in the quiet card. Rows leave 8 pt above and below their 48 pt icons; 8 more each end
+    /// puts the first and last icons 16 pt from the card's edge, the same as from its side.
+    func rowCard(margin: CGFloat) -> some View {
+        padding(.vertical, 8).quietCard(margin: margin)
     }
 }
 

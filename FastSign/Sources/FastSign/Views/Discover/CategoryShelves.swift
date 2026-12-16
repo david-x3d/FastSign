@@ -31,7 +31,7 @@ private struct ShelfCover: View {
 
     var body: some View {
         let mood = MoodStore.shared.mood(shelf.id)
-        let loading = !model.catalogue.groupsComplete   // see ThumbIndex.cover
+        let loading = !model.catalogue.shelvesReady   // see ThumbIndex.cover
         VStack(alignment: .leading, spacing: 0) {
             NavigationLink(value: CategoryRoute(slug: shelf.id)) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {

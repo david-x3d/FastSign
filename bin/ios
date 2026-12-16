@@ -2,6 +2,9 @@
 # Run a command with the iOS toolkit (ios-toolkit image, tools at /opt/ios), repo mounted at /work.
 # usage: bin/ios 'app-build FastSign -o build/FastSign.ipa'
 repo=$(cd "$(dirname "$0")/.." && pwd)
-echo | exec timeout ${IOS_TIMEOUT:-900} docker run -i --rm -u 1000:1000 -e HOME=/tmp --memory 6g \
+# Release app builds strip resources with /usr/bin/strip (GNU in this image, can't read Mach-O): use a no-op.
+strip=
+case "$*" in *app-build*--release*) strip="-v $repo/scripts/strip-noop:/usr/bin/strip:ro" ;; esac
+echo | exec timeout ${IOS_TIMEOUT:-900} docker run -i --rm -u 1000:1000 -e HOME=/tmp --memory 6g $strip \
   -v /opt/ios-toolkit:/opt/ios:ro -v "$repo":/work -w /work ios-toolkit \
   bash -c 'export PATH=/opt/ios/bin:$PATH; . /opt/ios/bin/ios-env; '"$*"

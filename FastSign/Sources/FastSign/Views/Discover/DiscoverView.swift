@@ -9,12 +9,14 @@ struct DiscoverView: View {
     @AppStorage("browse.category") private var category = "social"
     /// Which half the title shows, remembered the same way, so someone who lives in their sources lands on them.
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
+    @State private var pull = PullState()
 
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.browsePath) {
             ScrollViewReader { proxy in
                 ScrollView {
+                    Color.clear.frame(height: pull.gap)
                     PageHeader(title: "Discover", side: $side)
                         .id("top")
                     // Both halves in one ZStack so the slide overlaps them instead of stacking them for a moment.
@@ -29,6 +31,7 @@ struct DiscoverView: View {
                         }
                     }
                 }
+                .pullToRefresh($pull) { await model.catalogue.pullToRefresh() }
                 .onChange(of: side) { _, _ in proxy.scrollTo("top", anchor: .top) }
             }
             .sensoryFeedback(.selection, trigger: side)
@@ -63,7 +66,7 @@ struct DiscoverView: View {
                 model.browsePath.append(AppRoute(groupKey: id.lowercased()))
             }
             #if DEBUG
-            .task { await lens() }
+            .task { LaunchTiming.mark("discover appeared"); await lens() }
             #endif
         }
     }
@@ -226,9 +229,18 @@ struct DiscoverView: View {
 
     #if DEBUG
     /// DEBUG lens: `-FSLens browse-<slug>` shows that category on Discover; `browse-page-<slug>` opens its page;
-    /// `browse-end-<slug>` opens the page scrolled to Up next.
+    /// `browse-end-<slug>` opens the page scrolled to Up next. `app-page -FSLensApp <bundle ID>` opens that app's page.
     private func lens() async {
-        guard let lens = UserDefaults.standard.string(forKey: "FSLens"), lens.hasPrefix("browse-") else { return }
+        guard let lens = UserDefaults.standard.string(forKey: "FSLens") else { return }
+        if lens == "app-page", let id = UserDefaults.standard.string(forKey: "FSLensApp") {
+            model.showOnboarding = false
+            for _ in 0..<300 where !model.catalogue.groupsComplete { try? await Task.sleep(for: .milliseconds(100)) }
+            if let group = model.catalogue.group(for: id) {
+                model.browsePath.append(AppRoute(groupKey: group.id, buildID: group.rowBuild.id))
+            }
+            return
+        }
+        guard lens.hasPrefix("browse-") else { return }
         model.showOnboarding = false
         var rest = String(lens.dropFirst("browse-".count))
         var push = false

@@ -210,9 +210,9 @@ struct ThumbIndex: View {
     // MARK: Cover
 
     private func cover(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
-        // groupsComplete, not fullyLoaded: the cached catalogue counts as loaded a moment before it is grouped, and
-        // until then the shelves are built from the few apps the feed index names (wrong counts, wrong apps).
-        let loading = !model.catalogue.groupsComplete
+        // shelvesReady, not fullyLoaded: until the snapshot or the whole catalogue is grouped, the shelves are built
+        // from the few apps the feed index names (wrong counts, wrong apps).
+        let loading = !model.catalogue.shelvesReady
         return VStack(alignment: .leading, spacing: 0) {
             titleRow(shelf, all: all)
                 .padding(.top, 14)
@@ -280,7 +280,7 @@ struct ThumbIndex: View {
                 .font(.body)
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(shelf.count)))
-                .redacted(reason: model.catalogue.groupsComplete ? [] : .placeholder)
+                .redacted(reason: model.catalogue.shelvesReady ? [] : .placeholder)
             Image(systemName: "chevron.forward").font(.system(.footnote, weight: .semibold))
         }
         .foregroundStyle(Color.white.opacity(0.62))

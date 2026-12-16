@@ -1,11 +1,12 @@
 #!/bin/sh
-# Build, sign with the local test cert, install over Wi-Fi and launch. Usage: bin/ship [--no-build] [--no-launch]
+# Build, sign with the local test cert, install over Wi-Fi and launch. Usage: bin/ship [--no-build] [--no-launch] [--release]
+# --release installs the optimised build users get (no -FSLens screens).
 # --no-launch installs without bringing FastSign to the front (the phone is in use).
 set -eu
 . "$(dirname "$0")/lib.sh"; cd "$repo"
-build=1 launch=1
-for a in "$@"; do case $a in --no-build) build=0;; --no-launch) launch=0;; esac; done
-[ $build = 0 ] || IOS_TIMEOUT=900 bin/build >/dev/null
+build=1 launch=1 conf=
+for a in "$@"; do case $a in --no-build) build=0;; --no-launch) launch=0;; --release) conf=--release;; esac; done
+[ $build = 0 ] || IOS_TIMEOUT=900 bin/build $conf >/dev/null
 bid=$(test_bundle_id)
 # BGContinuedProcessingTask identifiers must start with the running bundle ID (iOS refuses to register
 # dev.fastsign.app.install.* under another ID), so they follow the re-sign. zsign -b only changes CFBundleIdentifier.

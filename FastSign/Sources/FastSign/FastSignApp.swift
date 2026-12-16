@@ -8,6 +8,7 @@ struct FastSignApp: App {
     @State private var model: AppModel
 
     init() {
+        LaunchTiming.begin()
         Mono.registerFonts()
         _model = State(initialValue: AppModel())
     }
@@ -18,6 +19,8 @@ struct FastSignApp: App {
                 .environment(model)
                 .preferredColorScheme(model.prefs.appearance.scheme)
                 .tint(.primary)
+                // No scroll bars anywhere: every page is short enough to read at a glance, and the bar is noise.
+                .scrollIndicators(.hidden)
                 .onOpenURL { url in model.handle(url: url) }
                 .onContinueUserActivity(CSSearchableItemActionType) { model.openFromSpotlight($0) }
         }

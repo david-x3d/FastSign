@@ -45,6 +45,9 @@ final class CatalogueStore {
     /// `groups` are built from the complete catalogue. Grouping runs off the main actor, so this follows
     /// `fullyLoaded` by a moment; until then groups may hold only the index's builds.
     private(set) var groupsComplete = false
+    /// The category shelves and their covers are real: from the whole catalogue, or from the last launch's
+    /// snapshot while the cached catalogue is still decoding (about a second).
+    private(set) var shelvesReady = false
     /// User-added AltStore sources (CatalogueStore+Sources.swift), in the order they were added.
     var sources: [SourceRecord] = []
     /// Apps each source lists that FastSign left out, by SourceRecord.id.
@@ -72,6 +75,11 @@ final class CatalogueStore {
     @ObservationIgnored private var feedTrending: [TrendingItem]?
     @ObservationIgnored private var inFlight = false
     @ObservationIgnored private var searchIndex = SearchIndex()
+    /// The last launch's first screen, until the whole catalogue is grouped (DiscoverSnapshot).
+    @ObservationIgnored private var snapshot: DiscoverSnapshot?
+
+    /// Reading the snapshot starts with the app, alongside everything else load() does first.
+    @ObservationIgnored private var snapshotRead: Task<DiscoverSnapshot?, Never>? = Task { await DiscoverSnapshot.restore() }
 
     init() {
         sources = Disk.load([SourceRecord].self, "sources.json") ?? []
@@ -131,11 +139,21 @@ final class CatalogueStore {
         inFlight = true
         defer { inFlight = false }
         if !hasBrowse { phase = .loading }
+        LaunchTiming.mark("load")
+        if let read = snapshotRead {
+            snapshotRead = nil
+            if !fullyLoaded, let saved = await read.value {
+                snapshot = saved
+                LaunchTiming.mark("snapshot \(saved.builds.count)")
+                regroup()
+            }
+        }
         await restoreSources()   // the last good copy of every user source paints before any request
 
         if let feed {
             // Cache first: the last good index and catalogue paint before any request.
             if feedIndex == nil {
+                LaunchTiming.mark("restore")
                 await feed.restore { event in await self.handle(event) }
             }
             do {
@@ -158,6 +176,49 @@ final class CatalogueStore {
         await loadPublic(force: force)
     }
 
+    enum RefreshResult: Equatable {
+        case upToDate
+        case added(Int)       // builds that weren't in the catalogue before
+        case failed
+    }
+
+    /// Pull to refresh: the feed and every source, checked now (no throttle, every source whatever its age).
+    /// It takes at least half a second, so the spinner reads as a check rather than a flicker.
+    func pullToRefresh() async -> RefreshResult {
+        let started = ContinuousClock.now
+        for _ in 0..<100 where inFlight { try? await Task.sleep(for: .milliseconds(100)) }
+        let before = allBuildIDs()
+        var failed = false
+        async let sourcesDone: Void = refreshSources(force: true)
+        if usingFeed, let feed, !inFlight {
+            inFlight = true
+            do {
+                try await feed.refresh(force: true) { event in await self.handle(event) }
+                feedNotice = nil
+            } catch {
+                feedNotice = error.notice
+                failed = true
+            }
+            inFlight = false
+        } else if !usingFeed {
+            await load(force: true)
+            if case .failed = phase { failed = true }
+        }
+        await sourcesDone
+        let after = allBuildIDs()
+        let added = await Task.detached(priority: .userInitiated) { after.subtracting(before).count }.value
+        let spent = ContinuousClock.now - started
+        if spent < .milliseconds(500) { try? await Task.sleep(for: .milliseconds(500) - spent) }
+        if added > 0 { return .added(added) }
+        return failed ? .failed : .upToDate
+    }
+
+    private func allBuildIDs() -> Set<String> {
+        var ids = Set(fastSignBuilds.lazy.map(\.id))
+        for list in sourceBuilds.values { ids.formUnion(list.lazy.map(\.id)) }
+        return ids
+    }
+
     /// Foreground check: cheap (If-None-Match, throttled in FeedClient), and only when the feed is in use.
     func revalidate() async {
         Task { await refreshSources(olderThan: SourceRules.staleAfter) }
@@ -175,6 +236,7 @@ final class CatalogueStore {
     private func handle(_ event: FeedClient.Event) {
         switch event {
         case .index(let index):
+            LaunchTiming.mark("index")
             feedIndex = index
             usingFeed = true
             home = nil
@@ -190,6 +252,7 @@ final class CatalogueStore {
             if phase != .ready { phase = .ready }
             regroup()
         case .builds(let builds, let complete):
+            LaunchTiming.mark("builds \(builds.count) complete=\(complete)")
             fastSignBuilds = builds
             // Streaming sends many of these: only notify observers when the flag really changes.
             let full = complete && !builds.isEmpty
@@ -274,22 +337,30 @@ final class CatalogueStore {
                 // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
                 let input = RegroupInput(complete: fullyLoaded, picks: picks, latest: latest, fastSign: fastSignBuilds,
                                          sources: Array(sourceBuilds.values),
+                                         snapshot: fullyLoaded ? nil : snapshot,
+                                         saveSnapshot: fullyLoaded && usingFeed && !sourcesFixture,
                                          trends: home?.trending ?? [], presetTrending: feedTrending,
                                          categoryLabels: usingFeed ? (feedIndex?.categories ?? []) : [])
+                LaunchTiming.mark("regroup start \(input.fastSign.count)")
                 let result = await Task.detached(priority: .userInitiated) { Self.compute(input) }.value
                 publish(result)
+                LaunchTiming.mark("regroup published complete=\(result.complete)")
             } while regroupAgain
             regrouping = false
         }
     }
 
     private func publish(_ result: Computed) {
+        if result.complete { snapshot = nil }
+        if let saved = result.snapshot { Task.detached(priority: .utility) { saved.save() } }
         searchIndex = result.searchIndex
         groups = result.groups
         if buildCount != result.buildCount { buildCount = result.buildCount }
         if trending != result.trending { trending = result.trending }
         if categories != result.categories { categories = result.categories }
         if groupsComplete != result.complete { groupsComplete = result.complete }
+        let ready = result.complete || result.fromSnapshot
+        if shelvesReady != ready { shelvesReady = ready }
     }
 
     private struct RegroupInput: Sendable {
@@ -298,6 +369,8 @@ final class CatalogueStore {
         var latest: [CatalogueBuild]
         var fastSign: [CatalogueBuild]
         var sources: [[CatalogueBuild]]
+        var snapshot: DiscoverSnapshot?
+        var saveSnapshot: Bool
         var trends: [HomeFeed.Trend]
         var presetTrending: [TrendingItem]?
         var categoryLabels: [[String]]
@@ -310,16 +383,25 @@ final class CatalogueStore {
         var trending: [TrendingItem]
         var searchIndex: SearchIndex
         var categories: [CategoryShelf] = []
+        var fromSnapshot = false
+        var snapshot: DiscoverSnapshot?
     }
 
     nonisolated private static func compute(_ input: RegroupInput) -> Computed {
         // Home builds first so picks keep their pick note when deduplicated by download URL.
         var all = input.picks + input.latest + input.fastSign
         for list in input.sources { all += list }
+        // Last launch's builds for the first screen; grouping drops the ones the index also has.
+        if let snapshot = input.snapshot { all += snapshot.builds }
+        LaunchTiming.mark("compute begin \(all.count)")
         let groups = Grouping.groups(all)
+        LaunchTiming.mark("compute grouped \(groups.count)")
         let count = groups.values.reduce(0) { $0 + $1.builds.count }
         let index = SearchIndex.build(groups)
-        let shelves = CategoryShelf.shelves(labels: input.categoryLabels, groups: groups)
+        LaunchTiming.mark("compute indexed")
+        let fromSnapshot = !input.complete && input.snapshot.map { !$0.shelves.isEmpty } == true
+        let shelves = fromSnapshot ? input.snapshot!.shelves : CategoryShelf.shelves(labels: input.categoryLabels, groups: groups)
+        LaunchTiming.mark("compute shelves")
         // Trending names the upload that got the downloads, which can be a version behind (TrendingItem.resolved).
         let trending: [TrendingItem]
         if let presetTrending = input.presetTrending {
@@ -332,8 +414,11 @@ final class CatalogueStore {
                 TrendingItem(rank: position + 1, trend: trend, build: byName[trend.name]).resolved(in: groups)
             }
         }
+        let saved = input.saveSnapshot && !shelves.isEmpty
+            ? DiscoverSnapshot.make(shelves: shelves, groups: groups, picks: input.picks, latest: input.latest, trending: trending)
+            : nil
         return Computed(complete: input.complete, groups: groups, buildCount: count, trending: trending,
-                        searchIndex: index, categories: shelves)
+                        searchIndex: index, categories: shelves, fromSnapshot: fromSnapshot, snapshot: saved)
     }
 }
 

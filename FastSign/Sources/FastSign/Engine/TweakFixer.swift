@@ -6,8 +6,10 @@ import Foundation
 ///      carries are pointed at the bundled copy (@rpath/X.framework/X, @executable_path/x.dylib). Main-app code only.
 ///   3. A main executable without an rpath to Frameworks gets `@executable_path/Frameworks` when a load needs it.
 ///   4. A non-weak jailbreak load with no copy inside the IPA is refused: dyld would kill the app at launch.
-///   5. The original Cydia Substrate (crashes on iOS 26, F#384) is swapped for ElleKit when FastSign ships one,
-///      otherwise the user gets a calm note.
+///      Cydia Substrate is the exception: FastSign ships ElleKit (BSD-3, ElleKit/README.md), which implements its
+///      API, and adds it as Frameworks/CydiaSubstrate.framework with the loads pointed at it.
+///   5. The original Cydia Substrate (crashes on iOS 26, F#384) is swapped for ElleKit, or, without it, the user
+///      gets a calm note.
 /// Edits only ever touch load-command tables (MachOEdit); a header without room is refused, naming the file.
 enum TweakFixer {
     struct Refusal: Error, CustomStringConvertible {
@@ -26,16 +28,43 @@ enum TweakFixer {
     }
 
     static let elleKitInstallName = "@rpath/CydiaSubstrate.framework/CydiaSubstrate"
+    /// Where an added ElleKit goes, relative to the app.
+    static let elleKitFramework = "Frameworks/CydiaSubstrate.framework"
+    static let elleKitBinary = elleKitFramework + "/CydiaSubstrate"
+    static let elleKitNote = "Added ElleKit so its tweak can run."
 
-    /// The ElleKit build FastSign ships, if any (`ElleKit/CydiaSubstrate` in the app bundle). Not shipped yet: the
-    /// swap stays off until it is.
+    /// The ElleKit build FastSign ships (`ElleKit/CydiaSubstrate` in FastSign's resource bundle, pinned by
+    /// scripts/third-party.sh). nil off iOS: tests pass their own.
     static func bundledElleKit() -> URL? {
         #if os(iOS)
-        return Bundle.main.url(forResource: "CydiaSubstrate", withExtension: nil, subdirectory: "ElleKit")
+        return Bundle.module.url(forResource: "CydiaSubstrate", withExtension: nil, subdirectory: "ElleKit")
         #else
         return nil
         #endif
     }
+
+    /// Cydia Substrate under any of its names: CydiaSubstrate.framework/CydiaSubstrate or libsubstrate.dylib.
+    static func isSubstrate(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard let last = parts.last?.lowercased() else { return false }
+        if last.hasPrefix("libsubstrate") { return true }
+        return last == "cydiasubstrate" && parts.count >= 2 && parts[parts.count - 2].lowercased() == "cydiasubstrate.framework"
+    }
+
+    /// The Info.plist an added CydiaSubstrate.framework gets, so zsign signs and seals it as a framework and
+    /// installd accepts it.
+    static var elleKitInfo: [String: Any] { [
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleExecutable": "CydiaSubstrate",
+        "CFBundleIdentifier": "dev.fastsign.CydiaSubstrate",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "CydiaSubstrate",
+        "CFBundlePackageType": "FMWK",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "1",
+        "CFBundleSupportedPlatforms": ["iPhoneOS"],
+        "MinimumOSVersion": "12.0",
+    ] }
 
     // MARK: Paths
 
@@ -150,6 +179,9 @@ enum TweakFixer {
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] } ?? [:]
         let exe = info["CFBundleExecutable"] as? String ?? ""
         var missing: [(loader: String, path: String)] = []
+        /// Cydia Substrate loads nothing in the IPA satisfies; `framesInPath`: an rpath on the way already
+        /// reaches Frameworks/.
+        var substrate: [(loader: String, path: String, weak: Bool, framesInPath: Bool)] = []
         var needRpath = false
         let realApp = app.resolvingSymlinksInPath().path
         func canonical(_ rel: String) -> String? {
@@ -188,11 +220,15 @@ enum TweakFixer {
                         // dyld also takes an image already loaded under that install name.
                         if hit == nil { hit = mainScope.first { files[$0]?.primary?.installName == path } }
                     } else if path.hasPrefix("/") {
-                        if jailbreakPath(path) != nil, !weak { missing.append((rel, path)) }
+                        if let jb = jailbreakPath(path) {
+                            if isSubstrate(jb), isMainScope(rel) { substrate.append((rel, path, weak, stack.contains("Frameworks"))) }
+                            else if !weak { missing.append((rel, path)) }
+                        }
                         continue
                     }
                     if let hit { walk(hit, stack) }
                     else if path.hasPrefix("@rpath/libswift") { continue }   // the OS's Swift runtime (/usr/lib/swift)
+                    else if isSubstrate(path), isMainScope(rel) { substrate.append((rel, path, weak, stack.contains("Frameworks"))) }
                     else if !weak { report.log.append("Tweak check: \(rel) loads \(path), which FastSign can't find in the app.") }
                 }
             }
@@ -202,6 +238,9 @@ enum TweakFixer {
                 report.log.append("Tweak fix: added the rpath @executable_path/Frameworks to \(exe).")
             }
         }
+        // ElleKit stands in for a missing Cydia Substrate; without it a non-weak load is refused like any other.
+        let elleKitFile = elleKit.flatMap { MachOEdit.read($0) }
+        if elleKitFile == nil { missing += substrate.filter { !$0.weak }.map { ($0.loader, $0.path) } }
         if let first = missing.first {
             let lib = ((first.path as NSString).lastPathComponent as NSString).deletingPathExtension
             let loader = ((first.loader as NSString).lastPathComponent as NSString).deletingPathExtension
@@ -212,6 +251,29 @@ enum TweakFixer {
                           detail: missing.map { "\($0.loader) -> \($0.path)" }.joined(separator: "; "))
         }
 
+        // 4b. Cydia Substrate loads nothing in the IPA satisfies point at Frameworks/CydiaSubstrate.framework, where
+        // ElleKit goes (written below, once nothing else can refuse). All in memory until then.
+        var addElleKit = false
+        if !substrate.isEmpty, var f = elleKitFile {
+            if files[elleKitBinary] == nil {
+                // Its header must take the @rpath name; checked now so a refusal still leaves the app untouched.
+                do { try MachOEdit.setInstallName(&f, to: elleKitInstallName) } catch {
+                    throw Refusal(title: "Couldn't prepare the app", reason: "FastSign's copy of ElleKit couldn't be prepared for this app.",
+                                  action: "Choose another file", detail: "ElleKit: \(error)")
+                }
+                addElleKit = true
+            }
+            var seen = Set<String>()
+            for (loader, path, _, _) in substrate where path != elleKitInstallName && seen.insert(loader + "\n" + path).inserted {
+                do { try MachOEdit.rewriteLoad(&files[loader]!, from: path, to: elleKitInstallName) } catch { throw refuseRoom(loader, error) }
+                report.log.append("Tweak fix: \(loader) loads \(path); pointed it at \(elleKitInstallName).")
+            }
+            if substrate.contains(where: { !$0.framesInPath }), files[exe]?.primary?.rpaths.contains("@executable_path/Frameworks") == false {
+                do { try MachOEdit.addRpath(&files[exe]!, "@executable_path/Frameworks") } catch { throw refuseRoom(exe, error) }
+                report.log.append("Tweak fix: added the rpath @executable_path/Frameworks to \(exe).")
+            }
+        }
+
         // 5. The original Cydia Substrate or Substitute (absolute install name; ElleKit's is @rpath), when loaded.
         let legacy = mainScope.filter { rel in
             guard visited.contains(rel), let id = files[rel]?.primary?.installName else { return false }
@@ -219,16 +281,13 @@ enum TweakFixer {
             return id.hasPrefix("/") && (n == "cydiasubstrate" || n.hasPrefix("libsubstrate") || n.hasPrefix("libsubstitute"))
         }
         var swapped: [String] = []
-        if let elleKit, MachOEdit.read(elleKit) != nil {
-            for rel in legacy where rel.hasSuffix("CydiaSubstrate.framework/CydiaSubstrate") {
+        if let elleKit, elleKitFile != nil {
+            // The framework keeps ElleKit's @rpath name; a libsubstrate.dylib copy is named by where it sits.
+            for rel in legacy where isSubstrate(rel) {
                 let url = app.appendingPathComponent(rel)
+                let name = rel.hasSuffix("CydiaSubstrate.framework/CydiaSubstrate") ? elleKitInstallName : reference(rel)
                 do {
-                    let tmp = url.deletingLastPathComponent().appendingPathComponent(".ellekit-\(UUID().uuidString)")
-                    try FileManager.default.copyItem(at: elleKit, to: tmp)
-                    guard var f = MachOEdit.read(tmp) else { throw MachOEdit.Failure(reason: "the ElleKit copy can't be read") }
-                    try MachOEdit.setInstallName(&f, to: elleKitInstallName)
-                    try MachOEdit.write(f, to: tmp)
-                    _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+                    try placeElleKit(elleKit, at: url, installName: name)
                     files[rel] = MachOEdit.read(url)
                     swapped.append(rel)
                     report.log.append("Tweak fix: replaced the original Cydia Substrate at \(rel) with ElleKit (iOS 26).")
@@ -245,6 +304,25 @@ enum TweakFixer {
             report.notes.append("This app bundles an old version of \(what), which closes the app on launch on iOS 26 and later. If that happens, look for a version of the tweak made with ElleKit.")
         }
 
+        // 4b, written: ElleKit as Frameworks/CydiaSubstrate.framework, with an Info.plist so zsign signs and seals it.
+        if addElleKit, let elleKit {
+            let fw = app.appendingPathComponent(elleKitFramework, isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: fw, withIntermediateDirectories: true)
+                try placeElleKit(elleKit, at: app.appendingPathComponent(elleKitBinary), installName: elleKitInstallName)
+                let plist = fw.appendingPathComponent("Info.plist")
+                let old = (try? Data(contentsOf: plist)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+                if old?["CFBundleExecutable"] as? String != "CydiaSubstrate" || (old?["CFBundleIdentifier"] as? String ?? "").isEmpty {
+                    try PropertyListSerialization.data(fromPropertyList: elleKitInfo, format: .xml, options: 0).write(to: plist, options: .atomic)
+                }
+            } catch {
+                throw Refusal(title: "Couldn't prepare the app", reason: "Adding ElleKit failed. Your storage may be full.",
+                              action: "Free up space", detail: "\(elleKitBinary): \(error)")
+            }
+            report.log.append("Tweak fix: added ElleKit as \(elleKitBinary) for " + Set(substrate.map(\.loader)).sorted().joined(separator: ", ") + ".")
+            report.notes.append(elleKitNote)
+        }
+
         // Write every changed header.
         for rel in rels where !swapped.contains(rel) {
             guard let f = files[rel], f.dirty else { continue }
@@ -255,6 +333,19 @@ enum TweakFixer {
             report.changed.append(rel)
         }
         report.changed += swapped
+        if addElleKit { report.changed.append(elleKitBinary) }
         return report
+    }
+
+    /// A copy of ElleKit at `url` (replacing what's there) with `installName`, through a temporary file beside it.
+    static func placeElleKit(_ elleKit: URL, at url: URL, installName: String) throws {
+        let fm = FileManager.default
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".ellekit-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try fm.copyItem(at: elleKit, to: tmp)
+        guard var f = MachOEdit.read(tmp) else { throw MachOEdit.Failure(reason: "the ElleKit copy can't be read") }
+        try MachOEdit.setInstallName(&f, to: installName)
+        try MachOEdit.write(f, to: tmp)
+        if (try? fm.attributesOfItem(atPath: url.path)) != nil { _ = try fm.replaceItemAt(url, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: url) }
     }
 }

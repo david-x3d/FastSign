@@ -21,7 +21,8 @@ struct SpacePlan: Equatable, Sendable {
     static let block: Int64 = 4096
 
     var installd: Int64 { unpacked }
-    /// 1% of U plus 50 MB, and the largest Mach-O for zsign's transient copy.
+    /// 1% of U plus 50 MB, and the largest Mach-O for zsign's transient copy. The 50 MB also covers ElleKit (0.8 MB),
+    /// which TweakFixer adds to tweaks that need Cydia Substrate after this plan is made.
     var headroom: Int64 { largestMachO + unpacked / 100 + Self.fixedHeadroom }
 
     /// Bytes on disk at each stage, before headroom.

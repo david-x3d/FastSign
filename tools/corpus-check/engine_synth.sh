@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The synthetic cases FastSign handles in Swift around zsign (TweakFixer B7, BundleHygiene B13/B14, B17 names, D8 refusals)
 # through the app's real pipeline (engine_run.sh) and then verify.py on what it produced.
+# Every case runs with FastSign's bundled ElleKit (--ellekit), as the app does.
 # Prints PASS/FAIL per case; exit 1 if any fails.
 #   python3 -I tools/corpus-check/gen_synthetic.py build/synthetic
 #   bin/ios 'cd /work/tools/engine-linux && swift build -c release --scratch-path /work/.ios-cache/engine-linux'
@@ -11,7 +12,9 @@ OUT=$ROOT/build/corpus-check/engine-synth; mkdir -p "$OUT"
 # case | what the pipeline log must say (grep -E) | verify.py must show none of these (grep -E), or REFUSED
 CASES=(
   "tweak_jb_path|^OK .*|^log: Tweak fix: Tweak.dylib loads /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate; pointed it at the bundled Frameworks/CydiaSubstrate.framework/CydiaSubstrate|jailbreak-only|unresolved"
-  "tweak_missing_substrate|-|^FAILED: This app needs a jailbreak: Tweak needs CydiaSubstrate, which only exists on jailbroken devices|REFUSED"
+  "tweak_missing_substrate|^OK .*|^log: Tweak fix: added ElleKit as Frameworks/CydiaSubstrate.framework/CydiaSubstrate for Tweak.dylib|jailbreak-only|unresolved"
+  "tweak_missing_jblib|-|^FAILED: This app needs a jailbreak: Tweak needs librocketbootstrap, which only exists on jailbroken devices|REFUSED"
+  "tweak_old_substrate|^OK .*|^log: Tweak fix: replaced the original Cydia Substrate at Frameworks/CydiaSubstrate.framework/CydiaSubstrate with ElleKit|jailbreak-only|unresolved"
   "tweak_arm64e_old|^OK .*|^log: Tweak fix: marked the arm64e slice of Tweak.dylib as current ABI|arm64e.old"
   "tweak_no_rpath|^OK .*|^log: Tweak fix: added the rpath @executable_path/Frameworks to Syn|unresolved"
   "empty_exec|^OK .*|^log: Removed Frameworks/Script.framework: .*\$|^FAIL"
@@ -25,7 +28,8 @@ CASES=(
 bad=0
 for row in "${CASES[@]}"; do
   IFS='|' read -r n first want avoid1 avoid2 <<< "$row"
-  KEEP_WORK=1 IPA_DIR=build/synthetic "$ROOT/tools/corpus-check/engine_run.sh" "$n" > /dev/null 2>&1
+  KEEP_WORK=1 IPA_DIR=build/synthetic ENGINE_ARGS="--tamper --ellekit /work/FastSign/Sources/FastSign/ElleKit/CydiaSubstrate" \
+    "$ROOT/tools/corpus-check/engine_run.sh" "$n" > /dev/null 2>&1
   log=$ROOT/build/corpus-check/engine/$n.log
   ok=1; why=""
   grep -qE "$want" "$log" || { ok=0; why="pipeline log lacks: $want"; }

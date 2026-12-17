@@ -1,10 +1,11 @@
 import SwiftUI
+import UIKit
 
 /// Discover's pull to refresh. iOS 26 hangs the system refresh control off the navigation bar, which Discover hides,
 /// so its spinner never shows. Pull from the top and a ring draws in the gap; let go past the line and the page
-/// settles a little open, with the ring spinning in the gap while FastSign checks, then saying what it found before
-/// the page closes. A pull only counts when the touch began with the page at its top, so the bounce after a fling
-/// never refreshes.
+/// settles a little open, with the ring spinning in the gap while FastSign checks, then stretching into a pill that
+/// says what it found before the page closes. A pull only counts when the touch began with the page at its top, so
+/// the bounce after a fling never refreshes.
 @MainActor
 @Observable
 final class PullState {
@@ -26,6 +27,7 @@ final class PullState {
     var stage: Stage = .idle
     /// Extra room at the top of the page while a check runs.
     var hold: CGFloat = 0
+    @ObservationIgnored let frames = FrameTicker()
 
     var progress: CGFloat { min(max(gap / Self.threshold, 0), 1) }
     var armed: Bool { dragging && fromTop && gap >= Self.threshold }
@@ -83,7 +85,7 @@ private struct PullToRefresh: ViewModifier {
         guard state.stage == .idle else { return }
         // Not animated: a bigger inset doesn't move the page, it only gives iOS's bounce a new place to settle.
         state.hold = PullState.held
-        state.stage = .refreshing
+        withAnimation(.easeOut(duration: 0.2)) { state.stage = .refreshing }
         Task { await run() }
     }
 
@@ -91,7 +93,7 @@ private struct PullToRefresh: ViewModifier {
         let result = await action()
         if slow { try? await Task.sleep(for: .seconds(6)) }
         let note = RefreshNote(result: result)
-        withAnimation(Theme.snappy) { state.stage = .done(note) }
+        withAnimation(.spring(duration: 0.5, bounce: 0.22)) { state.stage = .done(note) }
         try? await Task.sleep(for: .seconds(slow ? 8 : result == .failed ? 2.2 : 1.2))
         guard state.stage == .done(note) else { return }
         await close()
@@ -99,22 +101,30 @@ private struct PullToRefresh: ViewModifier {
         state.stage = .idle
     }
 
-    /// Winds the held room away a frame at a time. SwiftUI doesn't animate scroll insets, so removing it in one go
-    /// snaps the page shut; shrinking it brings the page home along an ease-out curve.
+    /// Winds the held room away once per screen refresh. SwiftUI doesn't animate scroll insets, so removing it in
+    /// one go snaps the page shut; shrinking it on the display's own clock brings the page home on an even curve.
     private func close() async {
-        let start = ContinuousClock.now
-        let duration = 0.45
-        while true {
-            let t = min((ContinuousClock.now - start) / .seconds(duration), 1)
-            state.hold = PullState.held * pow(1 - t, 3)
-            if t >= 1 { return }
-            try? await Task.sleep(for: .milliseconds(8))
+        let duration = 0.5
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var start: CFTimeInterval?
+            state.frames.run { now in
+                let began = start ?? now
+                start = began
+                let t = min((now - began) / duration, 1)
+                state.hold = PullState.held * pow(1 - t, 3)
+                // The page sits still against the shrinking room, so the scroll callback goes quiet: keep the
+                // indicator's gap in step here.
+                state.gap = max(0, state.offset + state.hold)
+                if t >= 1 { done.resume(); return false }
+                return true
+            }
         }
     }
 }
 
-/// What sits in the gap a pull opens, centred in it: a ring drawing as you pull (the arrow flipping past the line),
-/// spinning while FastSign checks, then what it found.
+/// What sits in the gap a pull opens, centred in it: one glass pill throughout. A ring drawing as you pull (the arrow
+/// flipping past the line), spinning while FastSign checks, then stretching sideways to say what it found while the
+/// tick draws itself. Keeping one glass view means the change is a size animation; swapping glass views pops.
 private struct PullIndicator: View {
     let state: PullState
 
@@ -125,32 +135,30 @@ private struct PullIndicator: View {
 
     var body: some View {
         let pulling = state.stage == .idle
+        // While the page closes the pill has to be gone before the title reaches it, so it fades over the first
+        // part of the glide rather than tracking the whole gap.
+        let leaving = min(max((state.gap - 38) / 22, 0), 1)
         let opacity = pulling
             ? (state.dragging && state.fromTop ? min(max((state.gap - 16) / 36, 0), 1) : 0)
-            : min(max((state.gap - 12) / 32, 0), 1)
-        Group {
+            : leaving
+        HStack(spacing: 7) {
+            icon.frame(width: 22, height: 22)
             if let note {
-                HStack(spacing: 8) {
-                    Image(systemName: Self.symbol(note.result))
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(note.result == .failed ? Theme.caution : .primary)
-                    Text(Self.text(note.result))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 40)
-                .glassCapsule(interactive: false)
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-            } else {
-                ring
-                    .frame(width: 40, height: 40)
-                    .glassCircle(interactive: false)
-                    .scaleEffect(pulling ? 0.6 + 0.4 * state.progress : 1)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                Text(Self.text(note.result))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .transition(.opacity.animation(.easeOut(duration: 0.3).delay(0.12)))
             }
         }
+        .padding(.leading, 9)
+        .padding(.trailing, note == nil ? 9 : 16)
+        .frame(height: 40)
+        // The glass grows to make room and the text is revealed inside it, never drawn past its edge.
+        .clipShape(.capsule)
+        .glassCapsule(interactive: false)
+        .scaleEffect(pulling ? 0.6 + 0.4 * state.progress : 0.85 + 0.15 * leaving)
+        .blur(radius: pulling ? 0 : 4 * (1 - leaving))
         .opacity(opacity)
         .animation(.easeOut(duration: 0.15), value: state.dragging)
         .offset(y: state.gap / 2 - 20)
@@ -164,20 +172,12 @@ private struct PullIndicator: View {
         }
     }
 
-    @ViewBuilder private var ring: some View {
-        if state.stage == .refreshing {
-            TimelineView(.animation) { context in
-                let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
-                ZStack {
-                    Circle().stroke(.primary.opacity(0.14), lineWidth: 2.25)
-                    Circle()
-                        .trim(from: 0, to: 0.3)
-                        .stroke(.primary, style: StrokeStyle(lineWidth: 2.25, lineCap: .round))
-                        .rotationEffect(.degrees(-90 + turn * 360))
-                }
-                .frame(width: 22, height: 22)
-            }
-        } else {
+    /// The ring, the spinner and the result share one spot and cross-fade there.
+    private var icon: some View {
+        let stage = state.stage
+        let result = note?.result
+        return ZStack {
+            // Pulling: the ring fills, the arrow flips past the line.
             ZStack {
                 Circle().stroke(.primary.opacity(0.14), lineWidth: 2.25)
                 Circle()
@@ -189,7 +189,34 @@ private struct PullIndicator: View {
                     .rotationEffect(.degrees(state.armed ? 180 : 0))
                     .animation(Theme.snappy, value: state.armed)
             }
-            .frame(width: 22, height: 22)
+            .opacity(stage == .idle ? 1 : 0)
+
+            // Checking. Stays in place (paused when idle) so it keeps turning while it fades under the result; a
+            // removed view stops updating and would freeze mid-turn.
+            TimelineView(.animation(minimumInterval: nil, paused: stage == .idle)) { context in
+                let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
+                ZStack {
+                    Circle().stroke(.primary.opacity(0.14), lineWidth: 2.25)
+                    Circle()
+                        .trim(from: 0, to: 0.3)
+                        .stroke(.primary, style: StrokeStyle(lineWidth: 2.25, lineCap: .round))
+                        .rotationEffect(.degrees(-90 + turn * 360))
+                }
+            }
+            .scaleEffect(stage == .refreshing ? 1 : 0.5)
+            .opacity(stage == .refreshing ? 1 : 0)
+
+            // Found: a tick that draws itself, or a symbol for the other outcomes.
+            Tick()
+                .trim(from: 0, to: result == .upToDate ? 1 : 0)
+                .stroke(.primary, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                .animation(.easeOut(duration: 0.35).delay(0.08), value: result == .upToDate)
+            if let result, result != .upToDate {
+                Image(systemName: Self.symbol(result))
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(result == .failed ? Theme.caution : .primary)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
         }
     }
 
@@ -197,7 +224,7 @@ private struct PullIndicator: View {
         switch result {
         case .upToDate: "checkmark"
         case .added: "arrow.down"
-        case .failed: "wifi.exclamationmark"
+        case .failed: "exclamationmark"
         }
     }
 
@@ -207,5 +234,42 @@ private struct PullIndicator: View {
         case .added(let count): count == 1 ? "1 new build" : "\(count.formatted()) new builds"
         case .failed: "Couldn't check for new apps"
         }
+    }
+}
+
+/// A tick drawn as one stroke, so trimming it draws it on.
+private struct Tick: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.2, y: rect.minY + rect.height * 0.53))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.41, y: rect.minY + rect.height * 0.74))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.8, y: rect.minY + rect.height * 0.3))
+        return path
+    }
+}
+
+/// Calls back once per screen refresh with the time that frame will show, until the callback returns false.
+@MainActor
+final class FrameTicker: NSObject {
+    private var link: CADisplayLink?
+    private var tick: ((CFTimeInterval) -> Bool)?
+
+    func run(_ tick: @escaping (CFTimeInterval) -> Bool) {
+        stop()
+        self.tick = tick
+        let link = CADisplayLink(target: self, selector: #selector(step))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        tick = nil
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        if tick?(link.targetTimestamp) == false { stop() }
     }
 }

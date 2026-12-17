@@ -9,8 +9,7 @@ struct DiscoverView: View {
     @AppStorage("browse.category") private var category = "social"
     /// Which half the title shows, remembered the same way, so someone who lives in their sources lands on them.
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
-    /// The last pull to refresh's outcome, for its haptic. A fresh id each time, so two pulls in a row both tap.
-    @State private var refreshed: (id: UUID, failed: Bool)?
+    @State private var pull = PullState()
 
     var body: some View {
         @Bindable var model = model
@@ -31,9 +30,7 @@ struct DiscoverView: View {
                         }
                     }
                 }
-                // iOS's own control, untouched: the same feel as every other app, however the pull goes.
-                .refreshable { refreshed = (UUID(), await model.catalogue.pullToRefresh() == .failed) }
-                .sensoryFeedback(trigger: refreshed?.id) { _, _ in refreshed?.failed == true ? .warning : .success }
+                .pullToRefresh(pull) { await model.catalogue.pullToRefresh() }
                 .onChange(of: side) { _, _ in proxy.scrollTo("top", anchor: .top) }
             }
             .sensoryFeedback(.selection, trigger: side)

@@ -184,17 +184,6 @@ func runInstallTests(_ t: TestRun, work: URL) throws {
         t.check(lines.first == "Most likely: revoked" && lines.last?.contains("deviceNotInProfile") == true, "diagnosis: log keeps the runners-up", "\(lines)")
     }
 
-    // MARK: FastSign's own bundle ID against its profile.
-    do {
-        t.check(SignerSelfCheck.problem(bundleID: "dev.fastsign.app", profileAppID: "TEAM123456.*", teamID: "TEAM123456") == nil,
-                "self check: wildcard profile: fine")
-        t.check(SignerSelfCheck.problem(bundleID: "dev.fastsign.app", profileAppID: "TEAM123456.dev.fastsign.app", teamID: "TEAM123456") == nil,
-                "self check: explicit profile for FastSign's ID: fine")
-        let p = SignerSelfCheck.problem(bundleID: "com.seller.fastsign", profileAppID: "TEAM123456.com.seller.other", teamID: "TEAM123456")
-        t.check(p?.contains("com.seller.other") == true && p?.contains("Open in") == true, "self check: mismatch names the profile's ID and what breaks", p ?? "nil")
-        t.check(SignerSelfCheck.problem(bundleID: "x", profileAppID: nil, teamID: nil) == nil, "self check: no profile (simulator, App Store): nothing to say")
-    }
-
     // MARK: Download failures without codes.
     for code in [404, 403, 429, 503, 418] {
         let c = DownloadCopy.http(code)

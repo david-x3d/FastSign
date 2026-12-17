@@ -160,11 +160,6 @@ final class AppModel {
     /// What the Settings row offers, and what the last self-update came to (said once at launch).
     let selfUpdate = SelfUpdateModel()
 
-    /// FastSign's own bundle ID doesn't match its profile's App ID. Shown once per signing, and in About.
-    let selfCheckProblem: String? = SignerSelfCheck.problem(bundleID: Bundle.main.bundleIdentifier ?? "",
-                                                            profileAppID: ProvisioningProfile.own?.applicationIdentifier,
-                                                            teamID: ProvisioningProfile.own?.teamID)
-    var showSelfCheck = false
 
     init(engine: any SigningEngine = EngineFactory.make()) {
         self.engine = engine
@@ -189,18 +184,10 @@ final class AppModel {
         }
         // The welcome cover is this launch's one presentation. Presented alongside a launch alert, the cover never
         // shows yet stays "up", and every sheet after it (Add Certificate) does nothing until FastSign is reopened.
-        // These notices are about certificates and apps a welcome screen has none of; the self-check waits a launch.
+        // These notices are about certificates and apps a welcome screen has none of.
         if showOnboarding {
             selfUpdate.notice = nil
             interruptedNotice = nil
-        }
-        if let problem = selfCheckProblem, !lens, !showOnboarding {
-            let key = "selfCheck.shown." + (Bundle.main.bundleIdentifier ?? "") + "|" + (ProvisioningProfile.own?.uuid ?? "")
-            if !defaults.bool(forKey: key) {
-                defaults.set(true, forKey: key)
-                showSelfCheck = true
-                FSLog.engine.notice("self-check: \(problem, privacy: .public)")
-            }
         }
         // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
         Notify.opened = { [weak self] in

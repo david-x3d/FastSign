@@ -113,13 +113,6 @@ struct RootView: View {
             } message: {
                 Text(model.selfUpdate.prompt?.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
             }
-            .alert("This copy of FastSign", isPresented: Binding(get: { model.showSelfCheck && model.interruptedNotice == nil
-                                                                    && model.selfUpdate.notice == nil },
-                                                                set: { if !$0 { model.showSelfCheck = false } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(model.selfCheckProblem ?? "")
-            }
             .alert("Couldn't open that", isPresented: Binding(isPresent: $model.importError)) {
                 Button("OK", role: .cancel) {}
             } message: {

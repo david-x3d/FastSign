@@ -100,14 +100,6 @@ struct AboutView: View {
 
     var body: some View {
         List {
-            if let problem = model.selfCheckProblem {
-                // Said once at launch too; kept here so it can be read again.
-                Section {
-                    Text(problem).font(.body).foregroundStyle(.secondary)
-                } header: {
-                    Text("This copy of FastSign")
-                }
-            }
             Section {
                 HStack {
                     Text("Version")

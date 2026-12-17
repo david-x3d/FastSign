@@ -4,7 +4,6 @@ import Foundation
 //   InstallTitle      the name in Apple's prompt is never empty
 //   InstallWatch      when an install has landed, been refused or run out of time
 //   InstallDiagnosis  the most likely reason iOS refused an install, in plain words
-//   SignerSelfCheck   FastSign's own bundle ID against its profile
 //   DownloadCopy      HTTP failures without codes on screen
 
 // MARK: - The install title
@@ -244,20 +243,6 @@ enum InstallDiagnosis {
 
     static func atLeast(_ version: String, _ major: Int, _ minor: Int) -> Bool {
         majorMinor(version).map { $0 >= (major, minor) } ?? false
-    }
-}
-
-// MARK: - FastSign's own identity
-
-enum SignerSelfCheck {
-    /// nil when FastSign's own profile covers its bundle ID (or there's no profile to read). Otherwise one plain
-    /// paragraph: Open in, the share sheet and file pickers key on application-identifier, so they reach the wrong
-    /// app or nothing.
-    static func problem(bundleID: String, profileAppID: String?, teamID: String?) -> String? {
-        guard let appID = profileAppID, let team = teamID, !appID.isEmpty, !team.isEmpty else { return nil }
-        if Entitlements.matches(pattern: appID, value: team + "." + bundleID) { return nil }
-        let pinned = appID.hasPrefix(team + ".") ? String(appID.dropFirst(team.count + 1)) : appID
-        return "This copy of FastSign runs as \(bundleID), but its profile is for \(pinned). Open in, the share sheet and file pickers may not reach FastSign. Ask whoever signed it to use the profile's own bundle ID."
     }
 }
 

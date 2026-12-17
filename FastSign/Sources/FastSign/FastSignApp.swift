@@ -18,6 +18,14 @@ struct FastSignApp: App {
             RootView()
                 .environment(model)
                 .preferredColorScheme(model.prefs.appearance.scheme)
+                // UIKit pieces (the refresh spinner, Files, menus) take the window's style, not SwiftUI's: without
+                // this, Dark on a Light iPhone draws a dark spinner on the dark page.
+                .onChange(of: model.prefs.appearance, initial: true) { _, appearance in
+                    let style: UIUserInterfaceStyle = switch appearance { case .dark: .dark; case .light: .light; case .system: .unspecified }
+                    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                        for window in scene.windows { window.overrideUserInterfaceStyle = style }
+                    }
+                }
                 .tint(.primary)
                 // No scroll bars anywhere: every page is short enough to read at a glance, and the bar is noise.
                 .scrollIndicators(.never)

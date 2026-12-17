@@ -45,6 +45,9 @@ struct LibraryView: View {
             }
             .background(Theme.canvas)
             .navigationTitle("Library")
+            // Inline even though the bar is hidden: a large title makes UIKit bounce an overscroll back to a spot
+            // 54pt short of the top, then jump the rest of the way.
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
             .navigationDestination(for: SourceRoute.self) { SourceAppsView(sourceID: $0.id) }

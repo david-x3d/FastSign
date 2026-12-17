@@ -11,7 +11,7 @@ final class PullState {
     enum Stage: Equatable { case idle, refreshing, done(RefreshNote) }
 
     /// How far past the top counts as a pull.
-    static let threshold: CGFloat = 80
+    static let threshold: CGFloat = 60
 
     /// Changes every frame of a pull: only the ring reads it, so the page itself never re-renders mid-pull.
     var pull: CGFloat = 0
@@ -65,11 +65,6 @@ private struct PullToRefresh: ViewModifier {
         }
         .overlay(alignment: .bottom) { RefreshCapsule(state: state).allowsHitTesting(false) }
         .accessibilityAction(named: "Refresh") { if state.stage == .idle { start() } }
-        .sensoryFeedback(trigger: state.armed) { was, now in now && !was ? .impact(weight: .light) : nil }
-        .sensoryFeedback(trigger: state.stage) { _, stage in
-            guard case .done(let note) = stage else { return nil }
-            return note.result == .failed ? .warning : .success
-        }
     }
 
     /// DEBUG: `-FSPullSlow YES` holds each stage for seconds, long enough to screenshot.
@@ -124,6 +119,8 @@ private struct PullRing: View {
         .offset(y: state.pull / 2 - 20)
         .frame(maxWidth: .infinity)
         .accessibilityHidden(true)
+        // Here rather than on the page, so only this ring re-renders as the pull changes.
+        .sensoryFeedback(trigger: state.armed) { was, now in now && !was ? .impact(weight: .light) : nil }
     }
 }
 
@@ -137,6 +134,14 @@ private struct RefreshCapsule: View {
     }
 
     var body: some View {
+        ZStack { capsule }
+            .sensoryFeedback(trigger: state.stage) { _, stage in
+                guard case .done(let note) = stage else { return nil }
+                return note.result == .failed ? .warning : .success
+            }
+    }
+
+    @ViewBuilder private var capsule: some View {
         if state.stage != .idle {
             HStack(spacing: 8) {
                 if let note {

@@ -107,7 +107,8 @@ private struct PageSearchField: ViewModifier {
     func body(content: Content) -> some View {
         @Bindable var model = model
         if SearchView.fieldInTabBar {
-            content.toolbar(.hidden, for: .navigationBar)
+            // Inline for the same reason as Discover: a hidden large title breaks the bounce at the top.
+            content.navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .navigationBar)
         } else {
             content
                 .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)

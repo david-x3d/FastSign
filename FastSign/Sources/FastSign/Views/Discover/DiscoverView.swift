@@ -40,6 +40,9 @@ struct DiscoverView: View {
             }
             .background(Theme.canvas)
             .navigationTitle("Discover")
+            // Inline even though the bar is hidden: a large title makes UIKit bounce a pull back to a spot 54pt short
+            // of the top, then jump the rest of the way once the bounce ends.
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { route in
                 AppPageView(route: route)

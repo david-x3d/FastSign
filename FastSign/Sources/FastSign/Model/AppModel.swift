@@ -187,7 +187,14 @@ final class AppModel {
                 interruptedNotice = "FastSign closed before \(title.isEmpty ? "the app" : title) finished installing. Tap Get to start again."
             }
         }
-        if let problem = selfCheckProblem, !lens {
+        // The welcome cover is this launch's one presentation. Presented alongside a launch alert, the cover never
+        // shows yet stays "up", and every sheet after it (Add Certificate) does nothing until FastSign is reopened.
+        // These notices are about certificates and apps a welcome screen has none of; the self-check waits a launch.
+        if showOnboarding {
+            selfUpdate.notice = nil
+            interruptedNotice = nil
+        }
+        if let problem = selfCheckProblem, !lens, !showOnboarding {
             let key = "selfCheck.shown." + (Bundle.main.bundleIdentifier ?? "") + "|" + (ProvisioningProfile.own?.uuid ?? "")
             if !defaults.bool(forKey: key) {
                 defaults.set(true, forKey: key)

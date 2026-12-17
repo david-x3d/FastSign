@@ -12,7 +12,15 @@ final class SourceClipboard {
     private(set) var offersLink = false
     /// The clipboard change last dismissed or used. iOS counts changes per boot, so after a restart a new copy can
     /// rarely share the number and go unoffered; nothing is lost, the + still adds it.
-    @ObservationIgnored private var settled = UserDefaults.standard.integer(forKey: "clipboard.settled")
+    /// The first launch settles whatever is already there: it predates FastSign (often the link FastSign itself was
+    /// installed from), and pattern detection can't tell an old copy from a new one.
+    @ObservationIgnored private var settled: Int = {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "clipboard.settled") == nil {
+            defaults.set(UIPasteboard.general.changeCount, forKey: "clipboard.settled")
+        }
+        return defaults.integer(forKey: "clipboard.settled")
+    }()
     #if DEBUG
     /// A lens holds the card up whatever the clipboard says.
     @ObservationIgnored var pinned = false

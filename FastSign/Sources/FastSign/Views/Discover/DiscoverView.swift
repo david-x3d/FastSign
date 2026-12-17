@@ -9,7 +9,8 @@ struct DiscoverView: View {
     @AppStorage("browse.category") private var category = "social"
     /// Which half the title shows, remembered the same way, so someone who lives in their sources lands on them.
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
-    @State private var pull = PullState()
+    /// The last pull to refresh's outcome, for its haptic. A fresh id each time, so two pulls in a row both tap.
+    @State private var refreshed: (id: UUID, failed: Bool)?
 
     var body: some View {
         @Bindable var model = model
@@ -17,7 +18,6 @@ struct DiscoverView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     PageHeader(title: "Discover", side: $side)
-                        .background { HideSystemRefreshSpinner() }
                         .id("top")
                     // Both halves in one ZStack so the slide overlaps them instead of stacking them for a moment.
                     ZStack(alignment: .top) {
@@ -31,7 +31,9 @@ struct DiscoverView: View {
                         }
                     }
                 }
-                .pullToRefresh(pull) { await model.catalogue.pullToRefresh() }
+                // iOS's own control, untouched: the same feel as every other app, however the pull goes.
+                .refreshable { refreshed = (UUID(), await model.catalogue.pullToRefresh() == .failed) }
+                .sensoryFeedback(trigger: refreshed?.id) { _, _ in refreshed?.failed == true ? .warning : .success }
                 .onChange(of: side) { _, _ in proxy.scrollTo("top", anchor: .top) }
             }
             .sensoryFeedback(.selection, trigger: side)

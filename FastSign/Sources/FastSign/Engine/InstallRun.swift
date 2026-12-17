@@ -237,7 +237,9 @@ final class InstallRun {
                 case let error as URLError where error.code == .notConnectedToInternet:
                     fail("Download failed", "You're offline.", "Try Again when you're connected")
                 default:
-                    fail("Download failed", "The download stopped before it finished.", detail: error.localizedDescription)
+                    let ns = error as NSError
+                    fail("Download failed", "The download stopped before it finished.",
+                         detail: "\(error.localizedDescription) (\(ns.domain) \(ns.code))")
                 }
                 return
             }

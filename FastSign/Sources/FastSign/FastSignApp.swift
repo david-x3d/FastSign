@@ -40,6 +40,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        #if DEBUG
+        DownloadTest.startIfAsked()
+        #endif
         BackgroundDownloads.shared.orphanFinished = { title in
             // FastSign was closed mid-download; the file waits in Caches for the next Get of the same app.
             Notify.post(title.isEmpty ? "Download finished" : "\(title) downloaded", "Tap Get in FastSign to install.")

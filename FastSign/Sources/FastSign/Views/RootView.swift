@@ -13,6 +13,15 @@ struct RootView: View {
         @Bindable var model = model
         tabs
             .background(Theme.canvas.ignoresSafeArea())
+            #if DEBUG
+            .overlay(alignment: .center) {
+                if DownloadTest.on {
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        Text("DLTEST " + DownloadTest.line).font(.caption.monospaced()).padding(8).background(.red)
+                    }
+                }
+            }
+            #endif
             .task { await model.catalogue.load() }
             .task {
                 // "FastSign 1.3 is available", at most once a day, never over onboarding, a lens or a Get.

@@ -1,8 +1,10 @@
 import CryptoKit
 import Foundation
+import UIKit
 
 /// One HTTPS download with progress on the app's background URLSession: it keeps going while FastSign is suspended,
-/// and a drop is resumed from resume data up to twice.
+/// and a drop is resumed from resume data up to twice. If iOS's download service can't hand a finished file over
+/// (it has failed that way on some installs every time), FastSign fetches it again itself, and keeps doing so.
 final class Downloader: @unchecked Sendable {
     enum DownloadError: Error { case http(Int), cancelled }
 
@@ -30,6 +32,7 @@ final class Downloader: @unchecked Sendable {
             progress(size, size)
             return destination
         }
+        if Self.inProcess { return try await direct(url) }
         var attempt = 0
         var orphan = await BackgroundDownloads.shared.orphan(for: url)
         while true {
@@ -40,11 +43,37 @@ final class Downloader: @unchecked Sendable {
                     try await once(url, adopting: adopting)
                 } onCancel: { self.cancel() }
             } catch {
+                // The whole file arrived but iOS's download service couldn't write it into FastSign's storage, and
+                // leaves nothing to resume from. Downloads inside FastSign write there themselves.
+                if (error as? URLError)?.code == .cannotCreateFile, !Task.isCancelled, !lock.withLock({ cancelled }) {
+                    FSLog.engine.notice("Download: iOS couldn't hand the file over; downloading inside FastSign from now on")
+                    Self.inProcess = true
+                    await Self.untilUnlocked()
+                    return try await direct(url)
+                }
                 attempt += 1
                 let canResume = lock.withLock { resumeData != nil && !cancelled }
                 if Task.isCancelled || !canResume || attempt > 2 { throw error }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
+        }
+    }
+
+    /// Downloads on this install skip the background session (see `run`).
+    static var inProcess: Bool {
+        get { UserDefaults.standard.bool(forKey: "downloads.inProcess") }
+        set { UserDefaults.standard.set(newValue, forKey: "downloads.inProcess") }
+    }
+
+    /// The download in FastSign's own process. It keeps going in the background only as long as FastSign does.
+    private func direct(_ url: URL) async throws -> URL {
+        try await DirectDownload(destination: destination, progress: progress).run(url)
+    }
+
+    @MainActor private static func untilUnlocked() async {
+        guard !UIApplication.shared.isProtectedDataAvailable else { return }
+        for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification) {
+            return
         }
     }
 
@@ -93,6 +122,60 @@ final class Downloader: @unchecked Sendable {
         } else {
             finish(.success(destination))
         }
+    }
+}
+
+/// One download in FastSign's own process, on a session of its own so progress arrives.
+private final class DirectDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let destination: URL
+    private let progress: @Sendable (Int64, Int64?) -> Void
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var moveError: Error?
+    private let lock = NSLock()
+
+    init(destination: URL, progress: @escaping @Sendable (Int64, Int64?) -> Void) {
+        self.destination = destination
+        self.progress = progress
+    }
+
+    func run(_ url: URL) async throws -> URL {
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let task = session.downloadTask(with: url)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock { self.continuation = continuation }
+                task.resume()
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        progress(totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let problem: Error?
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            problem = Downloader.DownloadError.http(http.statusCode)
+        } else {
+            do {
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: location, to: destination)
+                problem = DownloadCheck.problem(fileSize: BackgroundDownloads.size(destination), response: downloadTask.response)
+                if problem != nil { try? FileManager.default.removeItem(at: destination) }
+            } catch { problem = error }
+        }
+        lock.withLock { moveError = problem }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let (waiting, moved) = lock.withLock { () -> (CheckedContinuation<URL, Error>?, Error?) in
+            defer { continuation = nil }
+            return (continuation, moveError)
+        }
+        if let failure = error ?? moved { waiting?.resume(throwing: failure) } else { waiting?.resume(returning: destination) }
     }
 }
 
@@ -211,6 +294,13 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             destination = Self.finishedFile(for: url)
             try? FileManager.default.createDirectory(at: Self.finishedDir, withIntermediateDirectories: true)
         } else { return }
+        #if DEBUG
+        // `-FSFailHandover YES`: behave as if iOS couldn't hand the file over.
+        if UserDefaults.standard.bool(forKey: "FSFailHandover") {
+            lock.withLock { moveErrors[id] = URLError(.cannotCreateFile) }
+            return
+        }
+        #endif
         do {
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: location, to: destination)

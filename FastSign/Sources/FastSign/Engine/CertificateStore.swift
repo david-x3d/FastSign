@@ -180,6 +180,9 @@ enum CertificateImporter {
 
     /// With LSSupportsOpeningDocumentsInPlace = false, iOS copies opened files into Documents/Inbox: tidy up.
     static func removeInboxCopy(_ url: URL) {
-        if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+        // Documents/Inbox: files opened in FastSign from elsewhere. tmp/<bundle ID>-Inbox: Files' copies (FilePicker).
+        let inTmpInbox = url.deletingLastPathComponent().lastPathComponent.hasSuffix("-Inbox")
+            && url.path.contains("/tmp/")
+        if url.path.contains("/Documents/Inbox/") || inTmpInbox { try? FileManager.default.removeItem(at: url) }
     }
 }

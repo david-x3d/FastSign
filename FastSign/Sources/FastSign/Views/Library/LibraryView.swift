@@ -189,7 +189,13 @@ private struct RemoveFromLibraryDialog: ViewModifier {
         content.confirmationDialog("Remove from Library?",
                                    isPresented: Binding(get: { shows }, set: { if !$0 { target = nil } }),
                                    titleVisibility: .visible, presenting: target) { app in
-            Button("Remove", role: .destructive) { model.removeRecord(app) }
+            Button("Remove", role: .destructive) {
+                // Once the dialog has gone: on Your Apps it hangs off the row this removes (see CertificateFan).
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    model.removeRecord(app)
+                }
+            }
         } message: { _ in
             Text("The app stays on your Home Screen.")
         }

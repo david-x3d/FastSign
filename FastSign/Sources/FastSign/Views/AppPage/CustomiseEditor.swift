@@ -55,8 +55,8 @@ struct CustomiseEditor: View {
             photo = nil
             Task { await useIcon { try await item.loadTransferable(type: Data.self) } }
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image]) { result in
-            guard case .success(let url) = result else { return }
+        .filePicker(isPresented: $showFiles, types: [.image]) { urls in
+            guard let url = urls.first else { return }
             Task {
                 await useIcon {
                     let scoped = url.startAccessingSecurityScopedResource()

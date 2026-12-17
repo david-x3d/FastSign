@@ -107,7 +107,15 @@ struct CertificateFan: View {
         .confirmationDialog("Remove this certificate?", isPresented: Binding(get: { confirmRemove != nil },
                                                                             set: { if !$0 { confirmRemove = nil } }),
                             titleVisibility: .visible, presenting: confirmRemove) { c in
-            Button("Remove", role: .destructive) { remove(c) }
+            Button("Remove", role: .destructive) {
+                // Once the dialog has gone: removing the last certificate swaps this fan for the empty pass, and a
+                // dialog whose view leaves mid-dismissal leaves SwiftUI thinking it's still up, so no sheet opens
+                // again until FastSign restarts.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    remove(c)
+                }
+            }
         } message: { _ in
             Text("Apps already installed keep working until it ends. You'll need it again to update them.")
         }

@@ -27,10 +27,9 @@ struct AddMenu: View {
                 plus
             }
         }
-        .fileImporter(isPresented: $pickingIPA, allowedContentTypes: [FileTypes.ipa]) { result in
-            if case .success(let url) = result {
-                Task { await model.importIPA(url) }
-            }
+        .filePicker(isPresented: $pickingIPA, types: [FileTypes.ipa]) { urls in
+            guard let url = urls.first else { return }
+            Task { await model.importIPA(url) }
         }
         .sheet(isPresented: $addingSource) {
             AddSourceSheet().padSheet()

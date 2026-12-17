@@ -17,6 +17,7 @@ struct DiscoverView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     PageHeader(title: "Discover", side: $side)
+                        .background { HideSystemRefreshSpinner() }
                         .id("top")
                     // Both halves in one ZStack so the slide overlaps them instead of stacking them for a moment.
                     ZStack(alignment: .top) {
@@ -32,10 +33,6 @@ struct DiscoverView: View {
                 }
                 .pullToRefresh(pull) { await model.catalogue.pullToRefresh() }
                 .onChange(of: side) { _, _ in proxy.scrollTo("top", anchor: .top) }
-                // The result has gone: slide the page back up from where the refresh held it.
-                .onChange(of: pull.settling) { _, settling in
-                    if settling { withAnimation(Theme.smooth) { proxy.scrollTo("top", anchor: .top) } }
-                }
             }
             .sensoryFeedback(.selection, trigger: side)
             // People arrive from a chat with a link already copied: look each time FastSign comes forward.

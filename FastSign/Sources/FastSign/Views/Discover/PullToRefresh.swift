@@ -1,44 +1,32 @@
 import SwiftUI
+import UIKit
 
-/// Discover's pull to refresh. The system control's spinner disappears into the dark header, so FastSign draws its
-/// own in the install screen's ring language: a glass circle fades in above the title and its ring draws as you
-/// pull; past the line the arrow flips (with a tick); let go and the page rests lower while the ring spins; then the
-/// circle stretches into a capsule saying what it found, and the page springs back up over it.
+/// Discover's pull to refresh. iOS's own control does the physics (when it starts, where the page rests, the spring
+/// home), so every way of pulling moves the same way; its spinner is hidden (it disappears into the dark header) and
+/// FastSign draws its own in the install screen's ring language: a glass circle fades in above the title and its
+/// ring draws as you pull, spins while the page rests lower, then stretches into a capsule saying what it found,
+/// and the page springs home under it. Only a pull that starts with the page at its top refreshes: the bounce after
+/// a fling, or a drag that began further down, never shows the ring.
 @MainActor
 @Observable
 final class PullState {
     enum Stage: Equatable { case idle, refreshing, done(RefreshNote) }
 
-    /// How far past the top counts as a pull.
-    static let threshold: CGFloat = 78
-    /// The room the page leaves above its title while refreshing and while the result shows.
+    /// The pull the ring fills over: about where iOS starts refreshing.
+    static let fill: CGFloat = 100
+    /// The room above the title the indicator sits in.
     static let rest: CGFloat = 60
 
     /// Changes every frame of a pull: only the indicator reads it, so the page itself never re-renders mid-pull.
-    var pull: CGFloat = 0 {
-        didSet {
-            if settling, pull < 1 { settling = false }
-            let now = pull >= Self.threshold && !settling
-            if armed != now { armed = now }
-        }
-    }
-    /// How far the page sits from its resting top, unclamped: negative once scrolled down.
-    var offset: CGFloat = 0
-    private(set) var armed = false
+    var pull: CGFloat = 0
+    /// How far the page sits from its top, unclamped: negative once scrolled down. Read when a touch begins.
+    @ObservationIgnored var offset: CGFloat = 0
+    /// The current touch began with the page at its top. iOS 17 has no scroll phases, so every pull counts there.
+    var fromTop = true
+    var dragging = false
     var stage: Stage = .idle
-    /// The result has gone and the page is sliding back up: the indicator stays hidden until it's home, so the
-    /// slide never shows a half-drawn ring or re-arms.
-    private(set) var settling = false
 
-    func settle() {
-        settling = pull > 0 || offset > -1
-        stage = .idle
-    }
-
-    var progress: CGFloat { min(max(pull / Self.threshold, 0), 1) }
-    /// Held as a scroll content margin, not a spacer: a margin moves where the page rests without moving the
-    /// content under the finger, so letting go never jumps.
-    var gap: CGFloat { stage == .idle ? 0 : Self.rest }
+    var progress: CGFloat { min(max(pull / Self.fill, 0), 1) }
 }
 
 /// One pull's outcome. A fresh id each time, so pulling twice in a row shows (and feels) twice.
@@ -48,7 +36,7 @@ struct RefreshNote: Equatable, Identifiable {
 }
 
 extension View {
-    /// Goes on the ScrollView.
+    /// Goes on the ScrollView. Put `HideSystemRefreshSpinner()` behind something inside it.
     func pullToRefresh(_ state: PullState, action: @escaping () async -> CatalogueStore.RefreshResult) -> some View {
         modifier(PullToRefresh(state: state, action: action))
     }
@@ -62,7 +50,6 @@ private struct PullToRefresh: ViewModifier {
         Group {
             if #available(iOS 18, *) {
                 content
-                    .contentMargins(.top, state.gap, for: .scrollContent)
                     .onScrollGeometryChange(for: CGFloat.self) { geometry in
                         -(geometry.contentOffset.y + geometry.contentInsets.top)
                     } action: { _, pulled in
@@ -70,23 +57,24 @@ private struct PullToRefresh: ViewModifier {
                         state.pull = max(0, pulled)
                     }
                     .onScrollPhaseChange { old, new in
-                        if old == .interacting, new != .interacting, state.armed, state.stage == .idle, !state.settling { start() }
+                        if new == .interacting, old != .interacting { state.fromTop = state.offset > -4 }
+                        state.dragging = new == .interacting
                     }
-                    .accessibilityAction(named: "Refresh") { if state.stage == .idle { start() } }
             } else {
-                // iOS 17 has no scroll geometry: the system control pulls, then the result shows the same way.
                 content
-                    .contentMargins(.top, state.gap, for: .scrollContent)
-                    .refreshable { finish(await action()) }
             }
         }
+        .refreshable { await refresh() }
         .overlay(alignment: .top) {
             PullIndicator(state: state)
                 .allowsHitTesting(false)
         }
         .sensoryFeedback(trigger: state.stage) { _, stage in
-            guard case .done(let note) = stage else { return nil }
-            return note.result == .failed ? .warning : .success
+            switch stage {
+            case .refreshing: .impact(weight: .light)
+            case .done(let note): note.result == .failed ? .warning : .success
+            case .idle: nil
+            }
         }
     }
 
@@ -99,22 +87,45 @@ private struct PullToRefresh: ViewModifier {
         #endif
     }
 
-    private func start() {
+    /// iOS holds the page lower until this returns, so the result shows in the room the hold leaves.
+    private func refresh() async {
+        // A drag that began scrolled down: returning straight away lets iOS carry on as a plain scroll.
+        guard state.fromTop, state.stage == .idle else { return }
         withAnimation(Theme.snappy) { state.stage = .refreshing }
-        Task {
-            let result = await action()
-            if slow { try? await Task.sleep(for: .seconds(4)) }
-            finish(result)
-        }
+        let result = await action()
+        if slow { try? await Task.sleep(for: .seconds(4)) }
+        withAnimation(Theme.snappy) { state.stage = .done(RefreshNote(result: result)) }
+        try? await Task.sleep(for: .seconds(slow ? 5 : result == .failed ? 2.2 : 1.1))
+        // The capsule fades as iOS springs the page home.
+        withAnimation(.easeOut(duration: 0.22)) { state.stage = .idle }
     }
+}
 
-    private func finish(_ result: CatalogueStore.RefreshResult) {
-        let note = RefreshNote(result: result)
-        withAnimation(Theme.snappy) { state.stage = .done(note) }
-        Task {
-            try? await Task.sleep(for: .seconds(slow ? 5 : result == .failed ? 2.6 : 1.4))
-            guard state.stage == .done(note) else { return }
-            withAnimation(Theme.smooth) { state.settle() }
+/// Hides iOS's refresh spinner on the scroll view around it (PullIndicator draws FastSign's). iOS 17 keeps it: there
+/// is no scroll geometry there to draw the ring from.
+struct HideSystemRefreshSpinner: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ probe: Probe, context: Context) { probe.apply() }
+
+    final class Probe: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+            // SwiftUI can attach the control after this view lands.
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            apply()
+        }
+
+        func apply() {
+            guard #available(iOS 18, *) else { return }
+            var view = superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            guard let control = (view as? UIScrollView)?.refreshControl, control.tintColor != .clear else { return }
+            control.tintColor = .clear
         }
     }
 }
@@ -131,7 +142,7 @@ private struct PullIndicator: View {
 
     private var visible: Double {
         switch state.stage {
-        case .idle: state.settling ? 0 : Double(min(max((state.pull - 16) / 36, 0), 1))
+        case .idle: state.fromTop && state.dragging ? Double(min(max((state.pull - 16) / 36, 0), 1)) : 0
         case .refreshing, .done: 1
         }
     }
@@ -162,7 +173,6 @@ private struct PullIndicator: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(note.map { Self.text($0.result) } ?? "")
         .accessibilityHidden(note == nil)
-        .sensoryFeedback(.impact(weight: .light), trigger: state.armed) { was, now in now && !was && state.stage == .idle }
     }
 
     private var ring: some View {
@@ -177,9 +187,7 @@ private struct PullIndicator: View {
                     .rotationEffect(.degrees(-90 + turn * 360))
                 Image(systemName: "arrow.down")
                     .font(.system(size: 10, weight: .bold))
-                    .rotationEffect(.degrees(state.armed ? 180 : 0))
                     .opacity(refreshing ? 0 : 1)
-                    .animation(Theme.snappy, value: state.armed)
             }
             .frame(width: 22, height: 22)
         }

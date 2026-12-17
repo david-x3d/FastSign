@@ -93,6 +93,7 @@ enum AppTab: Hashable {
 /// Library's own sheets (certificates switch in place, in the Library's fan).
 enum LibrarySheet: String, Identifiable {
     case settings
+    case saveSetup
     var id: String { rawValue }
 }
 

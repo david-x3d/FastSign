@@ -40,6 +40,8 @@ final class CatalogueStore {
     /// The feed's categories, each with its apps ranked by how many builds they have. Empty without the feed.
     private(set) var categories: [CategoryShelf] = []
     private(set) var groups: [String: AppGroup] = [:]
+    /// Lower-cased listed bundle ID -> lower-cased canonical group key for folded builds.
+    @ObservationIgnored private var aliasGroupKey: [String: String] = [:]
     private(set) var buildCount = 0
     private(set) var fullyLoaded = false
     /// `groups` are built from the complete catalogue. Grouping runs off the main actor, so this follows
@@ -87,21 +89,24 @@ final class CatalogueStore {
 
     // MARK: Lookup
 
-    func group(for bundleID: String) -> AppGroup? { groups[bundleID.lowercased()] }
+    func group(for bundleID: String) -> AppGroup? {
+        let key = bundleID.lowercased()
+        return groups[key] ?? aliasGroupKey[key].flatMap { groups[$0] }
+    }
 
     /// The fallback is only worked out when the app has no group yet.
     func displayName(for bundleID: String, fallback: @autoclosure () -> String) -> String {
-        groups[bundleID.lowercased()]?.name ?? fallback()
+        group(for: bundleID)?.name ?? fallback()
     }
 
     /// The app's best icon (AppGroup.bestIcon), so every row and card shows the same real artwork.
     func iconURL(for build: CatalogueBuild) -> URL? {
-        group(for: build.bundleID)?.iconURL ?? build.iconURL
+        group(for: build.groupKey)?.iconURL ?? build.iconURL
     }
 
     /// Cached per group when the catalogue is built (AppGroup.variant(of:)).
     func variant(of build: CatalogueBuild) -> String? {
-        if let group = group(for: build.bundleID) { return group.variant(of: build) }
+        if let group = group(for: build.groupKey) { return group.variant(of: build) }
         return NameCleaner.variant(build, groupName: NameCleaner.base(build.rawName))
     }
 
@@ -111,7 +116,7 @@ final class CatalogueStore {
 
     /// Fill gaps a home-feed build has (min iOS) from the full catalogue.
     func enriched(_ build: CatalogueBuild) -> CatalogueBuild {
-        guard build.minOS == nil, let group = group(for: build.bundleID),
+        guard build.minOS == nil, let group = group(for: build.groupKey),
               let match = group.builds.first(where: { $0.id == build.id }) else { return build }
         var filled = build
         filled.minOS = match.minOS
@@ -382,6 +387,7 @@ final class CatalogueStore {
         if result.complete { snapshot = nil }
         if let saved = result.snapshot { Task.detached(priority: .utility) { saved.save() } }
         searchIndex = result.searchIndex
+        aliasGroupKey = result.aliasGroupKey
         groups = result.groups
         if buildCount != result.buildCount { buildCount = result.buildCount }
         if trending != result.trending { trending = result.trending }
@@ -407,6 +413,7 @@ final class CatalogueStore {
     private struct Computed: Sendable {
         var complete = false
         var groups: [String: AppGroup]
+        var aliasGroupKey: [String: String] = [:]
         var buildCount: Int
         var trending: [TrendingItem]
         var searchIndex: SearchIndex
@@ -423,6 +430,14 @@ final class CatalogueStore {
         if let snapshot = input.snapshot { all += snapshot.builds }
         LaunchTiming.mark("compute begin \(all.count)")
         let groups = Grouping.groups(all)
+        var aliasGroupKey: [String: String] = [:]
+        for build in all where build.canonicalAppID != nil {
+            let listed = build.bundleID.lowercased()
+            let target = build.groupKey
+            if listed != target, groups[listed] == nil, aliasGroupKey[listed] == nil {
+                aliasGroupKey[listed] = target
+            }
+        }
         LaunchTiming.mark("compute grouped \(groups.count)")
         let count = groups.values.reduce(0) { $0 + $1.builds.count }
         let index = SearchIndex.build(groups)
@@ -445,7 +460,7 @@ final class CatalogueStore {
         let saved = input.saveSnapshot && !shelves.isEmpty
             ? DiscoverSnapshot.make(shelves: shelves, groups: groups, picks: input.picks, latest: input.latest, trending: trending)
             : nil
-        return Computed(complete: input.complete, groups: groups, buildCount: count, trending: trending,
+        return Computed(complete: input.complete, groups: groups, aliasGroupKey: aliasGroupKey, buildCount: count, trending: trending,
                         searchIndex: index, categories: shelves, fromSnapshot: fromSnapshot, snapshot: saved)
     }
 }
@@ -512,5 +527,9 @@ enum Disk {
 
     static func saveData(_ data: Data, _ name: String, in place: Place) {
         try? data.write(to: url(name, in: place), options: .atomic)
+    }
+
+    static func delete(_ name: String, in place: Place = .documents) {
+        try? FileManager.default.removeItem(at: url(name, in: place))
     }
 }

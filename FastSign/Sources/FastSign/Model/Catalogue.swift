@@ -23,8 +23,10 @@ struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
     var facts: BuildFacts?        // from the IPA itself, before download
     /// The user-added source this build came from (SourceRecord.id); nil for FastSign's own catalogue.
     var sourceID: String? = nil
+    /// Canonical app bundle ID from catalogue identity, when it differs from the listed bundleID.
+    var canonicalAppID: String? = nil
 
-    var groupKey: String { bundleID.lowercased() }
+    var groupKey: String { (canonicalAppID ?? bundleID).lowercased() }
 
     /// Pre-flight input from feed facts, so checks run before the download. nil until the server has looked
     /// inside the IPA. The engine inspects the real file again after download.
@@ -594,7 +596,8 @@ enum FeedParse {
             pickNote: row.pickNote,
             feedID: row.id,
             displayName: name,
-            facts: facts)
+            facts: facts,
+            canonicalAppID: row.app.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     static func build(from app: HomeFeed.App) -> CatalogueBuild? {

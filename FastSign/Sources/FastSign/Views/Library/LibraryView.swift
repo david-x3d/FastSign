@@ -171,8 +171,12 @@ struct LibraryView: View {
                             .padding(.horizontal, margin)
                     }
                 }
-                LibrarySummary(triage: triage)
-                    .padding(.horizontal, margin)
+                VStack(alignment: .leading, spacing: 8) {
+                    LibrarySummary(triage: triage)
+                    RowSeparator()
+                    LibrarySetupRow()
+                }
+                .padding(.horizontal, margin)
             }
         }
         .animation(Theme.smooth, value: model.reinstallRun == nil)

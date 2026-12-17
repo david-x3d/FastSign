@@ -28,6 +28,8 @@ final class PullState {
     /// Extra room at the top of the page while a check runs.
     var hold: CGFloat = 0
     @ObservationIgnored let frames = FrameTicker()
+    /// iOS is still bouncing the page into the held room.
+    @ObservationIgnored var settling = false
 
     var progress: CGFloat { min(max(gap / Self.threshold, 0), 1) }
     var armed: Bool { dragging && fromTop && gap >= Self.threshold }
@@ -57,10 +59,22 @@ private struct PullToRefresh: ViewModifier {
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     -(geometry.contentOffset.y + geometry.contentInsets.top)
                 } action: { _, pulled in
+                    let previous = state.offset
                     state.offset = pulled
                     state.gap = max(0, pulled + state.hold)
+                    // iOS's bounce into the held room stalls a few points short, then jumps the rest when it ends.
+                    // Once it has all but stopped, take up what's left as extra room, which doesn't move the page,
+                    // so there's nothing left to jump.
+                    if state.settling, !state.dragging, pulled > 0 {
+                        let step = previous - pulled
+                        if pulled < 5, step >= 0, step < 0.5 {
+                            state.hold += pulled
+                            state.settling = false
+                        }
+                    }
                 }
                 .onScrollPhaseChange { old, new in
+                    if new == .idle || new == .interacting { state.settling = false }
                     if new == .interacting, old != .interacting { state.fromTop = state.offset > -4 }
                     if old == .interacting, new != .interacting, state.armed, state.stage == .idle { start() }
                     state.dragging = new == .interacting
@@ -85,6 +99,7 @@ private struct PullToRefresh: ViewModifier {
         guard state.stage == .idle else { return }
         // Not animated: a bigger inset doesn't move the page, it only gives iOS's bounce a new place to settle.
         state.hold = PullState.held
+        state.settling = true
         withAnimation(.easeOut(duration: 0.2)) { state.stage = .refreshing }
         Task { await run() }
     }
@@ -105,13 +120,15 @@ private struct PullToRefresh: ViewModifier {
     /// one go snaps the page shut; shrinking it on the display's own clock brings the page home on an even curve.
     private func close() async {
         let duration = 0.5
+        let from = state.hold
+        state.settling = false
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             var start: CFTimeInterval?
             state.frames.run { now in
                 let began = start ?? now
                 start = began
                 let t = min((now - began) / duration, 1)
-                state.hold = PullState.held * pow(1 - t, 3)
+                state.hold = from * pow(1 - t, 3)
                 // The page sits still against the shrinking room, so the scroll callback goes quiet: keep the
                 // indicator's gap in step here.
                 state.gap = max(0, state.offset + state.hold)

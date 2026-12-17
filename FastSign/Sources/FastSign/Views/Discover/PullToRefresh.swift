@@ -58,12 +58,6 @@ private struct PullToRefresh: ViewModifier {
                     state.offset = pulled
                     state.gap = max(0, pulled + state.hold)
                 }
-                #if DEBUG
-                .onScrollGeometryChange(for: String.self) { g in
-                    "off \(Int(g.contentOffset.y)) inset \(Int(g.contentInsets.top))"
-                } action: { _, line in FSLog.engine.notice("ptrgeo: \(line, privacy: .public) hold \(Int(state.hold)) gap \(Int(state.gap))") }
-                .onChange(of: state.stage) { _, st in FSLog.engine.notice("ptrgeo: stage \(String(describing: st).prefix(12), privacy: .public)") }
-                #endif
                 .onScrollPhaseChange { old, new in
                     if new == .interacting, old != .interacting { state.fromTop = state.offset > -4 }
                     if old == .interacting, new != .interacting, state.armed, state.stage == .idle { start() }

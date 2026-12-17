@@ -73,7 +73,14 @@ struct CertificateImportView: View {
         .presentationCornerRadius(38)
         .fileImporter(isPresented: $picking, allowedContentTypes: FileTypes.certificatePicker,
                       allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result, !urls.isEmpty { add(urls) }
+            switch result {
+            case .success(let urls) where !urls.isEmpty:
+                add(urls)
+            case .failure:
+                flow.show(Copy.problem(.unreadableFile, file: nil, date: nil, found: .init()))
+            default:
+                break
+            }
         }
         .onDrop(of: [.fileURL, .data], isTargeted: $dropTargeted) { providers in drop(providers) }
         .onAppear(perform: start)

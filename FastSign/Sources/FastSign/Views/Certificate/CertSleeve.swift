@@ -74,15 +74,16 @@ struct SleeveShape: Shape {
 }
 
 extension FileTypes {
-    /// Add Certificate's one picker: anything a seller sends, loose or zipped, password notes, and folders.
+    /// Add Certificate's one picker: anything a seller sends, loose or zipped, and password notes.
     /// `.data` keeps every file pickable (a profile saved without its extension, .esigncert); the named types are
-    /// listed so Files never greys them out. `.folder` lets a whole folder be picked.
+    /// listed so Files never greys them out. Never include `.folder` here: mixing `UTType.folder` with file types
+    /// in multi-select `UIDocumentPickerViewController` leaves the Files "Open" button unresponsive on iOS 18/26.
     static var certificatePicker: [UTType] {
         var types: [UTType] = [.zip, .pkcs12, mobileProvision, .x509Certificate, .plainText]
         for ext in ["pfx", "pem", "cer", "der", "esigncert"] {
             if let type = UTType(filenameExtension: ext), !types.contains(type) { types.append(type) }
         }
-        return types + [.folder, .data]
+        return types + [.data]
     }
 }
 

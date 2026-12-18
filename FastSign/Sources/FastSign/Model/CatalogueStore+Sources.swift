@@ -36,6 +36,7 @@ extension CatalogueStore {
     /// The source's apps as rows show them, one per app and build line, by name (then the build's own name).
     /// Two rows that the whole catalogue puts on one line (and so would show the same build) are one row.
     func sourceApps(_ id: String) -> [CatalogueBuild] {
+        _ = sourceRowsVersion   // observed: redraw when the rows land
         var seen = Set<String>()
         let rows = (sourceRows[id] ?? []).filter { seen.insert(current($0).id).inserted }
         let named = rows.map { (build: $0, name: displayName(for: $0.bundleID, fallback: $0.rawName)) }
@@ -153,6 +154,7 @@ extension CatalogueStore {
         sourceBuilds[id] = parsed.builds
         sourceRows[id] = parsed.rows
         sourceSkipped[id] = parsed.skipped
+        sourceRowsVersion &+= 1
     }
 
     // MARK: Adding and removing

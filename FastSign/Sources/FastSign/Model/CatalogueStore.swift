@@ -72,6 +72,9 @@ final class CatalogueStore {
     @ObservationIgnored var sourceBuilds: [String: [CatalogueBuild]] = [:]
     /// What each source's page lists: one build per app and build line (ParsedSource.rows).
     @ObservationIgnored var sourceRows: [String: [CatalogueBuild]] = [:]
+    /// Bumped whenever sourceRows changes: the rows aren't observed (they're large), so screens listing a source's
+    /// apps read this to redraw when a source's last good copy finishes loading after they first drew.
+    var sourceRowsVersion = 0
     @ObservationIgnored var sourcesRestored = false
     /// A DEBUG lens's fake sources are showing: nothing is fetched or written to disk.
     @ObservationIgnored var sourcesFixture = false

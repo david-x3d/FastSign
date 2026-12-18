@@ -5,7 +5,7 @@ import Foundation
 /// the customer's certificate already added. Two layouts, so existing seller tooling works unchanged:
 ///
 ///     FastSign.app/signing-assets/<Name>/cert.p12, cert.mobileprovision, cert.txt (password)   Feather's
-///     FastSign.app/embedded/*.p12, *.mobileprovision, pass.txt (passwords, one per line)        Mango's
+///     FastSign.app/embedded/*.p12, *.mobileprovision, pass.txt (passwords, one per line)
 ///
 /// Each folder goes through the normal import (pairing by certificate, password ladder, revocation), so a folder
 /// holding several .p12s adds them all. A folder is imported once: its fingerprint is remembered whatever the
@@ -45,7 +45,7 @@ enum BundledCertificates {
                 passwords.append(text)
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed != text { passwords.append(trimmed) }
-                // Mango's pass.txt: one password per line, or "team: password".
+                // pass.txt: one password per line, or "team: password".
                 for line in trimmed.split(whereSeparator: \.isNewline).prefix(12) {
                     let line = line.trimmingCharacters(in: .whitespaces)
                     if !line.isEmpty, line != trimmed { passwords.append(line) }

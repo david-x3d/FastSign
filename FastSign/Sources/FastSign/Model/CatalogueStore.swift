@@ -305,7 +305,10 @@ final class CatalogueStore {
 
     /// What this build adds, in its uploader's words (cleaned); nil when there is nothing to say.
     func buildNote(_ build: CatalogueBuild) -> String? {
-        build.note.flatMap { $0.isEmpty ? nil : $0 }
+        // A feed without the app list comes from a server that doesn't clean `desc` yet: its raw captions
+        // (@handles, promo lines) aren't shown. Notes from the user's own sources are cleaned on the phone.
+        if build.sourceID == nil && appLines.isEmpty { return nil }
+        return build.note.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The public files (home.json, repo.lite.json, repo.json): the app works before the feed is deployed.

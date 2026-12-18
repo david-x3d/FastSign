@@ -327,7 +327,7 @@ public enum ManifestEndpoint {
     /// The itms-services URL on the first host that answers with a manifest (primary, then fallback). If neither
     /// answers, the primary's URL (installd may still reach it when our own check couldn't).
     public static func reachableItmsURL(ipa: URL, bundleID: String, version: String, title: String,
-                                        nonce: String) async -> (url: URL, host: String) {
+                                        nonce: String) async -> (url: URL, host: String, base: URL) {
         var bases = [base, fallback]
         #if DEBUG
         if UserDefaults.standard.string(forKey: "dev.fastsign.manifestHost") == "fallback" { bases = [fallback] }
@@ -340,11 +340,11 @@ public enum ManifestEndpoint {
                (response as? HTTPURLResponse)?.statusCode == 200,
                String(decoding: data.prefix(512), as: UTF8.self).contains("<plist") {
                 return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: host),
-                        host.host ?? "")
+                        host.host ?? "", host)
             }
         }
         return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: bases[0]),
-                (bases[0].host ?? "") + " (unchecked)")
+                (bases[0].host ?? "") + " (unchecked)", bases[0])
     }
 
     static func manifestURL(base: URL, ipa: URL, bundleID: String, version: String, title: String, nonce: String) -> URL {

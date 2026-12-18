@@ -47,6 +47,9 @@ final class InstallRun {
     private var diagnosing = false
     private var enteredBackgroundFromPrompt = false
     private var itmsURL: URL?
+    /// The install link again with a new nonce, so each Show Apple's Prompt Again is a fresh request to iOS
+    /// rather than a repeat of the link it already answered.
+    private var freshItmsURL: (() -> URL)?
     private var promptResigned = false   // the alert made us inactive (pre-27 behaviour)
 
     // Completion
@@ -77,6 +80,8 @@ final class InstallRun {
 
     /// Told what landed (bundle ID and check scheme) just before `.done` goes out.
     var onDone: ((InstallReceipt) -> Void)?
+    /// Called once the run has ended, however it ended.
+    var onFinished: (() -> Void)?
 
     init(cont: AsyncStream<InstallStage>.Continuation) { self.cont = cont }
 
@@ -100,6 +105,8 @@ final class InstallRun {
             Notify.post(appTitle.isEmpty ? failure.title : "\(appTitle) didn't install", failure.reason)
         }
         teardown()
+        onFinished?()
+        onFinished = nil
     }
 
     /// A line in the install log (BackgroundWork reports here).
@@ -391,11 +398,14 @@ final class InstallRun {
         // 5. Stay alive, watch the app state, open Apple's prompt.
         keepAlive.start()
         watchAppState()
-        let nonce = (0..<8).map { _ in UInt8.random(in: 0...255) }.hexString
-        let (itms, host) = await ManifestEndpoint.reachableItmsURL(ipa: server.url, bundleID: out.bundleID,
-                                                                    version: out.version, title: appTitle, nonce: nonce)
+        let nonce = Self.newNonce()
+        let (itms, host, base) = await ManifestEndpoint.reachableItmsURL(ipa: server.url, bundleID: out.bundleID,
+                                                                          version: out.version, title: appTitle, nonce: nonce)
         note("Manifest host: \(host)")
         itmsURL = itms
+        freshItmsURL = { [ipa = server.url, bundleID = out.bundleID, version = out.version, title = appTitle] in
+            ManifestEndpoint.itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: Self.newNonce(), base: base)
+        }
         // From here FastSign may be closed by iOS at any moment, so the next launch must know what to check.
         if selfUpdate != nil { savePending(.prompt) }
         setPhase(.opened)
@@ -422,13 +432,21 @@ final class InstallRun {
 
     /// The user dismissed or missed Apple's alert: show it again. Only before iOS starts fetching.
     func reopenPrompt() {
-        guard phase == .prompt || phase == .opened, !requested, let itmsURL else { return }
+        guard phase == .prompt || phase == .opened, !requested, let link = freshItmsURL?() ?? itmsURL else { return }
         note("Showing Apple's prompt again")
+        itmsURL = link
         activeAgainAt = nil
         promptResigned = false
         enteredBackgroundFromPrompt = false
         setPhase(.prompt)
-        Task { _ = await UIApplication.shared.open(itmsURL) }
+        Task { [weak self] in
+            let opened = await UIApplication.shared.open(link)
+            if !opened { self?.note("iOS didn't open the install link again") }
+        }
+    }
+
+    nonisolated private static func newNonce() -> String {
+        (0..<8).map { _ in UInt8.random(in: 0...255) }.hexString
     }
 
     private func setPhase(_ newPhase: Phase) {

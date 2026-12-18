@@ -418,6 +418,9 @@ final class LiveEngine: SigningEngine {
         current = run
         lastReceipt = nil
         run.onDone = { [weak self] receipt in self?.lastReceipt = receipt }
+        // perform() returns once Apple's prompt is open; the run lives on (prompt, transfer, installd) until it
+        // finishes, and Show Apple's Prompt Again and Cancel need it until then.
+        run.onFinished = { [weak self, weak run] in if let run, self?.current === run { self?.current = nil } }
         continuation.onTermination = { reason in
             if case .cancelled = reason { Task { @MainActor in run.cancel() } }
         }
@@ -450,10 +453,9 @@ final class LiveEngine: SigningEngine {
         background.onGraceExpired = { [weak run] in run?.gracePeriodEnded() }
         run.background = background
         background.start()
-        run.task = Task { [weak self] in
+        run.task = Task {
             await run.perform(source: source, title: title, options: options, cert: cert, paths: paths, password: password,
                               selfUpdate: selfUpdate)
-            if self?.current === run { self?.current = nil }
         }
         return stream
     }

@@ -239,7 +239,7 @@ enum SourceParse {
         var candidates = (app.versions ?? []).compactMap { $0 }
         if candidates.isEmpty || !candidates.contains(where: { label($0.downloadURL) != nil }) {
             candidates = [RawVersion(version: app.version, buildVersion: nil, date: app.versionDate, downloadURL: app.downloadURL,
-                                     size: app.size, minOSVersion: app.minOSVersion)]
+                                     size: app.size, minOSVersion: app.minOSVersion, localizedDescription: nil)]
         }
         let withLink = candidates.filter { label($0.downloadURL) != nil }
         guard !withLink.isEmpty else { return .failure(.noDownload) }
@@ -249,6 +249,9 @@ enum SourceParse {
         for version in usable.dropFirst() where compare(version, best) > 0 { best = version }
         guard let downloadURL = httpsURL(best.downloadURL) else { return .failure(.notHTTPS) }
         let buildNumber = label(best.buildVersion)
+        let about = SourceNotes.about(subtitle: app.subtitle, description: app.localizedDescription)
+        var note = SourceNotes.note(best.localizedDescription)
+        if let text = note, let about, SourceNotes.same(text, about) { note = nil }
         return .success(CatalogueBuild(
             rawName: label(app.name) ?? bundleID,
             bundleID: bundleID,
@@ -264,7 +267,9 @@ enum SourceParse {
             appURL: nil,
             pickNote: nil,
             facts: buildNumber.map { BuildFacts(build: $0) },
-            sourceID: sourceID))
+            sourceID: sourceID,
+            note: note,
+            about: about))
     }
 
     private static func positive(_ size: Int64?) -> Int64? {
@@ -325,6 +330,96 @@ enum SourceParse {
     }
 }
 
+// MARK: - Descriptions
+
+/// A source's own words about an app and a version, lightly cleaned: links, @ signs, emoji, invisible characters
+/// and FastSign's own repo footers go, long dashes become hyphens, and the text is cut at a sentence. Sources
+/// write for a list, so nothing more is rewritten.
+enum SourceNotes {
+    static let aboutLimit = 320
+    static let noteLimit = 600
+
+    /// The subtitle, else the first paragraph of the description.
+    static func about(subtitle: String?, description: String?) -> String? {
+        if let line = SourceParse.label(subtitle).map(clean), !line.isEmpty { return clip(line, aboutLimit) }
+        guard let text = description.map(clean), !text.isEmpty else { return nil }
+        let first = text.components(separatedBy: "\n\n").first ?? text
+        return clip(first.replacingOccurrences(of: "\n", with: " "), aboutLimit)
+    }
+
+    /// A version's notes.
+    static func note(_ text: String?) -> String? {
+        guard let text = text.map(clean), !text.isEmpty else { return nil }
+        return clip(text, noteLimit)
+    }
+
+    /// Whether two texts say the same, ignoring case, spacing and punctuation.
+    static func same(_ a: String, _ b: String) -> Bool {
+        func letters(_ text: String) -> String { String(text.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init)) }
+        let left = letters(a), right = letters(b)
+        return !left.isEmpty && (left == right || left.hasPrefix(right) || right.hasPrefix(left))
+    }
+
+    // FastSign's own repos end every description with two footers: who runs FastSign and a link, and where to be
+    // told about updates. Matched by shape, so the names in them never need to be spelt out here.
+    private static let footers = [
+        #"(?im)^[^\S\n]*FastSign is operated by [^\n]*\n[^\S\n]*The easy way to sideload:?[^\n]*$"#,
+        #"(?im)^[^\S\n]*Get pinged when any of your tweaks update\.[^\n]*(?:\n[^\S\n]*\S*discord\.gg\S*)?[^\S\n]*$"#,
+    ]
+    private static let replacements: [(String, String)] = [
+        (#"(?i)\b(?:https?://|www\.)\S+"#, ""),                          // links
+        (#"(?i)\b(?:t\.me|discord\.gg)/\S+"#, ""),
+        (#"(?<![\w.])@(\w{2,32})"#, "$1"),                                 // @handles keep their name
+        (#"[ \t]*(?:\x{2014}|--)[ \t]*"#, " - "),                               // long dashes
+        (#"[\x{200B}-\x{200F}\x{2060}\x{FEFF}\x{00AD}]"#, ""),          // invisible characters
+        (#"[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{FE0F}\x{20E3}]"#, ""),  // emoji
+    ]
+
+    static func clean(_ raw: String) -> String {
+        var text = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        for pattern in footers { text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression) }
+        for (pattern, replacement) in replacements {
+            text = text.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        // Tidy lines; at most one blank line between paragraphs.
+        var lines: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            let tidy = line.replacingOccurrences(of: #"[ \t\x{00A0}]{2,}"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if tidy.isEmpty {
+                if let last = lines.last, !last.isEmpty { lines.append("") }
+            } else if tidy.rangeOfCharacter(from: .alphanumerics) != nil {
+                lines.append(tidy)
+            }
+        }
+        while lines.last == "" { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    /// At most `limit` characters: cut at a line, then a sentence, then a word with an ellipsis.
+    static func clip(_ text: String, _ limit: Int) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count > limit else { return text }
+        let head = String(text.prefix(limit))
+        let floor = limit / 2
+        if let cut = head.lastIndex(of: "\n"), head.distance(from: head.startIndex, to: cut) >= floor {
+            return String(head[..<cut]).trimmingCharacters(in: .whitespaces)
+        }
+        var end: String.Index?
+        var index = head.startIndex
+        while index < head.endIndex {
+            let next = head.index(after: index)
+            if ".!?\u{2026}".contains(head[index]), next == head.endIndex || head[next].isWhitespace { end = next }
+            index = next
+        }
+        if let end, head.distance(from: head.startIndex, to: end) >= floor { return String(head[..<end]) }
+        var cut = head.endIndex
+        if let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) >= floor { cut = space }
+        else { cut = head.index(before: head.endIndex) }
+        return String(head[..<cut]).trimmingCharacters(in: CharacterSet(charactersIn: " ,;:-")) + "\u{2026}"
+    }
+}
+
 // MARK: - Raw shapes (every field optional and loosely typed)
 
 /// The parts of a source FastSign reads. News, featured apps, permissions and screenshots are ignored.
@@ -351,6 +446,8 @@ struct RawApp: Decodable, Sendable {
     var bundleIdentifier: String?
     var developerName: String?
     var iconURL: String?
+    var subtitle: String?
+    var localizedDescription: String?
     // Legacy single-version fields (AltStore before 2.0, and many sources still).
     var version: String?
     var versionDate: String?
@@ -363,7 +460,7 @@ struct RawApp: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case name, bundleIdentifier, developerName, iconURL, version, versionDate, downloadURL, size, minOSVersion, versions,
-             marketplaceID
+             marketplaceID, subtitle, localizedDescription
     }
 
     init(from decoder: Decoder) throws {
@@ -372,6 +469,8 @@ struct RawApp: Decodable, Sendable {
         bundleIdentifier = container.loose(.bundleIdentifier)
         developerName = container.loose(.developerName)
         iconURL = container.loose(.iconURL)
+        subtitle = container.loose(.subtitle)
+        localizedDescription = container.loose(.localizedDescription)
         version = container.loose(.version)
         versionDate = container.loose(.versionDate)
         downloadURL = container.loose(.downloadURL)
@@ -389,17 +488,20 @@ struct RawVersion: Decodable, Sendable {
     var downloadURL: String?
     var size: Int64?
     var minOSVersion: String?
+    var localizedDescription: String?
 
-    init(version: String?, buildVersion: String?, date: String?, downloadURL: String?, size: Int64?, minOSVersion: String?) {
+    init(version: String?, buildVersion: String?, date: String?, downloadURL: String?, size: Int64?, minOSVersion: String?,
+         localizedDescription: String?) {
         self.version = version
         self.buildVersion = buildVersion
         self.date = date
         self.downloadURL = downloadURL
         self.size = size
         self.minOSVersion = minOSVersion
+        self.localizedDescription = localizedDescription
     }
 
-    enum CodingKeys: String, CodingKey { case version, buildVersion, date, downloadURL, size, minOSVersion }
+    enum CodingKeys: String, CodingKey { case version, buildVersion, date, downloadURL, size, minOSVersion, localizedDescription }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -409,6 +511,7 @@ struct RawVersion: Decodable, Sendable {
         downloadURL = container.loose(.downloadURL)
         size = container.looseInt(.size)
         minOSVersion = container.loose(.minOSVersion)
+        localizedDescription = container.loose(.localizedDescription)
     }
 }
 

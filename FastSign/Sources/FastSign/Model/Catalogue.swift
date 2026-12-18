@@ -25,6 +25,11 @@ struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
     var sourceID: String? = nil
     /// Canonical app bundle ID from catalogue identity, when it differs from the listed bundleID.
     var canonicalAppID: String? = nil
+    /// What this build adds, in its uploader's words (cleaned): the feed's `desc`, a source version's notes.
+    var note: String? = nil
+    /// What the app is, as a user-added source describes it (its subtitle or the opening of its description).
+    /// FastSign's own catalogue keeps this per app instead (the app list, AppAbout).
+    var about: String? = nil
 
     var groupKey: String { (canonicalAppID ?? bundleID).lowercased() }
 
@@ -597,7 +602,8 @@ enum FeedParse {
             feedID: row.id,
             displayName: name,
             facts: facts,
-            canonicalAppID: row.app.flatMap { $0.isEmpty ? nil : $0 })
+            canonicalAppID: row.app.flatMap { $0.isEmpty ? nil : $0 },
+            note: row.desc.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     static func build(from app: HomeFeed.App) -> CatalogueBuild? {

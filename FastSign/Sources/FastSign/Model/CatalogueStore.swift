@@ -59,6 +59,8 @@ final class CatalogueStore {
     /// The store is what's showing (false = the plain files).
     private(set) var usingFeed = false
     private(set) var feedIndex: FeedIndex?
+    /// What each app is, from the app list, by group key.
+    private(set) var appLines: [String: FeedAppLine] = [:]
     /// A line the user can act on ("Update FastSign ..."), else nil.
     private(set) var feedNotice: String?
 
@@ -291,7 +293,19 @@ final class CatalogueStore {
             let full = complete && !builds.isEmpty
             if fullyLoaded != full { fullyLoaded = full }
             regroup()
+        case .apps(let lines):
+            appLines = lines
         }
+    }
+
+    /// What the app page says the app is: the app list's line for the group, else a user-added source's own text.
+    func about(for group: AppGroup) -> AppAbout? {
+        AppAbout.resolve(line: appLines[group.id], builds: group.builds)
+    }
+
+    /// What this build adds, in its uploader's words (cleaned); nil when there is nothing to say.
+    func buildNote(_ build: CatalogueBuild) -> String? {
+        build.note.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The public files (home.json, repo.lite.json, repo.json): the app works before the feed is deployed.

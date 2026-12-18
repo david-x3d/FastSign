@@ -51,6 +51,7 @@ final class InstallRun {
     /// rather than a repeat of the link it already answered.
     private var freshItmsURL: (() -> URL)?
     private var promptResigned = false   // the alert made us inactive (pre-27 behaviour)
+    private var cancelNoted = false
 
     // Completion
     private var bundleID = ""
@@ -438,6 +439,7 @@ final class InstallRun {
         activeAgainAt = nil
         promptResigned = false
         enteredBackgroundFromPrompt = false
+        cancelNoted = false
         setPhase(.prompt)
         Task { [weak self] in
             let opened = await UIApplication.shared.open(link)
@@ -547,10 +549,14 @@ final class InstallRun {
             // iOS working on FastSign with no request yet is Install, not Cancel (it may wait for FastSign to leave).
             if selfUpdate != nil, selfUpdatePromptTick(inPhase: inPhase) { break }
             // Before iOS 27 the alert makes FastSign inactive; back with no request and no trip to the Home Screen
-            // means Cancel. 15 s, not 5, so a slow first request after Install isn't taken for Cancel.
-            if promptResigned, !enteredBackgroundFromPrompt, let back = activeAgainAt, Date().timeIntervalSince(back) > 15, !requested {
-                fail("Install cancelled", "Cancelled in Apple's prompt.", nil, cancellation: true)
-            } else if inPhase > 300 {
+            // is most likely Cancel. The sheet stays open so Show Apple's Prompt Again is still there for a Cancel
+            // tapped by mistake; it closes when they close it, or below after five minutes. Only noted for the log.
+            if promptResigned, !enteredBackgroundFromPrompt, !cancelNoted, let back = activeAgainAt,
+               Date().timeIntervalSince(back) > 15, !requested {
+                cancelNoted = true
+                note("Back from Apple's prompt with no request: probably Cancel")
+            }
+            if inPhase > 300 {
                 failNotFetched(title: "Install didn't start", reason: "Apple's prompt wasn't answered.", action: "Try Again and tap Install")
             }
         case .transfer:

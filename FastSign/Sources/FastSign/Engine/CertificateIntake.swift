@@ -518,6 +518,20 @@ enum CertificateIntake {
         return ready(best)
     }
 
+    /// Every other usable certificate in the files, each with its best profile, so one ZIP holding several .p12s
+    /// adds them all. Blocked pairs and other profiles for the chosen certificate are left out.
+    static func extras(_ analysis: Analysis, _ ctx: Context, besides chosen: Pair) -> [Pair] {
+        var seen: Set<String> = [chosen.identity.info.sha256]
+        return analysis.pairs.map { evaluate($0, ctx) }.sorted(by: better)
+            .filter { $0.blockers.isEmpty && seen.insert($0.pair.identity.info.sha256).inserted }
+            .map(\.pair)
+    }
+
+    /// The line for certificates added alongside the chosen one; it replaces "Also found N other pairs".
+    static func alsoAddedNote(_ count: Int) -> CertificateImportNote {
+        .init(kind: .alsoAdded, text: "Also added \(count) more \(count == 1 ? "certificate" : "certificates") from these files.")
+    }
+
     static func candidate(_ evaluated: Evaluated, recommended: Bool) -> CertificateCandidate {
         let profile = evaluated.pair.profile.profile
         let info = evaluated.pair.identity.info

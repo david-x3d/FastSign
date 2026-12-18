@@ -208,14 +208,17 @@ public struct CertificateImportRequest: Sendable, Equatable {
     public var choice: String?
     /// Carry on without a .p12 that is still locked (offered when `problem.canSkip`).
     public var skipLocked: Bool
+    /// Passwords known up front (a pre-loaded certificate's cert.txt), tried like a link's password.
+    public var passwords: [String]
 
     public init(files: [URL] = [], links: [URL] = [], password: String? = nil, choice: String? = nil,
-                skipLocked: Bool = false) {
+                skipLocked: Bool = false, passwords: [String] = []) {
         self.files = files
         self.links = links
         self.password = password
         self.choice = choice
         self.skipLocked = skipLocked
+        self.passwords = passwords
     }
 }
 
@@ -223,6 +226,7 @@ public enum CertificateImportResult: Sendable, Equatable {
     /// Saved (or already there) and ready to sign.
     case ready(Certificate, CertificateImportReport)
     /// Several certificates in the files would work equally well. Best first; send one back as `choice`.
+    /// The live engine no longer returns it (it adds them all and uses the recommended one); lenses still can.
     case choose([CertificateCandidate], CertificateImportFound)
     /// Something is missing or wrong. Nothing was saved.
     case problem(CertificateImportProblem)
@@ -235,12 +239,14 @@ public struct CertificateImportReport: Sendable, Equatable {
     /// The other pairs found in the files, best first, each with its blocker if it has one.
     public var alternatives: [CertificateCandidate]
     public var found: CertificateImportFound
+    /// Other usable certificates from the same files, saved too (not made active).
+    public var alsoAdded: [Certificate] = []
 }
 
 /// Something worth one line under a certificate that did import.
 public struct CertificateImportNote: Sendable, Equatable, Hashable, Identifiable {
     public enum Kind: String, Sendable {
-        case expiresSoon, revocationNotChecked, deviceNotChecked, passwordFound, otherPairs
+        case expiresSoon, revocationNotChecked, deviceNotChecked, passwordFound, otherPairs, alsoAdded
     }
     public var kind: CertificateImportNote.Kind
     public var text: String

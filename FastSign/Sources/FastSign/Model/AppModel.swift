@@ -170,7 +170,12 @@ final class AppModel {
         LibrarySpotlight.index(library)
         refreshEngine()
         noteSelfSigner()
-        showOnboarding = certificates.isEmpty && !prefs.skippedCertificate
+        // Certificates pre-loaded into this copy by a seller: the welcome screen waits for them (it asks for
+        // exactly what they provide) and shows only if none of them could be added.
+        let bundled = BundledCertificates.pending()
+        let welcome = certificates.isEmpty && !prefs.skippedCertificate
+        showOnboarding = welcome && bundled.isEmpty
+        if !bundled.isEmpty { Task { await importBundledCertificates(bundled, welcome: welcome) } }
         let defaults = UserDefaults.standard
         Self.dropPersistedLaunchKeys(defaults)
         let lens = defaults.string(forKey: "FSLens") != nil
@@ -185,7 +190,7 @@ final class AppModel {
         // The welcome cover is this launch's one presentation. Presented alongside a launch alert, the cover never
         // shows yet stays "up", and every sheet after it (Add Certificate) does nothing until FastSign is reopened.
         // These notices are about certificates and apps a welcome screen has none of.
-        if showOnboarding {
+        if welcome {
             selfUpdate.notice = nil
             interruptedNotice = nil
         }
@@ -194,6 +199,23 @@ final class AppModel {
             guard let self, self.session != nil else { return }
             self.showInstallSheet = true
         }
+    }
+
+    private func importBundledCertificates(_ groups: [BundledCertificates.Group], welcome: Bool) async {
+        for group in groups {
+            let result = await engine.importCertificate(CertificateImportRequest(files: group.files, passwords: group.passwords))
+            BundledCertificates.markSeen(group)
+            switch result {
+            case .ready(let cert, let report):
+                FSLog.engine.notice("pre-loaded \(group.name, privacy: .public): \(report.outcome.rawValue, privacy: .public), \(report.alsoAdded.count) more, \(cert.kind.rawValue, privacy: .public)")
+            case .choose:
+                FSLog.engine.notice("pre-loaded \(group.name, privacy: .public): several certificates, none chosen")
+            case .problem(let problem):
+                FSLog.engine.error("pre-loaded \(group.name, privacy: .public): \(problem.kind.rawValue, privacy: .public)")
+            }
+        }
+        refreshEngine()
+        if welcome && certificates.isEmpty && !prefs.skippedCertificate { showOnboarding = true }
     }
 
     /// The DEBUG launch keys (`-FSOpenURL`, `-FSLens`...) belong to one launch's arguments. If one lands in the

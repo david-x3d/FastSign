@@ -55,7 +55,7 @@ final class LiveEngine: SigningEngine {
         if let file = picked.tooLarge { return problem(.tooLarge, file: file) }
         if let file = picked.unreadable { return problem(.unreadableFile, file: file) }
         var files = picked.files
-        var linkPasswords: [String] = []
+        var linkPasswords = request.passwords
 
         // 2. Links: Feather's inline form only, so a link never makes FastSign fetch anything. The
         //    decoded .p12 and profile meet the same size and type checks as files (CertificateIntake.gather).
@@ -83,11 +83,15 @@ final class LiveEngine: SigningEngine {
         let revocation = leaves.isEmpty ? [:] : await RevocationCheck.check(leaves)
         let context = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
 
-        // 5. Decide and save.
-        switch CertificateIntake.decide(analysis, context, choice: request.choice, skipLocked: request.skipLocked) {
+        // 5. Decide and save. Several equally good certificates are all added, the recommended one first.
+        var decision = CertificateIntake.decide(analysis, context, choice: request.choice, skipLocked: request.skipLocked)
+        if case .choose(let candidates, _) = decision, let pick = candidates.first(where: \.recommended) ?? candidates.first {
+            decision = CertificateIntake.decide(analysis, context, choice: pick.id, skipLocked: request.skipLocked)
+        }
+        switch decision {
         case .problem(let problem): return .problem(problem)
         case .choose(let candidates, let found): return .choose(candidates, found)
-        case .ready(let pair, let found, let notes, let alternatives):
+        case .ready(let pair, let found, var notes, let alternatives):
             // The sheet was closed or cancelled while this ran: save nothing.
             if Task.isCancelled { return problem(.couldNotSave) }
             let cert = CertificateIntake.certificate(pair, ctx: context)
@@ -113,11 +117,36 @@ final class LiveEngine: SigningEngine {
             }
             certificates.removeAll { $0.id == final.id }
             certificates.append(final)
-            certificates.sort { $0.expires > $1.expires }
             if activeID == nil || !certificates.contains(where: { $0.id == activeID }) { setActive(final) }
             if final.revoked == nil { Task { _ = await self.checkRevocation(final) } }
+
+            // The rest of a multi-certificate ZIP: saved as well, never made active. One that fails to save is
+            // skipped quietly; the chosen certificate is what the sheet reports on.
+            var alsoAdded: [Certificate] = []
+            for extra in CertificateIntake.extras(analysis, context, besides: pair) where !Task.isCancelled {
+                let cert = CertificateIntake.certificate(extra, ctx: context)
+                let known = certificates
+                guard let saved = try? await Task.detached(priority: .userInitiated, operation: {
+                    try CertificateImporter.save(extra, cert: cert, storePassword: storePassword, existing: known, store: store)
+                }).value else { continue }
+                let stored: Certificate
+                switch saved {
+                case .added: stored = cert
+                case .profileUpdated(let updated): stored = updated
+                case .alreadyAdded: continue
+                }
+                certificates.removeAll { $0.id == stored.id }
+                certificates.append(stored)
+                alsoAdded.append(stored)
+                if stored.revoked == nil { Task { _ = await self.checkRevocation(stored) } }
+            }
+            certificates.sort { $0.expires > $1.expires }
+            if !alsoAdded.isEmpty {
+                notes.removeAll { $0.kind == .otherPairs }
+                notes.insert(CertificateIntake.alsoAddedNote(alsoAdded.count), at: 0)
+            }
             return .ready(final, CertificateImportReport(outcome: outcome, notes: notes, alternatives: alternatives,
-                                                         found: found))
+                                                         found: found, alsoAdded: alsoAdded))
         }
     }
 

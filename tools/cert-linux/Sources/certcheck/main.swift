@@ -184,7 +184,26 @@ if case .choose(let candidates, _) = two.decision {
     check(candidates.count == 2 && candidates.filter(\.recommended).count == 1, "two sellers: choose", describe(two.decision))
     let other = candidates.first { !$0.recommended }!
     expectReady("two sellers: pick the other", intake(["two_sellers.zip"], choice: other.id), cn: other.commonName)
+    // Multi-certificate ZIPs: the live engine takes the recommended one and saves the other as an extra.
+    let context = CertificateIntake.Context(now: Date(), device: here, revocation: [:])
+    let rec = candidates.first { $0.recommended }!
+    if case .ready(let pair, _, _, _) = intake(["two_sellers.zip"], choice: rec.id).decision {
+        let extras = CertificateIntake.extras(two.analysis, context, besides: pair)
+        check(extras.count == 1 && extras[0].identity.info.commonName == other.commonName, "two sellers: the other is an extra",
+              "\(extras.map(\.identity.info.commonName))")
+    } else { check(false, "two sellers: recommended ready") }
 } else { check(false, "two sellers: choose", describe(two.decision)) }
+if case .ready(let pair, _, _, _) = intake(["duplicates.zip"]).decision {
+    check(CertificateIntake.extras(intake(["duplicates.zip"]).analysis, .init(now: Date(), device: here, revocation: [:]),
+                                   besides: pair).isEmpty, "duplicates: no extras")
+}
+if case .ready(let pair, _, _, _) = intake(["locked_dist.zip"], skipLocked: true).decision {
+    check(CertificateIntake.extras(intake(["locked_dist.zip"], skipLocked: true).analysis,
+                                   .init(now: Date(), device: here, revocation: [:]), besides: pair).isEmpty,
+          "locked dist: a locked .p12 is never an extra")
+}
+check(CertificateIntake.alsoAddedNote(1).text == "Also added 1 more certificate from these files." &&
+      CertificateIntake.alsoAddedNote(3).text == "Also added 3 more certificates from these files.", "also added note")
 
 expectProblem("locked dist next to a dev pair", intake(["locked_dist.zip"]), .needsPassword, canSkip: true)
 expectProblem("holder: canSkip names the pair it would use", intake(["locked_dist.zip"]), .needsPassword, canSkip: true,

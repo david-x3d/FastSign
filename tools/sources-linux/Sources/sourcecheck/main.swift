@@ -369,5 +369,7 @@ if args.count >= 3 {
           + pad("\(totals.fastsign - totals.rows)", 7) + pad("", 8) + pad("\(totals.missing)", 8))
 }
 
+bundledChecks()
+
 print("\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

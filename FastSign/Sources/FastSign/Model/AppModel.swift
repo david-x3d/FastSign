@@ -171,11 +171,14 @@ final class AppModel {
         refreshEngine()
         noteSelfSigner()
         // Certificates pre-loaded into this copy by a seller: the welcome screen waits for them (it asks for
-        // exactly what they provide) and shows only if none of them could be added.
+        // exactly what they provide) and shows only if none of them could be added. Their repos follow, and a
+        // repo that couldn't be reached (offline on first launch) is tried again on later launches.
         let bundled = BundledCertificates.pending()
         let welcome = certificates.isEmpty && !prefs.skippedCertificate
-        showOnboarding = welcome && bundled.isEmpty
-        if !bundled.isEmpty { Task { await importBundledCertificates(bundled, welcome: welcome) } }
+        showOnboarding = welcome && !bundled.contains(where: \.hasCertificate)
+        if !bundled.isEmpty || UserDefaults.standard.data(forKey: Self.pendingReposKey) != nil {
+            Task { await importBundled(bundled, welcome: welcome) }
+        }
         let defaults = UserDefaults.standard
         Self.dropPersistedLaunchKeys(defaults)
         let lens = defaults.string(forKey: "FSLens") != nil
@@ -201,8 +204,8 @@ final class AppModel {
         }
     }
 
-    private func importBundledCertificates(_ groups: [BundledCertificates.Group], welcome: Bool) async {
-        for group in groups {
+    private func importBundled(_ groups: [BundledCertificates.Group], welcome: Bool) async {
+        for group in groups where group.hasCertificate {
             let result = await engine.importCertificate(CertificateImportRequest(files: group.files, passwords: group.passwords))
             BundledCertificates.markSeen(group)
             switch result {
@@ -214,8 +217,45 @@ final class AppModel {
                 FSLog.engine.error("pre-loaded \(group.name, privacy: .public): \(problem.kind.rawValue, privacy: .public)")
             }
         }
-        refreshEngine()
-        if welcome && certificates.isEmpty && !prefs.skippedCertificate { showOnboarding = true }
+        for group in groups { BundledCertificates.markSeen(group) }
+        if groups.contains(where: \.hasCertificate) {
+            refreshEngine()
+            if welcome && certificates.isEmpty && !prefs.skippedCertificate { showOnboarding = true }
+        }
+        await addBundledRepos(groups.flatMap(\.repos))
+    }
+
+    /// Pre-loaded repos still to add, saved so one that couldn't be reached is tried on the next launches.
+    private struct PendingRepo: Codable { var link: String; var triesLeft: Int }
+    private static let pendingReposKey = "sources.bundledPending"
+
+    private func addBundledRepos(_ new: [URL]) async {
+        let defaults = UserDefaults.standard
+        var pending = defaults.data(forKey: Self.pendingReposKey)
+            .flatMap { try? JSONDecoder().decode([PendingRepo].self, from: $0) } ?? []
+        for url in new where !pending.contains(where: { $0.link == url.absoluteString }) {
+            pending.append(PendingRepo(link: url.absoluteString, triesLeft: 5))
+        }
+        var still: [PendingRepo] = []
+        for var repo in pending {
+            switch await catalogue.checkSource(repo.link) {
+            case .success(let candidate):
+                catalogue.addSource(candidate)
+                FSLog.engine.notice("pre-loaded repo added: \(candidate.parsed.appCount) apps")
+            case .failure(let problem):
+                let retry: Bool
+                switch problem {
+                case .offline, .unreachable, .timedOut: retry = true
+                case .status(let code): retry = code >= 500
+                default: retry = false   // already added, not a repo, no apps: nothing to try again
+                }
+                repo.triesLeft -= 1
+                if retry && repo.triesLeft > 0 { still.append(repo) }
+                FSLog.engine.notice("pre-loaded repo not added: \(String(describing: problem), privacy: .public)")
+            }
+        }
+        if still.isEmpty { defaults.removeObject(forKey: Self.pendingReposKey) }
+        else if let data = try? JSONEncoder().encode(still) { defaults.set(data, forKey: Self.pendingReposKey) }
     }
 
     /// The DEBUG launch keys (`-FSOpenURL`, `-FSLens`...) belong to one launch's arguments. If one lands in the

@@ -207,18 +207,13 @@ struct AppPageView: View {
                         VStack(spacing: 0) {
                             lead(group: group, build: build, preflightHere: true, margin: layout.margin)
                             let about = description(group: group, build: build)
-                            let split = AppDescriptionStyle.current == .split
                             if !about.isEmpty {
-                                AppDescriptionView(description: about, part: split ? .noteOnly : .all)
-                                    .padding(.top, split ? 16 : Theme.groupGap)
+                                AppDescriptionView(description: about)
+                                    .padding(.top, Theme.groupGap)
                             }
                             let others = group.distinctBuilds(excluding: build)
                             if !others.isEmpty {
                                 otherBuilds(others, group: group, margin: layout.margin, select: pick)
-                                    .padding(.top, Theme.groupGap)
-                            }
-                            if split && !about.isEmpty {
-                                AppDescriptionView(description: about, part: .aboutOnly)
                                     .padding(.top, Theme.groupGap)
                             }
                         }

@@ -206,9 +206,19 @@ struct AppPageView: View {
                     } else {
                         VStack(spacing: 0) {
                             lead(group: group, build: build, preflightHere: true, margin: layout.margin)
+                            let about = description(group: group, build: build)
+                            let split = AppDescriptionStyle.current == .split
+                            if !about.isEmpty {
+                                AppDescriptionView(description: about, part: split ? .noteOnly : .all)
+                                    .padding(.top, split ? 16 : Theme.groupGap)
+                            }
                             let others = group.distinctBuilds(excluding: build)
                             if !others.isEmpty {
                                 otherBuilds(others, group: group, margin: layout.margin, select: pick)
+                                    .padding(.top, Theme.groupGap)
+                            }
+                            if split && !about.isEmpty {
+                                AppDescriptionView(description: about, part: .aboutOnly)
                                     .padding(.top, Theme.groupGap)
                             }
                         }
@@ -283,6 +293,8 @@ struct AppPageView: View {
 
             VStack(alignment: .leading, spacing: Theme.groupGap) {
                 preflight
+                let about = description(group: group, build: build)
+                if !about.isEmpty { AppDescriptionView(description: about) }
                 if !others.isEmpty {
                     otherBuilds(others, group: group, margin: 0, select: pick)
                 }
@@ -342,6 +354,19 @@ struct AppPageView: View {
         let source = build.sourceName.components(separatedBy: " / ").first?.trimmingCharacters(in: .whitespaces) ?? ""
         if !source.isEmpty { facts.append(.init(label: "Source", value: source, mono: false)) }
         return facts
+    }
+
+    /// About and this build's note. Until the feed carries them, only the DEBUG fixture (`-FSDescFixture 1`).
+    private func description(group: AppGroup, build: CatalogueBuild) -> AppDescription {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "FSDescFixture") {
+            return AppDescription(
+                about: "Get the official YouTube app on iPhones and iPads. See what the world is watching, from the hottest music videos to what's popular in gaming, fashion, beauty, news, learning and more. Subscribe to channels you love, create content of your own, share with friends and watch on any device.",
+                aboutSource: "From the App Store",
+                note: "YTLite 6.0.2. Adds DontEatMyContent, YouTubeNativeShare, Return YouTube Dislike and the Open in YouTube Safari extension.")
+        }
+        #endif
+        return AppDescription()
     }
 
     /// An imported file has no build line, whatever a source carrying the same bundle ID calls its builds.

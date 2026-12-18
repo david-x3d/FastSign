@@ -41,4 +41,6 @@ func descriptionChecks() {
     let words = SourceNotes.clip(String(repeating: "word ", count: 100), 50)
     check(words.count <= 50 && words.hasSuffix("\u{2026}") && !words.hasSuffix(" \u{2026}"), "descriptions: else at a word: \(words)")
     check(!(chat?.note ?? "").contains("\u{2014}"), "descriptions: no long dashes left")
+    let md = SourceNotes.note("## What's new\n\n- **Faster** start, see [the notes](https://example.com/n)\n* `Dark` mode fixed\n# 3.0.1") ?? ""
+    check(md == "What's new\n\n\u{2022} Faster start, see the notes\n\u{2022} Dark mode fixed\n3.0.1", "descriptions: Markdown marks removed: \(md)")
 }

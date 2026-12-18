@@ -367,6 +367,13 @@ enum SourceNotes {
         #"(?im)^[^\S\n]*Get pinged when any of your tweaks update\.[^\n]*(?:\n[^\S\n]*\S*discord\.gg\S*)?[^\S\n]*$"#,
     ]
     private static let replacements: [(String, String)] = [
+        // Markdown, which many repos write release notes in: links keep their text, headings and emphasis lose
+        // their marks, list items become bullets.
+        (#"\[([^\]\n]+)\]\([^)\n]*\)"#, "$1"),
+        (#"(?m)^[ \t]*#{1,6}[ \t]+"#, ""),
+        (#"(?m)^[ \t]*[-*+][ \t]+"#, "\u{2022} "),
+        (#"\*\*([^*\n]+)\*\*|__([^_\n]+)__"#, "$1$2"),
+        (#"`([^`\n]+)`"#, "$1"),
         (#"(?i)\b(?:https?://|www\.)\S+"#, ""),                          // links
         (#"(?i)\b(?:t\.me|discord\.gg)/\S+"#, ""),
         (#"(?<![\w.])@(\w{2,32})"#, "$1"),                                 // @handles keep their name

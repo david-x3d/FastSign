@@ -356,7 +356,8 @@ struct AppPageView: View {
         return facts
     }
 
-    /// About and this build's note. Until the feed carries them, only the DEBUG fixture (`-FSDescFixture 1`).
+    /// About (the App Store's words, or the app's own repo text when the App Store doesn't have it) and this
+    /// build's note. DEBUG `-FSDescFixture 1` shows fixed text for layout checks.
     private func description(group: AppGroup, build: CatalogueBuild) -> AppDescription {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "FSDescFixture") {
@@ -366,7 +367,8 @@ struct AppPageView: View {
                 note: "YTLite 6.0.2. Adds DontEatMyContent, YouTubeNativeShare, Return YouTube Dislike and the Open in YouTube Safari extension.")
         }
         #endif
-        return AppDescription()
+        let about = model.catalogue.about(for: group)
+        return AppDescription(about: about?.text, aboutSource: about?.sourceLabel, note: model.catalogue.buildNote(build))
     }
 
     /// An imported file has no build line, whatever a source carrying the same bundle ID calls its builds.

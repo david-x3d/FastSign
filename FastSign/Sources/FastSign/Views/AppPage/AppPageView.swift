@@ -15,6 +15,9 @@ struct AppPageView: View {
     /// Customise: the page itself becomes the editor while this is set.
     @State private var draft: CustomiseDraft?
     @State private var moreOpen = false
+    @State private var tweakSheet: TweakInfo?
+    @State private var buildsSheet = false
+    @State private var find: String?
     @Namespace private var hero
 
     /// An IPA opened from a file: the page reads it instead of the catalogue.
@@ -38,7 +41,11 @@ struct AppPageView: View {
     var body: some View {
         Group {
             if let group, let build {
-                page(group: group, build: build)
+                if AppPageStyle.chosen.isConcept, draft == nil {
+                    concept(group: group, build: build)
+                } else {
+                    page(group: group, build: build)
+                }
             } else if route.local == nil, model.catalogue.groupsComplete {
                 // groupsComplete, not fullyLoaded: builds arrive a moment before they're grouped, and in that gap
                 // the page would say the app isn't in your sources.
@@ -204,23 +211,16 @@ struct AppPageView: View {
                     } else if layout.columns {
                         columns(group: group, build: build, pick: pick)
                     } else {
-                        VStack(spacing: 0) {
-                            lead(group: group, build: build, preflightHere: true, margin: layout.margin)
-                            let about = description(group: group, build: build)
-                            if !about.isEmpty {
-                                AppDescriptionView(description: about)
-                                    .padding(.top, Theme.groupGap)
-                            }
-                            let others = group.distinctBuilds(excluding: build)
-                            if !others.isEmpty {
-                                otherBuilds(others, group: group, margin: layout.margin, select: pick)
-                                    .padding(.top, Theme.groupGap)
-                            }
+                        PaletteReader(url: group.iconURL ?? build.iconURL, data: iconPNG) { palette in
+                            phone(group: group, build: build, tint: Self.tint(palette), pick: pick)
                         }
                     }
                 }
                 .padding(.bottom, 40)
             }
+            #if DEBUG
+            .task(id: build.id) { await pageLens(proxy: proxy, build: build) }
+            #endif
             .scrollIndicators(.never)
             .scrollDismissesKeyboard(.interactively)
             .modifier(TitleOnScroll(show: $showTitle, threshold: 200))
@@ -232,25 +232,47 @@ struct AppPageView: View {
                 }
             }
         }
-        .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") {
-            checked = false
-            // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads. An
-            // imported app has the real inspection already.
-            let inspection = imported?.inspection ?? build.inspection
-            var result = model.withLibraryChecks(await model.engine.preflight(inspection, sizeBytes: build.size,
-                                                      minimumOS: build.minOS, bundleID: build.bundleID),
-                                                 bundleID: build.bundleID)
-            // Without a certificate the engine stops before the app's own checks, but an encrypted file is worth
-            // saying now: adding a certificate won't make it installable.
-            if let inspection, imported != nil, inspection.blockedByEncryption,
-               !result.contains(where: { $0.id == "app.encrypted" }) {
-                result.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
-                                             level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
+        .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") { await runChecks(build: build) }
+    }
+
+    /// A whole-page concept (AppPageStyle.isConcept): the page hands it everything it knows.
+    private func concept(group: AppGroup, build: CatalogueBuild) -> some View {
+        PaletteReader(url: group.iconURL ?? build.iconURL, data: iconPNG) { palette in
+            let ctx = AppPageContext(
+                group: group, build: build, builds: group.allDistinctBuilds(), iconURL: group.iconURL ?? build.iconURL,
+                iconPNG: iconPNG, palette: palette, about: description(group: group, build: build),
+                facts: facts(build, group: group), attention: attention, checked: checked,
+                blocked: checks.worst == .blocker, imported: imported != nil,
+                select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
+            switch AppPageStyle.chosen {
+            case .stage: StagePage(ctx: ctx)
+            case .configure: ConfigurePage(ctx: ctx)
+            case .deck: DeckPage(ctx: ctx)
+            case .index: IndexPage(ctx: ctx)
+            default: SheetPage(ctx: ctx)
             }
-            withAnimation(Theme.smooth) {
-                checks = result
-                checked = true
-            }
+        }
+        .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") { await runChecks(build: build) }
+    }
+
+    private func runChecks(build: CatalogueBuild) async {
+        checked = false
+        // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads. An
+        // imported app has the real inspection already.
+        let inspection = imported?.inspection ?? build.inspection
+        var result = model.withLibraryChecks(await model.engine.preflight(inspection, sizeBytes: build.size,
+                                                  minimumOS: build.minOS, bundleID: build.bundleID),
+                                             bundleID: build.bundleID)
+        // Without a certificate the engine stops before the app's own checks, but an encrypted file is worth
+        // saying now: adding a certificate won't make it installable.
+        if let inspection, imported != nil, inspection.blockedByEncryption,
+           !result.contains(where: { $0.id == "app.encrypted" }) {
+            result.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
+                                         level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
+        }
+        withAnimation(Theme.smooth) {
+            checks = result
+            checked = true
         }
     }
 
@@ -302,9 +324,219 @@ struct AppPageView: View {
         .padding(.horizontal, layout.margin)
     }
 
+    // MARK: Phone layouts
+
+    static func tint(_ palette: IconPalette?) -> Color {
+        guard let palette, palette.dominant.saturation > 0.15 else { return Color(white: 0.32) }
+        return palette.dominant.field(maxBrightness: 0.8).color
+    }
+
+    /// The phone page in the chosen style (AppPageStyle, DEBUG `-FSPageStyle`).
+    @ViewBuilder private func phone(group: AppGroup, build: CatalogueBuild, tint: Color,
+                                    pick: @escaping (CatalogueBuild) -> Void) -> some View {
+        let margin = layout.margin
+        let quiet: (CatalogueBuild) -> Void = { picked in withAnimation(Theme.smooth) { selectedID = picked.id } }
+        let open: (TweakInfo) -> Void = { tweakSheet = $0 }
+        let tweaks = BuildTweaks(build)
+        let manyBuilds = group.allDistinctBuilds().count > 1
+        Group {
+            switch AppPageStyle.chosen {
+            case .current, .stage, .configure, .deck, .index, .sheet:
+                VStack(spacing: 0) {
+                    lead(group: group, build: build, preflightHere: true, margin: margin)
+                    aboutSection(group: group, build: build)
+                    let others = group.distinctBuilds(excluding: build)
+                    if !others.isEmpty {
+                        otherBuilds(others, group: group, margin: margin, select: pick)
+                            .padding(.top, Theme.groupGap)
+                    }
+                }
+            case .shelf:
+                VStack(spacing: 0) {
+                    hero(group: group, build: build, margin: margin).id("top")
+                    if manyBuilds {
+                        BuildShelf(group: group, current: build, tint: tint, select: quiet)
+                            .padding(.top, 22)
+                    }
+                    getAndFacts(group: group, build: build, margin: margin, top: manyBuilds ? 16 : 20)
+                    if !tweaks.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionHeader(title: "Tweaks")
+                            TweakRowsCard(tweaks: tweaks, tint: tint, open: open).padding(.horizontal, margin)
+                        }
+                        .padding(.top, Theme.groupGap)
+                        .id("tweaks")
+                    }
+                    aboutSection(group: group, build: build)
+                }
+            case .menu:
+                VStack(spacing: 0) {
+                    hero(group: group, build: build, margin: margin,
+                         chooseBuild: manyBuilds ? { buildsSheet = true } : nil).id("top")
+                    getAndFacts(group: group, build: build, margin: margin, top: 20)
+                    if !tweaks.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionHeader(title: "Tweaks")
+                            TweakTiles(tweaks: tweaks, tint: tint, open: open).padding(.horizontal, margin)
+                        }
+                        .padding(.top, Theme.groupGap)
+                        .id("tweaks")
+                    }
+                    aboutSection(group: group, build: build)
+                }
+            case .list:
+                VStack(spacing: 0) {
+                    compactHero(group: group, build: build, margin: margin).id("top")
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionHeader(title: "Builds")
+                        buildAccordion(group: group, current: build, tint: tint, margin: margin, select: quiet, open: open)
+                    }
+                    .padding(.top, 26)
+                    .id("builds")
+                    aboutSection(group: group, build: build)
+                }
+            case .find:
+                VStack(spacing: 0) {
+                    hero(group: group, build: build, margin: margin).id("top")
+                    getAndFacts(group: group, build: build, margin: margin, top: 20)
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionHeader(title: "Tweaks")
+                        TweakFinder(group: group, current: build, tint: tint, find: $find, select: quiet, open: open)
+                    }
+                    .padding(.top, Theme.groupGap)
+                    .id("tweaks")
+                    aboutSection(group: group, build: build)
+                }
+            case .grid:
+                VStack(spacing: 0) {
+                    hero(group: group, build: build, margin: margin).id("top")
+                    getAndFacts(group: group, build: build, margin: margin, top: 20)
+                    if manyBuilds {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionHeader(title: "Compare builds")
+                            BuildCompareGrid(group: group, current: build, tint: tint, select: quiet, open: open)
+                        }
+                        .padding(.top, Theme.groupGap)
+                        .id("tweaks")
+                    } else if !tweaks.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionHeader(title: "Tweaks")
+                            TweakRowsCard(tweaks: tweaks, tint: tint, open: open).padding(.horizontal, margin)
+                        }
+                        .padding(.top, Theme.groupGap)
+                        .id("tweaks")
+                    }
+                    aboutSection(group: group, build: build)
+                }
+            }
+        }
+        .sheet(item: $tweakSheet) { TweakDetailSheet(tweak: $0, tint: tint) }
+        .sheet(isPresented: $buildsSheet) {
+            BuildPickerSheet(group: group, current: build, tint: tint, select: quiet)
+        }
+    }
+
+    @ViewBuilder private func getAndFacts(group: AppGroup, build: CatalogueBuild, margin: CGFloat, top: CGFloat) -> some View {
+        PrimaryGetButton(build: build, blocked: checks.worst == .blocker)
+            .padding(.horizontal, margin + 8)
+            .padding(.top, top)
+        preflight
+            .padding(.horizontal, margin + 8)
+            .padding(.top, 12)
+        FactStrip(facts: facts(build, group: group), fill: .clear)
+            .padding(.horizontal, margin)
+            .padding(.top, 24)
+    }
+
+    @ViewBuilder private func aboutSection(group: AppGroup, build: CatalogueBuild) -> some View {
+        let about = description(group: group, build: build)
+        if !about.isEmpty {
+            AppDescriptionView(description: about)
+                .padding(.top, Theme.groupGap)
+        }
+    }
+
+    /// List style: icon beside the name, so the builds start high on the screen.
+    private func compactHero(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
+        HStack(spacing: 16) {
+            AppIcon(url: group.iconURL ?? build.iconURL, data: iconPNG, size: 88)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group.name).font(.title.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                Text([build.version.isEmpty ? nil : "Version \(build.version)", build.size.map { Fmt.size($0) }]
+                        .compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, margin + 4)
+        .padding(.top, 8)
+    }
+
+    /// List style: every build as its own card; the chosen one opens with Get, facts and its tweaks.
+    private func buildAccordion(group: AppGroup, current: CatalogueBuild, tint: Color, margin: CGFloat,
+                                select: @escaping (CatalogueBuild) -> Void,
+                                open: @escaping (TweakInfo) -> Void) -> some View {
+        // The chosen build first, open; the rest below it, newest first.
+        let everything = group.allDistinctBuilds()
+        let all = everything.filter { group.isSameBuild($0, current) } + everything.filter { !group.isSameBuild($0, current) }
+        let shown = showAllBuilds ? all : Array(all.prefix(8))
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(shown) { build in
+                let on = group.isSameBuild(build, current)
+                VStack(spacing: 0) {
+                    Button { if !on { select(build) } } label: {
+                        BuildListRow(group: group, build: build, on: on, tint: tint)
+                    }
+                    .buttonStyle(.plain)
+                    if on {
+                        PrimaryGetButton(build: current, blocked: checks.worst == .blocker)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 4)
+                        preflight.padding(.horizontal, 14).padding(.top, 10)
+                        FactStrip(facts: facts(current, group: group), fill: .clear)
+                            .padding(.top, 18)
+                            .padding(.bottom, BuildTweaks(current).isEmpty ? 16 : 6)
+                        let tweaks = BuildTweaks(current)
+                        if !tweaks.isEmpty {
+                            RowSeparator().padding(.top, 10)
+                            TweakRowsCard(tweaks: tweaks, tint: tint, limit: 4, card: false, open: open)
+                                .padding(.bottom, 6)
+                        }
+                    }
+                }
+                .background(on ? Theme.raised : Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .padding(.horizontal, margin)
+            }
+            if all.count > shown.count {
+                Button("Show all \(all.count)") { withAnimation(Theme.smooth) { showAllBuilds = true } }
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, margin + 20)
+            }
+        }
+    }
+
+    #if DEBUG
+    /// `-FSPageScroll tweaks|builds` scrolls there, `-FSPageSheet tweak|builds` opens a sheet, `-FSPageFind <id>`
+    /// picks a tweak in the Find style: for screenshots of each style.
+    private func pageLens(proxy: ScrollViewProxy, build: CatalogueBuild) async {
+        let defaults = UserDefaults.standard
+        if let id = defaults.string(forKey: "FSPageFind"), find == nil { find = id }
+        try? await Task.sleep(for: .milliseconds(900))
+        if let anchor = defaults.string(forKey: "FSPageScroll") { proxy.scrollTo(anchor, anchor: .top) }
+        switch defaults.string(forKey: "FSPageSheet") {
+        case "tweak": tweakSheet = BuildTweaks(build).shown.first
+        case "builds": buildsSheet = true
+        default: break
+        }
+    }
+    #endif
+
     // MARK: Hero
 
-    private func hero(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
+    private func hero(group: AppGroup, build: CatalogueBuild, margin: CGFloat, chooseBuild: (() -> Void)? = nil) -> some View {
         let custom = model.customisation(for: build.bundleID)
         return VStack(spacing: 6) {
             AppIcon(url: custom.iconID == nil ? group.iconURL ?? build.iconURL : nil,
@@ -316,11 +548,24 @@ struct AppPageView: View {
                 .font(.title.bold())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            subtitle(build: build, groupName: group.name)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if let chooseBuild {
+                Button(action: chooseBuild) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        subtitle(build: build, groupName: group.name)
+                        Image(systemName: "chevron.down").font(.subheadline.weight(.semibold))
+                    }
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                subtitle(build: build, groupName: group.name)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
         .padding(.horizontal, margin)
         .padding(.top, 8)

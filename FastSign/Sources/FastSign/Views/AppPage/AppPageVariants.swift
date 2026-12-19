@@ -13,8 +13,10 @@ enum AppPageStyle: String {
     static var chosen: AppPageStyle {
         #if DEBUG
         if let raw = UserDefaults.standard.string(forKey: "FSPageStyle"), let style = AppPageStyle(rawValue: raw) { return style }
-        #endif
+        return .configure   // the debug build tries Configure on every app page (2026-12-19)
+        #else
         return .current
+        #endif
     }
 }
 

@@ -62,7 +62,7 @@ struct AppPageView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(draft != nil)
-        .toolbar(draft == nil ? .automatic : .hidden, for: .tabBar)
+        .toolbar(draft == nil && AppPageStyle.chosen != .configure ? .automatic : .hidden, for: .tabBar)
         .toolbar {
             if draft != nil {
                 ToolbarItem(placement: .topBarLeading) {

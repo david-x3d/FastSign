@@ -181,7 +181,7 @@ struct ConfigurePage: View {
             }
         } else if anyTweaks {
             header("Tweaks", link: link, find: true)
-            Text("This build is the app as released.")
+            Text("No tweak details for this build yet.")
                 .font(.body).foregroundStyle(.secondary)
                 .padding(.horizontal, layout.margin + 4)
                 .padding(.top, 6)
@@ -268,7 +268,7 @@ struct ConfigurePage: View {
         .padding(.top, 22)
         .padding(.bottom, 4)
         .background {
-            LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.88), location: 0.45),
+            LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.92), location: 0.32),
                                    .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -534,11 +534,13 @@ struct ConfigureChoices {
         for line in order {
             let builds = lines[line] ?? []
             let label = names[line] ?? nil
-            let newestVersion = label?.version
+            // One tweak version across the flavour: it goes in the flavour's name. Several: each edition says its own.
+            let versions = Set(builds.map { NameCleaner.label(rawName: $0.rawName, groupName: group.name, source: $0.sourceName)?.version ?? "" })
+            let sharedVersion = versions.count == 1 ? label?.version : nil
             var editions = builds.map { build -> Edition in
                 let own = NameCleaner.label(rawName: build.rawName, groupName: group.name, source: build.sourceName)
                 var parts = Self.marks(build.rawName)
-                if let version = own?.version, version != newestVersion { parts.insert(version, at: 0) }
+                if sharedVersion == nil, let version = own?.version { parts.insert(version, at: 0) }
                 if plainOnly { parts.insert(build.version, at: 0) }
                 let detail = [group.name + " " + build.version, build.ageAndSource].joined(separator: " · ")
                 return Edition(build: build, label: parts.isEmpty ? "Standard" : parts.joined(separator: " · "), detail: detail)
@@ -557,7 +559,7 @@ struct ConfigureChoices {
             }
             let title: String
             if let label {
-                title = label.version.map { "\(label.name) \($0)" } ?? label.name
+                title = sharedVersion.map { "\(label.name) \($0)" } ?? label.name
             } else {
                 title = builds.contains { !BuildTweaks($0).isEmpty } ? "\(group.name), lightly tweaked" : "Original \(group.name)"
             }

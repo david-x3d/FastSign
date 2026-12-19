@@ -231,14 +231,16 @@ struct DiscoverView: View {
 
     #if DEBUG
     /// DEBUG lens: `-FSLens browse-<slug>` shows that category on Discover; `browse-page-<slug>` opens its page;
-    /// `browse-end-<slug>` opens the page scrolled to Up next. `app-page -FSLensApp <bundle ID>` opens that app's page.
+    /// `browse-end-<slug>` opens the page scrolled to Up next. `app-page -FSLensApp <bundle ID>` opens that app's page
+    /// (`-FSLensBuild <feed id>` on that build).
     private func lens() async {
         guard let lens = UserDefaults.standard.string(forKey: "FSLens") else { return }
         if lens == "app-page", let id = UserDefaults.standard.string(forKey: "FSLensApp") {
             model.showOnboarding = false
             for _ in 0..<300 where !model.catalogue.groupsComplete { try? await Task.sleep(for: .milliseconds(100)) }
             if let group = model.catalogue.group(for: id) {
-                model.browsePath.append(AppRoute(groupKey: group.id, buildID: group.rowBuild.id))
+                let build = UserDefaults.standard.string(forKey: "FSLensBuild") ?? group.rowBuild.id
+                model.browsePath.append(AppRoute(groupKey: group.id, buildID: build))
             }
             return
         }

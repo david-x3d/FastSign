@@ -440,6 +440,30 @@ enum Fmt {
         String(format: seconds < 10 ? "%.1f s" : "%.0f s", seconds)
     }
 
+    /// A build's age from its feed day ("2026-12-16"): "today", "yesterday", "3 days ago" for a week, then "12 Nov"
+    /// this year and "Mar 2025" before it. The day is UTC on the server and read as a plain calendar day here, so
+    /// it never shifts by a time zone. nil when the day is missing or unreadable.
+    static func age(_ day: String, now: Date = .now) -> String? {
+        let parts = day.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        guard let then = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return nil }
+        let today = calendar.startOfDay(for: now)
+        let days = calendar.dateComponents([.day], from: then, to: today).day ?? 0
+        switch days {
+        case ..<1: return "today"
+        case 1: return "yesterday"
+        case 2..<7: return "\(days) days ago"
+        default:
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_GB")
+            format.timeZone = .current
+            format.dateFormat = calendar.component(.year, from: then) == calendar.component(.year, from: today) ? "d MMM" : "MMM yyyy"
+            return format.string(from: then)
+        }
+    }
+
     static func days(until date: Date, from now: Date = .now) -> Int {
         max(0, Calendar.current.dateComponents([.day], from: now, to: date).day ?? 0)
     }

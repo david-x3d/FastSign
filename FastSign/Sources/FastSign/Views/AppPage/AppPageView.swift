@@ -329,12 +329,23 @@ struct AppPageView: View {
     }
 
     @ViewBuilder private func subtitle(build: CatalogueBuild, groupName: String) -> some View {
-        // Just the build; a customised app says so in words.
+        // The build and how old it is; a customised app says so in words. The age always shows in full, so a long
+        // build name gives way and fades out instead.
         let variant = variant(of: build)
-        if model.isCustomised(build.bundleID) {
-            Text(variant.map { "\($0), customised" } ?? "Customised")
-        } else if let variant {
-            Text(variant)
+        let name = model.isCustomised(build.bundleID) ? (variant.map { "\($0), customised" } ?? "Customised") : variant
+        let age = imported == nil ? Fmt.age(build.date) : nil
+        switch (name, age) {
+        case let (name?, age?):
+            HStack(spacing: 0) {
+                FadingLine(text: name)
+                Text(" · added \(age)").fixedSize().layoutPriority(1)
+            }
+        case let (name?, nil):
+            Text(name)
+        case let (nil, age?):
+            Text("Added \(age)")
+        case (nil, nil):
+            EmptyView()
         }
     }
 
@@ -563,5 +574,32 @@ struct TitleOnScroll: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// One line that fades out at its trailing edge when it doesn't fit, instead of ending in an ellipsis.
+private struct FadingLine: View {
+    let text: String
+    @State private var natural: CGFloat = 0
+    @State private var shown: CGFloat = 0
+
+    var body: some View {
+        Text(text)
+            .lineLimit(1)
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { natural = $0 }
+            .frame(minWidth: 0, maxWidth: natural > 0 ? natural : nil, alignment: .leading)
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shown = $0 }
+            .mask {
+                if natural > shown + 0.5, shown > 0 {
+                    LinearGradient(stops: [.init(color: .black, location: 0),
+                                           .init(color: .black, location: max(0, 1 - 48 / shown)),
+                                           .init(color: .clear, location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                } else {
+                    Rectangle()
+                }
+            }
     }
 }

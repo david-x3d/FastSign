@@ -63,6 +63,9 @@ struct TweakGlyph: View {
 // MARK: - Tweak detail
 
 extension TweakInfo {
+    /// The name shown in tweak tiles and the detail sheet. Raw filenames stay untouched in `name` for identity.
+    var displayName: String { TweakDisplayName.display(name) }
+
     /// A tweak with no summary, features or link has nothing for the detail sheet to show.
     var hasDetail: Bool { !summary.isEmpty || !features.isEmpty || !link.isEmpty }
 }
@@ -90,7 +93,7 @@ struct TweakDetailSheet: View {
                 HStack(spacing: 14) {
                     TweakGlyph(symbol: tweak.symbol, size: 52, tint: tint)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tweak.name).font(.title3.bold())
+                        Text(tweak.displayName).font(.title3.bold())
                         if !tweak.author.isEmpty {
                             Text("by \(tweak.author)").font(.subheadline).foregroundStyle(.secondary)
                         }

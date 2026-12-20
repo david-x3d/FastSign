@@ -140,7 +140,7 @@ struct ConfigureInfo: View {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(tweak.name)
+                Text(tweak.displayName)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -178,7 +178,7 @@ struct ConfigureInfo: View {
             TweakGlyph(symbol: tweak.symbol, size: 44, tint: tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(tweak.name)
+                Text(tweak.displayName)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)

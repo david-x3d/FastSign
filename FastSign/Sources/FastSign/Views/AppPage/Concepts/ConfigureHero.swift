@@ -113,7 +113,7 @@ struct ConfigureHero: View {
     }
 }
 
-/// The 3D stack as a physical button: holds the tap counting and the groundhog that pops out of the plates.
+/// The 3D stack as a physical button: holds the tap counting and the groundhog that peeks over the stack.
 private struct StackHero: View {
     let url: URL?
     let data: Data?
@@ -166,27 +166,20 @@ private struct StackHero: View {
     }
 
     var body: some View {
-        Button(action: tap) {
-            EmptyView()
-        }
-        .buttonStyle(StackPressStyle(url: url, data: data, tint: tint, layers: layers))
-        .overlay {
-            ZStack {
-                Groundhog(rise: rise, look: look)
-                    .frame(width: 64, height: 54, alignment: .bottom)
-                    .clipped()
-                    .position(x: 130, y: 105)
-                    .opacity(burrow ? 1 : 0)
-                Ellipse()
-                    .fill(Color(red: 0.09, green: 0.06, blue: 0.04).opacity(0.85))
-                    .frame(width: 46, height: 11)
-                    .position(x: 130, y: 133)
-                    .opacity(burrow ? 1 : 0)
+        ZStack {
+            Groundhog(rise: rise, look: look)
+                .frame(width: 80, height: 88, alignment: .bottom)
+                .clipped()
+                .position(x: 130, y: 22)
+                .opacity(burrow ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            Button(action: tap) {
+                EmptyView()
             }
-            .frame(width: 260, height: 176)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .buttonStyle(StackPressStyle(url: url, data: data, tint: tint, layers: layers))
         }
+        .frame(width: 260, height: 176)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: pop)
         .onDisappear { eggTask?.cancel() }
         #if DEBUG
@@ -217,58 +210,79 @@ private struct StackPressStyle: ButtonStyle {
     }
 }
 
-/// A small groundhog that rises out of the plates, looks about, then ducks back with a pop.
+/// A groundhog that climbs up from behind the stack, looks about, then ducks back with a pop.
 private struct Groundhog: View {
     var rise: CGFloat
     var look: CGFloat
 
-    private let fur = Color(red: 0.52, green: 0.34, blue: 0.2)
-    private let furDark = Color(red: 0.36, green: 0.22, blue: 0.12)
-    private let muzzle = Color(red: 0.86, green: 0.72, blue: 0.55)
-    private let pink = Color(red: 0.92, green: 0.56, blue: 0.56)
+    private let fur = Color(red: 0.54, green: 0.35, blue: 0.2)
+    private let furDark = Color(red: 0.34, green: 0.2, blue: 0.11)
+    private let paw = Color(red: 0.68, green: 0.47, blue: 0.29)
+    private let muzzle = Color(red: 0.92, green: 0.81, blue: 0.66)
+    private let pink = Color(red: 0.93, green: 0.54, blue: 0.55)
+    private let eye = Color(red: 0.09, green: 0.06, blue: 0.04)
 
     var body: some View {
         ZStack {
+            Circle().fill(fur)
+                .frame(width: 20, height: 20)
+                .offset(x: -21, y: -32)
+            Circle().fill(fur)
+                .frame(width: 20, height: 20)
+                .offset(x: 21, y: -32)
             Circle().fill(furDark)
-                .frame(width: 12, height: 12)
-                .offset(x: -13, y: -20)
+                .frame(width: 10, height: 10)
+                .offset(x: -21, y: -32)
             Circle().fill(furDark)
-                .frame(width: 12, height: 12)
-                .offset(x: 13, y: -20)
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .frame(width: 10, height: 10)
+                .offset(x: 21, y: -32)
+            RoundedRectangle(cornerRadius: 31, style: .continuous)
                 .fill(LinearGradient(colors: [fur, furDark], startPoint: .top, endPoint: .bottom))
-                .frame(width: 42, height: 46)
-                .offset(y: 3)
-            Circle().fill(muzzle.opacity(0.8))
-                .frame(width: 5, height: 5)
-                .offset(x: -13, y: -23)
-            Circle().fill(muzzle.opacity(0.8))
-                .frame(width: 5, height: 5)
-                .offset(x: 13, y: -23)
+                .frame(width: 62, height: 86)
+                .offset(y: 6)
+            Capsule()
+                .fill(paw)
+                .frame(width: 15, height: 11)
+                .offset(x: -21, y: 7)
+            Capsule()
+                .fill(paw)
+                .frame(width: 15, height: 11)
+                .offset(x: 21, y: -2)
             Group {
                 Ellipse()
                     .fill(muzzle)
-                    .frame(width: 24, height: 16)
-                    .offset(y: 2)
-                HStack(spacing: 12) {
-                    Circle().fill(Color.black.opacity(0.85)).frame(width: 5, height: 5)
-                    Circle().fill(Color.black.opacity(0.85)).frame(width: 5, height: 5)
-                }
-                .offset(y: -5)
+                    .frame(width: 34, height: 24)
+                    .offset(y: -6)
+                Circle().fill(eye)
+                    .frame(width: 8, height: 8)
+                    .offset(x: -10, y: -21)
+                Circle().fill(eye)
+                    .frame(width: 8, height: 8)
+                    .offset(x: 10, y: -21)
+                Circle().fill(.white.opacity(0.95))
+                    .frame(width: 2.6, height: 2.6)
+                    .offset(x: -11.5, y: -22.5)
+                Circle().fill(.white.opacity(0.95))
+                    .frame(width: 2.6, height: 2.6)
+                    .offset(x: 8.5, y: -22.5)
                 Capsule()
                     .fill(pink)
-                    .frame(width: 9, height: 6)
-                    .offset(y: 2)
+                    .frame(width: 11, height: 8)
+                    .offset(y: -10)
+                Capsule()
+                    .fill(furDark.opacity(0.55))
+                    .frame(width: 1.5, height: 5)
+                    .offset(y: -5)
                 HStack(spacing: 1) {
-                    RoundedRectangle(cornerRadius: 1, style: .continuous).fill(.white).frame(width: 4, height: 6)
-                    RoundedRectangle(cornerRadius: 1, style: .continuous).fill(.white).frame(width: 4, height: 6)
+                    RoundedRectangle(cornerRadius: 1, style: .continuous).fill(.white).frame(width: 5, height: 8)
+                    RoundedRectangle(cornerRadius: 1, style: .continuous).fill(.white).frame(width: 5, height: 8)
                 }
-                .offset(y: 8)
+                .offset(y: 1)
             }
-            .offset(x: look * 4)
+            .offset(x: look * 5)
         }
-        .frame(width: 56, height: 54)
+        .frame(width: 80, height: 88)
         .rotationEffect(.degrees(look * 3), anchor: .bottom)
-        .offset(y: (1 - rise) * 52)
+        .offset(y: (1 - rise) * 54)
     }
 }

@@ -22,7 +22,6 @@ struct CategoryPageView: View {
         }
         .background(Theme.canvas)
         .navigationTitle(catalogue.shelf(slug)?.label ?? "")
-        .toolbar(.visible, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {

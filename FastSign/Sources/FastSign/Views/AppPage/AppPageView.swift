@@ -62,9 +62,7 @@ struct AppPageView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(draft != nil)
-        // Every screen we can pop back to also asks for .visible. Leaving it implicit can strand
-        // the bar hidden after an interactive swipe back from Configure.
-        .toolbar(draft != nil || AppPageStyle.chosen == .configure ? .hidden : .visible, for: .tabBar)
+        .toolbar(draft == nil && AppPageStyle.chosen != .configure ? .automatic : .hidden, for: .tabBar)
         .toolbar {
             if draft != nil {
                 ToolbarItem(placement: .topBarLeading) {

@@ -4,7 +4,9 @@ struct DiscoverView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
     @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG
     @Namespace private var zoom
+    #endif
     /// The category the thumb index shows. Remembered on this phone only (a convenience, not state that matters).
     @AppStorage("browse.category") private var category = "social"
     /// Which half the title shows, remembered the same way, so someone who lives in their sources lands on them.
@@ -44,10 +46,11 @@ struct DiscoverView: View {
             // of the top, then jump the rest of the way once the bounce ends.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: AppRoute.self) { route in
                 AppPageView(route: route)
+                    #if DEBUG
                     .modifier(ZoomDestination(id: route.groupKey, namespace: zoom, enabled: route.fromCard))
+                    #endif
             }
             .navigationDestination(for: CategoryRoute.self) { route in
                 CategoryPageView(slug: route.slug) { next in
@@ -203,7 +206,9 @@ struct DiscoverView: View {
                                 PickTile(build: build)
                             }
                             .buttonStyle(PressScale())
+                            #if DEBUG
                             .modifier(ZoomSource(id: build.groupKey, namespace: zoom))
+                            #endif
                         }
                     }
                 }
@@ -377,7 +382,6 @@ struct TrendingListView: View {
         }
         .background(Theme.canvas)
         .navigationTitle("Most downloaded")
-        .toolbar(.visible, for: .tabBar)
         .navigationBarTitleDisplayMode(.large)
     }
 }
@@ -400,19 +404,19 @@ struct LatestListView: View {
         }
         .background(Theme.canvas)
         .navigationTitle("Latest")
-        .toolbar(.visible, for: .tabBar)
         .navigationBarTitleDisplayMode(.large)
     }
 }
 
-// MARK: - Motion helpers
+#if DEBUG
+// Compare the standard push with an interactive zoom while the two screens swap bars.
+private let cardZoomEnabled = UserDefaults.standard.bool(forKey: "FSCardZoom")
 
-/// Card zooms into its app page (iOS 18+).
-struct ZoomSource: ViewModifier {
+private struct ZoomSource: ViewModifier {
     let id: String
     let namespace: Namespace.ID
     func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
+        if #available(iOS 18, *), cardZoomEnabled {
             content.matchedTransitionSource(id: id, in: namespace)
         } else {
             content
@@ -420,15 +424,16 @@ struct ZoomSource: ViewModifier {
     }
 }
 
-struct ZoomDestination: ViewModifier {
+private struct ZoomDestination: ViewModifier {
     let id: String
     let namespace: Namespace.ID
-    var enabled = true
+    let enabled: Bool
     func body(content: Content) -> some View {
-        if #available(iOS 18, *), enabled {
+        if #available(iOS 18, *), cardZoomEnabled, enabled {
             content.navigationTransition(.zoom(sourceID: id, in: namespace))
         } else {
             content
         }
     }
 }
+#endif

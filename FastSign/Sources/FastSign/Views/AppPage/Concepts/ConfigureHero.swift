@@ -92,6 +92,10 @@ struct ConfigureHero: View {
 
     // MARK: Compact
 
+    /// The card sits 4 pt inside the page margin and insets its text a further `ConfigurePrint.inset`, so the
+    /// inline hero shares that inner edge and lines up with the card content at every width and text size.
+    private let cardInnerInset: CGFloat = ConfigurePrint.inset + 4
+
     private var compactHero: some View {
         HStack(alignment: .center, spacing: 14) {
             AppIcon(url: url, data: data, size: 72)
@@ -110,6 +114,7 @@ struct ConfigureHero: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, cardInnerInset)
     }
 }
 

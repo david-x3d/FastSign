@@ -48,8 +48,14 @@ extension View {
     /// Goes on the ScrollView.
     @ViewBuilder func pullToRefresh(_ state: PullState, action: @escaping () async -> CatalogueStore.RefreshResult) -> some View {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "FSNoRefresh") {
-            self
+        if #available(iOS 18, *), UserDefaults.standard.bool(forKey: "FSNoRefresh") {
+            self.onScrollGeometryChange(for: CGPoint.self) { geometry in
+                state.trace ? CGPoint(x: geometry.contentInsets.top, y: geometry.contentOffset.y) : .zero
+            } action: { _, sample in
+                if sample.y + sample.x < 100 {
+                    FSLog.engine.notice("pull inset=\(sample.x) offset=\(sample.y) hold=0 dragging=false")
+                }
+            }
         } else {
             modifier(PullToRefresh(state: state, action: action))
         }

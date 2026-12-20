@@ -326,4 +326,54 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         // No executable here, so the app has no group entitlement: the ledger passes through unchanged.
         t.check(plan.groupLedger == ledger && plan.groupMap.isEmpty, "app groups: no groups asked, ledger untouched")
     }
+
+    // MARK: Explicit profile ID, overridden bundle ID, Live Activities / Dynamic Island extensions
+    do {
+        let app = work.appendingPathComponent("explicit-override/Show.app")
+        try writePlist(["CFBundleIdentifier": "com.fastsign.show", "CFBundleExecutable": "Show",
+                        "CFBundleDisplayName": "Show", "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+                        "NSSupportsLiveActivities": true, "NSSupportsLiveActivitiesFrequentUpdates": true],
+                       app.appendingPathComponent("Info.plist"), .binary)
+        try writePlist(["CFBundleIdentifier": "com.fastsign.show.widget", "CFBundleExecutable": "ShowWidget",
+                        "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+                        "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"]],
+                       app.appendingPathComponent("PlugIns/ShowWidget.appex/Info.plist"), .xml)
+        try writePlist(["CFBundleIdentifier": "com.fastsign.show.share", "CFBundleExecutable": "ShowShare",
+                        "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+                        "NSExtension": ["NSExtensionPointIdentifier": "com.apple.share-services"]],
+                       app.appendingPathComponent("PlugIns/ShowShare.appex/Info.plist"), .xml)
+        let explicit = try profile("app.pinned.profile")
+        var o = SignOptions()
+        o.bundleID = "com.fastsign.override"
+        o.secondCopy = true
+        o.displayName = "Override"
+        let plan = EntitlementPlanner.plan(app: app, profile: explicit, options: o)
+        let ids = Dictionary(uniqueKeysWithValues: plan.bundles.map { ($0.relativePath, $0.finalID) })
+        t.check(!explicit.isWildcard && explicit.explicitBundleID == "app.pinned.profile",
+                "explicit override: profile is explicit", explicit.applicationIdentifier)
+        t.check(plan.remove.isEmpty && plan.bundles.count == 3, "explicit override: every extension is kept", "\(plan.remove) \(ids)")
+        t.check(ids["/"] == "com.fastsign.override" && ids["PlugIns/ShowWidget.appex"] == "com.fastsign.override.widget"
+                && ids["PlugIns/ShowShare.appex"] == "com.fastsign.override.share",
+                "explicit override: main and child IDs use the override prefix", "\(ids)")
+        t.check(plan.finalBundleID == "com.fastsign.override" && !ids.values.contains { $0.hasSuffix(".copy") },
+                "explicit override: no second copy suffix with secondCopy set", "\(plan.finalBundleID) \(ids)")
+        t.check(plan.bundles.allSatisfy { $0.entitlements["application-identifier"] as? String == "TEAM123456.app.pinned.profile" },
+                "explicit override: application-identifier stays the profile's explicit ID")
+        _ = try InfoPlistEditor.apply(app: app, options: o, plan: plan, checkScheme: nil)
+        let main = try readPlist(app.appendingPathComponent("Info.plist")).dict
+        let widget = try readPlist(app.appendingPathComponent("PlugIns/ShowWidget.appex/Info.plist")).dict
+        let share = try readPlist(app.appendingPathComponent("PlugIns/ShowShare.appex/Info.plist")).dict
+        t.check(main["CFBundleIdentifier"] as? String == "com.fastsign.override"
+                && main["CFBundleDisplayName"] as? String == "Override"
+                && main["NSSupportsLiveActivities"] as? Bool == true
+                && main["NSSupportsLiveActivitiesFrequentUpdates"] as? Bool == true,
+                "explicit override: main plist keeps Live Activities keys", "\(main)")
+        t.check(widget["CFBundleIdentifier"] as? String == "com.fastsign.override.widget"
+                && (widget["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String == "com.apple.widgetkit-extension"
+                && share["CFBundleIdentifier"] as? String == "com.fastsign.override.share",
+                "explicit override: widget and share plists rewritten, extension points kept", "\(widget) \(share)")
+        t.check(fm.fileExists(atPath: app.appendingPathComponent("PlugIns/ShowWidget.appex/Info.plist").path)
+                && fm.fileExists(atPath: app.appendingPathComponent("PlugIns/ShowShare.appex/Info.plist").path),
+                "explicit override: extension bundles remain on disk")
+    }
 }

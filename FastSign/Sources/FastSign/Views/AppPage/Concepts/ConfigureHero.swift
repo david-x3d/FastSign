@@ -177,19 +177,11 @@ private struct StackHero: View {
     }
 
     var body: some View {
-        ZStack {
-            Groundhog(rise: rise, look: look)
-                .frame(width: 80, height: 88, alignment: .bottom)
-                .clipped()
-                .position(x: 130, y: 22)
-                .opacity(burrow ? 1 : 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            Button(action: tap) {
-                EmptyView()
-            }
-            .buttonStyle(StackPressStyle(url: url, data: data, tint: tint, layers: layers, held: held))
+        Button(action: tap) {
+            EmptyView()
         }
+        .buttonStyle(StackPressStyle(url: url, data: data, tint: tint, layers: layers, held: held,
+                                     peek: burrow ? GroundhogPeek(rise: rise, look: look) : nil))
         .frame(width: 260, height: 176)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: pop)
         .onDisappear { eggTask?.cancel(); holdTask?.cancel() }
@@ -212,9 +204,10 @@ private struct StackPressStyle: ButtonStyle {
     let tint: Color
     let layers: Int
     var held = false
+    var peek: GroundhogPeek?
 
     func makeBody(configuration: Configuration) -> some View {
-        IconStack(url: url, data: data, tint: tint, layers: layers, pressed: configuration.isPressed || held)
+        IconStack(url: url, data: data, tint: tint, layers: layers, pressed: configuration.isPressed || held, peek: peek)
             .contentShape(Rectangle())
             .sensoryFeedback(trigger: configuration.isPressed) { _, down in
                 down ? .impact(weight: .light, intensity: 0.7) : .impact(flexibility: .soft, intensity: 0.5)
@@ -222,34 +215,62 @@ private struct StackPressStyle: ButtonStyle {
     }
 }
 
-/// A groundhog that climbs up from behind the stack, looks about with a blink, then ducks back with a pop.
-/// Artwork: Assets/Groundhog (eyes open and closed, the same picture otherwise).
-private struct Groundhog: View {
+/// Where the groundhog is in its climb: `rise` 0 (out of sight below the icon's back edge) to 1 (up), `look` -1 to 1.
+struct GroundhogPeek: Equatable {
     var rise: CGFloat
     var look: CGFloat
+}
+
+/// The groundhog's head and body, drawn behind the icon with its bottom on the icon's back edge. It climbs up out of
+/// a window that ends at that edge, looks about with a blink, then drops back. Artwork: Assets/Groundhog.
+struct GroundhogBody: View {
+    let peek: GroundhogPeek
     @State private var blinking = false
 
-    private static let open = UIImage(named: "groundhog-open", in: .module, compatibleWith: nil)
-    private static let closed = UIImage(named: "groundhog-closed", in: .module, compatibleWith: nil)
+    static let width: CGFloat = 76
+    static let height: CGFloat = 62
+    /// The window it climbs out of: a little wider and taller than the picture, so the look about isn't clipped.
+    static let window = CGSize(width: width + 12, height: height + 8)
+    private static let open = UIImage(named: "groundhog-body-open", in: .module, compatibleWith: nil)
+    private static let closed = UIImage(named: "groundhog-body-closed", in: .module, compatibleWith: nil)
 
     var body: some View {
         Group {
             if let image = blinking ? Self.closed : Self.open {
-                Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
+                Image(uiImage: image).resizable().interpolation(.high)
             }
         }
-        .frame(width: 80, height: 88, alignment: .bottom)
-        .offset(x: look * 4)
-        .rotationEffect(.degrees(look * 4), anchor: .bottom)
-        .offset(y: (1 - rise) * 54)
-        // One blink once it is fully up, while it looks about.
-        .task(id: rise >= 1) {
-            guard rise >= 1 else { blinking = false; return }
+        .frame(width: Self.width, height: Self.height)
+        .rotationEffect(.degrees(peek.look * 4), anchor: .bottom)
+        .offset(x: peek.look * 3, y: (1 - peek.rise) * (Self.height + 4))
+        .frame(width: Self.window.width, height: Self.window.height, alignment: .bottom)
+        .clipped()
+        .task(id: peek.rise >= 1) {
+            guard peek.rise >= 1 else { blinking = false; return }
             try? await Task.sleep(for: .milliseconds(420))
             guard !Task.isCancelled else { return }
             blinking = true
             try? await Task.sleep(for: .milliseconds(130))
             blinking = false
         }
+    }
+}
+
+/// The groundhog's claws, drawn in front of the icon so they hook over its back edge. They take hold as it reaches
+/// the top and let go first on the way down.
+struct GroundhogPaws: View {
+    let peek: GroundhogPeek
+
+    static let height: CGFloat = 6.7
+    private static let image = UIImage(named: "groundhog-paws", in: .module, compatibleWith: nil)
+
+    var body: some View {
+        let grip = max(0, min(1, (peek.rise - 0.75) / 0.25))
+        Group {
+            if let image = Self.image { Image(uiImage: image).resizable().interpolation(.high) }
+        }
+        .frame(width: GroundhogBody.width, height: Self.height)
+        .opacity(grip)
+        .offset(y: (1 - grip) * -3)
     }
 }

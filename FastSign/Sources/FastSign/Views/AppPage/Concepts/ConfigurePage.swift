@@ -346,15 +346,17 @@ struct IconStack: View {
     let tint: Color
     let layers: Int
     var pressed: Bool = false
+    /// The groundhog easter egg, when it is out: its body behind the icon's back edge and its claws over it.
+    var peek: GroundhogPeek?
     @State private var float = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let side: CGFloat = 118
-    /// The same plane as the Configure mock-up: tipped back and turned a little.
+    /// Tipped onto `plane` about the icon's centre.
     private var tilt: CGAffineTransform {
         let half = side / 2
         return CGAffineTransform(translationX: -half, y: -half)
-            .concatenating(CGAffineTransform(a: 1.08, b: -0.28, c: 0.49, d: 0.67, tx: 0, ty: 0))
+            .concatenating(Self.plane)
             .concatenating(CGAffineTransform(translationX: half, y: half))
     }
 
@@ -388,6 +390,7 @@ struct IconStack: View {
             }
 
             Group {
+                if let peek { groundhogBody(peek, frontY: frontY) }
                 ForEach(0..<7, id: \.self) { i in
                     AppIcon(url: url, data: data, size: side)
                         .brightness(-0.18 - Double(i) * 0.03)
@@ -403,6 +406,7 @@ struct IconStack: View {
                     }
                     .transformEffect(tilt)
                     .position(x: 130, y: frontY)
+                if let peek { groundhogPaws(peek, frontY: frontY) }
             }
             .offset(y: float ? -4 : 3)
         }
@@ -414,6 +418,40 @@ struct IconStack: View {
             withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) { float = true }
         }
         .accessibilityHidden(true)
+    }
+
+    /// The same plane as the Configure mock-up: tipped back and turned a little.
+    private static let plane = CGAffineTransform(a: 1.08, b: -0.28, c: 0.49, d: 0.67, tx: 0, ty: 0)
+
+    // MARK: Groundhog
+
+    /// Where along the icon's back (top-left) edge it climbs, 0 at the left corner to 1 at the top corner, and how
+    /// far inside that edge its paws land, past the squircle's rounding.
+    private static let groundhogAlong: CGFloat = 0.5
+    private static let groundhogInset: CGFloat = 2
+
+    /// That point on the back edge in this view's space, and the edge's slope.
+    private func backEdge(frontY: CGFloat) -> (point: CGPoint, angle: Angle) {
+        let half = side / 2
+        let a = CGPoint(x: -half, y: -half).applying(Self.plane), b = CGPoint(x: half, y: -half).applying(Self.plane)
+        let t = Self.groundhogAlong
+        let point = CGPoint(x: 130 + a.x + (b.x - a.x) * t, y: frontY + a.y + (b.y - a.y) * t + Self.groundhogInset)
+        return (point, .radians(atan2(b.y - a.y, b.x - a.x)))
+    }
+
+    private func groundhogBody(_ peek: GroundhogPeek, frontY: CGFloat) -> some View {
+        let edge = backEdge(frontY: frontY)
+        return GroundhogBody(peek: peek)
+            .rotationEffect(edge.angle, anchor: .bottom)
+            .position(x: edge.point.x, y: edge.point.y - GroundhogBody.window.height / 2)
+    }
+
+    private func groundhogPaws(_ peek: GroundhogPeek, frontY: CGFloat) -> some View {
+        let edge = backEdge(frontY: frontY)
+        // Starts a touch above the edge so the claws overlap the fur they belong to.
+        return GroundhogPaws(peek: peek)
+            .rotationEffect(edge.angle, anchor: .top)
+            .position(x: edge.point.x, y: edge.point.y - 1 + GroundhogPaws.height / 2)
     }
 
     private func plate(y: CGFloat) -> some View {

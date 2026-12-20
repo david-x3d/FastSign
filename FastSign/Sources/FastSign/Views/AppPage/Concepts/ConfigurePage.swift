@@ -360,16 +360,18 @@ struct IconStack: View {
 
     /// Press-in snaps; the release springs back, without overshoot when Reduce Motion is on.
     private var pressAnimation: Animation {
-        if pressed { return .snappy(duration: 0.12) }
-        return reduceMotion ? .smooth(duration: 0.18) : .spring(duration: 0.32, bounce: 0.4)
+        if pressed { return .snappy(duration: 0.09) }
+        return reduceMotion ? .smooth(duration: 0.18) : .spring(duration: 0.3, bounce: 0.3)
     }
 
     var body: some View {
-        let sink: CGFloat = pressed ? 10 : 0
-        let spread: CGFloat = pressed ? 0.5 : 1
-        let frontY: CGFloat = 74 + sink
-        let plateGap: CGFloat = pressed ? 11 : 19
-        let plateBottom: CGFloat = pressed ? 117 : 116
+        // Pressed like a key: the lowest plate stays put and the gaps above it close, so the icon travels furthest
+        // and the plate under it about half as far.
+        let spread: CGFloat = pressed ? 0.7 : 1
+        let plateBottom: CGFloat = 116
+        let plateGap: CGFloat = pressed ? 13 : 19
+        let topPlateY = layers >= 2 ? plateBottom - plateGap : plateBottom - 19
+        let frontY: CGFloat = topPlateY - (pressed ? 16 : 23)
         ZStack {
             // Light pooled under the stack tightens and brightens as the plates close.
             Ellipse()
@@ -380,7 +382,7 @@ struct IconStack: View {
 
             ForEach(0..<2, id: \.self) { i in
                 let shown = i >= 2 - layers
-                plate(y: plateBottom - CGFloat(i) * plateGap)
+                plate(y: i == 0 ? plateBottom : topPlateY)
                     .opacity(shown ? 1 : 0)
                     .offset(y: shown ? 0 : 14)
             }
@@ -405,7 +407,6 @@ struct IconStack: View {
             .offset(y: float ? -4 : 3)
         }
         .frame(width: 260, height: 176)
-        .scaleEffect(pressed ? 0.985 : 1, anchor: .bottom)
         .animation(.spring(duration: 0.55, bounce: 0.3), value: layers)
         .animation(pressAnimation, value: pressed)
         .onAppear {

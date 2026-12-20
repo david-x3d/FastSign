@@ -6,6 +6,7 @@ struct ConfigurePage: View {
     let ctx: AppPageContext
     @State private var tweakSheet: TweakInfo?
     @State private var tweaksOpen = false
+    @State private var picking = false
     @Environment(\.pageLayout) private var layout
 
     var body: some View {
@@ -15,7 +16,7 @@ struct ConfigurePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 hero(tweaks: tweaks, tint: tint)
-                ConfigurePrint(ctx: ctx, choices: choices, tint: tint)
+                ConfigurePrint(ctx: ctx, choices: choices, tint: tint, open: { picking = true })
                     .padding(.horizontal, layout.margin + 4)
                     .padding(.top, 28)
                 if !tweaks.isEmpty {
@@ -31,6 +32,10 @@ struct ConfigurePage: View {
         .scrollIndicators(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) { dock(tint: tint) }
         .sheet(item: $tweakSheet) { TweakDetailSheet(tweak: $0, tint: tint) }
+        .sheet(isPresented: $picking) { ConfigurePicker(ctx: ctx, choices: choices, tint: tint) }
+        #if DEBUG
+        .task { if UserDefaults.standard.integer(forKey: "FSPicker") > 0 { try? await Task.sleep(for: .seconds(1.5)); picking = true } }
+        #endif
     }
 
     // MARK: Hero
@@ -173,6 +178,7 @@ struct ConfigurePrint: View {
     let ctx: AppPageContext
     let choices: ConfigureChoices
     let tint: Color
+    var open: () -> Void = {}
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -191,10 +197,11 @@ struct ConfigurePrint: View {
                 Color(red: 0.075, green: 0.075, blue: 0.085)
                 LinearGradient(colors: [tint.opacity(0.26), tint.opacity(0.04)], startPoint: .topTrailing, endPoint: .bottomLeading)
                 LinearGradient(colors: [.white.opacity(0.05), .clear], startPoint: .leading, endPoint: .trailing)
-                ConfigureEtch(colour: ConfigureColour.lift(tint, 0.45))
-                    .frame(width: 139, height: 129)
-                    .offset(x: 26, y: -20)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                Color.clear.overlay(alignment: .topTrailing) {
+                    ConfigureEtch(colour: ConfigureColour.lift(tint, 0.45))
+                        .frame(width: 139, height: 129)
+                        .offset(x: 26, y: -20)
+                }
             }
             .clipShape(shape)
         }
@@ -210,8 +217,9 @@ struct ConfigurePrint: View {
         let flavour = choices.currentFlavour
         let choosable = choices.flavours.count > 1 || choices.showsEditions
         if choosable {
-            Menu { menuItems } label: { pickerLabel(flavour, chevron: true) }
+            Button(action: open) { pickerLabel(flavour, chevron: true) }
                 .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: ctx.build.id)
         } else {
             pickerLabel(flavour, chevron: false)
         }
@@ -266,39 +274,6 @@ struct ConfigurePrint: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    @ViewBuilder private var menuItems: some View {
-        if choices.flavours.count > 1 {
-            ForEach(choices.flavours) { flavour in
-                if flavour.editions.count > 1 {
-                    Menu {
-                        ForEach(flavour.editions) { edition in
-                            Button { ctx.select(edition.build) } label: { item(edition.label, edition.detail, on: edition.id == ctx.build.id) }
-                        }
-                    } label: {
-                        item(flavour.title, flavour.detail, on: flavour.id == choices.currentFlavour?.id)
-                    }
-                } else {
-                    Button { ctx.select(flavour.preferred.build) } label: {
-                        item(flavour.title, flavour.detail, on: flavour.id == choices.currentFlavour?.id)
-                    }
-                }
-            }
-        } else if let flavour = choices.currentFlavour {
-            ForEach(flavour.editions) { edition in
-                Button { ctx.select(edition.build) } label: { item(edition.label, edition.detail, on: edition.id == ctx.build.id) }
-            }
-        }
-    }
-
-    private func item(_ title: String, _ detail: String, on: Bool) -> some View {
-        Label {
-            Text(title)
-            Text(detail)
-        } icon: {
-            if on { Image(systemName: "checkmark") }
-        }
-    }
-
     // MARK: Facts
 
     private var facts: some View {
@@ -325,8 +300,9 @@ struct ConfigurePrint: View {
 }
 
 /// Fine rounded outlines fanned like the hero's plates.
-private struct ConfigureEtch: View {
+struct ConfigureEtch: View {
     let colour: Color
+    var strength: Double = 0.42
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(0..<19, id: \.self) { i in
@@ -340,7 +316,7 @@ private struct ConfigureEtch: View {
             }
         }
         .frame(width: 139, height: 129, alignment: .topLeading)
-        .opacity(0.42)
+        .opacity(strength)
         .drawingGroup()
         .allowsHitTesting(false)
     }

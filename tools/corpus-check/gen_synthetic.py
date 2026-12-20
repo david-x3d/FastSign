@@ -627,6 +627,107 @@ def c_ent_escape(p):
         plistlib.dump({"keychain-access-groups": [ESCAPE_GROUP], "get-task-allow": False}, f)
 
 
+def review(p, kind, path='Resources/Kit.bundle/'):
+    f = base_files()
+    links = {}
+    d = APP + path
+    if path.startswith("Frameworks/Host.framework/"):
+        f[APP+"Frameworks/Host.framework/Info.plist"] = fw_plist("Host",BID+".Host")
+        f[APP+"Frameworks/Host.framework/Host"] = mk_macho(MH_DYLIB,dylib_id="@rpath/Host.framework/Host")
+    meta = info(BID+".Kit","Kit",CFBundlePackageType="BNDL" if path.endswith(".bundle/") else "FMWK" if path.endswith(".framework/") else "XPC!")
+    f[d+"sentinel.txt"] = b"keep me"
+    code = mk_macho(MH_BUNDLE if path.endswith(".bundle/") else MH_DYLIB if path.endswith(".framework/") else MH_EXECUTE,encrypted=kind=="encrypted")
+    if kind=="empty": meta["CFBundleExecutable"]=""
+    elif kind=="nokey": meta.pop("CFBundleExecutable")
+    elif kind=="zero": f[d+"Kit"]=b""
+    elif kind=="text": f[d+"Kit"]=b"token data"
+    elif kind=="directory": f[d+"Kit/image.png"]=b"image"
+    elif kind=="symlink":
+        f[d+"Real"]=code
+        links[d+"Kit"]="Real"
+    elif kind=="casename": f[d+"kit"]=code
+    elif kind=="subdir":
+        meta["CFBundleExecutable"]="Binaries/Kit"
+        f[d+"Binaries/Kit"]=code
+    elif kind=="noid":
+        meta.pop("CFBundleIdentifier")
+        f[d+"Kit"]=code
+    elif kind=="noidresource":
+        meta.pop("CFBundleIdentifier")
+        meta.pop("CFBundleExecutable")
+    elif kind=="malformed": pass
+    elif kind=="missing": pass
+    elif kind=="noplist": pass
+    else: f[d+"Kit"]=code
+    if kind!="noplist":
+        f[d+"Info.plist"] = b"not a plist" if kind=="malformed" else plistlib.dumps(meta,fmt=plistlib.FMT_BINARY if kind=="binary" else plistlib.FMT_XML)
+    write(p,f,symlinks=links)
+for stem,folder,options in [
+ ("bun","Resources/Kit.bundle/","empty nokey zero text directory missing symlink casename subdir noid noidresource binary malformed encrypted"),
+ ("fw","Frameworks/Kit.framework/","empty nokey missing noidresource noplist symlink casename subdir malformed"),
+ ("ext","PlugIns/Kit.appex/","missing zero empty encrypted"),
+ ("nested","Frameworks/Host.framework/Kit.bundle/","empty missing binary"),
+ ("xpc","XPCServices/Kit.xpc/","encrypted")]:
+    for kind in options.split():
+        case("rev_"+stem+"_"+kind,folder+kind)(lambda p,k=kind,d=folder:review(p,k,d))
+@case("rev_ds","resource ending in .DS_Store")
+def review_ds(p):
+    write(p,{**base_files(),APP+"Resources/Copy.DS_Store":b"hi"})
+@case("rev_watch","loose binary under _WatchKitStub")
+def review_watch(p):
+    write(p,{**base_files(),APP+"_WatchKitStub/WK":mk_macho()})
+@case("rev_hidden","loose binary with dSYM in name")
+def review_hidden(p):
+    write(p,{**base_files(),APP+"Frameworks/A.dSYMhelper.dylib":mk_macho(MH_DYLIB)})
+@case("rev_pkg","symlink PkgInfo")
+def review_pkg(p):
+    f=base_files()
+    f[APP+"RealPkg"]=f.pop(APP+"PkgInfo")
+    write(p,f,symlinks={APP+"PkgInfo":"RealPkg"})
+
+@case("rev_dotted","dotted main executable lacks rpath")
+def review_dotted(p):
+    f=tweak_files(exe_rpaths=())
+    f[APP+"Syn.Pro"]=f.pop(APP+"Syn")
+    f[APP+"Info.plist"]=plistlib.dumps(info(BID,"Syn.Pro"))
+    write(p,f)
+@case("rev_dottedjb","dotted main executable depends on missing jailbreak library")
+def review_dottedjb(p):
+    f=tweak_files([SUBSTRATE_JB, "/usr/lib/librocketbootstrap.dylib"], substrate=False)
+    f[APP+"Syn.Pro"]=f.pop(APP+"Syn")
+    f[APP+"Info.plist"]=plistlib.dumps(info(BID,"Syn.Pro"))
+    write(p,f)
+@case("rev_encrypted_nested","encrypted code inside an otherwise working extension")
+def review_encrypted_nested(p):
+    f=base_files()
+    d=APP+"PlugIns/Share.appex/"
+    f[d+"Info.plist"]=plistlib.dumps(info(BID+".Share","Share",CFBundlePackageType="XPC!"))
+    f[d+"Share"]=mk_macho()
+    f[d+"Kit.bundle/Info.plist"]=plistlib.dumps(info(BID+".Kit","Kit",CFBundlePackageType="BNDL"))
+    f[d+"Kit.bundle/Kit"]=mk_macho(MH_BUNDLE,encrypted=True)
+    write(p,f)
+@case("rev_java","Java resource with class magic and matching executable key")
+def review_java(p):
+    f=base_files()
+    d=APP+"Kit.bundle/"
+    f[d+"Info.plist"]=plistlib.dumps(info(BID+".Kit","Kit.class",CFBundlePackageType="BNDL"))
+    f[d+"Kit.class"]=b"\xca\xfe\xba\xbe\x00\x00\x00\x34"+bytes(100)
+    write(p,f)
+
+def review_encoding(p,mode):
+    f=base_files()
+    d=APP+"Kit.bundle/"
+    exe="Kit😀" if "emoji" in mode else "Kit"
+    f[d+exe]=mk_macho(MH_BUNDLE)
+    value=plistlib.dumps(info(BID+".Kit",exe,CFBundlePackageType="BNDL"),fmt=plistlib.FMT_BINARY if mode.startswith("bin") else plistlib.FMT_XML)
+    if mode=="utf16": value=value.decode("utf8").replace("UTF-8","UTF-16").encode("utf16")
+    if mode=="bom": value=b"\xef\xbb\xbf"+value
+    if mode=="comment": value=value.replace(b"<dict>",b"<dict>\n<!-- contents -->")
+    f[d+"Info.plist"]=value
+    write(p,f)
+for encoding in ["binemoji","xmlemoji","utf16","bom","comment"]:
+    case("rev_enc_"+encoding,encoding)(lambda p,k=encoding: review_encoding(p,k))
+
 def c_big(p):
     """4.1 GB of zeros, deflated (the IPA is small, the unpacked file needs zip64 by size)."""
     f = base_files()

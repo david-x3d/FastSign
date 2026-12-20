@@ -5,6 +5,7 @@
 #include "sys/types.h"
 // FASTSIGN (B23 stage 1): CodeResources file hashes on a small pool.
 #include <atomic>
+#include <deque>
 #include <thread>
 
 ZBundle::ZBundle()
@@ -93,6 +94,176 @@ static bool IsSymlink(const string& strPath)
 	return 0 == lstat(strPath.c_str(), &st) && S_ISLNK(st.st_mode);
 }
 
+static string PathBaseName(const string& strPath)
+{
+	size_t nPos = strPath.find_last_of('/');
+	return nPos == string::npos ? strPath : strPath.substr(nPos + 1);
+}
+
+static bool IsDSYMComponent(const string& strName)
+{
+	if (strName.size() < 5) {
+		return false;
+	}
+	size_t n = strName.size() - 5;
+	return strName[n] == '.' &&
+		(strName[n + 1] == 'd' || strName[n + 1] == 'D') &&
+		(strName[n + 2] == 's' || strName[n + 2] == 'S') &&
+		(strName[n + 3] == 'y' || strName[n + 3] == 'Y') &&
+		(strName[n + 4] == 'm' || strName[n + 4] == 'M');
+}
+
+// FASTSIGN (B43): skip debug-symbol folders by whole path component, never a file whose name merely
+// contains ".dSYM"; BundleHygiene removes these folders before the app signs, the raw signer matches it.
+static bool IsInDSYMFolder(const string& strFolder, const string& strPath, bool bFolder)
+{
+	string strRel = strPath;
+	size_t nPrefix = strFolder.size();
+	if (strRel.size() > nPrefix && 0 == strRel.compare(0, nPrefix, strFolder) && strRel[nPrefix] == '/') {
+		strRel = strRel.substr(nPrefix + 1);
+	}
+	size_t nStart = 0;
+	while (nStart <= strRel.size()) {
+		size_t nSlash = strRel.find('/', nStart);
+		bool bLast = (nSlash == string::npos);
+		string strComp = strRel.substr(nStart, bLast ? string::npos : nSlash - nStart);
+		if (!strComp.empty() && (!bLast || bFolder) && IsDSYMComponent(strComp)) {
+			return true;
+		}
+		if (bLast) {
+			break;
+		}
+		nStart = nSlash + 1;
+	}
+	return false;
+}
+
+// FASTSIGN (B43): Apple/stock zsign omit these exact names from files2 at any depth for .DS_Store and
+// locversion.plist, and only at the bundle root for Info.plist and PkgInfo. Links follow the same rules.
+static bool IsOmittedResource(const string& strKey)
+{
+	if ("Info.plist" == strKey || "PkgInfo" == strKey || ".DS_Store" == PathBaseName(strKey)) {
+		return true;
+	}
+	return ZFile::IsPathSuffix(strKey, ".lproj/locversion.plist");
+}
+
+// FASTSIGN (B43): resolve a bundle executable that is a symlink to a regular file inside the same bundle.
+// Follows relative links only, never leaves the bundle, and returns the final relative target path.
+static bool ResolveBundleExecutable(const string& strBaseFolder, const string& strBundleExe, string& strRel, string& strError)
+{
+	string strExe = strBundleExe;
+	ZUtil::StringReplace(strExe, "\\", "/");
+	if (strExe.empty()) {
+		strError = "the executable name is empty";
+		return false;
+	}
+	if (strExe[0] == '/') {
+		strError = "the executable path is absolute: " + strBundleExe;
+		return false;
+	}
+	deque<string> dqPending;
+	size_t nStart = 0;
+	while (nStart <= strExe.size()) {
+		size_t nSlash = strExe.find('/', nStart);
+		string strPart = strExe.substr(nStart, nSlash == string::npos ? string::npos : nSlash - nStart);
+		if (!strPart.empty()) {
+			dqPending.push_back(strPart);
+		}
+		if (nSlash == string::npos) {
+			break;
+		}
+		nStart = nSlash + 1;
+	}
+	vector<string> arrDone;
+	int nHops = 0;
+	while (!dqPending.empty()) {
+		string strPart = dqPending.front();
+		dqPending.pop_front();
+		if ("." == strPart) {
+			continue;
+		}
+		if (".." == strPart) {
+			if (arrDone.empty()) {
+				strError = "the executable points outside its bundle: " + strBundleExe;
+				return false;
+			}
+			arrDone.pop_back();
+			continue;
+		}
+		arrDone.push_back(strPart);
+		string strCurrent;
+		for (size_t i = 0; i < arrDone.size(); i++) {
+			if (i) {
+				strCurrent += "/";
+			}
+			strCurrent += arrDone[i];
+		}
+		string strPath = strBaseFolder + "/" + strCurrent;
+		struct stat st = { 0 };
+		if (0 != lstat(strPath.c_str(), &st)) {
+			strError = "the executable doesn't exist: " + strCurrent;
+			return false;
+		}
+		if (S_ISLNK(st.st_mode)) {
+			if (++nHops > 40) {
+				strError = "the executable link chain is too deep: " + strBundleExe;
+				return false;
+			}
+			char szTarget[PATH_MAX + 1] = { 0 };
+			ssize_t n = readlink(strPath.c_str(), szTarget, PATH_MAX);
+			if (n <= 0) {
+				strError = "can't read the executable symlink: " + strCurrent;
+				return false;
+			}
+			string strTarget(szTarget, (size_t)n);
+			ZUtil::StringReplace(strTarget, "\\", "/");
+			if (!strTarget.empty() && strTarget[0] == '/') {
+				strError = "the executable points outside its bundle: " + strCurrent;
+				return false;
+			}
+			arrDone.pop_back();
+			vector<string> arrTarget;
+			size_t nPos = 0;
+			while (nPos <= strTarget.size()) {
+				size_t nNext = strTarget.find('/', nPos);
+				string strNext = strTarget.substr(nPos, nNext == string::npos ? string::npos : nNext - nPos);
+				if (!strNext.empty()) {
+					arrTarget.push_back(strNext);
+				}
+				if (nNext == string::npos) {
+					break;
+				}
+				nPos = nNext + 1;
+			}
+			for (size_t i = arrTarget.size(); i > 0; i--) {
+				dqPending.push_front(arrTarget[i - 1]);
+			}
+			continue;
+		}
+		if (!dqPending.empty() && !S_ISDIR(st.st_mode)) {
+			strError = "the executable path isn't a folder: " + strCurrent;
+			return false;
+		}
+		if (dqPending.empty() && !S_ISREG(st.st_mode)) {
+			strError = "the executable isn't a regular file: " + strCurrent;
+			return false;
+		}
+	}
+	if (arrDone.empty()) {
+		strError = "the executable has no target: " + strBundleExe;
+		return false;
+	}
+	strRel.clear();
+	for (size_t i = 0; i < arrDone.size(); i++) {
+		if (i) {
+			strRel += "/";
+		}
+		strRel += arrDone[i];
+	}
+	return true;
+}
+
 // FASTSIGN (B36): which folders are code bundles. .xpc services and plug-in .bundles that name an executable
 // get their own seal like .app, .appex and .framework (upstream left them unsealed).
 static bool IsBundleSuffix(const string& strPath)
@@ -114,10 +285,15 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 				if (!bBundle && ZFile::IsPathSuffix(strPath, ".bundle")) {
 					jvalue jvPlist;
 					jvPlist.read_plist_from_file("%s/Info.plist", strPath.c_str());
-					// FASTSIGN (B42): tweak resource bundles often name an executable that was never built
-					// (YTLite.bundle). Without the file it is plain resources, sealed by the bundle around it.
+					// FASTSIGN (B43): a .bundle is code only when CFBundleExecutable names an existing regular
+					// Mach-O file. Otherwise it is resources sealed by its parent: never removed or signed alone.
 					string strExe = jvPlist["CFBundleExecutable"].as_string();
-					bBundle = !strExe.empty() && ZFile::IsFileExistsV("%s/%s", strPath.c_str(), strExe.c_str());
+					if (!strExe.empty()) {
+						string strExePath = strPath + "/" + strExe;
+						struct stat st = { 0 };
+						bBundle = 0 == stat(strExePath.c_str(), &st) && S_ISREG(st.st_mode) &&
+							ZMachO::KIND_NONE != ZMachO::ProbeFile(strExePath.c_str());
+					}
 				}
 				if (bBundle) {
 					allBundles.push_back(strPath);
@@ -169,8 +345,7 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 	}
 	
 	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
-		if (bFolder || string::npos != strPath.find(".dSYM") ||
-			string::npos != strPath.find("_WatchKitStub")) {
+		if (bFolder || IsInDSYMFolder(strFolder, strPath, bFolder)) {
 			return false;
 		}
 		// FASTSIGN (B27): a symlink is sealed as a link; the file it points to is signed in its own right.
@@ -217,8 +392,17 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 	strBundleExe = ic.U82A(strBundleExe);
 #endif
 
+	string strExeRel = strBundleExe;
+	string strExeError;
+	// FASTSIGN (B43): an executable symlink is signed at its in-bundle target, which is excluded from
+	// resource hashes; the link itself stays in mapLinks and is sealed as a symlink.
+	if (!ResolveBundleExecutable(strFolder, strBundleExe, strExeRel, strExeError)) {
+		ZLog::ErrorV(">>> Can't seal the bundle, %s: %s\n", strExeError.c_str(), strFolder.c_str());
+		return false;
+	}
 	setFiles.erase("_CodeSignature/CodeResources");
 	setFiles.erase(strBundleExe);
+	setFiles.erase(strExeRel);
 	
 	jvCodeRes.clear();
 	jvCodeRes["files"] = jvalue(jvalue::E_OBJECT);
@@ -277,7 +461,8 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 			bomit2 = true;
 		}
 
-		if (ZFile::IsPathSuffix(strKey, ".DS_Store") || "Info.plist" == strKey || "PkgInfo" == strKey) {
+		// FASTSIGN (B43): exact basename for .DS_Store, not any name merely ending in it.
+		if (".DS_Store" == PathBaseName(strKey) || "Info.plist" == strKey || "PkgInfo" == strKey) {
 			bomit2 = true;
 		}
 
@@ -300,6 +485,10 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 	}
 
 	for (map<string, string>::const_iterator it = mapLinks.begin(); it != mapLinks.end(); ++it) {
+		// FASTSIGN (B43): omitted names are left out of files2 as links too (a PkgInfo symlink, say).
+		if (IsOmittedResource(it->first)) {
+			continue;
+		}
 		if (it->second.empty()) {
 			ZLog::ErrorV(">>> Can't read the symlink: %s/%s\n", strFolder.c_str(), it->first.c_str());
 			return false;
@@ -446,7 +635,14 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		strBaseFolder += strFolder;
 	}
 
-	string strExePath = strBaseFolder + "/" + strBundleExe;
+	string strExeRel = strBundleExe;
+	string strExeError;
+	// FASTSIGN (B43): resolve an executable symlink once to its safe in-bundle target, then sign that file.
+	if (!ResolveBundleExecutable(strBaseFolder, strBundleExe, strExeRel, strExeError)) {
+		ZLog::ErrorV(">>> Can't sign the bundle executable, %s: %s (%s)\n", strExeError.c_str(), strBundleExe.c_str(), strBaseFolder.c_str());
+		return false;
+	}
+	string strExePath = strBaseFolder + "/" + strExeRel;
 	ZLog::PrintV(">>> SignFolder: %s, (%s)\n", ("/" == strFolder) ? ZUtil::GetBaseName(m_strAppFolder.c_str()) : strFolder.c_str(), strBundleExe.c_str());
 
 	ZMachO macho;

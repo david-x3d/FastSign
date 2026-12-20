@@ -2,8 +2,9 @@ import Foundation
 
 /// Bundle clean-up on the unpacked app, in Swift so zsign only ever sees bundles it can sign.
 /// - .dSYM folders are debug symbols, never code to sign: removed.
-/// - A framework or plug-in whose code file is empty or isn't a Mach-O could never load: removed and listed. The same
-///   in an extension removes the extension; in the app itself it's refused.
+/// - A framework whose code file is empty or isn't a Mach-O could never load: removed and listed. An extension whose
+///   code file is missing, empty or isn't a Mach-O is removed; a .bundle is kept as resources; in the app itself
+///   damaged code is refused.
 /// - An extension, nested app or XPC service without an Info.plist can't be installed: removed and listed. A
 ///   framework holding code without an Info.plist is refused in plain English.
 /// - Nested .app and .appex bundles missing CFBundleVersion, CFBundleShortVersionString or a name get the main app's
@@ -35,10 +36,15 @@ enum BundleHygiene {
 
     private static func name(_ rel: String) -> String { (rel as NSString).lastPathComponent }
 
-    /// The bundle's declared executable when that file exists but is empty or isn't a Mach-O.
-    private static func brokenExecutable(_ bundle: URL) -> String? {
+    private static func declaredExecutable(_ bundle: URL) -> String? {
         guard let exe = plist(bundle.appendingPathComponent("Info.plist"))?["CFBundleExecutable"] as? String,
               !exe.isEmpty else { return nil }
+        return exe
+    }
+
+    /// The bundle's declared executable when that file exists but is empty or isn't a Mach-O.
+    private static func brokenExecutable(_ bundle: URL) -> String? {
+        guard let exe = declaredExecutable(bundle) else { return nil }
         let url = bundle.appendingPathComponent(exe)
         return FileManager.default.fileExists(atPath: url.path) && !isCode(url) ? exe : nil
     }
@@ -84,6 +90,10 @@ enum BundleHygiene {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is empty or not Mach-O.")
                     report.notes.append("Removed \(bundleName) from the app: its code file is empty or damaged, so it could never run.")
+                } else if let exe = declaredExecutable(url), !fm.fileExists(atPath: url.appendingPathComponent(exe).path) {
+                    try remove(rel)
+                    report.log.append("Removed \(rel): its executable \(exe) is missing.")
+                    report.notes.append("Removed \(bundleName) from the app: its code file is missing, so it could never run.")
                 }
                 continue
             }
@@ -96,7 +106,7 @@ enum BundleHygiene {
                                       reason: "\(bundleName) inside the app has no Info.plist, so iOS can't load it. The IPA was put together incorrectly.",
                                       action: "Choose another file", detail: "\(rel): code without Info.plist")
                     }
-                } else if let exe = brokenExecutable(url) {
+                } else if ext == "framework", let exe = brokenExecutable(url) {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is empty or not Mach-O.")
                     report.notes.append("Removed \(bundleName) from the app: its code file is empty or isn't code, so it could never load.")

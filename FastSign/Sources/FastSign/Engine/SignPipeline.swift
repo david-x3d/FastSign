@@ -294,8 +294,8 @@ enum SignPipeline {
     }
 
     /// A folder zsign signs as a bundle: .app, .appex and .xpc always; .framework, .xctest and .bundle when their
-    /// Info.plist names an executable (a resource-only framework is sealed by its parent). A .bundle also needs that
-    /// file to exist: tweak resource bundles name executables that were never built. App first.
+    /// Info.plist names an executable (a resource-only framework is sealed by its parent). A .bundle is code only when
+    /// that name is an existing regular Mach-O file; otherwise it is resources sealed by its parent. App first.
     private struct CodeBundle {
         var dir: URL
         var rel: String              // "/" = the app, else relative to it
@@ -305,9 +305,11 @@ enum SignPipeline {
     private static func codeBundles(_ app: URL) -> [CodeBundle] {
         func executable(_ dir: URL) -> String? {
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("Info.plist")),
-                  let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return nil }
-            return info["CFBundleExecutable"] as? String
+                  let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+                  let exe = info["CFBundleExecutable"] as? String, !exe.isEmpty else { return nil }
+            return exe
         }
+        let fm = FileManager.default
         let root = app.standardizedFileURL
         var bundles = [CodeBundle(dir: root, rel: "/", exe: executable(root))]
         for (rel, kind) in FileTree.list(root.path) where kind == .dir {
@@ -315,7 +317,12 @@ enum SignPipeline {
             guard ["app", "appex", "xpc", "framework", "xctest", "bundle"].contains(ext) else { continue }
             let dir = root.appendingPathComponent(rel, isDirectory: true)
             var exe = executable(dir)
-            if ext == "bundle", let name = exe, !FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) { exe = nil }
+            if ext == "bundle", let name = exe {
+                let file = dir.appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                let exists = fm.fileExists(atPath: file.path, isDirectory: &isDir)
+                if !exists || isDir.boolValue || !ZS.isMachO(file) { exe = nil }
+            }
             guard exe != nil || ["app", "appex", "xpc"].contains(ext) else { continue }
             bundles.append(CodeBundle(dir: dir, rel: rel, exe: exe))
         }
@@ -326,9 +333,20 @@ enum SignPipeline {
     /// files on disk match its CodeResources files2 (hash, symlink target, nothing unsealed, nothing missing).
     static func verify(app: URL, expected: [String: [String: Any]], profile: ProvisioningProfile, log: Log) throws {
         let bundles = codeBundles(app)
+        let fm = FileManager.default
         var exes: [String: (dir: URL, rel: String)] = [:]
         for bundle in bundles {
-            if let exe = bundle.exe { exes[bundle.dir.appendingPathComponent(exe).standardizedFileURL.path] = (bundle.dir, bundle.rel) }
+            guard let exe = bundle.exe else { continue }
+            var paths = [exe]
+            let dirPath = bundle.dir.standardizedFileURL.path
+            // Walk the bundle only when the executable is a link: a plain file needs no resolving.
+            if (try? fm.destinationOfSymbolicLink(atPath: dirPath + "/" + exe)) != nil {
+                let kinds = Dictionary(FileTree.list(dirPath).map { ($0.rel, $0.kind) }, uniquingKeysWith: { a, _ in a })
+                if let target = resolveExecutable(exe, dirPath: dirPath, kinds: kinds) { paths.append(target) }
+            }
+            for path in paths {
+                exes[bundle.dir.appendingPathComponent(path).standardizedFileURL.path] = (bundle.dir, bundle.rel)
+            }
         }
         var checked = 0
         for item in FileTree.list(app.path) where item.kind == .file {
@@ -356,6 +374,39 @@ enum SignPipeline {
         var sealed = 0
         for bundle in bundles { sealed += try checkSeal(bundle, bundles: bundles, hashes: &hashes) }
         log("Verified \(checked) Mach-O files and \(sealed) sealed files in \(bundles.count) bundles")
+    }
+
+    /// A bundle executable followed through symlinks to a regular file inside the bundle, or nil when the chain is
+    /// absolute, escapes the bundle, loops or ends on anything but a file. Mirrors zsign's ResolveBundleExecutable.
+    private static func resolveExecutable(_ exe: String, dirPath: String, kinds: [String: FileTree.Kind]) -> String? {
+        let fm = FileManager.default
+        guard !exe.hasPrefix("/") else { return nil }
+        var pending = exe.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        var done: [String] = []
+        var hops = 0
+        while !pending.isEmpty {
+            let part = pending.removeFirst()
+            if part.isEmpty || part == "." { continue }
+            if part == ".." {
+                if done.isEmpty { return nil }
+                done.removeLast()
+                continue
+            }
+            done.append(part)
+            let rel = done.joined(separator: "/")
+            guard let kind = kinds[rel] else { return nil }
+            if kind == .link {
+                if hops >= 40 { return nil }
+                hops += 1
+                guard let target = try? fm.destinationOfSymbolicLink(atPath: dirPath + "/" + rel), !target.hasPrefix("/") else { return nil }
+                done.removeLast()
+                pending.insert(contentsOf: target.split(separator: "/", omittingEmptySubsequences: false).map(String.init), at: 0)
+                continue
+            }
+            if !pending.isEmpty && kind != .dir { return nil }
+            if pending.isEmpty && kind != .file { return nil }
+        }
+        return done.isEmpty ? nil : done.joined(separator: "/")
     }
 
     /// files2 of one bundle against the disk. Files are hashed once per run (`hashes`), however deeply nested.
@@ -389,9 +440,18 @@ enum SignPipeline {
 
         var seen = Set<String>()
         let dirPath = bundle.dir.standardizedFileURL.path
-        for (rel, kind) in FileTree.list(dirPath) {
+        let items = FileTree.list(dirPath)
+        let kinds = Dictionary(items.map { ($0.rel, $0.kind) }, uniquingKeysWith: { a, _ in a })
+        let exe = bundle.exe
+        let exeTarget = exe.flatMap { resolveExecutable($0, dirPath: dirPath, kinds: kinds) }
+        for (rel, kind) in items {
             if kind == .dir { continue }
-            if rel == bundle.exe || rel == "_CodeSignature/CodeResources" || omitted(rel) || underNested(rel) { continue }
+            if rel == "_CodeSignature/CodeResources" || omitted(rel) || underNested(rel) { continue }
+            if let exe, rel == exe {
+                if kind != .link { continue }
+            } else if let exeTarget, rel == exeTarget {
+                continue
+            }
             seen.insert(rel)
             guard let entry = files2[rel] else { throw bad("A file isn't covered by the seal", rel) }
             let seal = entry as? [String: Any]
@@ -414,7 +474,7 @@ enum SignPipeline {
             }
             if actual != expected { throw bad("A file doesn't match its seal", rel) }
         }
-        for (rel, value) in files2 where !seen.contains(rel) && !underNested(rel) {
+        for (rel, value) in files2 where !seen.contains(rel) && !underNested(rel) && !omitted(rel) {
             if (value as? [String: Any])?["optional"] as? Bool == true { continue }
             throw bad("A sealed file is missing", rel)
         }

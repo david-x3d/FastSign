@@ -35,6 +35,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import macho  # noqa: E402
 
 ZSIGN_BUNDLES = (".app", ".appex", ".framework", ".xctest")
+
+
+def is_macho_file(path):
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if head[:4] == b"\xca\xfe\xba\xbe" and len(head) == 8 and int.from_bytes(head[4:], "big") > 30:
+        return False  # a Java class: CA FE BA BE followed by its version, not a fat arch count
+    return head[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce",
+                    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca")
 OTHER_BUNDLES = (".bundle", ".xpc", ".appexpt")
 SLOT_INFO, SLOT_REQS, SLOT_RES, SLOT_ENT, SLOT_DER = 1, 2, 3, 5, 7
 CS_SLOT_CMS = 0x10000
@@ -259,6 +268,13 @@ def seal_check(app, b, info, rep):
         return
     files2 = cr.get("files2", {})
     exe = (info or {}).get("CFBundleExecutable")
+    # A symlinked executable is sealed as a link; the in-bundle file it resolves to is the signed code.
+    exe_link = bool(exe) and os.path.islink(os.path.join(base, exe))
+    exe_target = None
+    if exe_link:
+        real = os.path.realpath(os.path.join(base, exe))
+        if real.startswith(os.path.realpath(base) + os.sep):
+            exe_target = os.path.relpath(real, os.path.realpath(base))
     seen = set()
     # Nested bundles that carry their own seal and are recorded with a cdhash (Apple style) are covered whole.
     nested_cdhash = {k for k, v in files2.items() if isinstance(v, dict) and "cdhash" in v}
@@ -266,11 +282,11 @@ def seal_check(app, b, info, rep):
         for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
             p = os.path.join(root, name)
             rel = os.path.relpath(p, base)
-            if rel in (exe, "_CodeSignature/CodeResources"):
+            if rel == "_CodeSignature/CodeResources" or (rel == exe and not exe_link) or rel == exe_target:
                 continue
             if any(rel == n or rel.startswith(n + "/") for n in nested_cdhash):
                 continue
-            if rel in ("Info.plist", "PkgInfo") or rel.endswith((".DS_Store", ".lproj/locversion.plist")):
+            if rel in ("Info.plist", "PkgInfo") or name == ".DS_Store" or rel.endswith(".lproj/locversion.plist"):
                 continue
             seen.add(rel)
             e = files2.get(rel)
@@ -412,7 +428,13 @@ def run(target, json_out=None, keep=None):
         # Seals and plists.
         for b in bundles:
             info = infos.get(b)
-            is_code = b == "" or b.endswith(ZSIGN_BUNDLES) or (info and info.get("CFBundleExecutable") and os.path.exists(os.path.join(app, b, info["CFBundleExecutable"])))
+            # Same rule as the signer: .app/.appex/.xpc are always code; a .framework or .xctest only when it names an
+            # executable; a .bundle only when that executable is an existing Mach-O file. Anything else is resources.
+            exe = (info or {}).get("CFBundleExecutable") or ""
+            exe_path = os.path.join(app, b, exe)
+            is_code = (b == "" or b.endswith((".app", ".appex", ".xpc"))
+                       or (exe and b.endswith((".framework", ".xctest")))
+                       or (exe and os.path.isfile(exe_path) and is_macho_file(exe_path)))
             if not is_code:
                 continue
             if info is None:

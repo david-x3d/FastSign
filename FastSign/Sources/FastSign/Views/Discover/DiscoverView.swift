@@ -5,6 +5,7 @@ struct DiscoverView: View {
     @Environment(\.pageLayout) private var layout
     @Environment(\.scenePhase) private var scenePhase
     #if DEBUG
+    @State private var didOpenLens = false
     @Namespace private var zoom
     #endif
     /// The category the thumb index shows. Remembered on this phone only (a convenience, not state that matters).
@@ -240,11 +241,14 @@ struct DiscoverView: View {
     /// `browse-end-<slug>` opens the page scrolled to Up next. `app-page -FSLensApp <bundle ID>` opens that app's page
     /// (`-FSLensBuild <feed id>` on that build).
     private func lens() async {
-        guard let lens = UserDefaults.standard.string(forKey: "FSLens") else { return }
+        // Discover appears again during an interactive pop. A launch route is consumed once.
+        guard !didOpenLens, let lens = UserDefaults.standard.string(forKey: "FSLens") else { return }
         if lens == "app-page", let id = UserDefaults.standard.string(forKey: "FSLensApp") {
             model.showOnboarding = false
             for _ in 0..<300 where !model.catalogue.groupsComplete { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !Task.isCancelled, !didOpenLens, model.browsePath.isEmpty else { return }
             if let group = model.catalogue.group(for: id) {
+                didOpenLens = true
                 let build = UserDefaults.standard.string(forKey: "FSLensBuild") ?? group.rowBuild.id
                 model.browsePath.append(AppRoute(groupKey: group.id, buildID: build))
             }
@@ -259,6 +263,8 @@ struct DiscoverView: View {
         category = rest
         guard push else { return }
         for _ in 0..<300 where !model.catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !Task.isCancelled, !didOpenLens, model.browsePath.isEmpty else { return }
+        didOpenLens = true
         model.browsePath.append(CategoryRoute(slug: rest))
     }
     #endif

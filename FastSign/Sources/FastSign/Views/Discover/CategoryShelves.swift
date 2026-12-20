@@ -33,6 +33,8 @@ private struct ShelfCover: View {
     var body: some View {
         let mood = MoodStore.shared.mood(shelf.id)
         let loading = !model.catalogue.shelvesReady   // see ThumbIndex.cover
+        let style = card.coverStyle
+        let look = card.coverLook
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             NavigationLink(value: CategoryRoute(slug: shelf.id)) {
@@ -42,7 +44,10 @@ private struct ShelfCover: View {
                     } icon: {
                         Image(systemName: shelf.symbol)
                             .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(Color.primary.opacity(0.62))
+                            .foregroundStyle(look == .cleanWhite
+                                ? card.pastel(mood.lead.color, saturation: TintedCardStyle.vividSaturation,
+                                              brightness: TintedCardStyle.vividBrightness)
+                                : Color.primary.opacity(0.62))
                     }
                     Spacer(minLength: 8)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -69,14 +74,13 @@ private struct ShelfCover: View {
         .padding(.horizontal, Theme.margin)
         .padding(.bottom, 8)
         .background {
-            ZStack {
-                CoverSurface.base(mood, card: card)
-                CoverSurface.glowView(mood.lead, card: card, center: UnitPoint(x: 0.12, y: 0), radius: 420)
-                CoverSurface.glowView(mood.far, card: card, center: UnitPoint(x: 1, y: 1), radius: 320)
-            }
-            .animation(Theme.smooth, value: mood)
+            CoverSurface.backdrop(mood, card: style,
+                                  lead: UnitPoint(x: 0.12, y: 0), leadRadius: 420,
+                                  far: UnitPoint(x: 1, y: 1), farRadius: 320)
+                .animation(Theme.smooth, value: mood)
         }
         .clipShape(shape)
+        .environment(\.colorScheme, style.scheme)
         .tintedCardEdge(shape)
     }
 }

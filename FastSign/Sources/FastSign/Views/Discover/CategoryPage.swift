@@ -40,10 +40,12 @@ struct CategoryPageView: View {
         // The page lists the top 100: enough to browse, short enough that Up next is still reachable in Games
         // (2,400+ apps). Search covers the long tail.
         let rest = model.catalogue.apps(in: shelf, from: 3, limit: 97)
+        let style = card.coverStyle
+        let look = card.coverLook
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    hero(shelf, lead: top.first, mood: mood)
+                    hero(shelf, lead: top.first, mood: mood, style: style)
                     VStack(spacing: 0) {
                         ForEach(Array(top.enumerated()), id: \.element.id) { i, group in
                             bigRow(group, rank: i + 1, last: i == top.count - 1)
@@ -76,7 +78,7 @@ struct CategoryPageView: View {
                     }
                 }
                 .padding(.bottom, 24)
-                .background(alignment: .top) { wash(mood) }
+                .background(alignment: .top) { wash(mood, style: style, look: look) }
             }
             .modifier(TitleOnScroll(show: $scrolled, threshold: 200, animation: nil))
             #if DEBUG
@@ -97,34 +99,74 @@ struct CategoryPageView: View {
 
     /// The mood fills the top of the page and settles into the canvas; it runs up under the bar so an
     /// overscroll never shows a seam.
-    private func wash(_ mood: Mood) -> some View {
-        let base = CoverSurface.base(mood, card: card)
+    private func wash(_ mood: Mood, style: TintedCardStyle, look: LightCoverLook?) -> some View {
+        let stops: [Gradient.Stop] = look == .darkObjects
+            ? [.init(color: .black, location: 0), .init(color: .black, location: 0.48),
+               .init(color: .clear, location: 0.62)]
+            : [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
+               .init(color: .clear, location: 1)]
         return ZStack(alignment: .top) {
-            LinearGradient(stops: [
-                .init(color: base, location: 0),
-                .init(color: base, location: 0.45),
-                .init(color: base.opacity(0.6), location: 0.7),
-                .init(color: base.opacity(0.2), location: 0.88),
-                .init(color: .clear, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
-            CoverSurface.glowView(mood.lead, card: card, center: UnitPoint(x: 0.78, y: 0.42), radius: 360)
-            CoverSurface.glowView(mood.far, card: card, center: UnitPoint(x: 0.05, y: 0.8), radius: 300)
+            if style.isLight {
+                switch look ?? .brightPastel {
+                case .cleanWhite:
+                    washGradient(Theme.card)
+                case .brightPastel:
+                    ZStack(alignment: .top) {
+                        washGradient(style.pastel(mood.lead.color, saturation: TintedCardStyle.pastelSaturation))
+                        CoverSurface.radial(.white, strength: CoverSurface.highlightStrength,
+                                            center: UnitPoint(x: 0.1, y: 0.42), radius: 360)
+                        CoverSurface.radial(style.pastel(mood.far.color, saturation: TintedCardStyle.glowSaturation),
+                                            strength: CoverSurface.farGlowStrength,
+                                            center: UnitPoint(x: 0.95, y: 0.85), radius: 300)
+                    }
+                case .topWash:
+                    ZStack(alignment: .top) {
+                        Theme.card
+                        LinearGradient(stops: [
+                            .init(color: style.pastel(mood.lead.color, saturation: TintedCardStyle.washSaturation),
+                                  location: 0.33),
+                            .init(color: Theme.card, location: 0.49),
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
+                case .darkObjects:
+                    darkWash(mood)
+                }
+            } else {
+                darkWash(mood)
+            }
         }
         .frame(height: 900)
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
-                                     .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        .mask(LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom))
         .offset(y: -300)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func hero(_ shelf: CategoryShelf, lead: AppGroup?, mood: Mood) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func washGradient(_ base: Color) -> LinearGradient {
+        LinearGradient(stops: [
+            .init(color: base, location: 0),
+            .init(color: base, location: 0.45),
+            .init(color: base.opacity(0.6), location: 0.7),
+            .init(color: base.opacity(0.2), location: 0.88),
+            .init(color: .clear, location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+    }
+
+    private func darkWash(_ mood: Mood) -> some View {
+        ZStack(alignment: .top) {
+            washGradient(mood.base.color)
+            CoverSurface.radial(mood.lead.color, strength: 1, center: UnitPoint(x: 0.78, y: 0.42), radius: 360)
+            CoverSurface.radial(mood.far.color, strength: 1, center: UnitPoint(x: 0.05, y: 0.8), radius: 300)
+        }
+    }
+
+    private func hero(_ shelf: CategoryShelf, lead: AppGroup?, mood: Mood, style: TintedCardStyle) -> some View {
+        let shadow = style.isLight ? Color.black.opacity(0.1) : mood.lead.color.opacity(0.6)
+        return VStack(alignment: .leading, spacing: 0) {
             ZStack {
                 if let lead {
                     AppIcon(url: lead.iconURL ?? lead.newest.iconURL, size: 128)
-                        .shadow(color: card.pastel(mood.lead.color, amount: CoverSurface.lightGlowLift)
-                            .opacity(card.wash(0.6)), radius: 30, y: 8)
+                        .shadow(color: shadow, radius: 30, y: 8)
                         .rotationEffect(.degrees(10))
                 }
             }
@@ -149,6 +191,7 @@ struct CategoryPageView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         }
+        .environment(\.colorScheme, style.scheme)
     }
 
     private func bigRow(_ group: AppGroup, rank: Int, last: Bool) -> some View {
@@ -191,7 +234,11 @@ struct UpNextCard: View {
 
     var body: some View {
         let mood = MoodStore.shared.mood(shelf.id)
+        let style = card.coverStyle
+        let look = card.coverLook
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+        let lead = look == .brightPastel ? UnitPoint(x: 0.1, y: 0) : UnitPoint(x: 0.85, y: 0.1)
+        let far = look == .brightPastel ? UnitPoint(x: 1, y: 1) : UnitPoint(x: 0.1, y: 1)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Up next")
@@ -214,13 +261,10 @@ struct UpNextCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: 96)
             .background {
-                ZStack {
-                    CoverSurface.base(mood, card: card)
-                    CoverSurface.glowView(mood.lead, card: card, center: UnitPoint(x: 0.85, y: 0.1), radius: 300)
-                    CoverSurface.glowView(mood.far, card: card, center: UnitPoint(x: 0.1, y: 1), radius: 220)
-                }
-                .clipShape(shape)
+                CoverSurface.backdrop(mood, card: style, lead: lead, leadRadius: 300, far: far, farRadius: 220)
+                    .clipShape(shape)
             }
+            .environment(\.colorScheme, style.scheme)
         }
         .buttonStyle(PressScale())
         .tintedCardEdge(shape)

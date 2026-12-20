@@ -79,15 +79,11 @@ struct CoverColours: VectorArithmetic {
     private var components = SIMD16<Double>()
 
     init(_ mood: Mood, card: TintedCardStyle) {
-        let colours = [
-            CoverSurface.base(mood, card: card),
-            card.pastel(mood.lead.color, amount: CoverSurface.lightGlowLift),
-            card.pastel(mood.core.color, amount: CoverSurface.lightGlowLift),
-            card.pastel(mood.far.color, amount: CoverSurface.lightGlowLift),
-        ]
-        for (i, colour) in colours.enumerated() {
+        for (i, colour) in CoverSurface.colours(mood, card: card).enumerated() {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            UIColor(colour).getRed(&r, green: &g, blue: &b, alpha: &a)
+            UIColor(colour)
+                .resolvedColor(with: UITraitCollection(userInterfaceStyle: card.isLight ? .light : .dark))
+                .getRed(&r, green: &g, blue: &b, alpha: &a)
             components[i * 3] = Double(r); components[i * 3 + 1] = Double(g); components[i * 3 + 2] = Double(b)
         }
     }
@@ -112,13 +108,40 @@ struct CoverColours: VectorArithmetic {
 /// core inside the tab, and the accent hue settling in the far bottom corner. Redrawn every animation frame with
 /// the interpolated tab position and colours, so the light travels with the tab.
 struct CoverSurface: View, Animatable {
-    /// How far a dark-tuned mood glow is lifted towards white on a light cover.
-    static let lightGlowLift: CGFloat = 0.3
+    static let highlightStrength: Double = 0.8
+    static let farGlowStrength: Double = 0.8
 
-    /// A cover's base: the mood's own base in dark; in light a pastel of its lead colour, because the dark bases are
-    /// near-greys that lift to murk rather than colour.
+    /// A cover's base: the mood's own base in dark; in light each look decides its own clean base.
     static func base(_ mood: Mood, card: TintedCardStyle) -> Color {
-        card.isLight ? card.pastel(mood.lead.color, amount: 0.84) : mood.base.color
+        guard card.isLight else { return mood.base.color }
+        switch TintedCardStyle.lightCoverLook {
+        case .cleanWhite, .topWash:
+            return Theme.card
+        case .brightPastel:
+            return card.pastel(mood.lead.color, saturation: TintedCardStyle.pastelSaturation)
+        case .darkObjects:
+            return mood.base.color
+        }
+    }
+
+    /// The four colours the animated cover fades between, in the order base, lead, core, far.
+    static func colours(_ mood: Mood, card: TintedCardStyle) -> [Color] {
+        let base = base(mood, card: card)
+        guard card.isLight else {
+            return [base, mood.lead.color, mood.core.color, mood.far.color]
+        }
+        switch TintedCardStyle.lightCoverLook {
+        case .cleanWhite:
+            return [base, base, base, base]
+        case .brightPastel:
+            return [base, .white, .white,
+                    card.pastel(mood.far.color, saturation: TintedCardStyle.glowSaturation)]
+        case .topWash:
+            let wash = card.pastel(mood.lead.color, saturation: TintedCardStyle.washSaturation)
+            return [base, wash, wash, wash]
+        case .darkObjects:
+            return [base, mood.lead.color, mood.core.color, mood.far.color]
+        }
     }
 
     @Environment(\.tintedCard) private var card
@@ -138,11 +161,32 @@ struct CoverSurface: View, Animatable {
             let path = shape.path(in: CGRect(origin: .zero, size: size))
             ctx.clip(to: path)
             ctx.fill(path, with: .color(colours.base))
-            let col = size.width / CGFloat(max(1, tabCount))
-            let cx = position < -0.5 ? size.width * 0.3 : (position + 0.5) * col
-            ctx.fill(path, with: Self.glow(colours.far, at: CGPoint(x: size.width - cx, y: size.height), radius: size.width * 0.75, strength: glowStrength))
-            ctx.fill(path, with: Self.glow(colours.lead, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight + 8), radius: size.width * 0.8, strength: glowStrength))
-            ctx.fill(path, with: Self.glow(colours.core, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight * 0.7), radius: 64, strength: glowStrength))
+            if card.isLight {
+                switch TintedCardStyle.lightCoverLook {
+                case .cleanWhite:
+                    break
+                case .brightPastel:
+                    ctx.fill(path, with: Self.glow(colours.lead, at: CGPoint(x: size.width * 0.12, y: 0),
+                                                   radius: size.width * 0.85, strength: Self.highlightStrength))
+                    ctx.fill(path, with: Self.glow(colours.far, at: CGPoint(x: size.width, y: size.height),
+                                                   radius: size.width * 0.75, strength: Self.farGlowStrength))
+                case .topWash:
+                    let shading = GraphicsContext.Shading.linearGradient(
+                        Gradient(stops: [
+                            .init(color: colours.lead, location: 0),
+                            .init(color: colours.lead.opacity(0), location: TintedCardStyle.washExtent),
+                        ]), startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: size.height))
+                    ctx.fill(path, with: shading)
+                case .darkObjects:
+                    break
+                }
+            } else {
+                let col = size.width / CGFloat(max(1, tabCount))
+                let cx = position < -0.5 ? size.width * 0.3 : (position + 0.5) * col
+                ctx.fill(path, with: Self.glow(colours.far, at: CGPoint(x: size.width - cx, y: size.height), radius: size.width * 0.75, strength: glowStrength))
+                ctx.fill(path, with: Self.glow(colours.lead, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight + 8), radius: size.width * 0.8, strength: glowStrength))
+                ctx.fill(path, with: Self.glow(colours.core, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight * 0.7), radius: 64, strength: glowStrength))
+            }
         }
         .accessibilityHidden(true)
     }
@@ -151,10 +195,46 @@ struct CoverSurface: View, Animatable {
         .radialGradient(glowGradient(color, strength: strength), center: center, startRadius: 0, endRadius: radius)
     }
 
-    /// The cover's glow as a plain view (category page wash, Up next card, iPad shelves).
-    static func glowView(_ rgb: Mood.RGB, card: TintedCardStyle, center: UnitPoint, radius: CGFloat) -> some View {
-        RadialGradient(gradient: glowGradient(card.pastel(rgb.color, amount: lightGlowLift), strength: card.wash(1)),
-                       center: center, startRadius: 0, endRadius: radius)
+    /// A rounded cover's fill (iPad shelves, Up next): the selected light look, or the original dark base and glows.
+    @ViewBuilder static func backdrop(_ mood: Mood, card style: TintedCardStyle,
+                                      lead: UnitPoint, leadRadius: CGFloat,
+                                      far: UnitPoint, farRadius: CGFloat) -> some View {
+        if style.isLight {
+            switch TintedCardStyle.lightCoverLook {
+            case .cleanWhite:
+                Theme.card
+            case .brightPastel:
+                ZStack {
+                    style.pastel(mood.lead.color, saturation: TintedCardStyle.pastelSaturation)
+                    radial(.white, strength: highlightStrength, center: lead, radius: leadRadius)
+                    radial(style.pastel(mood.far.color, saturation: TintedCardStyle.glowSaturation),
+                           strength: farGlowStrength, center: far, radius: farRadius)
+                }
+            case .topWash:
+                LinearGradient(stops: [
+                    .init(color: style.pastel(mood.lead.color, saturation: TintedCardStyle.washSaturation), location: 0),
+                    .init(color: Theme.card, location: TintedCardStyle.washExtent),
+                ], startPoint: .top, endPoint: .bottom)
+            case .darkObjects:
+                darkBackdrop(mood, lead: lead, leadRadius: leadRadius, far: far, farRadius: farRadius)
+            }
+        } else {
+            darkBackdrop(mood, lead: lead, leadRadius: leadRadius, far: far, farRadius: farRadius)
+        }
+    }
+
+    private static func darkBackdrop(_ mood: Mood, lead: UnitPoint, leadRadius: CGFloat,
+                                     far: UnitPoint, farRadius: CGFloat) -> some View {
+        ZStack {
+            mood.base.color
+            radial(mood.lead.color, strength: 1, center: lead, radius: leadRadius)
+            radial(mood.far.color, strength: 1, center: far, radius: farRadius)
+        }
+    }
+
+    /// A glow as a plain radial gradient view.
+    static func radial(_ color: Color, strength: Double, center: UnitPoint, radius: CGFloat) -> some View {
+        RadialGradient(gradient: glowGradient(color, strength: strength), center: center, startRadius: 0, endRadius: radius)
     }
 
     /// Eased stops: no visible ring where the glow ends.
@@ -190,17 +270,20 @@ struct ThumbIndex: View {
         if let shelf = catalogue.shelf(selected) ?? tabs.first {
             let index = tabs.firstIndex { $0.id == shelf.id }
             let mood = MoodStore.shared.mood(shelf.id)
+            let style = card.coverStyle
+            let look = card.coverLook
             let shape = FolderShape(position: index.map { CGFloat($0) } ?? -1, tabCount: tabs.count)
             VStack(spacing: 0) {
-                tabRow(tabs, selectedID: shelf.id)
+                tabRow(tabs, selectedID: shelf.id, mood: mood, look: look)
                 cover(shelf, all: catalogue.categories)
             }
             .background {
                 CoverSurface(position: index.map { CGFloat($0) } ?? -1, tabCount: tabs.count,
-                             colours: CoverColours(mood, card: card))
+                             colours: CoverColours(mood, card: style))
                     .animation(Theme.smooth, value: shelf.id)
                     .animation(Theme.smooth, value: mood)
             }
+            .environment(\.colorScheme, style.scheme)
             .tintedCardEdge(shape)
             .padding(.horizontal, Theme.margin)
             .sensoryFeedback(.selection, trigger: selected)
@@ -210,10 +293,14 @@ struct ThumbIndex: View {
 
     // MARK: Tabs
 
-    private func tabRow(_ tabs: [CategoryShelf], selectedID: String) -> some View {
+    private func tabRow(_ tabs: [CategoryShelf], selectedID: String, mood: Mood, look: LightCoverLook?) -> some View {
         HStack(spacing: 0) {
             ForEach(tabs) { tab in
                 let on = tab.id == selectedID
+                let selectedTint = look == .cleanWhite
+                    ? card.pastel(mood.lead.color, saturation: TintedCardStyle.vividSaturation,
+                                  brightness: TintedCardStyle.vividBrightness)
+                    : Color.primary
                 Button {
                     guard !on else { return }
                     withAnimation(Theme.smooth) { selected = tab.id }
@@ -225,7 +312,7 @@ struct ThumbIndex: View {
                         .imageScale(.medium)
                         .scaleEffect(tab.symbolScale)
                         .offset(y: tab.symbolNudge)
-                        .foregroundStyle(on ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Color.primary.opacity(0.5)))
+                        .foregroundStyle(on ? AnyShapeStyle(selectedTint) : AnyShapeStyle(Color.primary.opacity(0.5)))
                         .frame(maxWidth: .infinity, minHeight: ThumbMetrics.tabHeight, maxHeight: ThumbMetrics.tabHeight)
                         .contentShape(Rectangle())
                         .contentTransition(.symbolEffect(.replace))
@@ -292,7 +379,7 @@ struct ThumbIndex: View {
     private func title(_ shelf: CategoryShelf) -> some View {
         let chevron = Text(Image(systemName: "chevron.down"))
             .font(.system(.footnote, weight: .bold))
-            .foregroundStyle(Color.primary.opacity(card.isLight ? 0.6 : 0.5))
+            .foregroundStyle(Color.primary.opacity(card.coverStyle.isLight ? 0.6 : 0.5))
             .baselineOffset(chevronLift)
         // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
         return Text("\(shelf.label)\u{00A0}\(chevron)")

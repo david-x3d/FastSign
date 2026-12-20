@@ -262,6 +262,7 @@ struct LibraryManageView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.canvas)
         .navigationTitle("Your Apps")
+        .toolbar(.visible, for: .tabBar)
         .overlay {
             if model.library.isEmpty {
                 Text("Apps you get appear here.")

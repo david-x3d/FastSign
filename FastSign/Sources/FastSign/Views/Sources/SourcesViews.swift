@@ -216,6 +216,7 @@ struct SourceAppsView: View {
         }
         .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .tabBar)
     }
 
     private func content(_ source: SourceRecord) -> some View {

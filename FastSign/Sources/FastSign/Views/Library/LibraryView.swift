@@ -49,6 +49,7 @@ struct LibraryView: View {
             // 54pt short of the top, then jump the rest of the way.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
             .navigationDestination(for: SourceRoute.self) { SourceAppsView(sourceID: $0.id) }
             .navigationDestination(for: LibraryRoute.self) { route in

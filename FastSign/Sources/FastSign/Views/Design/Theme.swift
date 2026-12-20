@@ -332,6 +332,7 @@ struct PageHeader<Extra: View>: View {
     var side: Binding<DiscoverSide>? = nil
     @ViewBuilder var extra: () -> Extra
     @Environment(\.pageLayout) private var layout
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(alignment: .center) {
@@ -345,7 +346,14 @@ struct PageHeader<Extra: View>: View {
             Spacer(minLength: 12)
             HStack(spacing: 8) {
                 extra()
-                AddMenu(style: .floating)
+                // On FastSign's half search takes the +'s place; sources and the other tabs keep the +.
+                if side?.wrappedValue == .fastSign {
+                    HeaderCircleButton(systemImage: "magnifyingglass", label: "Search") { model.tab = .search }
+                        .transition(.opacity)
+                } else {
+                    AddMenu(style: .floating)
+                        .transition(.opacity)
+                }
             }
         }
         .padding(.horizontal, layout.margin)

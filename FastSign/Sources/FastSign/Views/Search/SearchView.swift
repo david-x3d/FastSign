@@ -33,6 +33,7 @@ struct SearchView: View {
             .scrollDismissesKeyboard(.immediately)
             .background(Theme.canvas)
             .navigationTitle("Search")
+            .toolbar(.visible, for: .tabBar)
             .modifier(PageSearchField())
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
             .navigationDestination(for: CategoryRoute.self) { route in

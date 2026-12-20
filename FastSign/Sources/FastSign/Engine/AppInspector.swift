@@ -49,7 +49,8 @@ enum AppInspector {
             guard let entry = zip.entry(prefix + path) else { throw InspectError.notAnApp("Missing \(path).") }
             // Thin binaries keep their load commands at the start; fat ones need the whole file.
             let head = try zip.read(entry, limit: 4)
-            let fat = head == Data([0xca, 0xfe, 0xba, 0xbe]) || head == Data([0xca, 0xfe, 0xba, 0xbf])
+            let fat = [Data([0xca, 0xfe, 0xba, 0xbe]), Data([0xca, 0xfe, 0xba, 0xbf]),
+                       Data([0xbe, 0xba, 0xfe, 0xca]), Data([0xbf, 0xba, 0xfe, 0xca])].contains(head)
             let data = try zip.read(entry, limit: fat ? Int.max : 4 << 20)
             let out = scratch.appendingPathComponent(UUID().uuidString)
             try data.write(to: out)
@@ -121,15 +122,13 @@ enum AppInspector {
         let name = InstallTitle.fromInfo(info)
         let total = source.files.reduce(UInt64(0)) { $0 + $1.size }
 
-        // Executables to check: the app's, each nested bundle's, and every loose dylib.
-        var bundles: [String] = []   // relative bundle dirs ("" = app)
+        // Every Mach-O the signer will touch is checked for App Store encryption, whatever bundle it sits in.
         var dylibFiles: [String] = []
         var extensions: [String] = []
         for (path, _) in source.files {
             if path.hasSuffix("/Info.plist") {
                 let dir = String(path.dropLast("/Info.plist".count))
                 let last = dir.split(separator: "/").last.map(String.init) ?? ""
-                if [".appex", ".framework", ".app"].contains(where: { last.hasSuffix($0) }) { bundles.append(dir) }
                 if last.hasSuffix(".appex"), dir.split(separator: "/").count == 2 { extensions.append(last) }
             }
             if path.hasSuffix(".dylib") { dylibFiles.append(path) }
@@ -151,14 +150,28 @@ enum AppInspector {
                 for dylib in macho.dylibs where isTweakLoad(dylib) { injected.append((dylib as NSString).lastPathComponent) }
             }
         }
-        checkMachO(exe, main: true)
-        for bundle in bundles {
-            guard let data = try? source.read(bundle + "/Info.plist", limit: 1 << 20),
-                  let bundleExe = plist(data)["CFBundleExecutable"] as? String else { continue }
-            checkMachO(bundle + "/" + bundleExe, main: false)
+        // Thin and fat Mach-O magics in either byte order; other files are skipped before extraction.
+        func looksLikeMachO(_ path: String) -> Bool {
+            guard let head = try? source.read(path, limit: 4), head.count == 4 else { return false }
+            let b = [UInt8](head)
+            switch (b[0], b[1], b[2], b[3]) {
+            case (0xce, 0xfa, 0xed, 0xfe), (0xfe, 0xed, 0xfa, 0xce),
+                 (0xcf, 0xfa, 0xed, 0xfe), (0xfe, 0xed, 0xfa, 0xcf),
+                 (0xca, 0xfe, 0xba, 0xbe), (0xbe, 0xba, 0xfe, 0xca),
+                 (0xca, 0xfe, 0xba, 0xbf), (0xbf, 0xba, 0xfe, 0xca):
+                return true
+            default:
+                return false
+            }
         }
+        var checked = Set<String>()
+        func checkFile(_ path: String, main: Bool) {
+            guard checked.insert(path).inserted, looksLikeMachO(path) else { return }
+            checkMachO(path, main: main)
+        }
+        checkFile(exe, main: true)
+        for (path, _) in source.files { checkFile(path, main: false) }
         for dylib in dylibFiles {
-            checkMachO(dylib, main: false)
             let fileName = (dylib as NSString).lastPathComponent
             if !fileName.hasPrefix("libswift") { injected.append(fileName) }
         }

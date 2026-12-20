@@ -31,7 +31,7 @@ struct ConfigurePage: View {
                     .animation(.smooth(duration: cardAway ? 0.35 : 0.25), value: cardAway)
                 if !tweaks.isEmpty {
                     tweakFold(tweaks)
-                        .padding(.horizontal, layout.margin + 4)
+                        .padding(.horizontal, layout.margin + 4 + ConfigurePrint.inset)
                         .padding(.top, 18)
                 }
             }
@@ -189,18 +189,20 @@ struct ConfigurePrint: View {
     let tint: Color
     var open: () -> Void = {}
     @Environment(\.tintedCard) private var card
+    /// The card's text inset; the tweaks below line up with it rather than with the card's outer edge.
+    static let inset: CGFloat = 18
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let light = card.isLight
         VStack(alignment: .leading, spacing: 0) {
             picker
-                .padding(.horizontal, 18)
+                .padding(.horizontal, Self.inset)
                 .padding(.top, 16)
                 .padding(.bottom, 15)
-            Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 0.5).padding(.horizontal, 18)
+            Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 0.5).padding(.horizontal, Self.inset)
             facts
-                .padding(.horizontal, 18)
+                .padding(.horizontal, Self.inset)
                 .padding(.vertical, 14)
         }
         .background {

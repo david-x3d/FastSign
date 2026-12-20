@@ -58,6 +58,7 @@ struct CertificateFan: View {
     @State private var openTicks = 0
     @State private var swapTicks = 0
     @State private var landTicks = 0
+    @State private var pressTicks = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -102,6 +103,7 @@ struct CertificateFan: View {
         }
         .accessibilityAction(.escape) { closeFan() }
         .sensoryFeedback(.impact(weight: .light), trigger: openTicks)
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: pressTicks)
         .sensoryFeedback(.selection, trigger: swapTicks)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: landTicks)
         .confirmationDialog("Remove this certificate?", isPresented: Binding(get: { confirmRemove != nil },
@@ -312,8 +314,10 @@ struct CertificateFan: View {
 
     // MARK: Actions
 
-    /// Closed, any part of the stack (the front or an edge) opens it.
+    /// Closed, any part of the stack (the front or an edge) opens it. A lone certificate has nothing to fan out,
+    /// so a tap is just the press; its actions live in the touch-and-hold menu.
     private func tap(_ c: Certificate, front: Bool) {
+        if !open && model.certificates.count <= 1 { pressTicks += 1; return }
         if !open { openFan(); return }
         if front { closeFan(); return }
         guard Self.usable(c) else { return }
@@ -442,6 +446,7 @@ struct CertificateFan: View {
     }
 
     private func hint(_ c: Certificate, front: Bool, usable: Bool) -> String {
+        if front && !open && model.certificates.count <= 1 { return "Touch and hold for options" }
         if front { return open ? "Closes the certificates" : "Shows all certificates" }
         return usable ? "Use for new installs" : ""
     }

@@ -573,8 +573,7 @@ struct ConfigureChoices {
     }
     struct Flavour: Identifiable {
         let id: String
-        let title: String
-        /// The title split for the card: "YTKACE" and "1.2.2" (nil when editions differ).
+        /// The name on the card: "YTKACE" and "1.2.2" (nil when editions differ), or the app itself for the plain line.
         let name: String
         let version: String?
         var editions: [Edition]
@@ -640,18 +639,10 @@ struct ConfigureChoices {
             editions = editions.filter { edition in
                 labels.insert(edition.label).inserted || edition.build.id == ctx.build.id
             }
-            let title: String
-            let name: String
-            if let label {
-                name = label.name
-                title = sharedVersion.map { "\(label.name) \($0)" } ?? label.name
-            } else {
-                title = builds.contains { !BuildTweaks($0).isEmpty } ? "\(group.name), lightly tweaked" : "Original \(group.name)"
-                name = title
-            }
+            let name = label?.name ?? group.name
             let count = editions.count == 1 ? "1 edition" : "\(editions.count) editions"
             let detail = [count, Fmt.age(editions[0].build.date)].compactMap { $0 }.joined(separator: " · ")
-            var flavour = Flavour(id: line, title: title, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
+            var flavour = Flavour(id: line, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
             flavour.isPick = builds.contains { $0.pickNote != nil }
             flavours.append(flavour)
             if let edition = editions.first(where: { $0.build.id == ctx.build.id })

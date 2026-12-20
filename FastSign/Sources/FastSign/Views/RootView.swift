@@ -203,15 +203,23 @@ private struct MinimiseTabBar: ViewModifier {
     /// iPad with the sidebar showing: the install rides at the sidebar's foot instead (PadTabView).
     var inSidebar = false
 
+    private var fixedTabs: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "FSFixedTabs")
+        #else
+        false
+        #endif
+    }
+
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
             content
-                .tabBarMinimizeBehavior(.onScrollDown)
+                .tabBarMinimizeBehavior(fixedTabs ? .never : .onScrollDown)
                 .tabViewBottomAccessory(isEnabled: model.session != nil && !model.showInstallSheet && !inSidebar) {
                     InstallAccessory()
                 }
         } else if #available(iOS 26, *) {
-            content.tabBarMinimizeBehavior(.onScrollDown)
+            content.tabBarMinimizeBehavior(fixedTabs ? .never : .onScrollDown)
         } else {
             content
         }

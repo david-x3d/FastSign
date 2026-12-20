@@ -30,6 +30,9 @@ final class PullState {
     @ObservationIgnored let frames = FrameTicker()
     /// iOS is still bouncing the page into the held room.
     @ObservationIgnored var settling = false
+    #if DEBUG
+    @ObservationIgnored let trace = UserDefaults.standard.bool(forKey: "FSPullTrace")
+    #endif
 
     var progress: CGFloat { min(max(gap / Self.threshold, 0), 1) }
     var armed: Bool { dragging && fromTop && gap >= Self.threshold }
@@ -43,8 +46,16 @@ struct RefreshNote: Equatable, Identifiable {
 
 extension View {
     /// Goes on the ScrollView.
-    func pullToRefresh(_ state: PullState, action: @escaping () async -> CatalogueStore.RefreshResult) -> some View {
+    @ViewBuilder func pullToRefresh(_ state: PullState, action: @escaping () async -> CatalogueStore.RefreshResult) -> some View {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "FSNoRefresh") {
+            self
+        } else {
+            modifier(PullToRefresh(state: state, action: action))
+        }
+        #else
         modifier(PullToRefresh(state: state, action: action))
+        #endif
     }
 }
 
@@ -61,6 +72,8 @@ private struct PullToRefresh: ViewModifier {
                 } action: { _, pulled in
                     let previous = state.offset
                     state.offset = pulled
+                    // A fling that started down the page must never animate the refresh overlay.
+                    guard state.stage != .idle || (state.dragging && state.fromTop) else { return }
                     state.gap = max(0, pulled + state.hold)
                     // iOS's bounce into the held room stalls a few points short, then jumps the rest when it ends.
                     // Once it has all but stopped, take up what's left as extra room, which doesn't move the page,
@@ -73,10 +86,27 @@ private struct PullToRefresh: ViewModifier {
                         }
                     }
                 }
-                .onScrollPhaseChange { old, new in
+                #if DEBUG
+                .onScrollGeometryChange(for: CGPoint.self) { geometry in
+                    state.trace ? CGPoint(x: geometry.contentInsets.top, y: geometry.contentOffset.y) : .zero
+                } action: { _, sample in
+                    if sample.y + sample.x < 100 {
+                        FSLog.engine.notice("pull inset=\(sample.x) offset=\(sample.y) hold=\(state.hold) dragging=\(state.dragging)")
+                    }
+                }
+                #endif
+                .onScrollPhaseChange { old, new, context in
+                    let geometry = context.geometry
+                    let gap = -(geometry.contentOffset.y + geometry.contentInsets.top)
                     if new == .idle || new == .interacting { state.settling = false }
-                    if new == .interacting, old != .interacting { state.fromTop = state.offset > -4 }
-                    if old == .interacting, new != .interacting, state.armed, state.stage == .idle { start() }
+                    if new == .interacting, old != .interacting {
+                        state.fromTop = gap > -4
+                        if state.stage == .idle { state.gap = state.fromTop ? max(0, gap) : 0 }
+                    }
+                    if old == .interacting, new != .interacting, state.stage == .idle {
+                        if state.fromTop && gap >= PullState.threshold { start() }
+                        else { state.gap = 0 }
+                    }
                     state.dragging = new == .interacting
                 }
                 .overlay(alignment: .top) { PullIndicator(state: state).allowsHitTesting(false) }

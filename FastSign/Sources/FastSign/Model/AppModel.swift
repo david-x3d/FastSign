@@ -232,12 +232,58 @@ final class AppModel {
                 FSLog.engine.error("pre-loaded \(group.name, privacy: .public): \(problem.kind.rawValue, privacy: .public)")
             }
         }
-        for group in groups { BundledCertificates.markSeen(group) }
+        for group in groups {
+            if let setup = group.setup {
+                let parsed = PreloadedSetup.parse(setup)
+                let result = applyPreloadedSetup(parsed.patch)
+                let ignored = parsed.ignored + result.ignored
+                if let reason = parsed.reason {
+                    FSLog.engine.notice("pre-loaded setup \(group.name, privacy: .public) skipped: \(reason, privacy: .public)")
+                } else {
+                    FSLog.engine.notice("pre-loaded setup \(group.name, privacy: .public): applied [\(result.applied.joined(separator: ", "), privacy: .public)] ignored [\(ignored.joined(separator: ", "), privacy: .public)]")
+                }
+            }
+            BundledCertificates.markSeen(group)
+        }
         if groups.contains(where: \.hasCertificate) {
             refreshEngine()
             if welcome && certificates.isEmpty && !prefs.skippedCertificate { showOnboarding = true }
         }
         await addBundledRepos(groups.flatMap(\.repos))
+    }
+
+    private func applyPreloadedSetup(_ patch: PreloadedSetup.Patch) -> (applied: [String], ignored: [String]) {
+        var appearance: Preferences.Appearance?
+        var installStyle: Preferences.InstallStyle?
+        var heroStyle: Preferences.HeroStyle?
+        var applied: [String] = []
+        var ignored: [String] = []
+        if let raw = patch.appearance {
+            if let value = Preferences.Appearance(rawValue: raw) {
+                appearance = value
+                applied.append("appearance=\(raw)")
+            } else { ignored.append("appearance") }
+        }
+        if let raw = patch.installStyle {
+            if let value = Preferences.InstallStyle(rawValue: raw) {
+                installStyle = value
+                applied.append("installScreen=\(raw)")
+            } else { ignored.append("installScreen") }
+        }
+        if let raw = patch.heroStyle {
+            if let value = Preferences.HeroStyle(rawValue: raw) {
+                heroStyle = value
+                applied.append("iconStyle=\(raw)")
+            } else { ignored.append("iconStyle") }
+        }
+        if appearance != nil || installStyle != nil || heroStyle != nil {
+            updatePrefs { prefs in
+                if let appearance { prefs.appearance = appearance }
+                if let installStyle { prefs.installStyle = installStyle }
+                if let heroStyle { prefs.heroStyle = heroStyle }
+            }
+        }
+        return (applied, ignored)
     }
 
     /// Pre-loaded repos still to add, saved so one that couldn't be reached is tried on the next launches.

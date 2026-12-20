@@ -5,6 +5,7 @@ import SwiftUI
 struct CategoryPageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
+    @Environment(\.tintedCard) private var card
     let slug: String
     /// Deals the next category forward (Discover's index follows).
     let next: (String) -> Void
@@ -97,16 +98,17 @@ struct CategoryPageView: View {
     /// The mood fills the top of the page and settles into the canvas; it runs up under the bar so an
     /// overscroll never shows a seam.
     private func wash(_ mood: Mood) -> some View {
-        ZStack(alignment: .top) {
+        let base = CoverSurface.base(mood, card: card)
+        return ZStack(alignment: .top) {
             LinearGradient(stops: [
-                .init(color: mood.base.color, location: 0),
-                .init(color: mood.base.color, location: 0.45),
-                .init(color: mood.base.color.opacity(0.6), location: 0.7),
-                .init(color: mood.base.color.opacity(0.2), location: 0.88),
+                .init(color: base, location: 0),
+                .init(color: base, location: 0.45),
+                .init(color: base.opacity(0.6), location: 0.7),
+                .init(color: base.opacity(0.2), location: 0.88),
                 .init(color: .clear, location: 1),
             ], startPoint: .top, endPoint: .bottom)
-            CoverSurface.glowView(mood.lead, center: UnitPoint(x: 0.78, y: 0.42), radius: 360)
-            CoverSurface.glowView(mood.far, center: UnitPoint(x: 0.05, y: 0.8), radius: 300)
+            CoverSurface.glowView(mood.lead, card: card, center: UnitPoint(x: 0.78, y: 0.42), radius: 360)
+            CoverSurface.glowView(mood.far, card: card, center: UnitPoint(x: 0.05, y: 0.8), radius: 300)
         }
         .frame(height: 900)
         .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
@@ -121,7 +123,8 @@ struct CategoryPageView: View {
             ZStack {
                 if let lead {
                     AppIcon(url: lead.iconURL ?? lead.newest.iconURL, size: 128)
-                        .shadow(color: mood.lead.color.opacity(0.6), radius: 30, y: 8)
+                        .shadow(color: card.pastel(mood.lead.color, amount: CoverSurface.lightGlowLift)
+                            .opacity(card.wash(0.6)), radius: 30, y: 8)
                         .rotationEffect(.degrees(10))
                 }
             }
@@ -136,17 +139,16 @@ struct CategoryPageView: View {
                 Spacer(minLength: 8)
                 Text(shelf.count, format: .number)
                     .font(.custom(Mono.regular, size: 17, relativeTo: .body))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(Color.primary.opacity(0.62))
                     .accessibilityLabel("\(shelf.count) apps")
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.horizontal, layout.margin)
             .padding(.top, 12)
             .padding(.bottom, 16)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         }
-        .environment(\.colorScheme, .dark)
     }
 
     private func bigRow(_ group: AppGroup, rank: Int, last: Bool) -> some View {
@@ -183,26 +185,28 @@ struct CategoryPageView: View {
 
 /// The next category as a small cover at the end of a category page. Tapping it moves Discover on too.
 struct UpNextCard: View {
+    @Environment(\.tintedCard) private var card
     let shelf: CategoryShelf
     let action: () -> Void
 
     var body: some View {
         let mood = MoodStore.shared.mood(shelf.id)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Up next")
                     .font(.subheadline)
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(Color.primary.opacity(0.62))
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(shelf.label)
                         .font(.title.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 8)
                     Text(shelf.count, format: .number)
                         .font(.custom(Mono.regular, size: 17, relativeTo: .body))
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .foregroundStyle(Color.primary.opacity(0.62))
                 }
             }
             .padding(.horizontal, Theme.margin)
@@ -211,15 +215,15 @@ struct UpNextCard: View {
             .frame(minHeight: 96)
             .background {
                 ZStack {
-                    mood.base.color
-                    CoverSurface.glowView(mood.lead, center: UnitPoint(x: 0.85, y: 0.1), radius: 300)
-                    CoverSurface.glowView(mood.far, center: UnitPoint(x: 0.1, y: 1), radius: 220)
+                    CoverSurface.base(mood, card: card)
+                    CoverSurface.glowView(mood.lead, card: card, center: UnitPoint(x: 0.85, y: 0.1), radius: 300)
+                    CoverSurface.glowView(mood.far, card: card, center: UnitPoint(x: 0.1, y: 1), radius: 220)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .clipShape(shape)
             }
         }
         .buttonStyle(PressScale())
-        .environment(\.colorScheme, .dark)
+        .tintedCardEdge(shape)
         .accessibilityLabel("Up next, \(shelf.label), \(shelf.count) apps")
     }
 }

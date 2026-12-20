@@ -10,13 +10,14 @@ struct CategoryRoute: Hashable { var slug: String }
 /// (fractional while it slides), so the notch moves with the animation instead of cutting between columns.
 /// Near the block's ends the cover's top corner and the fillet shrink together, and at the first or last column
 /// the tab's outer edge runs straight down the cover.
-struct FolderShape: Shape {
+struct FolderShape: InsettableShape {
     var position: CGFloat
     var tabCount: Int
     var tabHeight: CGFloat = ThumbMetrics.tabHeight
     var tabRadius: CGFloat = 14
     var fillet: CGFloat = 10
     var cornerRadius: CGFloat = Theme.cardRadius
+    var insetAmount: CGFloat = 0
 
     var animatableData: CGFloat {
         get { position }
@@ -24,6 +25,7 @@ struct FolderShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        let rect = rect.insetBy(dx: insetAmount, dy: insetAmount)
         let w = rect.width, h = rect.height, t = tabHeight
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x, y: rect.minY + y) }
         guard tabCount > 0, position > -0.5 else {
@@ -55,6 +57,12 @@ struct FolderShape: Shape {
         p.closeSubpath()
         return p
     }
+
+    func inset(by amount: CGFloat) -> FolderShape {
+        var shape = self
+        shape.insetAmount += amount
+        return shape
+    }
 }
 
 enum ThumbMetrics {
@@ -70,9 +78,17 @@ enum ThumbMetrics {
 struct CoverColours: VectorArithmetic {
     private var components = SIMD16<Double>()
 
-    init(_ mood: Mood) {
-        for (i, rgb) in [mood.base, mood.lead, mood.core, mood.far].enumerated() {
-            components[i * 3] = rgb.r; components[i * 3 + 1] = rgb.g; components[i * 3 + 2] = rgb.b
+    init(_ mood: Mood, card: TintedCardStyle) {
+        let colours = [
+            CoverSurface.base(mood, card: card),
+            card.pastel(mood.lead.color, amount: CoverSurface.lightGlowLift),
+            card.pastel(mood.core.color, amount: CoverSurface.lightGlowLift),
+            card.pastel(mood.far.color, amount: CoverSurface.lightGlowLift),
+        ]
+        for (i, colour) in colours.enumerated() {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            UIColor(colour).getRed(&r, green: &g, blue: &b, alpha: &a)
+            components[i * 3] = Double(r); components[i * 3 + 1] = Double(g); components[i * 3 + 2] = Double(b)
         }
     }
     private init(components: SIMD16<Double>) { self.components = components }
@@ -96,6 +112,16 @@ struct CoverColours: VectorArithmetic {
 /// core inside the tab, and the accent hue settling in the far bottom corner. Redrawn every animation frame with
 /// the interpolated tab position and colours, so the light travels with the tab.
 struct CoverSurface: View, Animatable {
+    /// How far a dark-tuned mood glow is lifted towards white on a light cover.
+    static let lightGlowLift: CGFloat = 0.3
+
+    /// A cover's base: the mood's own base in dark; in light a pastel of its lead colour, because the dark bases are
+    /// near-greys that lift to murk rather than colour.
+    static func base(_ mood: Mood, card: TintedCardStyle) -> Color {
+        card.isLight ? card.pastel(mood.lead.color, amount: 0.84) : mood.base.color
+    }
+
+    @Environment(\.tintedCard) private var card
     var position: CGFloat
     var tabCount: Int
     var colours: CoverColours
@@ -106,6 +132,7 @@ struct CoverSurface: View, Animatable {
     }
 
     var body: some View {
+        let glowStrength = card.wash(1)
         Canvas { ctx, size in
             let shape = FolderShape(position: position, tabCount: tabCount)
             let path = shape.path(in: CGRect(origin: .zero, size: size))
@@ -113,30 +140,31 @@ struct CoverSurface: View, Animatable {
             ctx.fill(path, with: .color(colours.base))
             let col = size.width / CGFloat(max(1, tabCount))
             let cx = position < -0.5 ? size.width * 0.3 : (position + 0.5) * col
-            ctx.fill(path, with: Self.glow(colours.far, at: CGPoint(x: size.width - cx, y: size.height), radius: size.width * 0.75))
-            ctx.fill(path, with: Self.glow(colours.lead, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight + 8), radius: size.width * 0.8))
-            ctx.fill(path, with: Self.glow(colours.core, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight * 0.7), radius: 64))
+            ctx.fill(path, with: Self.glow(colours.far, at: CGPoint(x: size.width - cx, y: size.height), radius: size.width * 0.75, strength: glowStrength))
+            ctx.fill(path, with: Self.glow(colours.lead, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight + 8), radius: size.width * 0.8, strength: glowStrength))
+            ctx.fill(path, with: Self.glow(colours.core, at: CGPoint(x: cx, y: ThumbMetrics.tabHeight * 0.7), radius: 64, strength: glowStrength))
         }
         .accessibilityHidden(true)
     }
 
-    private static func glow(_ color: Color, at center: CGPoint, radius: CGFloat) -> GraphicsContext.Shading {
-        .radialGradient(glowGradient(color), center: center, startRadius: 0, endRadius: radius)
+    private static func glow(_ color: Color, at center: CGPoint, radius: CGFloat, strength: Double) -> GraphicsContext.Shading {
+        .radialGradient(glowGradient(color, strength: strength), center: center, startRadius: 0, endRadius: radius)
     }
 
     /// The cover's glow as a plain view (category page wash, Up next card, iPad shelves).
-    static func glowView(_ rgb: Mood.RGB, center: UnitPoint, radius: CGFloat) -> some View {
-        RadialGradient(gradient: glowGradient(rgb.color), center: center, startRadius: 0, endRadius: radius)
+    static func glowView(_ rgb: Mood.RGB, card: TintedCardStyle, center: UnitPoint, radius: CGFloat) -> some View {
+        RadialGradient(gradient: glowGradient(card.pastel(rgb.color, amount: lightGlowLift), strength: card.wash(1)),
+                       center: center, startRadius: 0, endRadius: radius)
     }
 
     /// Eased stops: no visible ring where the glow ends.
-    private static func glowGradient(_ color: Color) -> Gradient {
+    private static func glowGradient(_ color: Color, strength: Double) -> Gradient {
         Gradient(stops: [
-            .init(color: color, location: 0),
-            .init(color: color.opacity(0.78), location: 0.22),
-            .init(color: color.opacity(0.46), location: 0.46),
-            .init(color: color.opacity(0.2), location: 0.7),
-            .init(color: color.opacity(0.06), location: 0.88),
+            .init(color: color.opacity(strength), location: 0),
+            .init(color: color.opacity(0.78 * strength), location: 0.22),
+            .init(color: color.opacity(0.46 * strength), location: 0.46),
+            .init(color: color.opacity(0.2 * strength), location: 0.7),
+            .init(color: color.opacity(0.06 * strength), location: 0.88),
             .init(color: color.opacity(0), location: 1),
         ])
     }
@@ -149,6 +177,7 @@ struct CoverSurface: View, Animatable {
 /// the count opens the category page.
 struct ThumbIndex: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.tintedCard) private var card
     @Binding var selected: String
     @State private var drag: CGFloat = 0
     /// Lifts the menu chevron so its middle sits on the middle of the title's capitals (Title 2 bold 22: caps
@@ -161,15 +190,18 @@ struct ThumbIndex: View {
         if let shelf = catalogue.shelf(selected) ?? tabs.first {
             let index = tabs.firstIndex { $0.id == shelf.id }
             let mood = MoodStore.shared.mood(shelf.id)
+            let shape = FolderShape(position: index.map { CGFloat($0) } ?? -1, tabCount: tabs.count)
             VStack(spacing: 0) {
                 tabRow(tabs, selectedID: shelf.id)
                 cover(shelf, all: catalogue.categories)
             }
             .background {
-                CoverSurface(position: index.map { CGFloat($0) } ?? -1, tabCount: tabs.count, colours: CoverColours(mood))
+                CoverSurface(position: index.map { CGFloat($0) } ?? -1, tabCount: tabs.count,
+                             colours: CoverColours(mood, card: card))
                     .animation(Theme.smooth, value: shelf.id)
                     .animation(Theme.smooth, value: mood)
             }
+            .tintedCardEdge(shape)
             .padding(.horizontal, Theme.margin)
             .sensoryFeedback(.selection, trigger: selected)
             .task(id: catalogue.moodKey) { await catalogue.updateMoods() }
@@ -193,7 +225,7 @@ struct ThumbIndex: View {
                         .imageScale(.medium)
                         .scaleEffect(tab.symbolScale)
                         .offset(y: tab.symbolNudge)
-                        .foregroundStyle(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.primary.opacity(0.5)))
+                        .foregroundStyle(on ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Color.primary.opacity(0.5)))
                         .frame(maxWidth: .infinity, minHeight: ThumbMetrics.tabHeight, maxHeight: ThumbMetrics.tabHeight)
                         .contentShape(Rectangle())
                         .contentTransition(.symbolEffect(.replace))
@@ -227,7 +259,6 @@ struct ThumbIndex: View {
         }
         .padding(.horizontal, Theme.margin)
         .padding(.bottom, 7)
-        .environment(\.colorScheme, .dark)
         .contentShape(Rectangle())
         .modifier(SideSwipe(drag: $drag) { step in move(step, in: model.catalogue.tabShelves) })
     }
@@ -261,12 +292,12 @@ struct ThumbIndex: View {
     private func title(_ shelf: CategoryShelf) -> some View {
         let chevron = Text(Image(systemName: "chevron.down"))
             .font(.system(.footnote, weight: .bold))
-            .foregroundStyle(Color.white.opacity(0.5))
+            .foregroundStyle(Color.primary.opacity(card.isLight ? 0.6 : 0.5))
             .baselineOffset(chevronLift)
         // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
         return Text("\(shelf.label)\u{00A0}\(chevron)")
             .font(.title2.bold())
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -283,7 +314,7 @@ struct ThumbIndex: View {
                 .redacted(reason: model.catalogue.shelvesReady ? [] : .placeholder)
             Image(systemName: "chevron.forward").font(.system(.footnote, weight: .semibold))
         }
-        .foregroundStyle(Color.white.opacity(0.62))
+        .foregroundStyle(Color.primary.opacity(0.62))
         .lineLimit(1)
         .fixedSize()
         .padding(.vertical, 10)
@@ -349,11 +380,11 @@ private struct PlaceholderCoverRow: View {
                 Text("Placeholder app").font(.body)
                 Text("1.0.0").font(.subheadline)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .redacted(reason: .placeholder)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .overlay(alignment: .bottom) {
-                if !last { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5) }
+                if !last { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
             }
         }
         .frame(height: ThumbMetrics.rowHeight)
@@ -362,8 +393,9 @@ private struct PlaceholderCoverRow: View {
     }
 }
 
-/// One app on a cover: white type on the mood, and a Get that takes the tint.
+/// One app on a cover: primary type on the mood, and a Get that takes the tint.
 private struct CoverRow: View {
+    @Environment(\.tintedCard) private var card
     let group: AppGroup
     let last: Bool
 
@@ -374,18 +406,18 @@ private struct CoverRow: View {
                 AppIcon(url: group.iconURL ?? build.iconURL, size: ThumbMetrics.rowIcon)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(group.name).font(.body).foregroundStyle(.white).lineLimit(1)
+                        Text(group.name).font(.body).foregroundStyle(.primary).lineLimit(1)
                         Text(group.variant(of: build) ?? build.version)
                             .font(.subheadline)
-                            .foregroundStyle(Color.white.opacity(0.6))
+                            .foregroundStyle(Color.primary.opacity(0.6))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    RowGetButton(build: build, onTint: true)
+                    RowGetButton(build: build, onTint: !card.isLight)
                 }
                 .frame(maxHeight: .infinity)
                 .overlay(alignment: .bottom) {
-                    if !last { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5) }
+                    if !last { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
                 }
             }
             .frame(minHeight: ThumbMetrics.rowHeight)

@@ -284,7 +284,7 @@ extension View {
     }
 }
 
-/// A Most wanted pick: icon, name and build on a dark tile lit faintly by the icon's colour from the left.
+/// A Most wanted pick: icon, name and build on a tinted tile lit faintly by the icon's colour from the left.
 /// It opens the app page (Get is there). No chevron: at half width the build's name needs the room, and a lit
 /// tile already reads as something to tap.
 struct PickTile: View {
@@ -301,19 +301,21 @@ struct PickTile: View {
         return words.isEmpty ? variant : words.joined(separator: " ")
     }
     @Environment(AppModel.self) private var model
+    @Environment(\.tintedCard) private var card
     let build: CatalogueBuild
 
     var body: some View {
         let name = model.catalogue.displayName(for: build.bundleID, fallback: build.rawName)
         let variant = model.catalogue.variant(of: build)
         let icon = model.catalogue.iconURL(for: build)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         PaletteReader(url: icon) { palette in
             HStack(spacing: 12) {
                 AppIcon(url: icon, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.headline).foregroundStyle(.white).lineLimit(1)
+                    Text(name).font(.headline).foregroundStyle(.primary).lineLimit(1)
                     if let variant {
-                        Text(Self.short(variant)).font(.subheadline).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+                        Text(Self.short(variant)).font(.subheadline).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -323,13 +325,13 @@ struct PickTile: View {
             .frame(maxWidth: .infinity, minHeight: 76)
             .background {
                 ZStack {
-                    Theme.pickCard
+                    card.base
                     SoftGlow(palette: palette, center: UnitPoint(x: 0, y: 0.5), radius: 170)
-                        .opacity(0.45)
+                        .opacity(card.wash(0.45))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .environment(\.colorScheme, .dark)
+            .clipShape(shape)
+            .tintedCardEdge(shape)
         }
         .accessibilityElement(children: .combine)
     }

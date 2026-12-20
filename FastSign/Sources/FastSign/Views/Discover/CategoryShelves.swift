@@ -27,20 +27,22 @@ struct CategoryShelves: View {
 /// One category's cover: the phone's cover without its tab, lit the same way from the top left.
 private struct ShelfCover: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.tintedCard) private var card
     let shelf: CategoryShelf
 
     var body: some View {
         let mood = MoodStore.shared.mood(shelf.id)
         let loading = !model.catalogue.shelvesReady   // see ThumbIndex.cover
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             NavigationLink(value: CategoryRoute(slug: shelf.id)) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label {
-                        Text(shelf.label).font(.title2.bold()).foregroundStyle(.white).lineLimit(1)
+                        Text(shelf.label).font(.title2.bold()).foregroundStyle(.primary).lineLimit(1)
                     } icon: {
                         Image(systemName: shelf.symbol)
                             .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.62))
+                            .foregroundStyle(Color.primary.opacity(0.62))
                     }
                     Spacer(minLength: 8)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -50,7 +52,7 @@ private struct ShelfCover: View {
                             .redacted(reason: loading ? .placeholder : [])
                         Image(systemName: "chevron.forward").font(.system(.footnote, weight: .semibold))
                     }
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(Color.primary.opacity(0.62))
                     .fixedSize()
                 }
                 .frame(minHeight: 44)
@@ -66,15 +68,15 @@ private struct ShelfCover: View {
         }
         .padding(.horizontal, Theme.margin)
         .padding(.bottom, 8)
-        .environment(\.colorScheme, .dark)
         .background {
             ZStack {
-                mood.base.color
-                CoverSurface.glowView(mood.lead, center: UnitPoint(x: 0.12, y: 0), radius: 420)
-                CoverSurface.glowView(mood.far, center: UnitPoint(x: 1, y: 1), radius: 320)
+                CoverSurface.base(mood, card: card)
+                CoverSurface.glowView(mood.lead, card: card, center: UnitPoint(x: 0.12, y: 0), radius: 420)
+                CoverSurface.glowView(mood.far, card: card, center: UnitPoint(x: 1, y: 1), radius: 320)
             }
             .animation(Theme.smooth, value: mood)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .clipShape(shape)
+        .tintedCardEdge(shape)
     }
 }

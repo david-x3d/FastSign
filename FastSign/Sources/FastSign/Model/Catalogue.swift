@@ -641,6 +641,20 @@ enum NameCleaner {
         text.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
+    /// "DontEatMyContent, MaxTubeSections": comma-separated tweak names with no version or words between them.
+    private static func isTweakList(_ text: String) -> Bool {
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false).map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        guard parts.count >= 2, parts.allSatisfy({ part in
+            !part.isEmpty && part.count <= 40 && part.rangeOfCharacter(from: .whitespaces) == nil
+                && part.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "_+-$".unicodeScalars.contains($0) }
+        }) else { return false }
+        return parts.allSatisfy { part in
+            zip(part, part.dropFirst()).contains { $0.isLowercase && $1.isUppercase }
+        }
+    }
+
     /// The app part of a raw build name: "Instagram (Sparkle 1.7.0)" -> "Instagram",
     /// "Astral Slim 0.15.1 (Discord ...)" -> "Astral Slim".
     static func base(_ raw: String) -> String {
@@ -721,7 +735,10 @@ enum NameCleaner {
         if !group.isEmpty, name.range(of: group, options: [.caseInsensitive, .anchored]) != nil {
             let rest = name.dropFirst(group.count).trimmingCharacters(in: .whitespaces)
             if rest.hasPrefix("("), rest.hasSuffix(")") {
-                name = String(rest.dropFirst().dropLast())          // "YouTube (YTKACE 1.2.0)"
+                let inner = String(rest.dropFirst().dropLast())
+                // "YouTube (DontEatMyContent, MaxTubeSections)": a plain app carrying a list of tweaks, not a
+                // build name of its own.
+                name = isTweakList(inner) ? group : inner          // "YouTube (YTKACE 1.2.0)"
             } else if rest.hasPrefix("- ") || name.dropFirst(group.count).hasPrefix(": ") {
                 // "YouTube - YTKACE" is a tweak; "Game - Idle RPG" is the store subtitle.
                 let tail = rest.drop { $0 == "-" || $0 == ":" || $0 == " " }
@@ -751,6 +768,7 @@ enum NameCleaner {
             text = Rx.buildSuffix.replace(text, with: " b$1")
             version = text.split(separator: " ").joined(separator: " ")
         }
+        if version == nil, !group.isEmpty, isTweakList(name) { return nil }
         if name.isEmpty || normalised(name) == normalised(group) { return nil }
         return Label(name: name, version: version)
     }
@@ -797,6 +815,7 @@ private enum Rx {
     static let dashes = make("\\s[\u{2013}\u{2014}]\\s")
     static let noise = make("(?<!\\w)(?:" + [
         "\\+\\s*bonus tweaks", "bonus tweaks", "not patched", "patched", "cracked", "original", "only!*", "no plugins",
+        "lightly tweaked",
         "downgraded to [\\d.]+", "(?:for\\s+)?ios\\s?(?:sdk\\s?)?\\d+(?:\\.\\d+)?\\+?(?:\\s+support)?", "legacy support",
         "ipavault", "mrdrvt\\d*", "drifty(?:winds)?", "spy_g", "iosdecrypted", "hazel's eeveespotify ipas", "_?cypwn",
         "-\\s*v\\d+\\.\\d+(?:\\.\\d+)?(?=\\s|\\)|$)",

@@ -86,6 +86,11 @@ final class IconStore {
 struct IconPalette: Hashable, Sendable {
     var dominant: RGB
     var hasTransparentCorners: Bool
+    /// Transparent at the middle of an edge too: a loose glyph that wants a plate. Corners alone means the icon
+    /// arrived already rounded, so it fills our squircle instead.
+    var hasTransparentEdges: Bool = false
+    var wantsPlate: Bool { hasTransparentCorners && hasTransparentEdges }
+    var isPreRounded: Bool { hasTransparentCorners && !hasTransparentEdges }
 
     struct RGB: Hashable, Sendable {
         var r: Double, g: Double, b: Double
@@ -123,11 +128,16 @@ extension IconPalette {
         var buckets = Array(repeating: (weight: 0.0, r: 0.0, g: 0.0, b: 0.0), count: 12)
         var total = (r: 0.0, g: 0.0, b: 0.0, count: 0.0)
         var transparentCorner = false
+        var transparentEdge = false
+        let middle = (grid / 2 - 1)...(grid / 2)
         for y in 0..<grid {
             for x in 0..<grid {
                 let i = (y * grid + x) * 4
                 let a = Double(pixels[i + 3]) / 255
                 if (x < 2 || x >= grid - 2) && (y < 2 || y >= grid - 2) && a < 0.5 { transparentCorner = true }
+                if a < 0.5, (middle.contains(x) && (y == 0 || y == grid - 1)) || (middle.contains(y) && (x == 0 || x == grid - 1)) {
+                    transparentEdge = true
+                }
                 guard a > 0.5 else { continue }
                 let r = Double(pixels[i]) / 255 / a, g = Double(pixels[i + 1]) / 255 / a, b = Double(pixels[i + 2]) / 255 / a
                 total.r += r; total.g += g; total.b += b; total.count += 1
@@ -151,6 +161,7 @@ extension IconPalette {
             dominant = IconPalette.neutral.dominant
         }
         hasTransparentCorners = transparentCorner
+        hasTransparentEdges = transparentEdge
     }
 }
 
@@ -168,6 +179,7 @@ struct AppIcon: View {
 
     @State private var image: UIImage?
     @State private var plate = false
+    @State private var rounded = false
 
     var body: some View {
         ZStack {
@@ -179,6 +191,8 @@ struct AppIcon: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: plate ? .fit : .fill)
                     .padding(plate ? size * 0.1 : 0)
+                    // An icon that arrived rounded: grow it a touch so its own corners sit under our squircle.
+                    .scaleEffect(rounded ? 1.07 : 1)
                     .transition(.opacity)
             }
         }
@@ -199,14 +213,16 @@ struct AppIcon: View {
             guard let loaded = await store.image(data: data) else { return }
             let palette = await store.palette(data: data)
             image = loaded
-            plate = palette?.hasTransparentCorners ?? false
+            plate = palette?.wantsPlate ?? false
+            rounded = palette?.isPreRounded ?? false
             return
         }
         guard let url, let loaded = await store.image(url) else { return }
         let palette = await store.palette(url)
         withAnimation(.easeOut(duration: 0.2)) {
             image = loaded
-            plate = palette?.hasTransparentCorners ?? false
+            plate = palette?.wantsPlate ?? false
+            rounded = palette?.isPreRounded ?? false
         }
     }
 }

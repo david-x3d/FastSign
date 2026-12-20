@@ -8,6 +8,8 @@ struct ConfigurePicker: View {
     let ctx: AppPageContext
     let choices: ConfigureChoices
     let tint: Color
+    /// Called just before the sheet dismisses itself, so the page can bring its card back during the slide down.
+    var leaving: () -> Void = {}
     @State private var path: [String] = []
     @State private var older = false
     @Environment(\.dismiss) private var dismiss
@@ -108,7 +110,7 @@ struct ConfigurePicker: View {
     }
 
     private var closeButton: some View {
-        Button { dismiss() } label: {
+        Button { leaving(); dismiss() } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.8))
@@ -120,6 +122,7 @@ struct ConfigurePicker: View {
 
     private func pick(_ build: CatalogueBuild) {
         ctx.select(build)
+        leaving()
         dismiss()
     }
 }

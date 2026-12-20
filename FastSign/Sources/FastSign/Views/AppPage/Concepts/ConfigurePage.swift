@@ -7,6 +7,9 @@ struct ConfigurePage: View {
     @State private var tweakSheet: TweakInfo?
     @State private var tweaksOpen = false
     @State private var picking = false
+    /// Drives the card separately from `picking`: the sheet's binding only clears once it has fully gone, so the
+    /// close button and a pick bring the card back as the sheet starts to leave.
+    @State private var cardAway = false
     @Environment(\.pageLayout) private var layout
 
     var body: some View {
@@ -16,15 +19,15 @@ struct ConfigurePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 hero(tweaks: tweaks, tint: tint)
-                ConfigurePrint(ctx: ctx, choices: choices, tint: tint, open: { picking = true })
+                ConfigurePrint(ctx: ctx, choices: choices, tint: tint, open: { cardAway = true; picking = true })
                     .padding(.horizontal, layout.margin + 4)
                     .padding(.top, 28)
                     // Steps back while the picker is up (its edge would sit right on top of the card) and returns
-                    // once the sheet has gone.
-                    .opacity(picking ? 0 : 1)
-                    .scaleEffect(picking ? 0.97 : 1, anchor: .top)
-                    .blur(radius: picking ? 6 : 0)
-                    .animation(.smooth(duration: 0.35), value: picking)
+                    // as the sheet leaves.
+                    .opacity(cardAway ? 0 : 1)
+                    .scaleEffect(cardAway ? 0.97 : 1, anchor: .top)
+                    .blur(radius: cardAway ? 6 : 0)
+                    .animation(.smooth(duration: cardAway ? 0.35 : 0.25), value: cardAway)
                 if !tweaks.isEmpty {
                     tweakFold(tweaks)
                         .padding(.horizontal, layout.margin + 4)
@@ -38,9 +41,12 @@ struct ConfigurePage: View {
         .scrollIndicators(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) { dock(tint: tint) }
         .sheet(item: $tweakSheet) { TweakDetailSheet(tweak: $0, tint: tint) }
-        .sheet(isPresented: $picking) { ConfigurePicker(ctx: ctx, choices: choices, tint: tint) }
+        .sheet(isPresented: $picking) {
+            ConfigurePicker(ctx: ctx, choices: choices, tint: tint, leaving: { cardAway = false })
+        }
+        .onChange(of: picking) { _, open in if !open { cardAway = false } }
         #if DEBUG
-        .task { if UserDefaults.standard.integer(forKey: "FSPicker") > 0 { try? await Task.sleep(for: .seconds(1.5)); picking = true } }
+        .task { if UserDefaults.standard.integer(forKey: "FSPicker") > 0 { try? await Task.sleep(for: .seconds(1.5)); cardAway = true; picking = true } }
         #endif
     }
 

@@ -43,11 +43,25 @@ struct Preferences: Codable, Sendable {
     var appearance: Appearance = .dark
     var options: [String: SignOptions] = [:] // remembered per bundle ID it installs as
     var installStyle: InstallStyle = .fullColour   // Library > Appearance > Install screen
+    var heroStyle: HeroStyle = .stack               // the app page hero's icon treatment
 
     enum InstallStyle: String, Codable, CaseIterable, Sendable {
         case fullColour, ring
         var title: String {
             switch self { case .fullColour: "Full colour"; case .ring: "Ring" }
+        }
+    }
+
+    enum HeroStyle: String, Codable, CaseIterable, Sendable {
+        case stack, flat, glow, reflection, compact
+        var title: String {
+            switch self {
+            case .stack: "3D stack"
+            case .flat: "Flat"
+            case .glow: "Glow"
+            case .reflection: "Reflection"
+            case .compact: "Compact"
+            }
         }
     }
 
@@ -61,6 +75,7 @@ struct Preferences: Codable, Sendable {
         appearance = (try? container.decodeIfPresent(Appearance.self, forKey: .appearance)) ?? .dark
         options = (try? container.decodeIfPresent([String: SignOptions].self, forKey: .options)) ?? [:]
         installStyle = (try? container.decodeIfPresent(InstallStyle.self, forKey: .installStyle)) ?? .fullColour
+        heroStyle = (try? container.decodeIfPresent(HeroStyle.self, forKey: .heroStyle)) ?? .stack
     }
 
     enum Appearance: String, Codable, CaseIterable, Sendable {

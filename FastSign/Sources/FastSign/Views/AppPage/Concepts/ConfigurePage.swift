@@ -11,6 +11,7 @@ struct ConfigurePage: View {
     /// close button and a pick bring the card back as the sheet starts to leave.
     @State private var cardAway = false
     @Environment(\.pageLayout) private var layout
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         let choices = ConfigureChoices(ctx: ctx)
@@ -53,28 +54,23 @@ struct ConfigurePage: View {
     // MARK: Hero
 
     private func hero(tweaks: BuildTweaks, tint: Color) -> some View {
-        VStack(spacing: 0) {
-            IconStack(url: ctx.iconURL, data: ctx.iconPNG, tint: tint, layers: tweaks.shown.count >= 2 ? 2 : 1)
-                .padding(.top, 6)
-            Text(ctx.appName)
-                .font(.system(size: 34, weight: .bold))
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
-            subtitle
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.75))
-                .padding(.top, 4)
+        var style = model.prefs.heroStyle
+        #if DEBUG
+        if let raw = UserDefaults.standard.string(forKey: "FSHero"),
+           let forced = Preferences.HeroStyle(rawValue: raw) {
+            style = forced
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, layout.margin)
-        .background(alignment: .top) {
-            RadialGradient(colors: [tint.opacity(0.42), tint.opacity(0.12), .clear], center: .init(x: 0.5, y: 0.32),
-                           startRadius: 0, endRadius: 230)
-                .frame(height: 360)
-                .offset(y: -90)
-                .allowsHitTesting(false)
-        }
+        #endif
+        return ConfigureHero(style: style, url: ctx.iconURL, data: ctx.iconPNG, tint: tint,
+                             name: ctx.appName, subtitle: subtitle, layers: tweaks.shown.count >= 2 ? 2 : 1)
+            .padding(.horizontal, layout.margin)
+            .background(alignment: .top) {
+                RadialGradient(colors: [tint.opacity(0.42), tint.opacity(0.12), .clear], center: .init(x: 0.5, y: 0.32),
+                               startRadius: 0, endRadius: 230)
+                    .frame(height: 360)
+                    .offset(y: -90)
+                    .allowsHitTesting(false)
+            }
     }
 
     private var subtitle: Text {

@@ -9,7 +9,7 @@ struct AppPageView: View {
 
     @State private var selectedID: String?
     @State private var checks: [PreflightCheck] = []
-    @State private var checked = false
+    @State private var checkedKey: String?
     /// Customise: the page itself becomes the editor while this is set.
     @State private var draft: CustomiseDraft?
     @State private var moreOpen = false
@@ -182,16 +182,18 @@ struct AppPageView: View {
 
     /// Configure, the page in both debug and release builds.
     private func configure(group: AppGroup, build: CatalogueBuild) -> some View {
-        PaletteReader(url: group.iconURL ?? build.iconURL, data: iconPNG) { palette in
+        let key = "\(build.id)|\(model.activeCertificate?.id ?? "-")"
+        let current = checkedKey == key
+        return PaletteReader(url: group.iconURL ?? build.iconURL, data: iconPNG) { palette in
             let ctx = AppPageContext(
                 group: group, build: build, builds: group.allDistinctBuilds(), iconURL: group.iconURL ?? build.iconURL,
                 iconPNG: iconPNG, palette: palette, about: description(group: group, build: build),
-                facts: facts(build, group: group), attention: attention, checked: checked,
-                blocked: checks.worst == .blocker, imported: imported != nil,
+                facts: facts(build, group: group), attention: current ? attention : [], checked: current,
+                blocked: current && checks.worst == .blocker, imported: imported != nil,
                 select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
             ConfigurePage(ctx: ctx)
         }
-        .task(id: "\(build.id)|\(model.activeCertificate?.id ?? "-")") { await runChecks(build: build) }
+        .task(id: key) { await runChecks(build: build, key: key) }
     }
 
     /// Customise takes over the page in one centred column, on iPad too.
@@ -215,8 +217,7 @@ struct AppPageView: View {
         }
     }
 
-    private func runChecks(build: CatalogueBuild) async {
-        checked = false
+    private func runChecks(build: CatalogueBuild, key: String) async {
         // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads. An
         // imported app has the real inspection already.
         let inspection = imported?.inspection ?? build.inspection
@@ -230,9 +231,11 @@ struct AppPageView: View {
             result.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
                                          level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
         }
+        // A previous edition or certificate can finish checking after the new one.
+        guard !Task.isCancelled else { return }
         withAnimation(Theme.smooth) {
             checks = result
-            checked = true
+            checkedKey = key
         }
     }
 

@@ -12,12 +12,13 @@ struct ConfigurePage: View {
     @State private var cardAway = false
     @Environment(\.pageLayout) private var layout
     @Environment(AppModel.self) private var model
-    @Environment(\.tintedCard) private var card
 
     var body: some View {
         let choices = ConfigureChoices(ctx: ctx)
-        let tweaks = ctx.tweaks(of: ctx.build)
+        let info = BuildInfo(ctx: ctx)
+        let tweaks = info.tweaks
         let tint = ctx.tint
+        let design = BuildInfoDesign.chosen
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 hero(tweaks: tweaks, tint: tint)
@@ -30,7 +31,17 @@ struct ConfigurePage: View {
                     .scaleEffect(cardAway ? 0.97 : 1, anchor: .top)
                     .blur(radius: cardAway ? 6 : 0)
                     .animation(.smooth(duration: cardAway ? 0.35 : 0.25), value: cardAway)
-                if !tweaks.isEmpty {
+                if let design {
+                    Group {
+                        switch design {
+                        case .one: BuildInfoOne(info: info, tint: tint, open: openTweak)
+                        case .two: BuildInfoTwo(info: info, tint: tint, open: openTweak)
+                        case .three: BuildInfoThree(info: info, tint: tint, open: openTweak)
+                        }
+                    }
+                    .padding(.horizontal, layout.margin + 4)
+                    .padding(.top, 18)
+                } else if !tweaks.isEmpty {
                     tweakFold(tweaks)
                         .padding(.horizontal, layout.margin + 4 + ConfigurePrint.inset)
                         .padding(.top, 18)
@@ -40,7 +51,9 @@ struct ConfigurePage: View {
             .animation(Theme.smooth, value: ctx.build.id)
         }
         .scrollIndicators(.never)
-        .safeAreaInset(edge: .bottom, spacing: 0) { dock(tint: tint) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            dock(tint: tint, attention: design?.showsAttention == true ? [] : info.attention)
+        }
         .sheet(item: $tweakSheet) { TweakDetailSheet(tweak: $0, tint: tint) }
         .sheet(isPresented: $picking) {
             ConfigurePicker(ctx: ctx, choices: choices, tint: tint, leaving: { cardAway = false })
@@ -93,49 +106,20 @@ struct ConfigurePage: View {
 
     // MARK: Tweaks, folded
 
-    private static let premiumTitle = "Premium unlocked"
-    private static let blocksAdsTitle = "Blocks ads"
-    private static let popupTitle = "Shows a popup from the uploader"
-    private static let premiumSymbol = "lock.open"
-    private static let blocksAdsSymbol = "nosign"
-    private static let popupSymbol = "exclamationmark.bubble"
-
     private func tweakFold(_ tweaks: BuildTweaks) -> some View {
         let shown = tweaks.shown
-        let tint = ctx.tint
-        let variant = BuildTweaks.extrasVariant
-        let premium = tweaks.premium
-        let blocksAds = tweaks.blocksAds
-        let uploaderPopup = tweaks.uploaderPopup
-        let extraRows = variant == 1 ? (premium ? 1 : 0) + (blocksAds ? 1 : 0) : 0
-        let total = shown.count + extraRows
-        let extraNames = variant == 1 ? [premium ? Self.premiumTitle : nil, blocksAds ? Self.blocksAdsTitle : nil].compactMap { $0 } : []
-        let foldedSummary: String = {
-            if variant == 1, !extraNames.isEmpty { return Self.names(shown, plus: extraNames) }
-            if variant == 2, premium {
-                let named = Self.names(shown)
-                return named.isEmpty ? Self.premiumTitle : "\(Self.premiumTitle), \(named)"
-            }
-            return shown.count == 1 ? (shown[0].features.first ?? shown[0].name) : Self.names(shown)
-        }()
         return VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(.smooth(duration: 0.32)) { tweaksOpen.toggle() } } label: {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(total == 1 ? "Includes 1 tweak" : "Includes \(total) tweaks")
+                        Text(shown.count == 1 ? "Includes 1 tweak" : "Includes \(shown.count) tweaks")
                             .font(.system(size: 19, weight: .semibold))
                             .foregroundStyle(.primary)
-                        Text(foldedSummary)
+                        Text(shown.count == 1 ? (shown[0].features.first ?? shown[0].name) : Self.names(shown))
                             .font(.subheadline)
                             .foregroundStyle(Color.primary.opacity(0.6))
                             .lineLimit(1)
                             .modifier(FoldReveal(shown: !tweaksOpen))
-                        if variant == 3 && (premium || blocksAds) {
-                            HStack(spacing: 12) {
-                                if premium { extraLabel(Self.premiumTitle, symbol: Self.premiumSymbol, tint: tint) }
-                                if blocksAds { extraLabel(Self.blocksAdsTitle, symbol: Self.blocksAdsSymbol, tint: tint) }
-                            }
-                        }
                     }
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.down")
@@ -150,16 +134,6 @@ struct ConfigurePage: View {
             .sensoryFeedback(.selection, trigger: tweaksOpen)
 
             VStack(spacing: 0) {
-                if variant == 2 && (premium || blocksAds) {
-                    HStack(spacing: 6) {
-                        Image(systemName: Self.premiumSymbol).font(.footnote.weight(.semibold))
-                        Text([premium ? Self.premiumTitle : nil, blocksAds ? Self.blocksAdsTitle : nil].compactMap { $0 }.joined(separator: " · "))
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .foregroundStyle(card.ink(tint))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 6)
-                }
                 ForEach(shown) { tweak in
                     if tweak.hasDetail {
                         Button { openTweak(tweak) } label: { tweakRow(tweak) }
@@ -168,52 +142,10 @@ struct ConfigurePage: View {
                         tweakRow(tweak)
                     }
                 }
-                if variant == 1 {
-                    if premium { extraRow(Self.premiumTitle, symbol: Self.premiumSymbol, symbolColour: card.ink(tint)) }
-                    if blocksAds { extraRow(Self.blocksAdsTitle, symbol: Self.blocksAdsSymbol, symbolColour: card.ink(tint)) }
-                }
-                if variant == 3 && uploaderPopup {
-                    extraRow(Self.popupTitle, symbol: Self.popupSymbol, symbolColour: Theme.caution, titleColour: Theme.caution)
-                }
-                if uploaderPopup && (variant == 1 || variant == 2) {
-                    HStack(spacing: 6) {
-                        Image(systemName: Self.popupSymbol)
-                        Text(Self.popupTitle)
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(Theme.caution)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 8)
-                }
             }
             .padding(.top, 6)
             .modifier(FoldReveal(shown: tweaksOpen))
         }
-    }
-
-    private func extraLabel(_ title: String, symbol: String, tint: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(card.ink(tint))
-            Text(title)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(Color.primary.opacity(0.7))
-        }
-    }
-
-    private func extraRow(_ title: String, symbol: String, symbolColour: Color, titleColour: Color = .primary) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(symbolColour)
-                .frame(width: 18)
-            Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(titleColour)
-            Spacer(minLength: 8)
-        }
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
-        .contentShape(Rectangle())
     }
 
     private func openTweak(_ tweak: TweakInfo) {
@@ -242,8 +174,8 @@ struct ConfigurePage: View {
     }
 
     /// "YTKACE, DontEatMyContent and 4 more".
-    static func names(_ tweaks: [TweakInfo], plus extras: [String] = []) -> String {
-        let n = tweaks.map(\.name) + extras
+    static func names(_ tweaks: [TweakInfo]) -> String {
+        let n = tweaks.map(\.name)
         switch n.count {
         case 0: return ""
         case 1: return n[0]
@@ -255,9 +187,9 @@ struct ConfigurePage: View {
 
     // MARK: Get
 
-    private func dock(tint: Color) -> some View {
+    private func dock(tint: Color, attention: [PreflightCheck]) -> some View {
         VStack(spacing: 10) {
-            if let check = ctx.attention.first(where: { $0.level == .blocker }) ?? ctx.attention.first(where: { $0.level == .warning }) {
+            if let check = attention.first(where: { $0.level == .blocker }) ?? attention.first(where: { $0.level == .warning }) {
                 HStack(spacing: 6) {
                     Image(systemName: check.level == .blocker ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
                     Text(check.detail ?? "\(check.label): \(check.value)").lineLimit(2)

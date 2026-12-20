@@ -38,20 +38,10 @@ extension TweakLibrary {
 struct BuildTweaks: Hashable {
     var shown: [TweakInfo] = []
     var fixes = 0
-    /// Set from the hidden-file roles; mocked for now.
+    /// From the anonymous injected files' roles. Not wired to real data yet: only the DEBUG mock sets them.
     var premium = false
     var blocksAds = false
     var uploaderPopup = false
-
-    #if DEBUG
-    /// The mock variant picked by `-FSTweakExtras 1|2|3`; 0 without the switch.
-    static var extrasVariant: Int {
-        let raw = UserDefaults.standard.integer(forKey: "FSTweakExtras")
-        return (1...3).contains(raw) ? raw : 0
-    }
-    #else
-    static let extrasVariant = 0
-    #endif
 
     init(_ build: CatalogueBuild) {
         var seen = Set<String>()
@@ -68,13 +58,6 @@ struct BuildTweaks: Hashable {
             }
         }
         shown.sort { $0.rank < $1.rank }
-        #if DEBUG
-        if Self.extrasVariant > 0 {
-            premium = true
-            blocksAds = true
-            uploaderPopup = true
-        }
-        #endif
     }
 
     var isEmpty: Bool { shown.isEmpty && !premium && !blocksAds && !uploaderPopup }

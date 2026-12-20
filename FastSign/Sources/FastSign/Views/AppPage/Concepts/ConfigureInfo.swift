@@ -129,25 +129,27 @@ struct ConfigureInfo: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 TweakGlyph(symbol: tweak.symbol, size: 38, tint: tint)
+                    .accessibilityHidden(true)
                 Spacer(minLength: 0)
                 if tweak.hasDetail {
                     Image(systemName: "chevron.forward")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 2)
+                        .accessibilityHidden(true)
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(tweak.name)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .multilineTextAlignment(.leading)
                 if !tweak.summary.isEmpty {
                     Text(tweak.summary)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -174,17 +176,18 @@ struct ConfigureInfo: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return HStack(spacing: rowGap) {
             TweakGlyph(symbol: tweak.symbol, size: 44, tint: tint)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(tweak.name)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .multilineTextAlignment(.leading)
                 if !tweak.summary.isEmpty {
                     Text(tweak.summary)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -193,6 +196,7 @@ struct ConfigureInfo: View {
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, rowPadding)
@@ -267,6 +271,7 @@ private struct InfoGlyph: View {
             .foregroundStyle(card.ink(colour))
             .frame(width: size, height: size)
             .background(colour.opacity(card.wash(0.18)), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 

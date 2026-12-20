@@ -9,6 +9,7 @@ struct ConfigurePicker: View {
     let choices: ConfigureChoices
     let tint: Color
     @State private var path: [String] = []
+    @State private var older = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -17,22 +18,42 @@ struct ConfigurePicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("Choose a build").font(.system(size: 28, weight: .bold))
+                        Text("Choose a build").font(.system(size: 24, weight: .bold))
                         Spacer()
                         closeButton
                     }
-                    .padding(.top, 22)
-                    .padding(.bottom, 18)
+                    .padding(.top, 20)
+                    .padding(.bottom, 14)
                     let current = choices.currentFlavour?.id
+                    let lists = split()
+                    let shown = older ? lists.recent + lists.older : lists.recent
                     VStack(spacing: -ConfigurePickerCard.tuck) {
-                        ForEach(Array(choices.flavours.enumerated()), id: \.element.id) { i, flavour in
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { i, flavour in
                             ConfigurePickerCard(ctx: ctx, flavour: flavour, tint: tint, selected: flavour.id == current,
-                                                last: i == choices.flavours.count - 1,
-                                                pick: { pick(flavour.preferred.build) },
+                                                last: i == shown.count - 1,
+                                                pick: { pick(flavour.best.build) },
                                                 versions: { path.append(flavour.id) })
                                 .zIndex(Double(i))
                                 .id(flavour.id)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
+                    }
+                    if !lists.older.isEmpty {
+                        Button { withAnimation(Theme.smooth) { older.toggle() } } label: {
+                            HStack(spacing: 5) {
+                                Text(older ? "Hide older builds" : "Show \(lists.older.count) older builds")
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .rotationEffect(.degrees(older ? 180 : 0))
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 6)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -40,8 +61,9 @@ struct ConfigurePicker: View {
             }
             .scrollIndicators(.never)
             .onAppear {
-                if let i = choices.flavours.firstIndex(where: { $0.id == choices.currentFlavour?.id }), i > 4 {
-                    proxy.scrollTo(choices.flavours[i].id, anchor: .center)
+                let shown = split().recent
+                if let i = shown.firstIndex(where: { $0.id == choices.currentFlavour?.id }), i > 4 {
+                    proxy.scrollTo(shown[i].id, anchor: .center)
                 }
             }
             }
@@ -60,10 +82,29 @@ struct ConfigurePicker: View {
             }
         }
         #endif
-        .presentationDetents([.large])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(30)
         .presentationBackground { ConfigureSheetBackground(tint: tint) }
+    }
+
+    /// FastSign's pick first, then the freshest few (anything from the last week, four to six of them, and the
+    /// current one always); the rest wait behind "Show older builds".
+    private func split() -> (recent: [ConfigureChoices.Flavour], older: [ConfigureChoices.Flavour]) {
+        let pick = choices.flavours.filter(\.isPick)
+        let rest = choices.flavours.filter { !$0.isPick }
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: .now).map {
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_GB_POSIX"); return f.string(from: $0)
+        } ?? ""
+        let fresh = rest.filter { $0.editions[0].build.date >= cutoff }.count
+        let keep = min(max(fresh, 4), 6)
+        var recent = pick + rest.prefix(keep)
+        var older = Array(rest.dropFirst(keep))
+        if let current = choices.currentFlavour?.id, let i = older.firstIndex(where: { $0.id == current }) {
+            recent.append(older.remove(at: i))
+        }
+        if older.count == 1 { recent += older; older = [] }
+        return (recent, older)
     }
 
     private var closeButton: some View {
@@ -86,7 +127,7 @@ struct ConfigurePicker: View {
 // MARK: - One flavour
 
 private struct ConfigurePickerCard: View {
-    static let tuck: CGFloat = 14
+    static let tuck: CGFloat = 11
     let ctx: AppPageContext
     let flavour: ConfigureChoices.Flavour
     let tint: Color
@@ -94,47 +135,54 @@ private struct ConfigurePickerCard: View {
     let last: Bool
     var pick: () -> Void
     var versions: () -> Void
+    /// Gold for FastSign's pick, the app's colour for everything else.
+    private var accent: Color { flavour.isPick ? ConfigureGold.deep : tint }
 
     var body: some View {
-        let build = flavour.preferred.build
+        let build = flavour.best.build
         let runs = flavour.editions.contains { AppGroup.runsHere($0.build) }
         let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: last ? 18 : 0,
                                            bottomTrailingRadius: last ? 18 : 0, topTrailingRadius: 18, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button(action: pick) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(flavour.name)
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .lineLimit(1)
                         if let version = flavour.version {
                             Text(version)
-                                .font(.custom(Mono.regular, size: 15, relativeTo: .body))
+                                .font(.custom(Mono.regular, size: 14, relativeTo: .body))
                                 .foregroundStyle(.white.opacity(0.8))
                                 .lineLimit(1)
                         }
+                        if flavour.isPick {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(ConfigureGold.star)
+                        }
                         if selected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(ConfigureColour.lift(tint, 0.5))
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(ConfigureColour.lift(accent, 0.5))
                         }
                         Spacer(minLength: 0)
                     }
                     Text(subline(build, runs: runs))
-                        .font(.subheadline)
+                        .font(.footnote)
                         .foregroundStyle(runs ? .white.opacity(0.62) : Theme.caution.opacity(0.9))
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, selected ? 12 : 14 + (last ? 0 : Self.tuck))
+                .padding(.horizontal, 15)
+                .padding(.top, 11)
+                .padding(.bottom, selected ? 9 : 11 + (last ? 0 : Self.tuck))
                 .contentShape(Rectangle())
             }
             .buttonStyle(ConfigureCardPress())
 
             if selected {
-                Rectangle().fill(.white.opacity(0.13)).frame(height: 0.5).padding(.horizontal, 16)
+                Rectangle().fill(.white.opacity(0.13)).frame(height: 0.5).padding(.horizontal, 15)
                 HStack(spacing: 6) {
                     footer(build)
                         .font(.footnote)
@@ -148,26 +196,27 @@ private struct ConfigurePickerCard: View {
                                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
                             }
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(ConfigureColour.lift(tint, 0.5))
+                            .foregroundStyle(ConfigureColour.lift(accent, 0.5))
                             .padding(.vertical, 6)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 8 + (last ? 0 : Self.tuck))
+                .padding(.horizontal, 15)
+                .padding(.top, 4)
+                .padding(.bottom, 6 + (last ? 0 : Self.tuck))
             }
         }
         .background {
             ZStack {
                 Color(red: 0.085, green: 0.085, blue: 0.095)
-                LinearGradient(colors: [tint.opacity(selected ? 0.34 : 0.13), tint.opacity(selected ? 0.08 : 0.02)],
+                LinearGradient(colors: [accent.opacity(selected ? 0.34 : flavour.isPick ? 0.22 : 0.13),
+                                        accent.opacity(selected ? 0.08 : flavour.isPick ? 0.05 : 0.02)],
                                startPoint: .topTrailing, endPoint: .bottomLeading)
                 LinearGradient(colors: [.white.opacity(0.05), .clear], startPoint: .leading, endPoint: .trailing)
                 Color.clear.overlay(alignment: .topTrailing) {
-                    ConfigureEtch(colour: ConfigureColour.lift(tint, 0.45), strength: selected ? 0.42 : 0)
+                    ConfigureEtch(colour: ConfigureColour.lift(accent, 0.45), strength: selected ? 0.42 : flavour.isPick ? 0.22 : 0)
                         .frame(width: 139, height: 129)
                         .offset(x: 30, y: -26)
                 }
@@ -176,7 +225,8 @@ private struct ConfigurePickerCard: View {
             .shadow(color: .black.opacity(0.4), radius: 6, y: -2)
         }
         .overlay {
-            shape.stroke(LinearGradient(colors: [.white.opacity(selected ? 0.2 : 0.13), .white.opacity(0.02)],
+            shape.stroke(LinearGradient(colors: [flavour.isPick ? ConfigureGold.star.opacity(0.45) : .white.opacity(selected ? 0.2 : 0.13),
+                                                 .white.opacity(0.02)],
                                         startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
         }
         .opacity(runs ? 1 : 0.7)

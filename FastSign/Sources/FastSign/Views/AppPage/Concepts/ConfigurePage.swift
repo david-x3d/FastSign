@@ -241,6 +241,12 @@ struct ConfigurePrint: View {
                         .foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
                 }
+                if flavour?.isPick == true {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(ConfigureGold.star)
+                        .accessibilityLabel("FastSign pick")
+                }
                 if chevron {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 15, weight: .semibold))
@@ -546,6 +552,10 @@ struct ConfigureChoices {
         let version: String?
         var editions: [Edition]
         let detail: String
+        /// FastSign's hand-picked build for this app lives in this flavour.
+        var isPick: Bool = false
+        /// The hand-picked edition when there is one, else the newest this iPhone can run.
+        var best: Edition { editions.first { $0.build.pickNote != nil } ?? preferred }
         /// The newest edition this iPhone can run, else the newest.
         var preferred: Edition { editions.first { AppGroup.runsHere($0.build) } ?? editions[0] }
     }
@@ -614,7 +624,8 @@ struct ConfigureChoices {
             }
             let count = editions.count == 1 ? "1 edition" : "\(editions.count) editions"
             let detail = [count, Fmt.age(editions[0].build.date)].compactMap { $0 }.joined(separator: " · ")
-            let flavour = Flavour(id: line, title: title, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
+            var flavour = Flavour(id: line, title: title, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
+            flavour.isPick = builds.contains { $0.pickNote != nil }
             flavours.append(flavour)
             if let edition = editions.first(where: { $0.build.id == ctx.build.id })
                 ?? editions.first(where: { "\($0.build.rawName)|\($0.build.version)|\($0.build.sourceName)".lowercased() == currentKey }) {
@@ -648,6 +659,12 @@ struct ConfigureChoices {
 }
 
 // MARK: - Small pieces
+
+/// FastSign's pick: a warm gold used only for the hand-picked build.
+enum ConfigureGold {
+    static let star = Color(red: 0.98, green: 0.80, blue: 0.38)
+    static let deep = Color(red: 0.80, green: 0.56, blue: 0.16)
+}
 
 enum ConfigureColour {
     /// Towards white by `amount` (0...1).

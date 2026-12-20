@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Everything an app page concept needs, worked out once by AppPageView. Concepts draw the whole page below the
-/// navigation bar (back and More stay system controls) and own their scrolling and background.
+/// Everything Configure needs, worked out once by AppPageView. Configure draws the whole page below the
+/// navigation bar (back and More stay system controls) and owns its scrolling and background.
 struct AppPageContext {
     /// The app: clean name, every build (newest upload first), icon.
     let group: AppGroup
@@ -40,12 +40,4 @@ struct AppPageContext {
     func age(of build: CatalogueBuild) -> String? { imported ? nil : Fmt.age(build.date) }
     /// The app's colour, tamed for a dark canvas.
     var tint: Color { AppPageView.tint(palette) }
-}
-
-/// Shown until a concept is built.
-struct ConceptPlaceholder: View {
-    let name: String
-    var body: some View {
-        Text("\(name) is not built yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
 }

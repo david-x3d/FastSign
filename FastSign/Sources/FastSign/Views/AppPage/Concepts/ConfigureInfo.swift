@@ -1,17 +1,13 @@
 import SwiftUI
 
-/// Candidate design for the space under the build card (`-FSInfoDesign`): the build's extras as one summary card,
-/// its named tweaks as tinted tiles, then the about text and uploader's note in a quiet card at the bottom.
-struct BuildInfoThree: View {
+/// The sections under the build card: the build's extras as one summary card, its named tweaks as tinted tiles,
+/// then the about text and uploader's note in a quiet card at the bottom.
+struct ConfigureInfo: View {
     let info: BuildInfo
     let tint: Color
     /// Opens a tweak's detail sheet.
     let open: (TweakInfo) -> Void
 
-    /// True when this design shows the pre-flight warning itself (the dock then leaves it out).
-    static let showsAttention = false
-
-    @Environment(\.tintedCard) private var card
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Lines up with the build card's own text inset rather than its outer edge.
@@ -54,7 +50,7 @@ struct BuildInfoThree: View {
                 if ads || popup || fixes { RowSeparator(leadingInset: dividerInset) }
             }
             if ads {
-                extraRow(symbol: "hand.raised.fill", title: "Blocks ads", colour: tint)
+                extraRow(symbol: "nosign", title: "Blocks ads", colour: tint)
                 if popup || fixes { RowSeparator(leadingInset: dividerInset) }
             }
             if popup {

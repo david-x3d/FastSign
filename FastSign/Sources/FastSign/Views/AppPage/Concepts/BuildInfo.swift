@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What the app page knows about a build beyond the card's facts: its tweaks and extras, pre-flight warnings, and
-/// the about text. Worked out once so every design below the build card reads the same thing.
+/// the about text. Worked out once so the sections below the build card read the same thing.
 struct BuildInfo {
     var tweaks: BuildTweaks
     var attention: [PreflightCheck]
@@ -49,27 +49,4 @@ struct BuildInfo {
         }
     }
     #endif
-}
-
-/// DEBUG `-FSInfoDesign 1|2|3`: three candidate designs for the space under the build card. Without the switch, and
-/// in release, the page keeps the tweak fold.
-enum BuildInfoDesign: Int {
-    case one = 1, two, three
-
-    static var chosen: BuildInfoDesign? {
-        #if DEBUG
-        return BuildInfoDesign(rawValue: UserDefaults.standard.integer(forKey: "FSInfoDesign"))
-        #else
-        return nil
-        #endif
-    }
-
-    /// Designs that show the pre-flight warning themselves; the dock then leaves it out.
-    var showsAttention: Bool {
-        switch self {
-        case .one: return BuildInfoOne.showsAttention
-        case .two: return BuildInfoTwo.showsAttention
-        case .three: return BuildInfoThree.showsAttention
-        }
-    }
 }

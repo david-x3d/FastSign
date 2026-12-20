@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// Configure, "the print" (2026-12-19): the stacked icon, one tinted card that says what Get installs (which
-/// build, where from, how big, which iOS), the build's tweaks folded under it, and one quiet Get.
+/// Configure, "the print": the stacked icon, one tinted card that says what Get installs (which build, where from,
+/// how big, which iOS), what else the build carries and what it is, and one quiet Get.
 struct ConfigurePage: View {
     let ctx: AppPageContext
     @State private var tweakSheet: TweakInfo?
-    @State private var tweaksOpen = false
     @State private var picking = false
     /// Drives the card separately from `picking`: the sheet's binding only clears once it has fully gone, so the
     /// close button and a pick bring the card back as the sheet starts to leave.
@@ -16,12 +15,10 @@ struct ConfigurePage: View {
     var body: some View {
         let choices = ConfigureChoices(ctx: ctx)
         let info = BuildInfo(ctx: ctx)
-        let tweaks = info.tweaks
         let tint = ctx.tint
-        let design = BuildInfoDesign.chosen
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                hero(tweaks: tweaks, tint: tint)
+                hero(tweaks: info.tweaks, tint: tint)
                 ConfigurePrint(ctx: ctx, choices: choices, tint: tint, open: { cardAway = true; picking = true })
                     .padding(.horizontal, layout.margin + 4)
                     .padding(.top, 28)
@@ -31,21 +28,9 @@ struct ConfigurePage: View {
                     .scaleEffect(cardAway ? 0.97 : 1, anchor: .top)
                     .blur(radius: cardAway ? 6 : 0)
                     .animation(.smooth(duration: cardAway ? 0.35 : 0.25), value: cardAway)
-                if let design {
-                    Group {
-                        switch design {
-                        case .one: BuildInfoOne(info: info, tint: tint, open: openTweak)
-                        case .two: BuildInfoTwo(info: info, tint: tint, open: openTweak)
-                        case .three: BuildInfoThree(info: info, tint: tint, open: openTweak)
-                        }
-                    }
+                ConfigureInfo(info: info, tint: tint, open: openTweak)
                     .padding(.horizontal, layout.margin + 4)
                     .padding(.top, 18)
-                } else if !tweaks.isEmpty {
-                    tweakFold(tweaks)
-                        .padding(.horizontal, layout.margin + 4 + ConfigurePrint.inset)
-                        .padding(.top, 18)
-                }
             }
             .padding(.bottom, 24)
             .animation(Theme.smooth, value: ctx.build.id)
@@ -55,11 +40,11 @@ struct ConfigurePage: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .modifier(NoTopEdgeEffect())
         #if DEBUG
-        // `-FSScrollEnd YES` opens the page scrolled to the bottom, for screenshots of long designs.
+        // `-FSScrollEnd YES` opens the page scrolled to the bottom, for screenshots of the full page.
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "FSScrollEnd") ? .bottom : nil)
         #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            dock(tint: tint, attention: design?.showsAttention == true ? [] : info.attention)
+            dock(tint: tint, attention: info.attention)
         }
         .sheet(item: $tweakSheet) { TweakDetailSheet(tweak: $0, tint: tint) }
         .sheet(isPresented: $picking) {
@@ -69,15 +54,12 @@ struct ConfigurePage: View {
         #if DEBUG
         .task { if UserDefaults.standard.integer(forKey: "FSPicker") > 0 { try? await Task.sleep(for: .seconds(1.5)); cardAway = true; picking = true } }
         .task {
+            // `-FSTweakDetail <index>` opens one tweak's sheet after launch, for screenshots.
             let defaults = UserDefaults.standard
-            if defaults.bool(forKey: "FSTweaksOpen") {
+            if let raw = defaults.string(forKey: "FSTweakDetail"), let index = Int(raw) {
                 try? await Task.sleep(for: .seconds(1.5))
-                withAnimation(.smooth(duration: 0.32)) { tweaksOpen = true }
-                if let raw = defaults.string(forKey: "FSTweakDetail"), let index = Int(raw) {
-                    try? await Task.sleep(for: .milliseconds(800))
-                    let shown = ctx.tweaks(of: ctx.build).shown
-                    if shown.indices.contains(index) { openTweak(shown[index]) }
-                }
+                let shown = ctx.tweaks(of: ctx.build).shown
+                if shown.indices.contains(index) { openTweak(shown[index]) }
             }
         }
         #endif
@@ -114,85 +96,9 @@ struct ConfigurePage: View {
         return version + Text("  ·  \(age)")
     }
 
-    // MARK: Tweaks, folded
-
-    private func tweakFold(_ tweaks: BuildTweaks) -> some View {
-        let shown = tweaks.shown
-        return VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.smooth(duration: 0.32)) { tweaksOpen.toggle() } } label: {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(shown.count == 1 ? "Includes 1 tweak" : "Includes \(shown.count) tweaks")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text(shown.count == 1 ? (shown[0].features.first ?? shown[0].name) : Self.names(shown))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.primary.opacity(0.6))
-                            .lineLimit(1)
-                            .modifier(FoldReveal(shown: !tweaksOpen))
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.down")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.primary.opacity(0.55))
-                        .rotationEffect(.degrees(tweaksOpen ? 180 : 0))
-                }
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.selection, trigger: tweaksOpen)
-
-            VStack(spacing: 0) {
-                ForEach(shown) { tweak in
-                    if tweak.hasDetail {
-                        Button { openTweak(tweak) } label: { tweakRow(tweak) }
-                            .buttonStyle(.plain)
-                    } else {
-                        tweakRow(tweak)
-                    }
-                }
-            }
-            .padding(.top, 6)
-            .modifier(FoldReveal(shown: tweaksOpen))
-        }
-    }
-
     private func openTweak(_ tweak: TweakInfo) {
         guard tweak.hasDetail else { return }
         tweakSheet = tweak
-    }
-
-    private func tweakRow(_ tweak: TweakInfo) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tweak.name).font(.system(size: 16, weight: .medium)).foregroundStyle(.primary)
-                if let hint = tweak.features.first ?? (tweak.summary.isEmpty ? nil : tweak.summary) {
-                    Text(hint).font(.footnote).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 8)
-            if tweak.hasDetail {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.primary.opacity(0.3))
-            }
-        }
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
-        .contentShape(Rectangle())
-    }
-
-    /// "YTKACE, DontEatMyContent and 4 more".
-    static func names(_ tweaks: [TweakInfo]) -> String {
-        let n = tweaks.map(\.name)
-        switch n.count {
-        case 0: return ""
-        case 1: return n[0]
-        case 2: return "\(n[0]) and \(n[1])"
-        case 3: return "\(n[0]), \(n[1]) and \(n[2])"
-        default: return "\(n[0]), \(n[1]) and \(n.count - 2) more"
-        }
     }
 
     // MARK: Get
@@ -650,30 +556,6 @@ private struct ConfigureProgress: View {
                 .contentTransition(.numericText(value: progress))
         }
         .frame(maxWidth: .infinity)
-    }
-}
-
-/// Opens and closes content by animating its measured height, so its text is laid out once at full size and never
-/// squashed or slid under what sits above it. The edge being revealed is feathered rather than cut.
-private struct FoldReveal: ViewModifier {
-    let shown: Bool
-    @State private var height: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-            .frame(height: shown ? height : 0, alignment: .top)
-            .mask {
-                VStack(spacing: 0) {
-                    Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: shown ? 0 : min(28, height))
-                }
-            }
-            .opacity(shown ? 1 : 0)
-            .allowsHitTesting(shown)
-            .accessibilityHidden(!shown)
     }
 }
 

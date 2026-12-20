@@ -311,7 +311,7 @@ final class CatalogueStore {
         // A feed without the app list comes from a server that doesn't clean `desc` yet: its raw captions
         // (@handles, promo lines) aren't shown. Notes from the user's own sources are cleaned on the phone.
         if build.sourceID == nil && appLines.isEmpty { return nil }
-        return build.note.flatMap { $0.isEmpty ? nil : $0 }
+        return build.note.map(SourceNotes.withoutAppleIDAdvice).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The public files (home.json, repo.lite.json, repo.json): the app works before the feed is deployed.

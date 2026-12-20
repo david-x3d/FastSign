@@ -400,6 +400,30 @@ enum SourceNotes {
             }
         }
         while lines.last == "" { lines.removeLast() }
+        return withoutAppleIDAdvice(lines.joined(separator: "\n"))
+    }
+
+    // Advice for Apple ID signers ("Use the No Plugins build if you use SideStore", "Does not work with
+    // AltStore") doesn't apply in FastSign, which signs with a certificate: those sentences go.
+    private static let appleIDAdvice = try! NSRegularExpression(
+        pattern: #"(?i)side ?store|alt ?store|sideloadly|apple ?id|free (?:developer )?account"#)
+
+    static func withoutAppleIDAdvice(_ text: String) -> String {
+        guard appleIDAdvice.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else { return text }
+        var lines: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            guard !line.isEmpty else {
+                if let last = lines.last, !last.isEmpty { lines.append("") }
+                continue
+            }
+            let sentences = line.replacingOccurrences(of: #"([.!?]+)\s+"#, with: "$1\n", options: .regularExpression)
+                .components(separatedBy: "\n")
+                .filter { appleIDAdvice.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) == nil }
+            let kept = sentences.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            if kept.rangeOfCharacter(from: .alphanumerics) != nil { lines.append(kept) }
+        }
+        while lines.last == "" { lines.removeLast() }
+        while lines.first == "" { lines.removeFirst() }
         return lines.joined(separator: "\n")
     }
 

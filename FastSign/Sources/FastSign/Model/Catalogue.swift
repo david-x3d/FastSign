@@ -896,9 +896,36 @@ enum Grouping {
                 if a.date != b.date { return a.date > b.date }
                 return VersionOrder.compare(a, b) > 0
             }
-            out[key] = AppGroup(id: key, name: NameCleaner.groupName(sorted), builds: sorted)
+            let name = NameCleaner.groupName(sorted)
+            out[key] = AppGroup(id: key, name: name, builds: withoutAppleIDCuts(sorted, key: key, name: name))
         }
         return out
+    }
+
+    // FastSign signs with the person's own certificate, so builds cut down for Apple ID signers only crowd the
+    // list: "no plugins" or "no extensions" editions (a free account's app ID limit), and copies with SideStore
+    // bundled in. A cut is dropped only when the full build is there too, so no tweak or app disappears.
+    private static let cutDown = try! NSRegularExpression(pattern: #"(?i)(?<![a-z])no[ ._-]?(?:plugins?|extensions?)(?![a-z])"#)
+    private static let sideStore = try! NSRegularExpression(pattern: #"(?i)side ?store"#)
+
+    static func withoutAppleIDCuts(_ builds: [CatalogueBuild], key: String, name: String) -> [CatalogueBuild] {
+        func has(_ pattern: NSRegularExpression, _ text: String) -> Bool {
+            pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        }
+        let cut = Set(builds.filter { has(cutDown, $0.rawName) || has(cutDown, $0.downloadURL.lastPathComponent) }.map(\.id))
+        let bundled = key.hasPrefix("com.sidestore.") ? [] : Set(builds.filter { has(sideStore, $0.rawName) }.map(\.id))
+        guard !cut.isEmpty || !bundled.isEmpty else { return builds }
+        func line(_ build: CatalogueBuild) -> String {
+            NameCleaner.label(rawName: build.rawName, groupName: name, source: build.sourceName)?.name.lowercased() ?? ""
+        }
+        let full = builds.filter { !cut.contains($0.id) && !bundled.contains($0.id) }
+        let fullLines = Set(full.map(line))
+        let kept = builds.filter { build in
+            if bundled.contains(build.id) { return full.isEmpty }
+            if cut.contains(build.id) { return !fullLines.contains(line(build)) }
+            return true
+        }
+        return kept.isEmpty ? builds : kept
     }
 
     /// `build` as a Get should install it (AppGroup.freshest(like:)): the same rule as the update check.

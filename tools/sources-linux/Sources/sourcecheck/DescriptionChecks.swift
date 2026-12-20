@@ -35,6 +35,8 @@ func descriptionChecks() {
     let cleaned = SourceNotes.clean("Adds widgets." + footer)
     check(cleaned == "Adds widgets.", "descriptions: FastSign's own footers go: \(cleaned.debugDescription)")
     check(SourceNotes.clean("Line one\n\n\n\nLine two \u{200B}\u{1F525}") == "Line one\n\nLine two", "descriptions: blank runs, invisible characters and emoji")
+    let advice = SourceNotes.clean("Patched.\n\u{26A0} Use Sparkle No Plugins build if you use SideStore/AltStore/Sideloadly\nWidget support. Does not work with sidestore!! Opens as TwitchMods.")
+    check(advice == "Patched.\nWidget support. Opens as TwitchMods.", "descriptions: Apple ID signer advice goes: \(advice.debugDescription)")
     let long = String(repeating: "A sentence that goes on. ", count: 40)
     let note = SourceNotes.note(long) ?? ""
     check(note.count <= SourceNotes.noteLimit && note.hasSuffix("."), "descriptions: notes cut at a sentence: \(note.count)")

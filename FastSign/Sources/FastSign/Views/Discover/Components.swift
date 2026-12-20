@@ -79,9 +79,9 @@ struct RowGetButton: View {
     var onTint = false
 
     var body: some View {
-        let state = model.getState(bundleID: build.bundleID, version: build.version)
+        let action = model.pageAction(for: build)
         Group {
-            switch state {
+            switch action {
             case .progress:
                 Button { model.showInstallSheet = true } label: {
                     Group {
@@ -96,22 +96,14 @@ struct RowGetButton: View {
                 .buttonStyle(.plain)
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             default:
-                Button(title(state)) { model.perform(state, build: build) }
+                Button(action.title ?? "Get") { model.perform(action, build: build) }
                     .buttonStyle(RowButtonStyle(onTint: onTint))
-                    .disabled(state == .blocked)
-                    .opacity(state == .blocked ? 0.5 : 1)
+                    .disabled(action == .blocked)
+                    .opacity(action == .blocked ? 0.5 : 1)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
-        .animation(Theme.morph, value: state)
-    }
-
-    private func title(_ state: GetState) -> String {
-        switch state {
-        case .update: "Update"
-        case .open: "Open"
-        default: "Get"
-        }
+        .animation(Theme.morph, value: action)
     }
 }
 

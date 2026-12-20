@@ -4,14 +4,48 @@ import CoreText
 
 /// FastSign design tokens. Midnight base: native components on #0a0a0a, lime only on the primary action
 /// and live progress, black text on lime, Plex Mono only for machine data.
-enum Theme {
-    /// Brand lime. Fill only (black text on it). Never as text on light backgrounds.
-    static let lime = Color(red: 196 / 255, green: 245 / 255, blue: 66 / 255)
+/// The accent in use, observed so every view that reads Theme.lime redraws when Settings changes it.
+@MainActor @Observable
+final class AccentState {
+    static let shared = AccentState()
+    var accent: Preferences.Accent = .lime
+}
 
-    /// Lime as a foreground (ticks, small accents): lime in dark, #4F6B00 in light (6.1:1 on white).
-    static var limeText: Color {
-        adaptive(dark: UIColor(red: 196 / 255, green: 245 / 255, blue: 66 / 255, alpha: 1),
-                 light: UIColor(red: 79 / 255, green: 107 / 255, blue: 0, alpha: 1))
+extension Preferences.Accent {
+    // Fills stay light enough for black text (all over 11:1); deep shades are the light-mode text colour.
+    var fillUI: UIColor {
+        switch self {
+        case .lime: UIColor(red: 196 / 255, green: 245 / 255, blue: 66 / 255, alpha: 1)
+        case .mint: UIColor(red: 94 / 255, green: 234 / 255, blue: 212 / 255, alpha: 1)
+        case .sky: UIColor(red: 125 / 255, green: 211 / 255, blue: 252 / 255, alpha: 1)
+        case .lilac: UIColor(red: 196 / 255, green: 181 / 255, blue: 253 / 255, alpha: 1)
+        case .pink: UIColor(red: 249 / 255, green: 168 / 255, blue: 212 / 255, alpha: 1)
+        case .peach: UIColor(red: 253 / 255, green: 186 / 255, blue: 116 / 255, alpha: 1)
+        }
+    }
+    var deepUI: UIColor {
+        switch self {
+        case .lime: UIColor(red: 79 / 255, green: 107 / 255, blue: 0, alpha: 1)
+        case .mint: UIColor(red: 15 / 255, green: 118 / 255, blue: 110 / 255, alpha: 1)
+        case .sky: UIColor(red: 3 / 255, green: 105 / 255, blue: 161 / 255, alpha: 1)
+        case .lilac: UIColor(red: 109 / 255, green: 40 / 255, blue: 217 / 255, alpha: 1)
+        case .pink: UIColor(red: 190 / 255, green: 24 / 255, blue: 93 / 255, alpha: 1)
+        case .peach: UIColor(red: 194 / 255, green: 65 / 255, blue: 12 / 255, alpha: 1)
+        }
+    }
+    var fill: Color { Color(uiColor: fillUI) }
+}
+
+enum Theme {
+    /// The accent fill: brand lime unless the person picked another in Settings. Fill only (black text on it).
+    /// Never as text on light backgrounds. Views reading it redraw when the accent changes (AccentState).
+    @MainActor static var lime: Color { AccentState.shared.accent.fill }
+
+    /// The accent as a foreground (ticks, small accents): the fill in dark, a deep shade in light (4.5:1 or
+    /// more on white).
+    @MainActor static var limeText: Color {
+        let accent = AccentState.shared.accent
+        return adaptive(dark: accent.fillUI, light: accent.deepUI)
     }
 
     /// Canvas: #0a0a0a in dark, grouped background in light.

@@ -44,6 +44,7 @@ struct Preferences: Codable, Sendable {
     var options: [String: SignOptions] = [:] // remembered per bundle ID it installs as
     var installStyle: InstallStyle = .fullColour   // Library > Appearance > Install screen
     var heroStyle: HeroStyle = .stack               // the app page hero's icon treatment
+    var accent: Accent = .lime                      // the colour Theme.lime stands for: Get, progress, ticks
 
     enum InstallStyle: String, Codable, CaseIterable, Sendable {
         case fullColour, ring
@@ -65,6 +66,20 @@ struct Preferences: Codable, Sendable {
         }
     }
 
+    enum Accent: String, Codable, CaseIterable, Sendable {
+        case lime, mint, sky, lilac, pink, peach
+        var title: String {
+            switch self {
+            case .lime: "Lime"
+            case .mint: "Mint"
+            case .sky: "Sky"
+            case .lilac: "Lilac"
+            case .pink: "Pink"
+            case .peach: "Peach"
+            }
+        }
+    }
+
     init() {}
 
     /// Every key is optional, so a field added later never resets the rest of someone's preferences.
@@ -76,6 +91,7 @@ struct Preferences: Codable, Sendable {
         options = (try? container.decodeIfPresent([String: SignOptions].self, forKey: .options)) ?? [:]
         installStyle = (try? container.decodeIfPresent(InstallStyle.self, forKey: .installStyle)) ?? .fullColour
         heroStyle = (try? container.decodeIfPresent(HeroStyle.self, forKey: .heroStyle)) ?? .stack
+        accent = (try? container.decodeIfPresent(Accent.self, forKey: .accent)) ?? .lime
     }
 
     enum Appearance: String, Codable, CaseIterable, Sendable {
@@ -179,6 +195,7 @@ final class AppModel {
     init(engine: any SigningEngine = EngineFactory.make()) {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
+        AccentState.shared.accent = prefs.accent
         library = Disk.loadList(InstalledApp.self, "library.json") ?? []
         indexLibrary()
         engine.keepImports(keptImportFolders)
@@ -256,6 +273,7 @@ final class AppModel {
         var appearance: Preferences.Appearance?
         var installStyle: Preferences.InstallStyle?
         var heroStyle: Preferences.HeroStyle?
+        var accent: Preferences.Accent?
         var applied: [String] = []
         var ignored: [String] = []
         if let raw = patch.appearance {
@@ -276,8 +294,15 @@ final class AppModel {
                 applied.append("iconStyle=\(raw)")
             } else { ignored.append("iconStyle") }
         }
-        if appearance != nil || installStyle != nil || heroStyle != nil {
+        if let raw = patch.accent {
+            if let value = Preferences.Accent(rawValue: raw) {
+                accent = value
+                applied.append("accent=\(raw)")
+            } else { ignored.append("accent") }
+        }
+        if appearance != nil || installStyle != nil || heroStyle != nil || accent != nil {
             updatePrefs { prefs in
+                if let accent { prefs.accent = accent }
                 if let appearance { prefs.appearance = appearance }
                 if let installStyle { prefs.installStyle = installStyle }
                 if let heroStyle { prefs.heroStyle = heroStyle }
@@ -451,6 +476,7 @@ final class AppModel {
 
     func updatePrefs(_ change: (inout Preferences) -> Void) {
         change(&prefs)
+        if AccentState.shared.accent != prefs.accent { AccentState.shared.accent = prefs.accent }
         #if DEBUG
         if lensFixture { return }
         #endif

@@ -32,7 +32,7 @@ struct ConfigureHero: View {
 
     private func bigHero<Art: View>(@ViewBuilder art: () -> Art) -> some View {
         VStack(spacing: 0) {
-            art()
+            art().modifier(IconPlay())
             Text(name)
                 .font(.system(size: heroNameSize, weight: .bold))
                 .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
@@ -95,6 +95,7 @@ struct ConfigureHero: View {
     private var compactHero: some View {
         HStack(alignment: .center, spacing: 14) {
             AppIcon(url: url, data: data, size: 72)
+                .modifier(IconPlay())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
@@ -110,5 +111,48 @@ struct ConfigureHero: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Tapping the icon is just for fun: it squashes and springs back with a wobble, and every fifth tap it flips.
+private struct IconPlay: ViewModifier {
+    @State private var taps = 0
+    @State private var spin: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Bounce {
+        var scale: CGFloat = 1
+        var wobble: Double = 0
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .keyframeAnimator(initialValue: Bounce(), trigger: taps) { view, value in
+                view.scaleEffect(value.scale).rotationEffect(.degrees(value.wobble))
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    SpringKeyframe(0.86, duration: 0.1, spring: .snappy)
+                    SpringKeyframe(1.08, duration: 0.2, spring: .bouncy)
+                    SpringKeyframe(1, duration: 0.35, spring: .smooth)
+                }
+                KeyframeTrack(\.wobble) {
+                    LinearKeyframe(0, duration: 0.1)
+                    CubicKeyframe(reduceMotion ? 0 : -7, duration: 0.12)
+                    CubicKeyframe(reduceMotion ? 0 : 5, duration: 0.14)
+                    CubicKeyframe(reduceMotion ? 0 : -2, duration: 0.12)
+                    CubicKeyframe(0, duration: 0.14)
+                }
+            }
+            .rotation3DEffect(.degrees(spin), axis: (x: 0, y: 1, z: 0), perspective: 0.4)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                taps += 1
+                if taps % 5 == 0, !reduceMotion {
+                    withAnimation(.spring(duration: 0.8, bounce: 0.25)) { spin += 360 }
+                }
+            }
+            .sensoryFeedback(trigger: taps) { _, count in
+                count % 5 == 0 ? .impact(weight: .medium) : .impact(flexibility: .soft, intensity: 0.6)
+            }
     }
 }

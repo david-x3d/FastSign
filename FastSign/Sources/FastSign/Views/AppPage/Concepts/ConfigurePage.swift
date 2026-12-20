@@ -37,7 +37,6 @@ struct ConfigurePage: View {
             }
             .padding(.bottom, 24)
             .animation(Theme.smooth, value: ctx.build.id)
-            .animation(Theme.smooth, value: tweaksOpen)
         }
         .scrollIndicators(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) { dock(tint: tint) }
@@ -84,19 +83,17 @@ struct ConfigurePage: View {
     private func tweakFold(_ tweaks: BuildTweaks) -> some View {
         let shown = tweaks.shown
         return VStack(alignment: .leading, spacing: 0) {
-            Button { tweaksOpen.toggle() } label: {
+            Button { withAnimation(.smooth(duration: 0.32)) { tweaksOpen.toggle() } } label: {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(shown.count == 1 ? "Includes 1 tweak" : "Includes \(shown.count) tweaks")
                             .font(.system(size: 19, weight: .semibold))
                             .foregroundStyle(.primary)
-                        if !tweaksOpen {
-                            Text(shown.count == 1 ? (shown[0].features.first ?? shown[0].name) : Self.names(shown))
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.6))
-                                .lineLimit(1)
-                                .transition(.opacity)
-                        }
+                        Text(shown.count == 1 ? (shown[0].features.first ?? shown[0].name) : Self.names(shown))
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .lineLimit(1)
+                            .modifier(FoldReveal(shown: !tweaksOpen))
                     }
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.down")
@@ -110,16 +107,14 @@ struct ConfigurePage: View {
             .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: tweaksOpen)
 
-            if tweaksOpen {
-                VStack(spacing: 0) {
-                    ForEach(shown) { tweak in
-                        Button { tweakSheet = tweak } label: { tweakRow(tweak) }
-                            .buttonStyle(.plain)
-                    }
+            VStack(spacing: 0) {
+                ForEach(shown) { tweak in
+                    Button { tweakSheet = tweak } label: { tweakRow(tweak) }
+                        .buttonStyle(.plain)
                 }
-                .padding(.top, 6)
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            .padding(.top, 6)
+            .modifier(FoldReveal(shown: tweaksOpen))
         }
     }
 
@@ -537,6 +532,30 @@ private struct ConfigureProgress: View {
                 .contentTransition(.numericText(value: progress))
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Opens and closes content by animating its measured height, so its text is laid out once at full size and never
+/// squashed or slid under what sits above it. The edge being revealed is feathered rather than cut.
+private struct FoldReveal: ViewModifier {
+    let shown: Bool
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .frame(height: shown ? height : 0, alignment: .top)
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: shown ? 0 : min(28, height))
+                }
+            }
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
     }
 }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Library's gear: appearance, install screen and about, in a medium sheet. Sources live on Discover.
+/// Library's gear: how FastSign looks (appearance, install screen, the app page icon, accent), updates and about.
+/// Sources live on Discover.
 struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -8,17 +9,17 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Picker("Appearance", selection: Binding(get: { model.prefs.appearance },
-                                                            set: { v in model.updatePrefs { $0.appearance = v } })) {
-                        ForEach(Preferences.Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    Picker("Install screen", selection: Binding(get: { model.prefs.installStyle },
-                                                                set: { v in model.updatePrefs { $0.installStyle = v } })) {
-                        ForEach(Preferences.InstallStyle.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.menu)
+                Section("Look") {
+                    segmented("Appearance", Preferences.Appearance.allCases, \.appearance, title: \.title)
+                    segmented("Install screen", Preferences.InstallStyle.allCases, \.installStyle, title: \.title)
+                }
+                Section("App page icon") {
+                    HeroStylePicker(selection: model.prefs.heroStyle) { style in model.updatePrefs { $0.heroStyle = style } }
+                        .listRowInsets(EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 10))
+                }
+                Section("Accent") {
+                    AccentPicker(selection: model.prefs.accent) { accent in model.updatePrefs { $0.accent = accent } }
+                        .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                 }
                 if model.selfUpdate.state != .unconfigured { updateSection }
                 Section {
@@ -46,6 +47,21 @@ struct SettingsSheet: View {
         } message: {
             Text(model.selfUpdate.blocked?.reason ?? "")
         }
+    }
+
+    /// A titled segmented control bound to one preference.
+    private func segmented<Value: Hashable>(_ label: String, _ values: [Value], _ key: WritableKeyPath<Preferences, Value>,
+                                            title: KeyPath<Value, String>) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(label)
+            Picker(label, selection: Binding(get: { model.prefs[keyPath: key] },
+                                             set: { v in model.updatePrefs { $0[keyPath: key] = v } })) {
+                ForEach(values, id: \.self) { Text($0[keyPath: title]).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+        .padding(.vertical, 6)
     }
 
     /// Only when an update source is configured (none in release builds yet). docs/SELF-UPDATE.md has the detail.

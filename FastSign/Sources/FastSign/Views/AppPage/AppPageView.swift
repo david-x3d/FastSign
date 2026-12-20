@@ -336,7 +336,7 @@ struct AppPageView: View {
                                     pick: @escaping (CatalogueBuild) -> Void) -> some View {
         let margin = layout.margin
         let quiet: (CatalogueBuild) -> Void = { picked in withAnimation(Theme.smooth) { selectedID = picked.id } }
-        let open: (TweakInfo) -> Void = { tweakSheet = $0 }
+        let open: (TweakInfo) -> Void = { if $0.hasDetail { tweakSheet = $0 } }
         let tweaks = BuildTweaks(build)
         let manyBuilds = group.allDistinctBuilds().count > 1
         Group {
@@ -527,7 +527,7 @@ struct AppPageView: View {
         try? await Task.sleep(for: .milliseconds(900))
         if let anchor = defaults.string(forKey: "FSPageScroll") { proxy.scrollTo(anchor, anchor: .top) }
         switch defaults.string(forKey: "FSPageSheet") {
-        case "tweak": tweakSheet = BuildTweaks(build).shown.first
+        case "tweak": tweakSheet = BuildTweaks(build).shown.first(where: \.hasDetail)
         case "builds": buildsSheet = true
         default: break
         }

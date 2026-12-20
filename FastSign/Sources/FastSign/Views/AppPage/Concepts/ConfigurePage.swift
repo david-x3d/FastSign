@@ -6,12 +6,14 @@ struct ConfigurePage: View {
     let ctx: AppPageContext
     @State private var tweakSheet: TweakInfo?
     @State private var tweaksOpen = false
+    @State private var expandedTweak: String?
     @State private var picking = false
     /// Drives the card separately from `picking`: the sheet's binding only clears once it has fully gone, so the
     /// close button and a pick bring the card back as the sheet starts to leave.
     @State private var cardAway = false
     @Environment(\.pageLayout) private var layout
     @Environment(AppModel.self) private var model
+    @Environment(\.tintedCard) private var card
 
     var body: some View {
         let choices = ConfigureChoices(ctx: ctx)
@@ -48,9 +50,15 @@ struct ConfigurePage: View {
         #if DEBUG
         .task { if UserDefaults.standard.integer(forKey: "FSPicker") > 0 { try? await Task.sleep(for: .seconds(1.5)); cardAway = true; picking = true } }
         .task {
-            if UserDefaults.standard.bool(forKey: "FSTweaksOpen") {
+            let defaults = UserDefaults.standard
+            if defaults.bool(forKey: "FSTweaksOpen") {
                 try? await Task.sleep(for: .seconds(1.5))
                 withAnimation(.smooth(duration: 0.32)) { tweaksOpen = true }
+                if let raw = defaults.string(forKey: "FSTweakDetail"), let index = Int(raw) {
+                    try? await Task.sleep(for: .milliseconds(800))
+                    let shown = ctx.tweaks(of: ctx.build).shown
+                    if shown.indices.contains(index) { openTweak(shown[index]) }
+                }
             }
         }
         #endif
@@ -88,6 +96,7 @@ struct ConfigurePage: View {
 
     private func tweakFold(_ tweaks: BuildTweaks) -> some View {
         let shown = tweaks.shown
+        let tint = ctx.tint
         return VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(.smooth(duration: 0.32)) { tweaksOpen.toggle() } } label: {
                 HStack(alignment: .center, spacing: 12) {
@@ -115,8 +124,20 @@ struct ConfigurePage: View {
 
             VStack(spacing: 0) {
                 ForEach(shown) { tweak in
-                    Button { tweakSheet = tweak } label: { tweakRow(tweak) }
+                    if tweak.hasDetail, TweakDetailStyle.chosen == .inline {
+                        Button { openTweak(tweak) } label: {
+                            tweakRow(tweak, expanded: expandedTweak == tweak.id)
+                        }
                         .buttonStyle(.plain)
+                        if expandedTweak == tweak.id {
+                            tweakExpansion(tweak, tint: tint)
+                        }
+                    } else if tweak.hasDetail {
+                        Button { openTweak(tweak) } label: { tweakRow(tweak) }
+                            .buttonStyle(.plain)
+                    } else {
+                        tweakRow(tweak)
+                    }
                 }
             }
             .padding(.top, 6)
@@ -124,20 +145,73 @@ struct ConfigurePage: View {
         }
     }
 
-    private func tweakRow(_ tweak: TweakInfo) -> some View {
+    private func openTweak(_ tweak: TweakInfo) {
+        guard tweak.hasDetail else { return }
+        if TweakDetailStyle.chosen == .inline {
+            withAnimation(.smooth(duration: 0.3)) {
+                expandedTweak = expandedTweak == tweak.id ? nil : tweak.id
+            }
+        } else {
+            tweakSheet = tweak
+        }
+    }
+
+    private func tweakRow(_ tweak: TweakInfo, expanded: Bool = false) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tweak.name).font(.system(size: 16, weight: .medium)).foregroundStyle(.primary)
-                if let hint = tweak.features.first ?? (tweak.summary.isEmpty ? nil : tweak.summary) {
+                if !expanded, let hint = tweak.features.first ?? (tweak.summary.isEmpty ? nil : tweak.summary) {
                     Text(hint).font(.footnote).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
+            if tweak.hasDetail {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.primary.opacity(0.3))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+            }
         }
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
         .contentShape(Rectangle())
+    }
+
+    private func tweakExpansion(_ tweak: TweakInfo, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !tweak.summary.isEmpty {
+                Text(tweak.summary)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.primary.opacity(0.7))
+            }
+            if !tweak.features.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(tweak.features, id: \.self) { feature in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(card.ink(tint))
+                            Text(feature).font(.subheadline)
+                        }
+                    }
+                }
+            }
+            if let url = URL(string: tweak.link), !tweak.link.isEmpty {
+                Link(destination: url) {
+                    HStack(spacing: 6) {
+                        Text("Project page")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(card.ink(tint))
+                        Text(url.host() ?? "")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// "YTKACE, DontEatMyContent and 4 more".

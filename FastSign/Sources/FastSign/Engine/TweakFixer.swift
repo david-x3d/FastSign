@@ -120,8 +120,6 @@ enum TweakFixer {
         // Every Mach-O that will be signed, headers only.
         var files: [String: MachOEdit.File] = [:]
         for (rel, kind) in FileTree.list(app.path) where kind == .file && !removed(rel) {
-            let ext = (rel as NSString).pathExtension.lowercased()
-            guard ext.isEmpty || ext == "dylib" || ext == "so" else { continue }
             let url = app.appendingPathComponent(rel)
             guard MachOEdit.looksLikeMachO(url), let file = MachOEdit.read(url) else { continue }
             files[rel] = file

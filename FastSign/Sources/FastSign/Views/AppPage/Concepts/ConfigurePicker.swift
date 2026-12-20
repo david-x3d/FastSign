@@ -84,9 +84,10 @@ struct ConfigurePicker: View {
             }
         }
         #endif
-        .presentationDetents([.medium, .large])
+        // Full height like Settings and Add Certificate: on iOS 26 only a full-height sheet sits flush to the screen
+        // edges; partial heights float inset.
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
         .presentationBackground { ConfigureSheetBackground(tint: tint) }
     }
 

@@ -119,10 +119,11 @@ struct AppPageView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
+            // A pen, not "...": Customise is the reason to open this menu, and dots never said so.
+            Image(systemName: "pencil")
         }
         .menuOrder(.fixed)
-        .accessibilityLabel("More")
+        .accessibilityLabel("Customise")
     }
 
     private func startEditing(group: AppGroup, build: CatalogueBuild, copy: Bool) {

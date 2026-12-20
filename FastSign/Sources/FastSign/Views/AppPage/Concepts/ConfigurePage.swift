@@ -51,8 +51,9 @@ struct ConfigurePage: View {
             .animation(Theme.smooth, value: ctx.build.id)
         }
         .scrollIndicators(.never)
-        // The hero glow would otherwise tint the bar's scroll-edge background into a hard band once scrolled.
+        // The bar's scroll-edge effect blurs the glow behind it into a flat band with a hard bottom edge.
         .toolbarBackground(.hidden, for: .navigationBar)
+        .modifier(NoTopEdgeEffect())
         #if DEBUG
         // `-FSScrollEnd YES` opens the page scrolled to the bottom, for screenshots of long designs.
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "FSScrollEnd") ? .bottom : nil)
@@ -96,10 +97,13 @@ struct ConfigurePage: View {
                              name: ctx.appName, subtitle: subtitle, layers: tweaks.shown.count >= 2 ? 2 : 1)
             .padding(.horizontal, layout.margin)
             .background(alignment: .top) {
-                RadialGradient(colors: [tint.opacity(0.42), tint.opacity(0.12), .clear], center: .init(x: 0.5, y: 0.32),
-                               startRadius: 0, endRadius: 230)
-                    .frame(height: 360)
-                    .offset(y: -90)
+                // The frame spans the whole radius both ways, so the glow has faded out before any edge: a
+                // shorter frame cut it off in a hard line just under the status bar.
+                let reach: CGFloat = 230
+                RadialGradient(colors: [tint.opacity(0.42), tint.opacity(0.12), .clear], center: .center,
+                               startRadius: 0, endRadius: reach)
+                    .frame(height: reach * 2)
+                    .offset(y: 25 - reach)
                     .allowsHitTesting(false)
             }
     }
@@ -214,6 +218,17 @@ struct ConfigurePage: View {
                                    .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+/// iOS 26+: no scroll-edge effect under the bar; the floating glass buttons need nothing behind them.
+private struct NoTopEdgeEffect: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
         }
     }
 }

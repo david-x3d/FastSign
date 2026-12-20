@@ -160,5 +160,61 @@ let futureChoice = choices([futureDate], selected: futureDate)
 let futureDetail = futureChoice.flavours.first?.detail ?? ""
 check(futureDetail == "1 edition", "a future build date adds nothing to the flavour detail: \(futureDetail)")
 
+// MARK: Gold star belongs only to the exact recommended edition, while flavour sorting stays
+
+let taurusPick = build("taurus-pick", "Taurus 0.60.6", version: "9.1.90", date: "2026-12-10",
+                       pick: true, source: "TubeVault")
+let taurusBeta = build("taurus-beta", "Taurus (v0.61.0-BETA)", version: "9.1.90", date: "2026-12-15",
+                       source: "TubeVault")
+let taurusOldBeta = build("taurus-old-beta", "Taurus (v0.60.5-BETA2) IPAVault - Not Patched",
+                          version: "9.2.0", date: "2026-12-16", source: "TubeVault")
+let spotifyPlain = build("spotify-plain", "Spotify 9.2.0", version: "9.2.0", date: "2026-12-18")
+let spotifyBuilds = [spotifyPlain, taurusPick, taurusBeta, taurusOldBeta]
+let betaGroup = group(spotifyBuilds, name: "Spotify")
+let betaChoice = ConfigureChoices(ctx: AppPageContext(group: betaGroup, build: taurusBeta), now: now)
+let taurusFlavour = betaChoice.flavours.first { $0.id == "taurus" }
+check(taurusFlavour?.editions.count == 3, "the three Taurus editions stay in one flavour")
+check(taurusFlavour?.recommended?.id == "taurus-pick", "only Taurus 0.60.6 is the recommended edition")
+let pickedEdition = taurusFlavour?.editions.first { $0.id == "taurus-pick" }
+let selectedBetaEdition = taurusFlavour?.editions.first { $0.id == "taurus-beta" }
+check(pickedEdition?.isPick == true, "the recommended edition carries the pick")
+check(selectedBetaEdition?.isPick == false, "the selected Taurus beta is not a pick")
+check(taurusFlavour?.isRecommended(pickedEdition!) == true, "the pick is the recommended edition")
+check(taurusFlavour?.isRecommended(selectedBetaEdition!) == false, "a beta in the same flavour is not recommended")
+check(betaChoice.currentEdition?.id == "taurus-beta", "the selected Taurus beta stays selected")
+check(betaChoice.currentIsRecommended == false, "the page shows no gold star for the selected beta")
+let betaDisplayed = betaChoice.displayedEdition(for: taurusFlavour!)
+check(betaDisplayed.id == "taurus-beta", "the picker card shows the selected beta")
+check(!taurusFlavour!.isRecommended(betaDisplayed), "the picker card shows no gold star for the selected beta")
+let betaSplit = betaChoice.split(now: now, calendar: utc)
+check(betaSplit.recent.first?.id == "taurus", "the picked flavour still sorts first when a beta is selected")
+let pickChoice2 = ConfigureChoices(ctx: AppPageContext(group: betaGroup, build: taurusPick), now: now)
+check(pickChoice2.currentIsRecommended, "selecting Taurus 0.60.6 shows the page star")
+let pickDisplayed = pickChoice2.displayedEdition(for: pickChoice2.flavours.first { $0.id == "taurus" }!)
+check(pickDisplayed.id == "taurus-pick" && taurusFlavour!.isRecommended(pickDisplayed),
+      "selecting Taurus 0.60.6 shows the star on the picker and versions")
+let plainChoice2 = ConfigureChoices(ctx: AppPageContext(group: betaGroup, build: spotifyPlain), now: now)
+check(!plainChoice2.currentIsRecommended, "the plain flavour gets no gold star")
+
+// MARK: Version rows do not repeat Patched, Not patched or Bonus Tweaks
+
+let patched = build("patched-1", "YTKACE 1.2.2 Bonus Tweaks Patched", version: "21.30.1", date: "2026-12-10")
+let patchedChoice2 = choices([patched], selected: patched, name: "YouTube")
+let patchedEdition = patchedChoice2.flavours.first?.editions.first
+let patchedDetails = patchedEdition.map { ConfigureChoices.versionDetails(for: $0, now: now) } ?? ""
+func occurrences(_ needle: String, in text: String) -> Int {
+    text.lowercased().components(separatedBy: needle.lowercased()).count - 1
+}
+check(occurrences("Patched", in: patchedDetails) == 1,
+      "Patched appears once in version details: \(patchedDetails)")
+check(occurrences("Bonus Tweaks", in: patchedDetails) == 1,
+      "Bonus Tweaks appears once in version details: \(patchedDetails)")
+let betaEditionRow = taurusFlavour?.editions.first { $0.id == "taurus-old-beta" }
+let betaRowDetails = betaEditionRow.map { ConfigureChoices.versionDetails(for: $0, now: now) } ?? ""
+check(occurrences("Not patched", in: betaRowDetails) == 1,
+      "Not patched appears once in version details: \(betaRowDetails)")
+check(occurrences("0.60.5 beta 2", in: betaRowDetails) == 1,
+      "the Taurus beta version appears once in version details: \(betaRowDetails)")
+
 print("\(checks - failures)/\(checks) picker checks passed")
 if failures > 0 { exit(1) }

@@ -123,8 +123,12 @@ private struct ConfigurePickerCard: View {
     let last: Bool
     var pick: () -> Void
     var versions: () -> Void
-    /// Gold for FastSign's pick, the app's colour for everything else.
-    private var accent: Color { flavour.isPick ? ConfigureGold.deep : tint }
+    var showVersions = true
+    /// Gold only for FastSign's exact recommended edition, the app's colour for everything else.
+    private var isRecommended: Bool { flavour.isRecommended(edition) }
+    private var hasVersions: Bool { showVersions && flavour.editions.count > 1 }
+    private var showsFooter: Bool { selected || hasVersions }
+    private var accent: Color { isRecommended ? ConfigureGold.deep : tint }
     @Environment(\.tintedCard) private var card
 
     var body: some View {
@@ -146,10 +150,11 @@ private struct ConfigurePickerCard: View {
                                 .foregroundStyle(Color.primary.opacity(0.8))
                                 .lineLimit(1)
                         }
-                        if flavour.isPick {
+                        if isRecommended {
                             Image(systemName: "star.fill")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(ConfigureGold.star)
+                                .accessibilityLabel("FastSign pick")
                         }
                         if selected {
                             Image(systemName: "checkmark")
@@ -166,20 +171,24 @@ private struct ConfigurePickerCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 15)
                 .padding(.top, 11)
-                .padding(.bottom, selected ? 9 : 11 + (last ? 0 : Self.tuck))
+                .padding(.bottom, showsFooter ? 9 : 11 + (last ? 0 : Self.tuck))
                 .contentShape(Rectangle())
             }
             .buttonStyle(ConfigureCardPress())
 
-            if selected {
+            if showsFooter {
                 Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5).padding(.horizontal, 15)
                 HStack(spacing: 6) {
-                    footer(build)
-                        .font(.footnote)
-                        .foregroundStyle(Color.primary.opacity(0.75))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if flavour.editions.count > 1 {
+                    if selected {
+                        footer(build)
+                            .font(.footnote)
+                            .foregroundStyle(Color.primary.opacity(0.75))
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    if hasVersions {
                         Button(action: versions) {
                             HStack(spacing: 3) {
                                 Text("\(flavour.editions.count) versions")
@@ -201,12 +210,12 @@ private struct ConfigurePickerCard: View {
         .background {
             ZStack {
                 card.base
-                LinearGradient(colors: [accent.opacity(card.wash(selected ? 0.34 : flavour.isPick ? 0.22 : 0.13)),
-                                        accent.opacity(card.wash(selected ? 0.08 : flavour.isPick ? 0.05 : 0.02))],
+                LinearGradient(colors: [accent.opacity(card.wash(selected ? 0.34 : isRecommended ? 0.22 : 0.13)),
+                                        accent.opacity(card.wash(selected ? 0.08 : isRecommended ? 0.05 : 0.02))],
                                startPoint: .topTrailing, endPoint: .bottomLeading)
                 LinearGradient(colors: [.white.opacity(0.05), .clear], startPoint: .leading, endPoint: .trailing)
                 Color.clear.overlay(alignment: .topTrailing) {
-                    ConfigureEtch(colour: card.ink(accent), strength: selected ? 0.42 : flavour.isPick ? 0.22 : 0)
+                    ConfigureEtch(colour: card.ink(accent), strength: selected ? 0.42 : isRecommended ? 0.22 : 0)
                         .frame(width: 139, height: 129)
                         .offset(x: 30, y: -26)
                 }
@@ -215,7 +224,7 @@ private struct ConfigurePickerCard: View {
         }
         .tintedCardEdge(shape)
         .overlay {
-            if flavour.isPick {
+            if isRecommended {
                 shape.strokeBorder(LinearGradient(colors: [light ? ConfigureGold.deep : ConfigureGold.star.opacity(0.45),
                                                             Color.primary.opacity(0.02)],
                                                   startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
@@ -280,7 +289,7 @@ private struct ConfigureVersions: View {
 
                 ConfigurePickerCard(ctx: ctx, flavour: flavour,
                                     edition: flavour.editions.first { $0.build.id == ctx.build.id } ?? flavour.best,
-                                    tint: tint, selected: false, last: true, pick: {}, versions: {})
+                                    tint: tint, selected: false, last: true, pick: {}, versions: {}, showVersions: false)
                     .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
@@ -303,25 +312,27 @@ private struct ConfigureVersions: View {
         let b = edition.build
         let on = b.id == ctx.build.id
         let runs = AppGroup.runsHere(b)
-        let extra = Self.marks(b.rawName)
-        var details: [String?] = []
-        if edition.label != "Standard", edition.label != b.version { details.append(edition.label) }
-        details += [ConfigureChoices.source(b), b.size.flatMap { $0 > 0 ? Fmt.size($0) : nil },
-                    Fmt.age(b.date)]
-        details += extra
+        let recommended = flavour.isRecommended(edition)
+        let details = ConfigureChoices.versionDetails(for: edition)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(b.version)
                         .font(.custom(Mono.regular, size: 18, relativeTo: .title3))
                         .foregroundStyle(on ? card.ink(tint) : Color.primary)
+                    if recommended {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(ConfigureGold.star)
+                            .accessibilityLabel("FastSign pick")
+                    }
                     if let os = b.minOS, !os.isEmpty {
                         Text("Needs iOS \(ConfigurePrint.short(os))+")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(runs ? Color.primary.opacity(0.85) : Theme.caution)
                     }
                 }
-                Text(details.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(details)
                     .font(.footnote)
                     .foregroundStyle(Color.primary.opacity(0.55))
                     .lineLimit(1)
@@ -335,16 +346,6 @@ private struct ConfigureVersions: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
         .contentShape(Rectangle())
         .opacity(runs ? 1 : 0.6)
-    }
-
-    /// The uploader changes worth knowing, in plain words.
-    static func marks(_ raw: String) -> [String?] {
-        let t = raw.lowercased()
-        var out: [String?] = []
-        if t.contains("bonus") { out.append("Bonus tweaks") }
-        if t.contains("not patched") { out.append("Not patched") } else if t.contains("patched") { out.append("Patched") }
-        if t.contains("no plugins") { out.append("No plugins") }
-        return out
     }
 }
 

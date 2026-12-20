@@ -185,17 +185,18 @@ struct ConfigurePrint: View {
 
     @ViewBuilder private var picker: some View {
         let flavour = choices.currentFlavour
+        let pick = choices.currentIsRecommended
         let choosable = choices.flavours.count > 1 || choices.showsEditions
         if choosable {
-            Button(action: open) { pickerLabel(flavour, chevron: true) }
+            Button(action: open) { pickerLabel(flavour, chevron: true, pick: pick) }
                 .buttonStyle(.plain)
                 .sensoryFeedback(.selection, trigger: ctx.build.id)
         } else {
-            pickerLabel(flavour, chevron: false)
+            pickerLabel(flavour, chevron: false, pick: pick)
         }
     }
 
-    private func pickerLabel(_ flavour: ConfigureChoices.Flavour?, chevron: Bool) -> some View {
+    private func pickerLabel(_ flavour: ConfigureChoices.Flavour?, chevron: Bool, pick: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Build")
                 .font(.subheadline)
@@ -211,7 +212,7 @@ struct ConfigurePrint: View {
                         .foregroundStyle(Color.primary.opacity(0.85))
                         .lineLimit(1)
                 }
-                if flavour?.isPick == true {
+                if pick {
                     Image(systemName: "star.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(ConfigureGold.star)
@@ -572,6 +573,8 @@ struct ConfigureChoices {
         /// Cleaned name and tweak version, kept for catalogue version ordering.
         let nameLabel: NameCleaner.Label?
         var id: String { build.id }
+        /// True only for the exact upload FastSign marks as its pick.
+        var isPick: Bool { build.pickNote != nil }
     }
     struct Flavour: Identifiable {
         let id: String
@@ -580,8 +583,12 @@ struct ConfigureChoices {
         let version: String?
         var editions: [Edition]
         let detail: String
-        /// FastSign's hand-picked build for this app lives in this flavour.
+        /// FastSign's hand-picked build for this app lives in this flavour (keeps picked flavours first).
         var isPick: Bool = false
+        /// FastSign's exact recommended edition in this flavour, if it has one.
+        var recommended: Edition? { newest(editions.filter(\.isPick)) }
+        /// Whether this is that exact edition, not just another build in the same flavour.
+        func isRecommended(_ edition: Edition) -> Bool { recommended?.id == edition.id }
         /// The hand-picked edition when it runs here, else the newest runnable edition by catalogue version order.
         var best: Edition {
             let runnable = editions.filter { AppGroup.runsHere($0.build) }
@@ -701,6 +708,37 @@ struct ConfigureChoices {
     func displayedEdition(for flavour: Flavour) -> Edition {
         if flavour.id == currentFlavour?.id, let currentEdition { return currentEdition }
         return flavour.best
+    }
+
+    /// Whether the page's selected build is the exact recommended edition in its flavour.
+    var currentIsRecommended: Bool {
+        guard let currentFlavour, let currentEdition else { return false }
+        return currentFlavour.isRecommended(currentEdition)
+    }
+
+    /// The quiet line under a version row: the edition's own label, source, size, age and uploader marks, with
+    /// repeats removed because the label already carries the marks.
+    static func versionDetails(for edition: Edition, now: Date = .now) -> String {
+        let build = edition.build
+        var parts: [String] = []
+        var seen = Set<String>()
+        func add(_ raw: String?) {
+            guard let value = raw?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return }
+            let key = value.lowercased()
+            guard seen.insert(key).inserted else { return }
+            parts.append(value)
+        }
+        if edition.label != "Standard", edition.label != build.version {
+            for part in edition.label.components(separatedBy: " · ") {
+                if part.trimmingCharacters(in: .whitespaces) == build.version { continue }
+                add(part)
+            }
+        }
+        add(source(build))
+        add(build.size.flatMap { $0 > 0 ? Fmt.size($0) : nil })
+        add(Fmt.age(build.date, now: now))
+        for mark in marks(build.rawName) { add(mark) }
+        return parts.joined(separator: " · ")
     }
 
     /// FastSign's pick first, then the freshest few (anything from the last week, four to six of them, and the

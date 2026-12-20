@@ -231,6 +231,8 @@ struct GroundhogBody: View {
     static let height: CGFloat = 62
     /// The window it climbs out of: a little wider and taller than the picture, so the look about isn't clipped.
     static let window = CGSize(width: width + 12, height: height + 8)
+    /// Looking about, it leans from where its claws grip the edge; the claws lean with it, so it stays in one piece.
+    static func lean(_ peek: GroundhogPeek) -> Angle { .degrees(peek.look * 4) }
     private static let open = UIImage(named: "groundhog-body-open", in: .module, compatibleWith: nil)
     private static let closed = UIImage(named: "groundhog-body-closed", in: .module, compatibleWith: nil)
 
@@ -241,8 +243,8 @@ struct GroundhogBody: View {
             }
         }
         .frame(width: Self.width, height: Self.height)
-        .rotationEffect(.degrees(peek.look * 4), anchor: .bottom)
-        .offset(x: peek.look * 3, y: (1 - peek.rise) * (Self.height + 4))
+        .rotationEffect(Self.lean(peek), anchor: .bottom)
+        .offset(y: (1 - peek.rise) * (Self.height + 4))
         .frame(width: Self.window.width, height: Self.window.height, alignment: .bottom)
         .clipped()
         .task(id: peek.rise >= 1) {
@@ -270,6 +272,7 @@ struct GroundhogPaws: View {
             if let image = Self.image { Image(uiImage: image).resizable().interpolation(.high) }
         }
         .frame(width: GroundhogBody.width, height: Self.height)
+        .rotationEffect(GroundhogBody.lean(peek), anchor: .top)
         .opacity(grip)
         .offset(y: (1 - grip) * -3)
     }

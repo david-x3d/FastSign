@@ -19,6 +19,12 @@ struct ConfigurePage: View {
                 ConfigurePrint(ctx: ctx, choices: choices, tint: tint, open: { picking = true })
                     .padding(.horizontal, layout.margin + 4)
                     .padding(.top, 28)
+                    // Steps back while the picker is up (its edge would sit right on top of the card) and returns
+                    // once the sheet has gone.
+                    .opacity(picking ? 0 : 1)
+                    .scaleEffect(picking ? 0.97 : 1, anchor: .top)
+                    .blur(radius: picking ? 6 : 0)
+                    .animation(.smooth(duration: 0.35), value: picking)
                 if !tweaks.isEmpty {
                     tweakFold(tweaks)
                         .padding(.horizontal, layout.margin + 4)

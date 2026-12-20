@@ -448,10 +448,10 @@ struct IconStack: View {
 
     private func groundhogPaws(_ peek: GroundhogPeek, frontY: CGFloat) -> some View {
         let edge = backEdge(frontY: frontY)
-        // Starts a touch above the edge so the claws overlap the fur they belong to.
+        // Lined up with the body: the picture's edge line on the icon's edge, turned about that same point.
         return GroundhogPaws(peek: peek)
-            .rotationEffect(edge.angle, anchor: .top)
-            .position(x: edge.point.x, y: edge.point.y - 1 + GroundhogPaws.height / 2)
+            .rotationEffect(edge.angle, anchor: GroundhogPaws.grip)
+            .position(x: edge.point.x, y: edge.point.y + GroundhogPaws.height * (0.5 - GroundhogPaws.grip.y))
     }
 
     private func plate(y: CGFloat) -> some View {

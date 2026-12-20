@@ -258,22 +258,25 @@ struct GroundhogBody: View {
     }
 }
 
-/// The groundhog's claws, drawn in front of the icon so they hook over its back edge. They take hold as it reaches
-/// the top and let go first on the way down.
+/// The groundhog's forearms and claws, drawn in front of the icon so they reach over its rim and hook over the edge.
+/// The picture is the body's canvas plus the claws below it, so both layers line up and lean about the same point.
+/// They take hold as it reaches the top and let go first on the way down.
 struct GroundhogPaws: View {
     let peek: GroundhogPeek
 
-    static let height: CGFloat = 6.7
+    static let height: CGFloat = 68.4
+    /// The edge line within the picture, where the body picture ends.
+    static let grip = UnitPoint(x: 0.5, y: GroundhogBody.height / height)
     private static let image = UIImage(named: "groundhog-paws", in: .module, compatibleWith: nil)
 
     var body: some View {
-        let grip = max(0, min(1, (peek.rise - 0.75) / 0.25))
+        let hold = max(0, min(1, (peek.rise - 0.88) / 0.12))
         Group {
             if let image = Self.image { Image(uiImage: image).resizable().interpolation(.high) }
         }
         .frame(width: GroundhogBody.width, height: Self.height)
-        .rotationEffect(GroundhogBody.lean(peek), anchor: .top)
-        .opacity(grip)
-        .offset(y: (1 - grip) * -3)
+        .rotationEffect(GroundhogBody.lean(peek), anchor: Self.grip)
+        .offset(y: (1 - peek.rise) * (GroundhogBody.height + 4))
+        .opacity(hold)
     }
 }

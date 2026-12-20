@@ -38,7 +38,7 @@ extension TweakLibrary {
 struct BuildTweaks: Hashable {
     var shown: [TweakInfo] = []
     var fixes = 0
-    /// From the anonymous injected files' roles. Not wired to real data yet: only the DEBUG mock sets them.
+    /// From the anonymous injected files' roles: no tweak name to show, but the user should know.
     var premium = false
     var blocksAds = false
     var uploaderPopup = false
@@ -52,12 +52,22 @@ struct BuildTweaks: Hashable {
                 if seen.insert(info.id).inserted { shown.append(info) }
             } else if TweakLibrary.fixes.contains(key) {
                 fixes += 1
+            } else if TweakLibrary.premium.contains(key) || TweakLibrary.blocksAds.contains(key)
+                        || TweakLibrary.uploaderPopup.contains(key) {
+                continue  // shown as an extra (from the injected files below), not as a tweak
             } else if !TweakLibrary.hidden.contains(key), seen.insert(key).inserted {
                 shown.append(TweakInfo(id: key, name: name, summary: "", features: [], author: "", link: "",
                                        symbol: "puzzlepiece.extension", rank: 9_999, keys: [key]))
             }
         }
         shown.sort { $0.rank < $1.rank }
+        // The server's tweak names leave out anonymous files, so the extras come from every injected file.
+        for file in build.facts?.injected ?? [] {
+            let key = TweakLibrary.key(((file as NSString).lastPathComponent as NSString).deletingPathExtension)
+            if TweakLibrary.premium.contains(key) { premium = true }
+            if TweakLibrary.blocksAds.contains(key) { blocksAds = true }
+            if TweakLibrary.uploaderPopup.contains(key) { uploaderPopup = true }
+        }
     }
 
     var isEmpty: Bool { shown.isEmpty && !premium && !blocksAds && !uploaderPopup }

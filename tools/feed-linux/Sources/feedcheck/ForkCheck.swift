@@ -73,6 +73,11 @@ func forkChecks(_ check: (Bool, @autoclosure () -> String) -> Void) {
     check(fallback(resolved(["SpotifyGlass"], nil, nil), "spotifyglass.dylib"),
           "a shared Spotify tweak without an injected filename uses the real lowercase filename")
 
+    check(fallback(resolved(["BHTwitter"], nil, ["bhtwitter": "neofreebird"]), "BHTwitter.dylib"),
+          "a stale ID without an injected file cannot name a fork")
+    check(fallback(resolved(["spotifyglass.dylib"], ["spotifyglass.dylib"]), "spotifyglass.dylib"),
+          "a raw file name and its injected path produce a single fallback")
+
     // Injected files are used even when the tweaks list omits them.
     let omitted = resolved(["YTLite"], ["YTLite.dylib", "EeveeSpotify.dylib"], ["eeveespotify": "eeveespotifyreincarnated"])
     check(omitted.shown.map(\.id) == ["ytlite", "eeveespotifyreincarnated"],

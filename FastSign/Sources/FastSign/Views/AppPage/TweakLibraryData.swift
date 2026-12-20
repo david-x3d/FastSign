@@ -317,7 +317,8 @@ enum TweakLibrary {
             } else {
                 filename = fileKey + ".dylib"
             }
-            if let id = tweakIds?[fileKey], let allowed = forkIDsByFilename[fileKey], allowed.contains(id),
+            if let actual = sharedFile[fileKey], actual.lowercased() == sharedFilenames[fileKey]?.lowercased(),
+               let id = tweakIds?[fileKey], let allowed = forkIDsByFilename[fileKey], allowed.contains(id),
                let info = byID[id] {
                 add(info)
             } else {
@@ -326,7 +327,9 @@ enum TweakLibrary {
         }
 
         for name in tweaks ?? [] {
-            let tweakKey = key(name)
+            let base = (name as NSString).lastPathComponent
+            let stem = key((base as NSString).deletingPathExtension)
+            let tweakKey = base.lowercased().hasSuffix(".dylib") && forkIDsByFilename[stem] != nil ? stem : key(name)
             guard !tweakKey.isEmpty else { continue }
             if forkIDsByFilename[tweakKey] != nil {
                 addShared(tweakKey, sourceName: name)

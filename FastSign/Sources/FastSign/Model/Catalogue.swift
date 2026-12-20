@@ -54,6 +54,7 @@ struct BuildFacts: Codable, Hashable, Sendable {
     var inspected = false         // the full inspection ran, so empty lists below mean "none"
     var injected: [String]?
     var tweaks: [String]?
+    var tweakIds: [String: String]?
     var extensions: [String]?     // appex names
     var hasWatchApp: Bool?
     var hasAppClip: Bool?
@@ -578,7 +579,7 @@ enum FeedParse {
         let known = { (list: [String]?) in list ?? (inspected ? [] : nil) }
         let facts = BuildFacts(
             build: row.build, ipaBundleID: row.ipaBundleID, sha256: row.sha256, encrypted: row.encrypted, arm64e: row.arm64e,
-            inspected: inspected, injected: known(row.injected), tweaks: row.tweaks,
+            inspected: inspected, injected: known(row.injected), tweaks: row.tweaks, tweakIds: row.tweakIds,
             extensions: known(row.extensions?.compactMap { $0.name ?? $0.bundleID }),
             hasWatchApp: row.watch != nil ? true : (inspected ? false : nil),
             hasAppClip: row.appClip != nil ? true : (inspected ? false : nil),

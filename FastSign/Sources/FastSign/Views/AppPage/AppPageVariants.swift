@@ -22,18 +22,6 @@ enum AppPageStyle: String {
 
 // MARK: - Tweaks of a build
 
-extension TweakLibrary {
-    static func key(_ name: String) -> String {
-        String(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII })
-    }
-
-    static let byKey: [String: TweakInfo] = {
-        var map: [String: TweakInfo] = [:]
-        for entry in entries { for key in entry.keys where map[key] == nil { map[key] = entry } }
-        return map
-    }()
-}
-
 /// What one build carries: the tweaks people care about (most common first), and how many sideloading fixes.
 struct BuildTweaks: Hashable {
     var shown: [TweakInfo] = []
@@ -44,30 +32,13 @@ struct BuildTweaks: Hashable {
     var uploaderPopup = false
 
     init(_ build: CatalogueBuild) {
-        var seen = Set<String>()
-        for name in build.facts?.tweaks ?? [] {
-            let key = TweakLibrary.key(name)
-            guard !key.isEmpty else { continue }
-            if let info = TweakLibrary.byKey[key] {
-                if seen.insert(info.id).inserted { shown.append(info) }
-            } else if TweakLibrary.fixes.contains(key) {
-                fixes += 1
-            } else if TweakLibrary.premium.contains(key) || TweakLibrary.blocksAds.contains(key)
-                        || TweakLibrary.uploaderPopup.contains(key) {
-                continue  // shown as an extra (from the injected files below), not as a tweak
-            } else if !TweakLibrary.hidden.contains(key), seen.insert(key).inserted {
-                shown.append(TweakInfo(id: key, name: name, summary: "", features: [], author: "", link: "",
-                                       symbol: "puzzlepiece.extension", rank: 9_999, keys: [key]))
-            }
-        }
-        shown.sort { $0.rank < $1.rank }
-        // The server's tweak names leave out anonymous files, so the extras come from every injected file.
-        for file in build.facts?.injected ?? [] {
-            let key = TweakLibrary.key(((file as NSString).lastPathComponent as NSString).deletingPathExtension)
-            if TweakLibrary.premium.contains(key) { premium = true }
-            if TweakLibrary.blocksAds.contains(key) { blocksAds = true }
-            if TweakLibrary.uploaderPopup.contains(key) { uploaderPopup = true }
-        }
+        let facts = build.facts
+        let resolved = TweakLibrary.resolve(tweaks: facts?.tweaks, injected: facts?.injected, tweakIds: facts?.tweakIds)
+        shown = resolved.shown
+        fixes = resolved.fixes
+        premium = resolved.premium
+        blocksAds = resolved.blocksAds
+        uploaderPopup = resolved.uploaderPopup
     }
 
     var isEmpty: Bool { shown.isEmpty && !premium && !blocksAds && !uploaderPopup }

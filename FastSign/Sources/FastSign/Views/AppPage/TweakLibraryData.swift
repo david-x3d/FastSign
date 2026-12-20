@@ -1,6 +1,6 @@
 import Foundation
 
-// Generated from the tweak library (222 user-facing tweaks, ranked by how many live builds carry them).
+// Generated from the tweak library (228 user-facing tweaks, ranked by how many live builds carry them).
 // Checked against each tweak's own page where one exists; otherwise only what the binary clearly shows, else name only.
 
 struct TweakInfo: Identifiable, Hashable, Sendable {
@@ -239,7 +239,124 @@ enum TweakLibrary {
         .init(id: "sparkle", name: "Sparkle", summary: "Instagram tweak with downloads, custom icons, fonts and privacy tools.", features: ["Download photos, videos and audio", "Custom app icons", "Custom fonts", "Hide ads and suggested content", "Save deleted messages", "Stop stories being marked as seen"], author: "efibalogh", link: "https://github.com/efibalogh/sparkle-ig", symbol: "paintpalette", rank: 223, keys: ["sparkle"]),
         .init(id: "enmity", name: "Enmity", summary: "Discord client mod for installing plugins and themes.", features: ["Install plugins", "Uninstall plugins", "Install themes", "Apply and remove themes"], author: "Enmity Team", link: "https://github.com/enmity-mod/enmity", symbol: "paintpalette", rank: 224, keys: ["enmity"]),
         .init(id: "bhtiktokplus", name: "BHTikTok Plus", summary: "TikTok tweak with downloads, confirmations and profile tools.", features: ["No ads", "Download videos and music", "Copy descriptions and links", "Confirm likes, comments and follows", "Save profile images", "Change region"], author: "dayanch96", link: "https://github.com/dayanch96/BHTikTok-Plus", symbol: "arrow.down.circle", rank: 225, keys: ["bhtiktokplus"]),
+        .init(id: "chroma", name: "Chroma", summary: "", features: [], author: "", link: "", symbol: "music.note", rank: 226, keys: []),
+        .init(id: "vitrine", name: "Vitrine", summary: "", features: [], author: "", link: "", symbol: "music.note", rank: 227, keys: []),
+        .init(id: "retrine", name: "Retrine", summary: "", features: [], author: "", link: "", symbol: "music.note", rank: 228, keys: []),
+        .init(id: "taurus", name: "Taurus", summary: "", features: [], author: "", link: "", symbol: "music.note", rank: 229, keys: []),
+        .init(id: "eeveespotifyreincarnated", name: "EeveeSpotifyReincarnated", summary: "", features: [], author: "", link: "", symbol: "music.note", rank: 230, keys: []),
+        .init(id: "neofreebird", name: "NeoFreeBird", summary: "", features: [], author: "", link: "", symbol: "nosign", rank: 231, keys: []),
     ]
+
+    /// Normalised lookup key for a tweak or injected filename stem.
+    static func key(_ name: String) -> String {
+        String(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII })
+    }
+
+    static let byKey: [String: TweakInfo] = {
+        var map: [String: TweakInfo] = [:]
+        for entry in entries { for key in entry.keys where map[key] == nil { map[key] = entry } }
+        return map
+    }()
+
+    static let byID: [String: TweakInfo] = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+
+    /// Canonical fork IDs a shared injected filename may carry.
+    static let forkIDsByFilename: [String: Set<String>] = [
+        "spotifyglass": ["chroma", "vitrine", "retrine", "taurus"],
+        "eeveespotify": ["eeveespotify", "eeveespotifyreincarnated"],
+        "bhtwitter": ["bhtwitter", "neofreebird"],
+    ]
+
+    static let sharedFilenames: [String: String] = [
+        "spotifyglass": "spotifyglass.dylib",
+        "eeveespotify": "EeveeSpotify.dylib",
+        "bhtwitter": "BHTwitter.dylib",
+    ]
+
+    struct Resolution: Hashable, Sendable {
+        var shown: [TweakInfo] = []
+        var fixes = 0
+        var premium = false
+        var blocksAds = false
+        var uploaderPopup = false
+    }
+
+    /// Maps a build's tweaks, injected files and optional fork IDs to tiles and extras. Shared filenames without a
+    /// valid matching ID fall back to the injected filename with no project details.
+    static func resolve(tweaks: [String]?, injected: [String]?, tweakIds: [String: String]?) -> Resolution {
+        var result = Resolution()
+        var seen = Set<String>()
+        let injectedNames = (injected ?? []).map { ($0 as NSString).lastPathComponent }
+        var sharedFile: [String: String] = [:]
+        for file in injectedNames {
+            let fileKey = key((file as NSString).deletingPathExtension)
+            if forkIDsByFilename[fileKey] != nil, sharedFile[fileKey] == nil { sharedFile[fileKey] = file }
+        }
+
+        func add(_ info: TweakInfo) {
+            if seen.insert(info.id).inserted { result.shown.append(info) }
+        }
+        func addFallback(_ fileKey: String, _ filename: String) {
+            let id = "file:\(fileKey)"
+            guard seen.insert(id).inserted else { return }
+            result.shown.append(TweakInfo(id: id, name: filename, summary: "", features: [], author: "", link: "",
+                                          symbol: "puzzlepiece.extension", rank: 9_999, keys: []))
+        }
+        var handledShared = Set<String>()
+        func addShared(_ fileKey: String, sourceName: String? = nil) {
+            guard !handledShared.contains(fileKey) else { return }
+            handledShared.insert(fileKey)
+            let filename: String
+            if let found = sharedFile[fileKey] {
+                filename = found
+            } else if let known = sharedFilenames[fileKey] {
+                filename = known
+            } else if let sourceName {
+                let base = (sourceName as NSString).lastPathComponent
+                filename = (base as NSString).pathExtension.isEmpty ? base + ".dylib" : base
+            } else {
+                filename = fileKey + ".dylib"
+            }
+            if let id = tweakIds?[fileKey], let allowed = forkIDsByFilename[fileKey], allowed.contains(id),
+               let info = byID[id] {
+                add(info)
+            } else {
+                addFallback(fileKey, filename)
+            }
+        }
+
+        for name in tweaks ?? [] {
+            let tweakKey = key(name)
+            guard !tweakKey.isEmpty else { continue }
+            if forkIDsByFilename[tweakKey] != nil {
+                addShared(tweakKey, sourceName: name)
+                continue
+            }
+            if let info = byKey[tweakKey] ?? byID[tweakKey] {
+                add(info)
+            } else if fixes.contains(tweakKey) {
+                result.fixes += 1
+            } else if premium.contains(tweakKey) || blocksAds.contains(tweakKey) || uploaderPopup.contains(tweakKey) {
+                continue
+            } else if !hidden.contains(tweakKey) {
+                add(TweakInfo(id: tweakKey, name: name, summary: "", features: [], author: "", link: "",
+                              symbol: "puzzlepiece.extension", rank: 9_999, keys: [tweakKey]))
+            }
+        }
+
+        // The server's tweak names leave out anonymous files, so the extras come from every injected file.
+        for file in injectedNames {
+            let fileKey = key((file as NSString).deletingPathExtension)
+            if forkIDsByFilename[fileKey] != nil { addShared(fileKey, sourceName: file) }
+            if premium.contains(fileKey) { result.premium = true }
+            if blocksAds.contains(fileKey) { result.blocksAds = true }
+            if uploaderPopup.contains(fileKey) { result.uploaderPopup = true }
+        }
+
+        result.shown.sort { $0.rank < $1.rank }
+        return result
+    }
+
     /// Names of sideloading fixes (keychain, app groups, push and the like): counted, never listed.
     static let fixes: Set<String> = ["altaiappgroupfix", "anticrash", "apolloopeninfix", "appleauthfix", "applefix", "bhfix", "bhplusfix", "blackscreenfix", "blatantspatch", "byiosdecryptedsideloadkeychainfix", "callesskit", "check0ver", "check0verplus", "check0verplus26", "coredatafix", "crashfix", "dependencyfix", "discordsideloadfix", "diyorde", "diyordepath", "elonmusk", "extensionfix", "extensionfixttjb", "f", "f1", "f2", "f3", "fbsideloadfix", "filepickerfix", "filesbackup", "filtrufix", "filtrufixodr", "fix", "fix1", "fix2", "fix7", "fixa", "fixapp", "fixb", "fixcrash", "fixcrash1", "fixcrash2", "fixdata", "fixdata2", "fixedapp", "fixedapp1", "fixedapp2", "fixedvip", "fixipa", "fixipa1", "fixipa2", "fixrm", "fixsideload1", "fixsideload2", "fixsideloadnew1", "fixsideloadnew2", "fixtwitterlogin", "fixytlogin", "fpfixpatch", "gprotobuf", "hhcultfix", "iamyoutube", "igcheck0ver", "igloginfix", "ignowesr1fixbundlepath", "igsideloadfix", "iosfix", "ipabyiosdecryptedsideloadkeychainfix", "iplbfixpatch", "iqappgroupbridge", "iqappgroupcapture", "iqfappgroupremap", "iqkeychainisolate", "keychainfix", "keychainfixblatabt", "libmmhbbackpush", "libmmhbbackpush62", "libmmhbbackpush70", "libmmhbbackpush80", "libmmhbbackpush81", "mastersideloadfix", "messengernamefixv2", "mochisandbox", "newfix", "newfix1", "newfix2", "nicegram", "nicegramblackscreenfix", "nopluginspatch", "osfixxx", "pathredirect", "redditcpufix", "redditsideloadfix", "regramanalyzerfix", "regramextension", "rocketfixhi", "rocketslfix", "se2cridfilepickerfix", "sidelaodfix", "sideload", "sideloadappgroups", "sideloadbypass", "sideloadbypass1", "sideloadbypass110thisismanpreetsapptestersorg", "sideloadbypass1dylib10thisismanpreetsapptestersorg", "sideloadbypass2", "sideloadbypass210thisismanpreetsapptestersorg", "sideloadbypass2dylib10thisismanpreetsapptestersorg", "sideloadbyqc1", "sideloadbyqc2", "sideloadcloudkitmute", "sideloaddetection06", "sideloadfix", "sideloadfix1", "sideloadfix2", "sideloadfixerlol", "sideloadhomeisolate", "sideloadkeychain", "sideloadkeychainfix", "sideloadkeychainfix1", "sideloadkeychainfix2", "sideloadkeychainfixblatant", "sideloadkeychainfixblatants", "sideloadnostorereview", "sideloadspoofer08", "sideloadvkmusicsub", "snapchatuuid", "snapuuid", "spksideloadfix", "sposifyfix", "spotifyglassappgroups", "spotilifefix", "swiftgramentitlementsfix", "telegramchatfixer", "telegramfix", "telegramnotificationfix", "tiktoklrdfix", "trollstorejitenablerfixedarm64", "twitchfixl", "twitchloginfix", "vipfixos", "vitrinecompatibilityfix", "whatsappfilepickerfixer", "widgysideload", "xmoneyhidefix", "youfixplaybackissues", "ytplaybackfix", "ytsideloadfix", "zafix", "zvfixzv", "zxpluginsinject"]
     /// Plumbing and one-off patches: never shown.

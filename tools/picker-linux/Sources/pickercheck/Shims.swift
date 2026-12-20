@@ -65,6 +65,7 @@ struct FeedRow {
     var slices: [Slice]?
     var tweaks: [String]?
     var tweakIds: [String: String]?
+    var suggestCertificateID: Bool?
     var injected: [String]?
     var extensions: [Extension]?
     var watch: Nested?

@@ -30,6 +30,9 @@ while i < len(source):
     i += 1
 else:
     raise SystemExit("ConfigureChoices block not closed")
+theme = (Path(sys.argv[1]).parents[2] / "Design/Theme.swift").read_text()
+age = theme[theme.index("    static func age("):theme.index("    static func days(until")]
+Path(sys.argv[2]).with_name("Fmt.swift").write_text("import Foundation\nenum Fmt {\n" + age + "}\n")
 Path(sys.argv[2]).write_text("import Foundation\n\n" + source[start:end] + "\n")
 PY
 exec "$repo/bin/ios" "cd /work/.ios-cache/picker-linux-package && TZ=UTC swift run -c release --scratch-path /work/.ios-cache/picker-linux pickercheck"

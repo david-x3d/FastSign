@@ -644,7 +644,7 @@ struct ConfigureChoices {
                 var parts = Self.marks(build.rawName)
                 if sharedVersion == nil, let version = own?.version { parts.insert(version, at: 0) }
                 if plainOnly { parts.insert(build.version, at: 0) }
-                let detail = [group.name + " " + build.version, Self.source(build), Self.age(build.date, now: now)]
+                let detail = [group.name + " " + build.version, Self.source(build), Fmt.age(build.date, now: now)]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 return Edition(build: build, label: parts.isEmpty ? "Standard" : parts.joined(separator: " · "),
                                detail: detail, nameLabel: own)
@@ -655,7 +655,7 @@ struct ConfigureChoices {
                 { $0.version },
                 { Self.source($0) },
                 { $0.minOS.map { "iOS \($0)+" } ?? "" },
-                { $0.date },
+                { Fmt.age($0.date, now: now) == nil ? "" : $0.date },
                 { $0.facts?.build ?? "" },
             ]
             for extra in extras {
@@ -670,7 +670,7 @@ struct ConfigureChoices {
                 var value = editions[i].label
                 if usedLabels.contains(value) {
                     let build = editions[i].build
-                    let candidates = [build.minOS.map { "iOS \($0)+" }, build.date, build.facts?.build,
+                    let candidates = [build.minOS.map { "iOS \($0)+" }, Fmt.age(build.date, now: now) == nil ? nil : build.date, build.facts?.build,
                                       build.version, Self.source(build)].compactMap { $0 }.filter { !$0.isEmpty }
                     for add in candidates where !value.contains(add) {
                         let next = value + " · " + add
@@ -685,7 +685,7 @@ struct ConfigureChoices {
             }
             let name = label?.name ?? group.name
             let count = editions.count == 1 ? "1 edition" : "\(editions.count) editions"
-            let detail = [count, editions.first.flatMap { Self.age($0.build.date, now: now) }]
+            let detail = [count, editions.first.flatMap { Fmt.age($0.build.date, now: now) }]
                 .compactMap { $0 }.joined(separator: " · ")
             var flavour = Flavour(id: line, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
             flavour.isPick = builds.contains { $0.pickNote != nil }
@@ -734,32 +734,6 @@ struct ConfigureChoices {
             older = []
         }
         return (recent, older)
-    }
-
-    /// Age for a build day ("2026-12-16"), rejecting impossible and future feed dates.
-    static func age(_ day: String, now: Date = .now) -> String? {
-        let prefix = String(day.prefix(10))
-        let parts = prefix.split(separator: "-", omittingEmptySubsequences: false).compactMap { Int($0) }
-        guard parts.count == 3, parts[0] > 0, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        guard let then = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return nil }
-        let check = calendar.dateComponents([.year, .month, .day], from: then)
-        guard check.year == parts[0], check.month == parts[1], check.day == parts[2] else { return nil }
-        let today = calendar.startOfDay(for: now)
-        guard then <= today else { return nil }
-        let days = calendar.dateComponents([.day], from: then, to: today).day ?? 0
-        switch days {
-        case 0: return "today"
-        case 1: return "yesterday"
-        case 2..<7: return "\(days) days ago"
-        default:
-            let format = DateFormatter()
-            format.locale = Locale(identifier: "en_GB")
-            format.timeZone = calendar.timeZone
-            format.dateFormat = calendar.component(.year, from: then) == calendar.component(.year, from: today) ? "d MMM" : "MMM yyyy"
-            return format.string(from: then)
-        }
     }
 
     /// What an uploader changed, from the raw title.

@@ -231,7 +231,7 @@ private struct ConfigurePickerCard: View {
         let n = BuildTweaks(build).shown.count
         let what = n == 0 ? "\(ctx.group.name) \(build.version)" : n == 1 ? "1 tweak" : "\(n) tweaks"
         let source = ConfigureChoices.source(build)
-        return [what, source.isEmpty ? nil : source, ConfigureChoices.age(build.date)].compactMap { $0 }.joined(separator: " · ")
+        return [what, source.isEmpty ? nil : source, Fmt.age(build.date)].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func footer(_ build: CatalogueBuild) -> Text {
@@ -307,7 +307,7 @@ private struct ConfigureVersions: View {
         var details: [String?] = []
         if edition.label != "Standard", edition.label != b.version { details.append(edition.label) }
         details += [ConfigureChoices.source(b), b.size.flatMap { $0 > 0 ? Fmt.size($0) : nil },
-                    ConfigureChoices.age(b.date)]
+                    Fmt.age(b.date)]
         details += extra
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {

@@ -177,6 +177,7 @@ struct AppIcon: View {
     var data: Data? = nil
     var size: CGFloat
 
+    @State private var loadedSource: IconSource?
     @State private var image: UIImage?
     @State private var plate = false
     @State private var rounded = false
@@ -184,7 +185,7 @@ struct AppIcon: View {
     var body: some View {
         ZStack {
             Squircle().fill(Theme.raised)
-            if let image {
+            if loadedSource == IconSource(url: url, data: data), let image {
                 if plate { Squircle().fill(.white) }
                 Image(uiImage: image)
                     .resizable()
@@ -200,18 +201,24 @@ struct AppIcon: View {
         .clipShape(Squircle())
         .accessibilityHidden(true)
         .task(id: IconSource(url: url, data: data)) { await load() }
-        .onAppear {
-            guard image == nil else { return }
-            if let data { image = IconStore.shared.cached(data: data) }
-            else if let url { image = IconStore.shared.cached(url) }
-        }
     }
 
     private func load() async {
+        guard !Task.isCancelled else { return }
         let store = IconStore.shared
+        let source = IconSource(url: url, data: data)
+        if loadedSource != source {
+            loadedSource = source
+            plate = false
+            rounded = false
+            if let data { image = store.cached(data: data) }
+            else if let url { image = store.cached(url) }
+            else { image = nil }
+        }
         if let data {
             guard let loaded = await store.image(data: data) else { return }
             let palette = await store.palette(data: data)
+            guard !Task.isCancelled else { return }
             image = loaded
             plate = palette?.wantsPlate ?? false
             rounded = palette?.isPreRounded ?? false
@@ -219,6 +226,7 @@ struct AppIcon: View {
         }
         guard let url, let loaded = await store.image(url) else { return }
         let palette = await store.palette(url)
+        guard !Task.isCancelled else { return }
         withAnimation(.easeOut(duration: 0.2)) {
             image = loaded
             plate = palette?.wantsPlate ?? false
@@ -233,10 +241,12 @@ struct PaletteReader<Content: View>: View {
     var data: Data? = nil
     @ViewBuilder var content: (IconPalette?) -> Content
     @State private var palette: IconPalette?
+    @State private var loadedSource: IconSource?
 
     var body: some View {
-        content(palette)
-            .task(id: IconSource(url: url, data: data)) {
+        let source = IconSource(url: url, data: data)
+        content(loadedSource == source ? palette : nil)
+            .task(id: source) {
                 let loaded: IconPalette?
                 if let data {
                     loaded = await IconStore.shared.palette(data: data)
@@ -245,7 +255,11 @@ struct PaletteReader<Content: View>: View {
                 } else {
                     return
                 }
-                withAnimation(Theme.smooth) { palette = loaded }
+                guard !Task.isCancelled else { return }
+                withAnimation(Theme.smooth) {
+                    loadedSource = source
+                    palette = loaded
+                }
             }
     }
 }

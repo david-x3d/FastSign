@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// Configure (2026-12-19): the app's real icon as a floating stack that gains a glass layer when the build adds
-/// tweaks, two plain choices (flavour, then edition), what the build adds, and one Get in the icon's colour.
-/// The choices already say what Get installs, so the button carries no label beside it.
+/// Configure, "the print" (2026-12-19): the stacked icon, one tinted card that says what Get installs (which
+/// build, where from, how big, which iOS), the build's tweaks folded under it, and one quiet Get.
 struct ConfigurePage: View {
     let ctx: AppPageContext
     @State private var tweakSheet: TweakInfo?
-    @State private var finding = false
-    @State private var allTweaks = false
+    @State private var tweaksOpen = false
     @Environment(\.pageLayout) private var layout
 
     var body: some View {
@@ -17,31 +15,22 @@ struct ConfigurePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 hero(tweaks: tweaks, tint: tint)
-                if choices.showsCard {
-                    choiceCard(choices, tint: tint)
-                        .padding(.horizontal, layout.margin)
-                        .padding(.top, 26)
+                ConfigurePrint(ctx: ctx, choices: choices, tint: tint)
+                    .padding(.horizontal, layout.margin + 4)
+                    .padding(.top, 28)
+                if !tweaks.isEmpty {
+                    tweakFold(tweaks)
+                        .padding(.horizontal, layout.margin + 4)
+                        .padding(.top, 18)
                 }
-                adds(tweaks, choices: choices, tint: tint)
-                    .padding(.top, Theme.groupGap)
-                let about = AppDescription(about: ctx.about.about, aboutSource: ctx.about.aboutSource,
-                                           note: tweaks.isEmpty ? nil : ctx.about.note)
-                if !about.isEmpty {
-                    AppDescriptionView(description: about).padding(.top, Theme.groupGap)
-                }
-                information
-                    .padding(.top, Theme.groupGap)
             }
             .padding(.bottom, 24)
             .animation(Theme.smooth, value: ctx.build.id)
+            .animation(Theme.smooth, value: tweaksOpen)
         }
         .scrollIndicators(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) { dock(tint: tint) }
         .sheet(item: $tweakSheet) { TweakDetailSheet(tweak: $0, tint: tint) }
-        .sheet(isPresented: $finding) {
-            ConfigureFinder(ctx: ctx, choices: choices, tint: tint, open: { tweakSheet = $0 })
-                .presentationDetents([.large])
-        }
     }
 
     // MARK: Hero
@@ -54,10 +43,10 @@ struct ConfigurePage: View {
                 .font(.system(size: 34, weight: .bold))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-                .padding(.top, 2)
+                .padding(.top, 4)
             subtitle
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.75))
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
@@ -77,175 +66,75 @@ struct ConfigurePage: View {
         return version + Text("  ·  \(age)")
     }
 
-    // MARK: Flavour and edition
+    // MARK: Tweaks, folded
 
-    private func choiceCard(_ choices: ConfigureChoices, tint: Color) -> some View {
-        VStack(spacing: 0) {
-            if choices.flavours.count > 1, let current = choices.currentFlavour {
-                Menu {
-                    ForEach(choices.flavours) { flavour in
-                        Button { ctx.select(flavour.preferred.build) } label: {
-                            Label {
-                                Text(flavour.title)
-                                Text(flavour.detail)
-                            } icon: {
-                                if flavour.id == current.id { Image(systemName: "checkmark") }
-                            }
+    private func tweakFold(_ tweaks: BuildTweaks) -> some View {
+        let shown = tweaks.shown
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { tweaksOpen.toggle() } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(shown.count == 1 ? "Includes 1 tweak" : "Includes \(shown.count) tweaks")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        if !tweaksOpen {
+                            Text(shown.count == 1 ? (shown[0].features.first ?? shown[0].name) : Self.names(shown))
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.6))
+                                .lineLimit(1)
+                                .transition(.opacity)
                         }
                     }
-                } label: {
-                    choiceRow("Flavour", value: current.title, tint: tint)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.down")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .rotationEffect(.degrees(tweaksOpen ? 180 : 0))
                 }
-                if choices.showsEditions { RowSeparator(leadingInset: 18) }
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            if choices.showsEditions, let flavour = choices.currentFlavour, let edition = choices.currentEdition {
-                Menu {
-                    ForEach(flavour.editions) { option in
-                        Button { ctx.select(option.build) } label: {
-                            Label {
-                                Text(option.label)
-                                Text(option.detail)
-                            } icon: {
-                                if option.id == edition.id { Image(systemName: "checkmark") }
-                            }
-                        }
-                    }
-                } label: {
-                    choiceRow(choices.editionTitle, value: edition.label, tint: tint)
-                }
-            }
-        }
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        }
-    }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: tweaksOpen)
 
-    private func choiceRow(_ title: String, value: String, tint: Color) -> some View {
-        HStack(spacing: 10) {
-            Text(title).foregroundStyle(.secondary)
-            Spacer(minLength: 12)
-            Text(value)
-                .fontWeight(.semibold)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(ConfigureColour.lift(tint, 0.45))
-        }
-        .font(.body)
-        .padding(.horizontal, 18)
-        .frame(height: 52)
-        .contentShape(Rectangle())
-    }
-
-    // MARK: What the build adds
-
-    @ViewBuilder private func adds(_ tweaks: BuildTweaks, choices: ConfigureChoices, tint: Color) -> some View {
-        let link = ConfigureColour.lift(tint, 0.45)
-        let anyTweaks = choices.anyTweaks
-        if !tweaks.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                header("Tweaks", link: link, find: anyTweaks)
-                let shown = allTweaks ? tweaks.shown : Array(tweaks.shown.prefix(6))
+            if tweaksOpen {
                 VStack(spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, tweak in
+                    ForEach(shown) { tweak in
                         Button { tweakSheet = tweak } label: { tweakRow(tweak) }
                             .buttonStyle(.plain)
-                        if i < shown.count - 1 { RowSeparator() }
                     }
                 }
-                .padding(.horizontal, layout.margin + 4)
-                if tweaks.shown.count > 6, !allTweaks {
-                    Button { withAnimation(Theme.smooth) { allTweaks = true } } label: {
-                        Text("Show all \(tweaks.shown.count) tweaks").font(.subheadline.weight(.semibold)).foregroundStyle(link)
-                    }
-                    .padding(.horizontal, layout.margin + 4)
-                    .padding(.top, 8)
-                }
-                if tweaks.fixes > 0 {
-                    Text(tweaks.fixes == 1 ? "Plus 1 sideloading fix" : "Plus \(tweaks.fixes) sideloading fixes")
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, layout.margin + 4)
-                        .padding(.top, 10)
-                }
-            }
-        } else if let note = ctx.about.note, !note.isEmpty {
-            // No recognised tweaks: the uploader's own words take the tweaks' place.
-            VStack(alignment: .leading, spacing: 10) {
-                header("From the uploader", link: link, find: anyTweaks)
-                ConfigureClamp(text: note, link: link)
-                    .padding(.horizontal, layout.margin + 4)
-            }
-        } else if anyTweaks {
-            header("Tweaks", link: link, find: true)
-            Text("No tweak details for this build yet.")
-                .font(.body).foregroundStyle(.secondary)
-                .padding(.horizontal, layout.margin + 4)
                 .padding(.top, 6)
-        }
-    }
-
-    private func header(_ title: String, link: Color, find: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title2.weight(.bold))
-            Spacer()
-            if find {
-                Button { finding = true } label: {
-                    Label("Find by tweak", systemImage: "magnifyingglass")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(link)
-                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, layout.margin + 4)
-        .padding(.bottom, 4)
     }
 
     private func tweakRow(_ tweak: TweakInfo) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(tweak.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                if !tweak.summary.isEmpty {
-                    Text(tweak.summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tweak.name).font(.system(size: 16, weight: .medium)).foregroundStyle(.primary)
+                if let hint = tweak.features.first ?? (tweak.summary.isEmpty ? nil : tweak.summary) {
+                    Text(hint).font(.footnote).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.3))
         }
-        .padding(.vertical, 13)
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5) }
         .contentShape(Rectangle())
     }
 
-    // MARK: Information
-
-    private var information: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Information")
-                .font(.title2.weight(.bold))
-                .padding(.horizontal, layout.margin + 4)
-                .padding(.bottom, 4)
-            VStack(spacing: 0) {
-                let facts = ctx.facts + (ctx.age(of: ctx.build).map { [FactStrip.Fact(label: "Added", value: $0, mono: false)] } ?? [])
-                ForEach(Array(facts.enumerated()), id: \.element.id) { i, fact in
-                    HStack {
-                        Text(fact.label).foregroundStyle(.secondary)
-                        Spacer(minLength: 12)
-                        Text(fact.value)
-                            .font(fact.mono ? Mono.font(.body) : .body)
-                            .lineLimit(1)
-                    }
-                    .padding(.vertical, 12)
-                    if i < facts.count - 1 { RowSeparator() }
-                }
-            }
-            .padding(.horizontal, layout.margin + 4)
+    /// "YTKACE, DontEatMyContent and 4 more".
+    static func names(_ tweaks: [TweakInfo]) -> String {
+        let n = tweaks.map(\.name)
+        switch n.count {
+        case 0: return ""
+        case 1: return n[0]
+        case 2: return "\(n[0]) and \(n[1])"
+        case 3: return "\(n[0]), \(n[1]) and \(n[2])"
+        default: return "\(n[0]), \(n[1]) and \(n.count - 2) more"
         }
     }
 
@@ -273,6 +162,187 @@ struct ConfigurePage: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         }
+    }
+}
+
+// MARK: - The print
+
+/// One tinted card: which build (a menu when there is a choice), then where it comes from, its size and the
+/// iOS it needs. Fine outlines in the corner echo the icon's glass plates.
+struct ConfigurePrint: View {
+    let ctx: AppPageContext
+    let choices: ConfigureChoices
+    let tint: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            picker
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 15)
+            Rectangle().fill(.white.opacity(0.13)).frame(height: 0.5).padding(.horizontal, 18)
+            facts
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+        }
+        .background {
+            ZStack {
+                Color(red: 0.075, green: 0.075, blue: 0.085)
+                LinearGradient(colors: [tint.opacity(0.26), tint.opacity(0.04)], startPoint: .topTrailing, endPoint: .bottomLeading)
+                LinearGradient(colors: [.white.opacity(0.05), .clear], startPoint: .leading, endPoint: .trailing)
+                ConfigureEtch(colour: ConfigureColour.lift(tint, 0.45))
+                    .frame(width: 139, height: 129)
+                    .offset(x: 26, y: -20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+            .clipShape(shape)
+        }
+        .overlay {
+            shape.stroke(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+                         lineWidth: 0.75)
+        }
+    }
+
+    // MARK: Which build
+
+    @ViewBuilder private var picker: some View {
+        let flavour = choices.currentFlavour
+        let choosable = choices.flavours.count > 1 || choices.showsEditions
+        if choosable {
+            Menu { menuItems } label: { pickerLabel(flavour, chevron: true) }
+                .buttonStyle(.plain)
+        } else {
+            pickerLabel(flavour, chevron: false)
+        }
+    }
+
+    private func pickerLabel(_ flavour: ConfigureChoices.Flavour?, chevron: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Build")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(flavour?.name ?? ctx.title(of: ctx.build))
+                    .font(.system(size: 25, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let version = flavour?.version ?? ownVersion {
+                    Text(version)
+                        .font(.custom(Mono.regular, size: 18, relativeTo: .title3))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                }
+                if chevron {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(ConfigureColour.lift(tint, 0.45))
+                }
+                Spacer(minLength: 0)
+            }
+            if choices.showsEditions, let extra = extraLine {
+                Text(extra)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    /// This build's own tweak version ("1.2.2"), from its title.
+    private var ownVersion: String? {
+        NameCleaner.label(rawName: ctx.build.rawName, groupName: ctx.group.name, source: ctx.build.sourceName)?.version
+    }
+
+    /// What sets this edition apart in words a person cares about; uploader names and iOS (shown below) stay out.
+    private var extraLine: String? {
+        let raw = ctx.build.rawName.lowercased()
+        var parts: [String] = []
+        if raw.contains("bonus") { parts.append("Bonus tweaks") }
+        if raw.contains("no plugins") { parts.append("No plugins") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        if choices.flavours.count > 1 {
+            ForEach(choices.flavours) { flavour in
+                if flavour.editions.count > 1 {
+                    Menu {
+                        ForEach(flavour.editions) { edition in
+                            Button { ctx.select(edition.build) } label: { item(edition.label, edition.detail, on: edition.id == ctx.build.id) }
+                        }
+                    } label: {
+                        item(flavour.title, flavour.detail, on: flavour.id == choices.currentFlavour?.id)
+                    }
+                } else {
+                    Button { ctx.select(flavour.preferred.build) } label: {
+                        item(flavour.title, flavour.detail, on: flavour.id == choices.currentFlavour?.id)
+                    }
+                }
+            }
+        } else if let flavour = choices.currentFlavour {
+            ForEach(flavour.editions) { edition in
+                Button { ctx.select(edition.build) } label: { item(edition.label, edition.detail, on: edition.id == ctx.build.id) }
+            }
+        }
+    }
+
+    private func item(_ title: String, _ detail: String, on: Bool) -> some View {
+        Label {
+            Text(title)
+            Text(detail)
+        } icon: {
+            if on { Image(systemName: "checkmark") }
+        }
+    }
+
+    // MARK: Facts
+
+    private var facts: some View {
+        let b = ctx.build
+        let source = ConfigureChoices.source(b)
+        let cells: [(String, String)] = [
+            ("From", source.isEmpty ? "Unknown" : source),
+            ("Size", b.size.flatMap { $0 > 0 ? Fmt.size($0) : nil } ?? "Unknown"),
+            ("Needs", b.minOS.flatMap { $0.isEmpty ? nil : "iOS \(Self.short($0))+" } ?? "Any iOS"),
+        ]
+        return HStack(alignment: .top, spacing: 8) {
+            ForEach(Array(cells.enumerated()), id: \.offset) { i, cell in
+                VStack(alignment: i == 0 ? .leading : i == 1 ? .center : .trailing, spacing: 2) {
+                    Text(cell.0).font(.footnote).foregroundStyle(.white.opacity(0.6))
+                    Text(cell.1).font(.system(size: 15.5, weight: .medium)).foregroundStyle(.white.opacity(0.95)).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: i == 0 ? .leading : i == 1 ? .center : .trailing)
+            }
+        }
+    }
+
+    /// "17.0" reads as "17", "16.1" stays.
+    static func short(_ os: String) -> String { os.hasSuffix(".0") ? String(os.dropLast(2)) : os }
+}
+
+/// Fine rounded outlines fanned like the hero's plates.
+private struct ConfigureEtch: View {
+    let colour: Color
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(0..<19, id: \.self) { i in
+                let k = CGFloat(i)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(colour, lineWidth: 0.9)
+                    .frame(width: 81, height: 81)
+                    .rotationEffect(.degrees(Double(k) * 2.7 - 22))
+                    .offset(x: 54 - k * 1.9, y: k * 2.1)
+                    .opacity(1 - Double(k) * 0.033)
+            }
+        }
+        .frame(width: 139, height: 129, alignment: .topLeading)
+        .opacity(0.42)
+        .drawingGroup()
+        .allowsHitTesting(false)
     }
 }
 
@@ -360,7 +430,7 @@ struct IconStack: View {
     }
 }
 
-// MARK: - Get, in the icon's colour
+// MARK: - Get: graphite, the one lime glyph
 
 struct ConfigureGetButton: View {
     @Environment(AppModel.self) private var model
@@ -389,7 +459,7 @@ struct ConfigureGetButton: View {
             case .update:
                 face("Update", symbol: "arrow.clockwise", enabled: !blocked) { model.get(build) }
             case .get:
-                face("Get", symbol: "arrow.down", enabled: !blocked) { model.get(build) }
+                face("Get", symbol: "icloud.and.arrow.down", enabled: !blocked) { model.get(build) }
             case .blocked:
                 face("Another install is running", symbol: nil, enabled: false) {}
             }
@@ -400,19 +470,21 @@ struct ConfigureGetButton: View {
     private func face(_ title: String, symbol: String?, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if let symbol { Image(systemName: symbol).font(.body.weight(.bold)) }
+                if let symbol { Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Color(red: 0.77, green: 0.96, blue: 0.26)) }
                 Text(title).font(.headline)
             }
-            .foregroundStyle(ConfigureColour.deep(tint, 0.55))
+            .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .background {
-                Capsule().fill(LinearGradient(colors: [ConfigureColour.lift(tint, 0.9), ConfigureColour.lift(tint, 0.74)],
-                                              startPoint: .top, endPoint: .bottom))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(white: 0.215), Color(white: 0.19)], startPoint: .top, endPoint: .bottom))
             }
-            .overlay { Capsule().strokeBorder(.white.opacity(0.6), lineWidth: 0.5) }
-            .shadow(color: tint.opacity(0.45), radius: 18, y: 6)
-            .contentShape(Capsule())
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(ConfigurePress())
         .disabled(!enabled)
@@ -445,7 +517,7 @@ private struct ConfigureLiveProgress: View {
     }
 }
 
-/// The Get capsule filling up in place: the same pale colour sweeps across a dark glass track.
+/// Get filling up in place: a lighter graphite sweeps across the button.
 private struct ConfigureProgress: View {
     var progress: Double
     var label: String
@@ -455,14 +527,9 @@ private struct ConfigureProgress: View {
         GeometryReader { geo in
             let filled = max(54, geo.size.width * progress)
             ZStack(alignment: .leading) {
-                Capsule().fill(ConfigureColour.deep(tint, 0.55).opacity(0.7))
-                    .overlay { Capsule().strokeBorder(ConfigureColour.lift(tint, 0.6).opacity(0.5), lineWidth: 0.5) }
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.16))
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.27)).frame(width: filled)
                 content.foregroundStyle(.white)
-                Capsule().fill(LinearGradient(colors: [ConfigureColour.lift(tint, 0.9), ConfigureColour.lift(tint, 0.74)],
-                                              startPoint: .top, endPoint: .bottom))
-                    .frame(width: filled)
-                content.foregroundStyle(ConfigureColour.deep(tint, 0.55))
-                    .mask(alignment: .leading) { Capsule().frame(width: filled) }
             }
             .animation(.linear(duration: 0.25), value: progress)
         }
@@ -498,6 +565,9 @@ struct ConfigureChoices {
     struct Flavour: Identifiable {
         let id: String
         let title: String
+        /// The title split for the card: "YTKACE" and "1.2.2" (nil when editions differ).
+        let name: String
+        let version: String?
         var editions: [Edition]
         let detail: String
         /// The newest edition this iPhone can run, else the newest.
@@ -558,14 +628,17 @@ struct ConfigureChoices {
                 labels.insert(edition.label).inserted || edition.build.id == ctx.build.id
             }
             let title: String
+            let name: String
             if let label {
+                name = label.name
                 title = sharedVersion.map { "\(label.name) \($0)" } ?? label.name
             } else {
                 title = builds.contains { !BuildTweaks($0).isEmpty } ? "\(group.name), lightly tweaked" : "Original \(group.name)"
+                name = title
             }
             let count = editions.count == 1 ? "1 edition" : "\(editions.count) editions"
             let detail = [count, Fmt.age(editions[0].build.date)].compactMap { $0 }.joined(separator: " · ")
-            let flavour = Flavour(id: line, title: title, editions: editions, detail: detail)
+            let flavour = Flavour(id: line, title: title, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
             flavours.append(flavour)
             if let edition = editions.first(where: { $0.build.id == ctx.build.id })
                 ?? editions.first(where: { "\($0.build.rawName)|\($0.build.version)|\($0.build.sourceName)".lowercased() == currentKey }) {
@@ -598,113 +671,7 @@ struct ConfigureChoices {
     }
 }
 
-// MARK: - Find by tweak
-
-private struct ConfigureFinder: View {
-    let ctx: AppPageContext
-    let choices: ConfigureChoices
-    let tint: Color
-    var open: (TweakInfo) -> Void
-    @State private var query = ""
-    @State private var picked: TweakInfo?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let editions = choices.flavours.flatMap { flavour in flavour.editions.map { (flavour, $0, BuildTweaks($0.build)) } }
-        let all = TweakFinder.union(editions.map(\.2))
-        NavigationStack {
-            List {
-                if let picked {
-                    Section {
-                        Button { open(picked) } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(picked.name).font(.headline)
-                                Text(picked.summary.isEmpty ? "No description yet" : picked.summary)
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        .tint(.primary)
-                    }
-                    let matches = editions.filter { $0.2.shown.contains { $0.id == picked.id } }
-                    let byFlavour = Dictionary(grouping: matches, by: { $0.0.id })
-                    ForEach(choices.flavours.filter { byFlavour[$0.id] != nil }) { flavour in
-                        Section(flavour.title) {
-                            ForEach(byFlavour[flavour.id] ?? [], id: \.1.id) { item in
-                                let edition = item.1
-                                Button {
-                                    ctx.select(edition.build)
-                                    dismiss()
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(edition.label).foregroundStyle(.primary)
-                                            Text(edition.detail).font(.footnote).foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                        if edition.id == ctx.build.id {
-                                            Image(systemName: "checkmark").foregroundStyle(ConfigureColour.lift(tint, 0.45))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    let found = query.isEmpty ? all : all.filter {
-                        $0.name.localizedCaseInsensitiveContains(query) || $0.summary.localizedCaseInsensitiveContains(query)
-                            || $0.features.contains { $0.localizedCaseInsensitiveContains(query) }
-                    }
-                    ForEach(found) { tweak in
-                        let count = editions.filter { $0.2.shown.contains { $0.id == tweak.id } }.count
-                        Button { withAnimation(Theme.smooth) { picked = tweak } } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(tweak.name).foregroundStyle(.primary)
-                                    if !tweak.summary.isEmpty {
-                                        Text(tweak.summary).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                }
-                                Spacer()
-                                Text(count == 1 ? "1 build" : "\(count) builds").font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle(picked == nil ? "Find by tweak" : "Builds with \(picked!.name)")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Downloads, PiP, no ads…")
-            .toolbar {
-                if picked != nil {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { withAnimation(Theme.smooth) { picked = nil } } label: { Image(systemName: "chevron.left") }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-            }
-        }
-    }
-}
-
 // MARK: - Small pieces
-
-/// The uploader's note, four lines with a More.
-private struct ConfigureClamp: View {
-    let text: String
-    let link: Color
-    @State private var open = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(text).font(.body).foregroundStyle(.primary.opacity(0.85)).lineLimit(open ? nil : 4)
-            if !open, text.count > 160 {
-                Button("More") { withAnimation(Theme.smooth) { open = true } }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(link)
-            }
-        }
-    }
-}
 
 enum ConfigureColour {
     /// Towards white by `amount` (0...1).
@@ -720,3 +687,4 @@ enum ConfigureColour {
         return Color(red: r + (r2 - r) * amount, green: g + (g2 - g) * amount, blue: b + (b2 - b) * amount)
     }
 }
+

@@ -128,9 +128,20 @@ private struct StackHero: View {
     @State private var look: CGFloat = 0
     @State private var burrow = false
     @State private var pop = 0
+    /// Holds the squish for a beat on a tap, so a quick tap still shows the whole press (inside a scroll view
+    /// the button's own pressed state can come and go before a frame draws it).
+    @State private var held = false
+    @State private var holdTask: Task<Void, Never>?
 
     /// Taps in a row less than 1.5 s apart; a pause or the egg itself starts the count again.
     private func tap() {
+        holdTask?.cancel()
+        held = true
+        holdTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(110))
+            guard !Task.isCancelled else { return }
+            held = false
+        }
         let now = Date()
         if now.timeIntervalSince(lastTap) > 1.5 { taps = 0 }
         lastTap = now
@@ -177,11 +188,11 @@ private struct StackHero: View {
             Button(action: tap) {
                 EmptyView()
             }
-            .buttonStyle(StackPressStyle(url: url, data: data, tint: tint, layers: layers))
+            .buttonStyle(StackPressStyle(url: url, data: data, tint: tint, layers: layers, held: held))
         }
         .frame(width: 260, height: 176)
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: pop)
-        .onDisappear { eggTask?.cancel() }
+        .onDisappear { eggTask?.cancel(); holdTask?.cancel() }
         #if DEBUG
         .task {
             guard UserDefaults.standard.bool(forKey: "FSGroundhog") else { return }
@@ -200,9 +211,10 @@ private struct StackPressStyle: ButtonStyle {
     let data: Data?
     let tint: Color
     let layers: Int
+    var held = false
 
     func makeBody(configuration: Configuration) -> some View {
-        IconStack(url: url, data: data, tint: tint, layers: layers, pressed: configuration.isPressed)
+        IconStack(url: url, data: data, tint: tint, layers: layers, pressed: configuration.isPressed || held)
             .contentShape(Rectangle())
             .sensoryFeedback(trigger: configuration.isPressed) { _, down in
                 down ? .impact(weight: .light, intensity: 0.7) : .impact(flexibility: .soft, intensity: 0.5)

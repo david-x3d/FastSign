@@ -97,14 +97,14 @@ struct ConfigurePage: View {
                             .foregroundStyle(.primary)
                         Text(shown.count == 1 ? (shown[0].features.first ?? shown[0].name) : Self.names(shown))
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.primary.opacity(0.6))
                             .lineLimit(1)
                             .modifier(FoldReveal(shown: !tweaksOpen))
                     }
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.down")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Color.primary.opacity(0.55))
                         .rotationEffect(.degrees(tweaksOpen ? 180 : 0))
                 }
                 .padding(.vertical, 8)
@@ -129,14 +129,14 @@ struct ConfigurePage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tweak.name).font(.system(size: 16, weight: .medium)).foregroundStyle(.primary)
                 if let hint = tweak.features.first ?? (tweak.summary.isEmpty ? nil : tweak.summary) {
-                    Text(hint).font(.footnote).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    Text(hint).font(.footnote).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.3))
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
         }
         .padding(.vertical, 10)
-        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5) }
+        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
         .contentShape(Rectangle())
     }
 
@@ -171,8 +171,8 @@ struct ConfigurePage: View {
         .padding(.top, 22)
         .padding(.bottom, 4)
         .background {
-            LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.92), location: 0.32),
-                                   .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.32),
+                                   .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         }
@@ -188,6 +188,7 @@ struct ConfigurePrint: View {
     let choices: ConfigureChoices
     let tint: Color
     var open: () -> Void = {}
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -196,18 +197,18 @@ struct ConfigurePrint: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
                 .padding(.bottom, 15)
-            Rectangle().fill(.white.opacity(0.13)).frame(height: 0.5).padding(.horizontal, 18)
+            Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 0.5).padding(.horizontal, 18)
             facts
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
         }
         .background {
             ZStack {
-                Color(red: 0.075, green: 0.075, blue: 0.085)
-                LinearGradient(colors: [tint.opacity(0.26), tint.opacity(0.04)], startPoint: .topTrailing, endPoint: .bottomLeading)
+                light ? Color.white : Color(red: 0.075, green: 0.075, blue: 0.085)
+                LinearGradient(colors: [tint.opacity(light ? 0.16 : 0.26), tint.opacity(light ? 0.02 : 0.04)], startPoint: .topTrailing, endPoint: .bottomLeading)
                 LinearGradient(colors: [.white.opacity(0.05), .clear], startPoint: .leading, endPoint: .trailing)
                 Color.clear.overlay(alignment: .topTrailing) {
-                    ConfigureEtch(colour: ConfigureColour.lift(tint, 0.45))
+                    ConfigureEtch(colour: light ? ConfigureColour.deep(tint, 0.1).opacity(0.6) : ConfigureColour.lift(tint, 0.45))
                         .frame(width: 139, height: 129)
                         .offset(x: 26, y: -20)
                 }
@@ -215,10 +216,14 @@ struct ConfigurePrint: View {
             .clipShape(shape)
         }
         .overlay {
-            shape.stroke(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+            shape.stroke(LinearGradient(colors: [Color.primary.opacity(light ? 0.1 : 0.16), Color.primary.opacity(light ? 0.05 : 0.04)],
+                                        startPoint: .top, endPoint: .bottom),
                          lineWidth: 0.75)
         }
+        .shadow(color: .black.opacity(light ? 0.06 : 0), radius: 10, y: 3)
     }
+
+    private var light: Bool { scheme == .light }
 
     // MARK: Which build
 
@@ -238,7 +243,7 @@ struct ConfigurePrint: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Build")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.primary.opacity(0.7))
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(flavour?.name ?? ctx.title(of: ctx.build))
                     .font(.system(size: 25, weight: .semibold))
@@ -247,7 +252,7 @@ struct ConfigurePrint: View {
                 if let version = flavour?.version ?? ownVersion {
                     Text(version)
                         .font(.custom(Mono.regular, size: 18, relativeTo: .title3))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Color.primary.opacity(0.85))
                         .lineLimit(1)
                 }
                 if flavour?.isPick == true {
@@ -259,18 +264,18 @@ struct ConfigurePrint: View {
                 if chevron {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(ConfigureColour.lift(tint, 0.45))
+                        .foregroundStyle(light ? ConfigureColour.deep(tint, 0.25) : ConfigureColour.lift(tint, 0.45))
                 }
                 Spacer(minLength: 0)
             }
             if choices.showsEditions, let extra = extraLine {
                 Text(extra)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.primary.opacity(0.6))
                     .lineLimit(1)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -302,8 +307,8 @@ struct ConfigurePrint: View {
         return HStack(alignment: .top, spacing: 8) {
             ForEach(Array(cells.enumerated()), id: \.offset) { i, cell in
                 VStack(alignment: i == 0 ? .leading : i == 1 ? .center : .trailing, spacing: 2) {
-                    Text(cell.0).font(.footnote).foregroundStyle(.white.opacity(0.6))
-                    Text(cell.1).font(.system(size: 15.5, weight: .medium)).foregroundStyle(.white.opacity(0.95)).lineLimit(1)
+                    Text(cell.0).font(.footnote).foregroundStyle(Color.primary.opacity(0.6))
+                    Text(cell.1).font(.system(size: 15.5, weight: .medium)).foregroundStyle(Color.primary.opacity(0.95)).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: i == 0 ? .leading : i == 1 ? .center : .trailing)
             }
@@ -442,6 +447,7 @@ struct ConfigureGetButton: View {
     let build: CatalogueBuild
     var blocked: Bool
     let tint: Color
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let state = model.getState(bundleID: build.bundleID, version: build.version)
@@ -475,19 +481,24 @@ struct ConfigureGetButton: View {
     private func face(_ title: String, symbol: String?, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if let symbol { Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Color(red: 0.77, green: 0.96, blue: 0.26)) }
+                if let symbol { Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Theme.limeText) }
                 Text(title).font(.headline)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(scheme == .light ? Color.primary : .white)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .background {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(white: 0.215), Color(white: 0.19)], startPoint: .top, endPoint: .bottom))
+                    .fill(scheme == .light
+                          ? LinearGradient(colors: [.white, .white], startPoint: .top, endPoint: .bottom)
+                          : LinearGradient(colors: [Color(white: 0.215), Color(white: 0.19)], startPoint: .top, endPoint: .bottom))
+                    .shadow(color: .black.opacity(scheme == .light ? 0.08 : 0), radius: 8, y: 2)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+                    .stroke(scheme == .light
+                            ? LinearGradient(colors: [.black.opacity(0.08), .black.opacity(0.05)], startPoint: .top, endPoint: .bottom)
+                            : LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
             }
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
@@ -527,14 +538,15 @@ private struct ConfigureProgress: View {
     var progress: Double
     var label: String
     let tint: Color
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geo in
             let filled = max(54, geo.size.width * progress)
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.16))
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.27)).frame(width: filled)
-                content.foregroundStyle(.white)
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: scheme == .light ? 0.9 : 0.16))
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: scheme == .light ? 0.8 : 0.27)).frame(width: filled)
+                content.foregroundStyle(scheme == .light ? Color.primary : .white)
             }
             .animation(.linear(duration: 0.25), value: progress)
         }

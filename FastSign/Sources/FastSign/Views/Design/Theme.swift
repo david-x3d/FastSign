@@ -95,7 +95,7 @@ enum Theme {
     static let snappy = Animation.snappy(duration: 0.35, extraBounce: 0.15)
     static let morph = Animation.bouncy(duration: 0.35)
 
-    private static func adaptive(dark: UIColor, light: UIColor) -> Color {
+    static func adaptive(dark: UIColor, light: UIColor) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
     }
 }

@@ -9,7 +9,13 @@ struct AppPageView: View {
 
     @State private var selectedID: String?
     @State private var checks: [PreflightCheck] = []
-    @State private var checkedKey: String?
+    // Feed refreshes can change compatibility without changing a build's identifier.
+    private struct CheckInputs: Equatable {
+        let build: CatalogueBuild
+        let localInspection: AppInspection?
+        let certificate: Certificate?
+    }
+    @State private var checkedKey: CheckInputs?
     /// Customise: the page itself becomes the editor while this is set.
     @State private var draft: CustomiseDraft?
     @State private var moreOpen = false
@@ -182,18 +188,21 @@ struct AppPageView: View {
 
     /// Configure, the page in both debug and release builds.
     private func configure(group: AppGroup, build: CatalogueBuild) -> some View {
-        let key = "\(build.id)|\(model.activeCertificate?.id ?? "-")"
+        let key = CheckInputs(build: build, localInspection: imported?.inspection, certificate: model.activeCertificate)
         let current = checkedKey == key
+        // Library changes are synchronous and do not require another network check.
+        let latest = current ? model.withLibraryChecks(checks, bundleID: build.bundleID) : []
+        let attention = latest.filter { $0.level == .warning || $0.level == .blocker }
         return PaletteReader(url: group.iconURL ?? build.iconURL, data: iconPNG) { palette in
             let ctx = AppPageContext(
                 group: group, build: build, builds: group.allDistinctBuilds(), iconURL: group.iconURL ?? build.iconURL,
                 iconPNG: iconPNG, palette: palette, about: description(group: group, build: build),
-                facts: facts(build, group: group), attention: current ? attention : [], checked: current,
-                blocked: current && checks.worst == .blocker, imported: imported != nil,
+                facts: facts(build, group: group), attention: attention, checked: current,
+                blocked: !current || latest.worst == .blocker, imported: imported != nil,
                 select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
             ConfigurePage(ctx: ctx)
         }
-        .task(id: key) { await runChecks(build: build, key: key) }
+        .task(id: key) { await runChecks(key) }
     }
 
     /// Customise takes over the page in one centred column, on iPad too.
@@ -217,16 +226,16 @@ struct AppPageView: View {
         }
     }
 
-    private func runChecks(build: CatalogueBuild, key: String) async {
+    private func runChecks(_ key: CheckInputs) async {
+        let build = key.build
         // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads. An
         // imported app has the real inspection already.
-        let inspection = imported?.inspection ?? build.inspection
-        var result = model.withLibraryChecks(await model.engine.preflight(inspection, sizeBytes: build.size,
-                                                  minimumOS: build.minOS, bundleID: build.bundleID),
-                                             bundleID: build.bundleID)
+        let inspection = key.localInspection ?? build.inspection
+        var result = await model.engine.preflight(inspection, sizeBytes: build.size,
+                                                  minimumOS: build.minOS, bundleID: build.bundleID)
         // Without a certificate the engine stops before the app's own checks, but an encrypted file is worth
         // saying now: adding a certificate won't make it installable.
-        if let inspection, imported != nil, inspection.blockedByEncryption,
+        if let inspection = key.localInspection, inspection.blockedByEncryption,
            !result.contains(where: { $0.id == "app.encrypted" }) {
             result.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
                                          level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
@@ -275,13 +284,6 @@ struct AppPageView: View {
     /// An imported file has no build line, whatever a source carrying the same bundle ID calls its builds.
     private func variant(of build: CatalogueBuild) -> String? {
         imported == nil ? model.catalogue.variant(of: build) : nil
-    }
-
-    // MARK: Pre-flight
-
-    /// Checks that need the user: warnings and blockers only. Everything fine collapses to one line.
-    private var attention: [PreflightCheck] {
-        checks.filter { $0.level == .warning || $0.level == .blocker }
     }
 
     private var heroSkeleton: some View {

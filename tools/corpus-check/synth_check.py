@@ -77,6 +77,8 @@ def assess(name, rc, msg, out, work, rep, synth):
                 notes.append("%s %s" % (rel, e))
         notes.append("Plugin.bundle CodeResources=%s" % os.path.exists(os.path.join(app, "Plugin.bundle/_CodeSignature/CodeResources")))
         return "; ".join(notes)
+    if name == "bundle_phantom_exe":
+        return "Ghost CodeResources=%s" % os.path.exists(os.path.join(app, "Ghost.bundle/_CodeSignature/CodeResources"))
     if name == "framework_no_plist":
         return "Bar CodeResources=%s; Baz CodeResources=%s" % (
             os.path.exists(os.path.join(app, "Frameworks/Bar.framework/_CodeSignature/CodeResources")),
@@ -176,6 +178,8 @@ EXPECT = {
     "base": ("signs and verifies", _ok),
     "macho_in_resources": ("signs; loose helper gets no entitlements; executable .bundle sealed",
                            lambda r: _ok(r) and "Resources/tool signed id=tool ents=0" in r["finding"] and "Plugin.bundle CodeResources=True" in r["finding"]),
+    "bundle_phantom_exe": ("signs; the bundle is sealed by the app, not signed on its own",
+                           lambda r: _ok(r) and r["finding"] == "Ghost CodeResources=False"),
     "framework_no_plist": ("refused, naming the framework and the missing Info.plist", lambda r: _refused(r, "Bar.framework", "Info.plist")),
     "versioned_framework": ("refused, naming the framework: no Info.plist at its root", lambda r: _refused(r, "V.framework", "Info.plist")),
     "symlinks": ("symlinks stay symlinks and are sealed", lambda r: _ok(r) and r["finding"].count("-> symlink") == 3),

@@ -114,7 +114,10 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 				if (!bBundle && ZFile::IsPathSuffix(strPath, ".bundle")) {
 					jvalue jvPlist;
 					jvPlist.read_plist_from_file("%s/Info.plist", strPath.c_str());
-					bBundle = !jvPlist["CFBundleExecutable"].as_string().empty();
+					// FASTSIGN (B42): tweak resource bundles often name an executable that was never built
+					// (YTLite.bundle). Without the file it is plain resources, sealed by the bundle around it.
+					string strExe = jvPlist["CFBundleExecutable"].as_string();
+					bBundle = !strExe.empty() && ZFile::IsFileExistsV("%s/%s", strPath.c_str(), strExe.c_str());
 				}
 				if (bBundle) {
 					allBundles.push_back(strPath);

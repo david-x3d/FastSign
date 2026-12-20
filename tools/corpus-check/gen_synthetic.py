@@ -219,6 +219,14 @@ def c_res(p):
     write(p, f)
 
 
+@case("bundle_phantom_exe", "a tweak resource .bundle whose Info.plist names an executable that isn't there (YTLite.bundle) is sealed as resources")
+def c_phantom(p):
+    f = base_files()
+    f[APP + "Ghost.bundle/Info.plist"] = plistlib.dumps(info(BID + ".ghost", "Ghost", CFBundlePackageType="BNDL"))
+    f[APP + "Ghost.bundle/strings.txt"] = b"hello"
+    write(p, f)
+
+
 @case("framework_no_plist", "a .framework without Info.plist, and one whose Info.plist lacks CFBundleIdentifier (zsign drops both from the bundle list)")
 def c_fw(p):
     f = base_files()

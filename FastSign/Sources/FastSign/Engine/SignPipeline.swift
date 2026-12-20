@@ -294,7 +294,8 @@ enum SignPipeline {
     }
 
     /// A folder zsign signs as a bundle: .app, .appex and .xpc always; .framework, .xctest and .bundle when their
-    /// Info.plist names an executable (a resource-only framework is sealed by its parent). App first.
+    /// Info.plist names an executable (a resource-only framework is sealed by its parent). A .bundle also needs that
+    /// file to exist: tweak resource bundles name executables that were never built. App first.
     private struct CodeBundle {
         var dir: URL
         var rel: String              // "/" = the app, else relative to it
@@ -313,7 +314,8 @@ enum SignPipeline {
             let ext = (rel as NSString).pathExtension
             guard ["app", "appex", "xpc", "framework", "xctest", "bundle"].contains(ext) else { continue }
             let dir = root.appendingPathComponent(rel, isDirectory: true)
-            let exe = executable(dir)
+            var exe = executable(dir)
+            if ext == "bundle", let name = exe, !FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) { exe = nil }
             guard exe != nil || ["app", "appex", "xpc"].contains(ext) else { continue }
             bundles.append(CodeBundle(dir: dir, rel: rel, exe: exe))
         }

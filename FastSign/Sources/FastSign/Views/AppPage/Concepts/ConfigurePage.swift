@@ -569,6 +569,8 @@ struct ConfigureChoices {
         let build: CatalogueBuild
         var label: String
         let detail: String
+        /// Cleaned name and tweak version, kept for catalogue version ordering.
+        let nameLabel: NameCleaner.Label?
         var id: String { build.id }
     }
     struct Flavour: Identifiable {
@@ -580,10 +582,28 @@ struct ConfigureChoices {
         let detail: String
         /// FastSign's hand-picked build for this app lives in this flavour.
         var isPick: Bool = false
-        /// The hand-picked edition when there is one, else the newest this iPhone can run.
-        var best: Edition { editions.first { $0.build.pickNote != nil } ?? preferred }
-        /// The newest edition this iPhone can run, else the newest.
-        var preferred: Edition { editions.first { AppGroup.runsHere($0.build) } ?? editions[0] }
+        /// The hand-picked edition when it runs here, else the newest runnable edition by catalogue version order.
+        var best: Edition {
+            let runnable = editions.filter { AppGroup.runsHere($0.build) }
+            if let pick = newest(runnable.filter { $0.build.pickNote != nil }) { return pick }
+            if let newestRunnable = newest(runnable) { return newestRunnable }
+            if let pick = newest(editions.filter { $0.build.pickNote != nil }) { return pick }
+            return newest(editions) ?? editions[0]
+        }
+        /// The newest edition this iPhone can run, else the newest by catalogue version order.
+        var preferred: Edition { newest(editions.filter { AppGroup.runsHere($0.build) }) ?? newest(editions) ?? editions[0] }
+
+        private func newest(_ list: [Edition]) -> Edition? {
+            var result: Edition?
+            for edition in list {
+                if let best = result {
+                    if AppGroup.fresher(edition.build, edition.nameLabel, than: best.build, best.nameLabel) { result = edition }
+                } else {
+                    result = edition
+                }
+            }
+            return result
+        }
     }
 
     var flavours: [Flavour] = []
@@ -596,14 +616,15 @@ struct ConfigureChoices {
     var showsCard: Bool { flavours.count > 1 || showsEditions }
     var editionTitle: String { plainOnly ? "Version" : "Edition" }
 
-    init(ctx: AppPageContext) {
+    init(ctx: AppPageContext, now: Date = .now) {
         let group = ctx.group
         var seen = Set<String>()
         var lines: [String: [CatalogueBuild]] = [:]
         var order: [String] = []
         var names: [String: NameCleaner.Label?] = [:]
         for build in group.builds {
-            guard seen.insert("\(build.rawName)|\(build.version)|\(build.sourceName)".lowercased()).inserted else { continue }
+            // Build IDs are the identity: uploader labels can repeat across distinct downloads.
+            guard seen.insert(build.id).inserted else { continue }
             let label = NameCleaner.label(rawName: build.rawName, groupName: group.name, source: build.sourceName)
             let line = label?.name.lowercased() ?? ""
             if lines[line] == nil { order.append(line); names[line] = label }
@@ -611,7 +632,6 @@ struct ConfigureChoices {
             if !anyTweaks, !BuildTweaks(build).isEmpty { anyTweaks = true }
         }
         plainOnly = order == [""]
-        let currentKey = "\(ctx.build.rawName)|\(ctx.build.version)|\(ctx.build.sourceName)".lowercased()
 
         for line in order {
             let builds = lines[line] ?? []
@@ -624,32 +644,121 @@ struct ConfigureChoices {
                 var parts = Self.marks(build.rawName)
                 if sharedVersion == nil, let version = own?.version { parts.insert(version, at: 0) }
                 if plainOnly { parts.insert(build.version, at: 0) }
-                let detail = [group.name + " " + build.version, build.ageAndSource].joined(separator: " · ")
-                return Edition(build: build, label: parts.isEmpty ? "Standard" : parts.joined(separator: " · "), detail: detail)
+                let detail = [group.name + " " + build.version, Self.source(build), Self.age(build.date, now: now)]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                return Edition(build: build, label: parts.isEmpty ? "Standard" : parts.joined(separator: " · "),
+                               detail: detail, nameLabel: own)
             }
-            // Same name twice: the app version, then the source, tell them apart; true repeats keep the newest.
-            for extra in [{ (b: CatalogueBuild) in b.version }, { (b: CatalogueBuild) in Self.source(b) }] {
+            // Same name twice: app version, source, iOS, date and build number tell them apart.
+            // Distinct build IDs are never dropped, only given a unique label.
+            let extras: [(CatalogueBuild) -> String] = [
+                { $0.version },
+                { Self.source($0) },
+                { $0.minOS.map { "iOS \($0)+" } ?? "" },
+                { $0.date },
+                { $0.facts?.build ?? "" },
+            ]
+            for extra in extras {
                 let counts = Dictionary(grouping: editions, by: \.label).mapValues(\.count)
                 for i in editions.indices where (counts[editions[i].label] ?? 0) > 1 {
                     let add = extra(editions[i].build)
-                    if !editions[i].label.contains(add) { editions[i].label += " · " + add }
+                    if !add.isEmpty, !editions[i].label.contains(add) { editions[i].label += " · " + add }
                 }
             }
-            var labels = Set<String>()
-            editions = editions.filter { edition in
-                labels.insert(edition.label).inserted || edition.build.id == ctx.build.id
+            var usedLabels = Set<String>()
+            for i in editions.indices {
+                var value = editions[i].label
+                if usedLabels.contains(value) {
+                    let build = editions[i].build
+                    let candidates = [build.minOS.map { "iOS \($0)+" }, build.date, build.facts?.build,
+                                      build.version, Self.source(build)].compactMap { $0 }.filter { !$0.isEmpty }
+                    for add in candidates where !value.contains(add) {
+                        let next = value + " · " + add
+                        if !usedLabels.contains(next) { value = next; break }
+                    }
+                    let base = value
+                    var n = 2
+                    while usedLabels.contains(value) { value = "\(base) · \(n)"; n += 1 }
+                }
+                editions[i].label = value
+                usedLabels.insert(value)
             }
             let name = label?.name ?? group.name
             let count = editions.count == 1 ? "1 edition" : "\(editions.count) editions"
-            let detail = [count, Fmt.age(editions[0].build.date)].compactMap { $0 }.joined(separator: " · ")
+            let detail = [count, editions.first.flatMap { Self.age($0.build.date, now: now) }]
+                .compactMap { $0 }.joined(separator: " · ")
             var flavour = Flavour(id: line, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
             flavour.isPick = builds.contains { $0.pickNote != nil }
             flavours.append(flavour)
-            if let edition = editions.first(where: { $0.build.id == ctx.build.id })
-                ?? editions.first(where: { "\($0.build.rawName)|\($0.build.version)|\($0.build.sourceName)".lowercased() == currentKey }) {
+            if let edition = editions.first(where: { $0.build.id == ctx.build.id }) {
                 currentFlavour = flavour
                 currentEdition = edition
             }
+        }
+    }
+
+    /// The edition the picker shows and picks for a card: the selected edition on the current flavour, else its recommended default.
+    func displayedEdition(for flavour: Flavour) -> Edition {
+        if flavour.id == currentFlavour?.id, let currentEdition { return currentEdition }
+        return flavour.best
+    }
+
+    /// FastSign's pick first, then the freshest few (anything from the last week, four to six of them, and the
+    /// current one always); the rest wait behind "Show older builds".
+    func split(now: Date = .now, calendar: Calendar = .current) -> (recent: [Flavour], older: [Flavour]) {
+        let pick = flavours.filter(\.isPick)
+        let rest = flavours.filter { !$0.isPick }
+        let cutoff = calendar.date(byAdding: .day, value: -7, to: now).map { date -> String in
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.dateFormat = "yyyy-MM-dd"
+            formatter.locale = Locale(identifier: "en_GB_POSIX")
+            return formatter.string(from: date)
+        } ?? ""
+        let fresh = rest.filter { ($0.editions.first?.build.date ?? "") >= cutoff }.count
+        let keep = min(max(fresh, 4), 6)
+        var recent = pick + rest.prefix(keep)
+        var older = Array(rest.dropFirst(keep))
+        if let current = currentFlavour?.id, older.contains(where: { $0.id == current }) {
+            if older.count == 2 {
+                // Folding the remaining hidden entry must not move the current one past it.
+                recent += older
+                older = []
+            } else if let i = older.firstIndex(where: { $0.id == current }) {
+                recent.append(older.remove(at: i))
+                if older.count == 1 { recent += older; older = [] }
+            }
+        } else if older.count == 1 {
+            recent += older
+            older = []
+        }
+        return (recent, older)
+    }
+
+    /// Age for a build day ("2026-12-16"), rejecting impossible and future feed dates.
+    static func age(_ day: String, now: Date = .now) -> String? {
+        let prefix = String(day.prefix(10))
+        let parts = prefix.split(separator: "-", omittingEmptySubsequences: false).compactMap { Int($0) }
+        guard parts.count == 3, parts[0] > 0, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        guard let then = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return nil }
+        let check = calendar.dateComponents([.year, .month, .day], from: then)
+        guard check.year == parts[0], check.month == parts[1], check.day == parts[2] else { return nil }
+        let today = calendar.startOfDay(for: now)
+        guard then <= today else { return nil }
+        let days = calendar.dateComponents([.day], from: then, to: today).day ?? 0
+        switch days {
+        case 0: return "today"
+        case 1: return "yesterday"
+        case 2..<7: return "\(days) days ago"
+        default:
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_GB")
+            format.timeZone = calendar.timeZone
+            format.dateFormat = calendar.component(.year, from: then) == calendar.component(.year, from: today) ? "d MMM" : "MMM yyyy"
+            return format.string(from: then)
         }
     }
 

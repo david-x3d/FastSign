@@ -1,0 +1,35 @@
+#!/bin/sh
+# Configure picker tests on Linux (the iOS toolkit).
+# Compiles the real ConfigureChoices block from ConfigurePage.swift with Catalogue.swift and model shims.
+set -e
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+pkg="$repo/.ios-cache/picker-linux-package"
+rm -rf "$pkg"
+mkdir -p "$pkg/Sources/pickercheck"
+cp "$repo/tools/picker-linux/Package.swift" "$pkg/Package.swift"
+cp "$repo/tools/picker-linux/Sources/pickercheck/Shims.swift" "$pkg/Sources/pickercheck/Shims.swift"
+cp "$repo/tools/picker-linux/Sources/pickercheck/main.swift" "$pkg/Sources/pickercheck/main.swift"
+cp "$repo/FastSign/Sources/FastSign/Model/Catalogue.swift" "$pkg/Sources/pickercheck/Catalogue.swift"
+python3 - "$repo/FastSign/Sources/FastSign/Views/AppPage/Concepts/ConfigurePage.swift" \
+              "$pkg/Sources/pickercheck/ConfigureChoices.swift" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+start = source.index("struct ConfigureChoices {")
+i = start
+depth = 0
+while i < len(source):
+    c = source[i]
+    if c == "{":
+        depth += 1
+    elif c == "}":
+        depth -= 1
+        if depth == 0:
+            end = i + 1
+            break
+    i += 1
+else:
+    raise SystemExit("ConfigureChoices block not closed")
+Path(sys.argv[2]).write_text("import Foundation\n\n" + source[start:end] + "\n")
+PY
+exec "$repo/bin/ios" "cd /work/.ios-cache/picker-linux-package && TZ=UTC swift run -c release --scratch-path /work/.ios-cache/picker-linux pickercheck"

@@ -27,13 +27,15 @@ struct ConfigurePicker: View {
                     .padding(.top, 20)
                     .padding(.bottom, 14)
                     let current = choices.currentFlavour?.id
-                    let lists = split()
+                    let lists = choices.split()
                     let shown = older ? lists.recent + lists.older : lists.recent
                     VStack(spacing: -ConfigurePickerCard.tuck) {
                         ForEach(Array(shown.enumerated()), id: \.element.id) { i, flavour in
-                            ConfigurePickerCard(ctx: ctx, flavour: flavour, tint: tint, selected: flavour.id == current,
+                            let edition = choices.displayedEdition(for: flavour)
+                            ConfigurePickerCard(ctx: ctx, flavour: flavour, edition: edition, tint: tint,
+                                                selected: flavour.id == current,
                                                 last: i == shown.count - 1,
-                                                pick: { pick(flavour.best.build) },
+                                                pick: { pick(edition.build) },
                                                 versions: { path.append(flavour.id) })
                                 .zIndex(Double(i))
                                 .id(flavour.id)
@@ -63,7 +65,7 @@ struct ConfigurePicker: View {
             }
             .scrollIndicators(.never)
             .onAppear {
-                let shown = split().recent
+                let shown = choices.split().recent
                 if let i = shown.firstIndex(where: { $0.id == choices.currentFlavour?.id }), i > 4 {
                     proxy.scrollTo(shown[i].id, anchor: .center)
                 }
@@ -91,25 +93,6 @@ struct ConfigurePicker: View {
         .presentationBackground { ConfigureSheetBackground(tint: tint) }
     }
 
-    /// FastSign's pick first, then the freshest few (anything from the last week, four to six of them, and the
-    /// current one always); the rest wait behind "Show older builds".
-    private func split() -> (recent: [ConfigureChoices.Flavour], older: [ConfigureChoices.Flavour]) {
-        let pick = choices.flavours.filter(\.isPick)
-        let rest = choices.flavours.filter { !$0.isPick }
-        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: .now).map {
-            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_GB_POSIX"); return f.string(from: $0)
-        } ?? ""
-        let fresh = rest.filter { $0.editions[0].build.date >= cutoff }.count
-        let keep = min(max(fresh, 4), 6)
-        var recent = pick + rest.prefix(keep)
-        var older = Array(rest.dropFirst(keep))
-        if let current = choices.currentFlavour?.id, let i = older.firstIndex(where: { $0.id == current }) {
-            recent.append(older.remove(at: i))
-        }
-        if older.count == 1 { recent += older; older = [] }
-        return (recent, older)
-    }
-
     private var closeButton: some View {
         Button { leaving(); dismiss() } label: {
             Image(systemName: "xmark")
@@ -134,6 +117,7 @@ private struct ConfigurePickerCard: View {
     static let tuck: CGFloat = 11
     let ctx: AppPageContext
     let flavour: ConfigureChoices.Flavour
+    let edition: ConfigureChoices.Edition
     let tint: Color
     let selected: Bool
     let last: Bool
@@ -145,8 +129,8 @@ private struct ConfigurePickerCard: View {
 
     var body: some View {
         let light = card.isLight
-        let build = flavour.best.build
-        let runs = flavour.editions.contains { AppGroup.runsHere($0.build) }
+        let build = edition.build
+        let runs = AppGroup.runsHere(build)
         let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: last ? 18 : 0,
                                            bottomTrailingRadius: last ? 18 : 0, topTrailingRadius: 18, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
@@ -156,7 +140,7 @@ private struct ConfigurePickerCard: View {
                         Text(flavour.name)
                             .font(.system(size: 17, weight: .semibold))
                             .lineLimit(1)
-                        if let version = flavour.version {
+                        if let version = flavour.version ?? edition.nameLabel?.version {
                             Text(version)
                                 .font(.custom(Mono.regular, size: 14, relativeTo: .body))
                                 .foregroundStyle(Color.primary.opacity(0.8))
@@ -247,7 +231,7 @@ private struct ConfigurePickerCard: View {
         let n = BuildTweaks(build).shown.count
         let what = n == 0 ? "\(ctx.group.name) \(build.version)" : n == 1 ? "1 tweak" : "\(n) tweaks"
         let source = ConfigureChoices.source(build)
-        return [what, source.isEmpty ? nil : source, Fmt.age(build.date)].compactMap { $0 }.joined(separator: " · ")
+        return [what, source.isEmpty ? nil : source, ConfigureChoices.age(build.date)].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func footer(_ build: CatalogueBuild) -> Text {
@@ -294,7 +278,9 @@ private struct ConfigureVersions: View {
                 .padding(.top, 22)
                 .padding(.bottom, 18)
 
-                ConfigurePickerCard(ctx: ctx, flavour: flavour, tint: tint, selected: false, last: true, pick: {}, versions: {})
+                ConfigurePickerCard(ctx: ctx, flavour: flavour,
+                                    edition: flavour.editions.first { $0.build.id == ctx.build.id } ?? flavour.best,
+                                    tint: tint, selected: false, last: true, pick: {}, versions: {})
                     .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
@@ -318,6 +304,11 @@ private struct ConfigureVersions: View {
         let on = b.id == ctx.build.id
         let runs = AppGroup.runsHere(b)
         let extra = Self.marks(b.rawName)
+        var details: [String?] = []
+        if edition.label != "Standard", edition.label != b.version { details.append(edition.label) }
+        details += [ConfigureChoices.source(b), b.size.flatMap { $0 > 0 ? Fmt.size($0) : nil },
+                    ConfigureChoices.age(b.date)]
+        details += extra
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -330,8 +321,7 @@ private struct ConfigureVersions: View {
                             .foregroundStyle(runs ? Color.primary.opacity(0.85) : Theme.caution)
                     }
                 }
-                Text(([ConfigureChoices.source(b), b.size.flatMap { $0 > 0 ? Fmt.size($0) : nil }, Fmt.age(b.date)] + extra)
-                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(details.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.footnote)
                     .foregroundStyle(Color.primary.opacity(0.55))
                     .lineLimit(1)

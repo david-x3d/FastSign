@@ -544,103 +544,23 @@ struct BuildCompareGrid: View {
     }
 }
 
-// MARK: - Tweak detail (every variant)
+// MARK: - Tweak detail
 
 extension TweakInfo {
     /// A tweak with no summary, features or link has nothing for the detail sheet to show.
     var hasDetail: Bool { !summary.isEmpty || !features.isEmpty || !link.isEmpty }
 }
 
-/// DEBUG `-FSTweakSheet 0|1|2|3`: 0 today's sheet, 1 fitted sheet, 2 tinted page, 3 inline in the fold.
-enum TweakDetailStyle: Int {
-    case current = 0, fitted, tinted, inline
-
-    static var chosen: TweakDetailStyle {
-        #if DEBUG
-        if let raw = UserDefaults.standard.string(forKey: "FSTweakSheet"),
-           let value = Int(raw), let style = TweakDetailStyle(rawValue: value) { return style }
-        #endif
-        return .current
-    }
-}
-
+/// A sheet whose height fits its content, scrolling only once the content passes most of the screen.
 struct TweakDetailSheet: View {
-    let tweak: TweakInfo
-    var tint: Color
-
-    var body: some View {
-        switch TweakDetailStyle.chosen {
-        case .fitted: FittedTweakDetail(tweak: tweak, tint: tint)
-        case .tinted: TintedTweakDetail(tweak: tweak, tint: tint)
-        case .current, .inline: CurrentTweakDetail(tweak: tweak, tint: tint)
-        }
-    }
-}
-
-/// Variant 0: the sheet as it was.
-private struct CurrentTweakDetail: View {
-    let tweak: TweakInfo
-    var tint: Color
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 14) {
-                    TweakGlyph(symbol: tweak.symbol, size: 56, tint: tint)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tweak.name).font(.title2.bold())
-                        if !tweak.author.isEmpty {
-                            Text("by \(tweak.author)").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if !tweak.summary.isEmpty {
-                    Text(tweak.summary).font(.body).padding(.top, 18)
-                }
-                if !tweak.features.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(tweak.features, id: \.self) { feature in
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
-                                Text(feature).font(.body)
-                            }
-                        }
-                    }
-                    .padding(.top, 18)
-                }
-                if let url = URL(string: tweak.link), !tweak.link.isEmpty {
-                    Link(destination: url) {
-                        HStack {
-                            Text("Project page").foregroundStyle(.primary)
-                            Spacer()
-                            Text(url.host() ?? "").foregroundStyle(.secondary)
-                            Image(systemName: "arrow.up.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 52)
-                        .cardBackground()
-                    }
-                    .padding(.top, 24)
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 30)
-            .padding(.bottom, 30)
-        }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.sheet)
-    }
-}
-
-/// Variant 1: a sheet whose height fits its content, scrolling only once the content passes most of the screen.
-private struct FittedTweakDetail: View {
     let tweak: TweakInfo
     var tint: Color
     @State private var contentHeight: CGFloat = 0
 
     private let margin: CGFloat = 24
     private let top: CGFloat = 30
-    private let bottom: CGFloat = 30
+    /// Smaller than the top: the sheet adds the home indicator inset below the content.
+    private let bottom: CGFloat = 12
     private let gap: CGFloat = 18
     private let rowHeight: CGFloat = 52
     private let maxHeightFraction: CGFloat = 0.85
@@ -679,7 +599,7 @@ private struct FittedTweakDetail: View {
                         }
                         .padding(.horizontal, 16)
                         .frame(height: rowHeight)
-                        .cardBackground()
+                        .cardBackground(Theme.sheetCard)
                     }
                     .padding(.top, gap)
                 }
@@ -691,120 +611,6 @@ private struct FittedTweakDetail: View {
         }
         .presentationDetents([tall ? .large : .height(contentHeight > 0 ? contentHeight : unmeasuredHeight)])
         .presentationBackground(Theme.sheet)
-    }
-}
-
-/// Variant 2: a full-height tinted page, the header glowing in the app's colour and the rest on the sheet.
-private struct TintedTweakDetail: View {
-    let tweak: TweakInfo
-    var tint: Color
-    @Environment(\.tintedCard) private var card
-
-    private let margin: CGFloat = 24
-    private let gap: CGFloat = 20
-    private let sectionGap: CGFloat = 10
-    private let rowHeight: CGFloat = 48
-
-    var body: some View {
-        let linkURL: URL? = tweak.link.isEmpty ? nil : URL(string: tweak.link)
-        ScrollView {
-            VStack(spacing: 0) {
-                VStack(spacing: 10) {
-                    TweakGlyph(symbol: tweak.symbol, size: 72, tint: tint)
-                    Text(tweak.name).font(.title2.bold()).multilineTextAlignment(.center)
-                    if !tweak.author.isEmpty {
-                        Text("by \(tweak.author)").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, margin)
-                .padding(.top, 24)
-                .padding(.bottom, 4)
-
-                VStack(alignment: .leading, spacing: gap) {
-                    if !tweak.summary.isEmpty {
-                        Text(tweak.summary).font(.body)
-                    }
-                    if !tweak.features.isEmpty {
-                        VStack(alignment: .leading, spacing: sectionGap) {
-                            sectionLabel("Features")
-                            FeatureRowsCard(features: tweak.features, tint: tint)
-                        }
-                    }
-                    if !tweak.author.isEmpty || linkURL != nil {
-                        VStack(alignment: .leading, spacing: sectionGap) {
-                            sectionLabel("Made by")
-                            VStack(spacing: 0) {
-                                if !tweak.author.isEmpty {
-                                    HStack {
-                                        Text("by \(tweak.author)").foregroundStyle(.primary)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .frame(minHeight: rowHeight)
-                                    if linkURL != nil {
-                                        Rectangle()
-                                            .fill(Color.primary.opacity(0.1))
-                                            .frame(height: 0.5)
-                                            .padding(.leading, 16)
-                                    }
-                                }
-                                if let linkURL {
-                                    Link(destination: linkURL) {
-                                        HStack(spacing: 8) {
-                                            Text("Project page").foregroundStyle(.primary)
-                                            Spacer(minLength: 8)
-                                            Text(linkURL.host() ?? "").foregroundStyle(.secondary).lineLimit(1)
-                                            Image(systemName: "arrow.up.forward")
-                                                .font(.system(size: 13, weight: .semibold))
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                        .padding(.horizontal, 16)
-                                        .frame(minHeight: rowHeight)
-                                        .contentShape(Rectangle())
-                                    }
-                                }
-                            }
-                            .cardBackground()
-                        }
-                    }
-                }
-                .padding(.horizontal, margin)
-                .padding(.top, gap)
-                .padding(.bottom, 30)
-            }
-        }
-        .background(alignment: .top) {
-            wash
-                .frame(height: 360)
-                .ignoresSafeArea(edges: .top)
-        }
-        .background(Theme.sheet)
-        .presentationDetents([.large])
-        .presentationBackground(Theme.sheet)
-    }
-
-    private func sectionLabel(_ title: String) -> some View {
-        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder private var wash: some View {
-        if card.isLight {
-            LinearGradient(stops: [
-                .init(color: card.pastel(tint, saturation: TintedCardStyle.washSaturation), location: 0),
-                .init(color: Theme.sheet, location: TintedCardStyle.washExtent)
-            ], startPoint: .top, endPoint: .bottom)
-        } else {
-            ZStack {
-                LinearGradient(stops: [
-                    .init(color: card.base, location: 0),
-                    .init(color: card.base.opacity(0.6), location: 0.55),
-                    .init(color: .clear, location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [tint.opacity(card.wash(0.42)), tint.opacity(card.wash(0.12)), .clear],
-                               center: .top, startRadius: 0, endRadius: 280)
-            }
-        }
     }
 }
 
@@ -839,6 +645,6 @@ private struct FeatureRowsCard: View {
                 }
             }
         }
-        .cardBackground()
+        .cardBackground(Theme.sheetCard)
     }
 }

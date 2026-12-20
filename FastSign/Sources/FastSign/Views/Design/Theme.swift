@@ -70,6 +70,9 @@ enum Theme {
     /// Sheets (settings, certificates): grouped background, which iOS lifts to #1c1c1e in a dark sheet.
     static var sheet: Color { Color(UIColor.systemGroupedBackground) }
 
+    /// Cards inside a sheet: white in light, a step above the sheet in dark, where Theme.card would vanish.
+    static var sheetCard: Color { Color(UIColor.secondarySystemGroupedBackground) }
+
     /// Raised controls on cards (#2c2c2e).
     static var raised: Color {
         adaptive(dark: UIColor(red: 44 / 255, green: 44 / 255, blue: 46 / 255, alpha: 1), light: .tertiarySystemFill)

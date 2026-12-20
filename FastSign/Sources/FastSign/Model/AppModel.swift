@@ -45,6 +45,7 @@ struct Preferences: Codable, Sendable {
     var installStyle: InstallStyle = .fullColour   // Library > Appearance > Install screen
     var heroStyle: HeroStyle = .stack               // the app page hero's icon treatment
     var accent: Accent = .lime                      // the colour Theme.lime stands for: Get, progress, ticks
+    var startPage: DiscoverSide = .fastSign         // the half Discover opens on, and the word named first
 
     enum InstallStyle: String, Codable, CaseIterable, Sendable {
         case fullColour, ring
@@ -92,6 +93,7 @@ struct Preferences: Codable, Sendable {
         installStyle = (try? container.decodeIfPresent(InstallStyle.self, forKey: .installStyle)) ?? .fullColour
         heroStyle = (try? container.decodeIfPresent(HeroStyle.self, forKey: .heroStyle)) ?? .stack
         accent = (try? container.decodeIfPresent(Accent.self, forKey: .accent)) ?? .lime
+        startPage = (try? container.decodeIfPresent(DiscoverSide.self, forKey: .startPage)) ?? .fastSign
     }
 
     enum Appearance: String, Codable, CaseIterable, Sendable {
@@ -196,6 +198,8 @@ final class AppModel {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
         AccentState.shared.accent = prefs.accent
+        // Discover opens on the start page each launch; switching sides still holds until the app is closed.
+        UserDefaults.standard.set(prefs.startPage.rawValue, forKey: DiscoverSide.storageKey)
         library = Disk.loadList(InstalledApp.self, "library.json") ?? []
         indexLibrary()
         engine.keepImports(keptImportFolders)
@@ -274,6 +278,7 @@ final class AppModel {
         var installStyle: Preferences.InstallStyle?
         var heroStyle: Preferences.HeroStyle?
         var accent: Preferences.Accent?
+        var startPage: DiscoverSide?
         var applied: [String] = []
         var ignored: [String] = []
         if let raw = patch.appearance {
@@ -300,8 +305,16 @@ final class AppModel {
                 applied.append("accent=\(raw)")
             } else { ignored.append("accent") }
         }
-        if appearance != nil || installStyle != nil || heroStyle != nil || accent != nil {
+        if let raw = patch.startPage {
+            if let value = DiscoverSide(rawValue: raw) {
+                startPage = value
+                applied.append("startPage=\(raw)")
+            } else { ignored.append("startPage") }
+        }
+        if appearance != nil || installStyle != nil || heroStyle != nil || accent != nil || startPage != nil {
+            if let startPage { UserDefaults.standard.set(startPage.rawValue, forKey: DiscoverSide.storageKey) }
             updatePrefs { prefs in
+                if let startPage { prefs.startPage = startPage }
                 if let accent { prefs.accent = accent }
                 if let appearance { prefs.appearance = appearance }
                 if let installStyle { prefs.installStyle = installStyle }

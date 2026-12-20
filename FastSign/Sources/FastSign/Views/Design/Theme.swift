@@ -353,9 +353,10 @@ extension PageHeader where Extra == EmptyView {
 
 /// "FastSign  Sources": the bold word is the half on show, the regular grey one is a tap away. Weight carries the
 /// state, so the grey word reads as somewhere to go rather than a disabled title. No swipe, so it never
-/// fights the page's own sideways gestures.
+/// fights the page's own sideways gestures. The start page chosen in Settings is named first.
 struct TitleSwitch: View {
     @Binding var side: DiscoverSide
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -376,8 +377,8 @@ struct TitleSwitch: View {
     }
 
     @ViewBuilder private var words: some View {
-        word("FastSign", .fastSign)
-        word("Sources", .sources)
+        let first = model.prefs.startPage
+        ForEach([first, first == .fastSign ? .sources : .fastSign], id: \.self) { word($0.title, $0) }
     }
 
     private func word(_ title: String, _ value: DiscoverSide) -> some View {

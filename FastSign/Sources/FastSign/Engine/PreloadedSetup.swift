@@ -13,8 +13,9 @@ enum PreloadedSetup {
         var installStyle: String?
         var heroStyle: String?
         var accent: String?
+        var startPage: String?
 
-        var isEmpty: Bool { appearance == nil && installStyle == nil && heroStyle == nil && accent == nil }
+        var isEmpty: Bool { appearance == nil && installStyle == nil && heroStyle == nil && accent == nil && startPage == nil }
     }
 
     struct Result: Equatable, Sendable {
@@ -59,6 +60,8 @@ enum PreloadedSetup {
                 if let text = value as? String { patch.heroStyle = text } else { ignored.append(key) }
             case "accent":
                 if let text = value as? String { patch.accent = text } else { ignored.append(key) }
+            case "startPage":
+                if let text = value as? String { patch.startPage = text } else { ignored.append(key) }
             default:
                 ignored.append(key)
             }

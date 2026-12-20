@@ -17,8 +17,9 @@ func runPreloadTests(_ t: TestRun, work: URL) throws {
     t.check(wrong.reason == nil && wrong.patch.isEmpty && wrong.ignored == ["appearance", "iconStyle", "installScreen"],
             "setup: wrong types ignored and listed", "\(wrong)")
 
-    let accent = PreloadedSetup.parse(#"{"version":1,"accent":"pink"}"#)
-    t.check(accent.patch.accent == "pink" && accent.ignored.isEmpty, "setup: accent is read", "\(accent)")
+    let accent = PreloadedSetup.parse(#"{"version":1,"accent":"pink","startPage":"sources"}"#)
+    t.check(accent.patch.accent == "pink" && accent.patch.startPage == "sources" && accent.ignored.isEmpty,
+            "setup: accent and start page are read", "\(accent)")
     let mixed = PreloadedSetup.parse(#"{"appearance":"light","iconStyle":7}"#)
     t.check(mixed.reason == nil && mixed.patch.appearance == "light" && mixed.patch.heroStyle == nil
             && mixed.ignored == ["iconStyle"], "setup: a wrong type leaves the other keys", "\(mixed)")

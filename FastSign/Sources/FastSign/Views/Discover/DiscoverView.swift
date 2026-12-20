@@ -263,9 +263,10 @@ enum DiscoverLens { @MainActor static var scrollToEnd = false }
 #endif
 
 /// The two halves of Discover: FastSign's catalogue and the user's own sources.
-enum DiscoverSide: String {
+enum DiscoverSide: String, Codable, CaseIterable, Sendable {
     case fastSign, sources
     static let storageKey = "discover.side"
+    var title: String { self == .fastSign ? "FastSign" : "Sources" }
 }
 
 extension View {

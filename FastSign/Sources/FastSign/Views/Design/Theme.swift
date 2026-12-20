@@ -83,7 +83,11 @@ enum Theme {
     /// iOS system red (dark), #FF453A.
     static let failure = Color(red: 1, green: 69 / 255, blue: 58 / 255)
     /// A warm amber for "worth knowing before you go on": stands apart from failure red and the lime action.
-    static let caution = Color(red: 1, green: 200 / 255, blue: 60 / 255)
+    /// Deepened in light mode, where the bright amber is unreadable on white (#B45309, 5:1).
+    static var caution: Color {
+        adaptive(dark: UIColor(red: 1, green: 200 / 255, blue: 60 / 255, alpha: 1),
+                 light: UIColor(red: 180 / 255, green: 83 / 255, blue: 9 / 255, alpha: 1))
+    }
 
     // Spacing
     static let margin: CGFloat = 16

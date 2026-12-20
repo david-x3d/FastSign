@@ -188,10 +188,11 @@ struct ConfigurePrint: View {
     let choices: ConfigureChoices
     let tint: Color
     var open: () -> Void = {}
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.tintedCard) private var card
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let light = card.isLight
         VStack(alignment: .leading, spacing: 0) {
             picker
                 .padding(.horizontal, 18)
@@ -204,26 +205,19 @@ struct ConfigurePrint: View {
         }
         .background {
             ZStack {
-                light ? Color.white : Color(red: 0.075, green: 0.075, blue: 0.085)
-                LinearGradient(colors: [tint.opacity(light ? 0.16 : 0.26), tint.opacity(light ? 0.02 : 0.04)], startPoint: .topTrailing, endPoint: .bottomLeading)
+                card.base
+                LinearGradient(colors: [tint.opacity(card.wash(0.26)), tint.opacity(card.wash(0.04))], startPoint: .topTrailing, endPoint: .bottomLeading)
                 LinearGradient(colors: [.white.opacity(0.05), .clear], startPoint: .leading, endPoint: .trailing)
                 Color.clear.overlay(alignment: .topTrailing) {
-                    ConfigureEtch(colour: light ? ConfigureColour.deep(tint, 0.1).opacity(0.6) : ConfigureColour.lift(tint, 0.45))
+                    ConfigureEtch(colour: card.ink(tint).opacity(light ? 0.6 : 1))
                         .frame(width: 139, height: 129)
                         .offset(x: 26, y: -20)
                 }
             }
             .clipShape(shape)
         }
-        .overlay {
-            shape.stroke(LinearGradient(colors: [Color.primary.opacity(light ? 0.1 : 0.16), Color.primary.opacity(light ? 0.05 : 0.04)],
-                                        startPoint: .top, endPoint: .bottom),
-                         lineWidth: 0.75)
-        }
-        .shadow(color: .black.opacity(light ? 0.06 : 0), radius: 10, y: 3)
+        .tintedCardEdge(shape)
     }
-
-    private var light: Bool { scheme == .light }
 
     // MARK: Which build
 
@@ -264,7 +258,7 @@ struct ConfigurePrint: View {
                 if chevron {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(light ? ConfigureColour.deep(tint, 0.25) : ConfigureColour.lift(tint, 0.45))
+                        .foregroundStyle(card.ink(tint))
                 }
                 Spacer(minLength: 0)
             }
@@ -447,7 +441,7 @@ struct ConfigureGetButton: View {
     let build: CatalogueBuild
     var blocked: Bool
     let tint: Color
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.tintedCard) private var card
 
     var body: some View {
         let state = model.getState(bundleID: build.bundleID, version: build.version)
@@ -479,28 +473,24 @@ struct ConfigureGetButton: View {
     }
 
     private func face(_ title: String, symbol: String?, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let light = card.isLight
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button(action: action) {
             HStack(spacing: 8) {
                 if let symbol { Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Theme.limeText) }
                 Text(title).font(.headline)
             }
-            .foregroundStyle(scheme == .light ? Color.primary : .white)
+            .foregroundStyle(Color.primary)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .background {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(scheme == .light
+                shape
+                    .fill(light
                           ? LinearGradient(colors: [.white, .white], startPoint: .top, endPoint: .bottom)
                           : LinearGradient(colors: [Color(white: 0.215), Color(white: 0.19)], startPoint: .top, endPoint: .bottom))
-                    .shadow(color: .black.opacity(scheme == .light ? 0.08 : 0), radius: 8, y: 2)
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(scheme == .light
-                            ? LinearGradient(colors: [.black.opacity(0.08), .black.opacity(0.05)], startPoint: .top, endPoint: .bottom)
-                            : LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .tintedCardEdge(shape)
+            .contentShape(shape)
         }
         .buttonStyle(ConfigurePress())
         .disabled(!enabled)
@@ -538,15 +528,16 @@ private struct ConfigureProgress: View {
     var progress: Double
     var label: String
     let tint: Color
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.tintedCard) private var card
 
     var body: some View {
+        let light = card.isLight
         GeometryReader { geo in
             let filled = max(54, geo.size.width * progress)
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: scheme == .light ? 0.9 : 0.16))
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: scheme == .light ? 0.8 : 0.27)).frame(width: filled)
-                content.foregroundStyle(scheme == .light ? Color.primary : .white)
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: light ? 0.9 : 0.16))
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: light ? 0.8 : 0.27)).frame(width: filled)
+                content.foregroundStyle(Color.primary)
             }
             .animation(.linear(duration: 0.25), value: progress)
         }

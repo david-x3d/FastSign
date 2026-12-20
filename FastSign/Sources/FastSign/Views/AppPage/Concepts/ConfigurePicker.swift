@@ -49,7 +49,7 @@ struct ConfigurePicker: View {
                                     .rotationEffect(.degrees(older ? 180 : 0))
                             }
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.primary.opacity(0.6))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                             .contentShape(Rectangle())
@@ -113,9 +113,9 @@ struct ConfigurePicker: View {
         Button { leaving(); dismiss() } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(Color.primary.opacity(0.8))
                 .frame(width: 32, height: 32)
-                .background(.white.opacity(0.1), in: Circle())
+                .background(Color.primary.opacity(0.1), in: Circle())
         }
         .accessibilityLabel("Close")
     }
@@ -140,8 +140,10 @@ private struct ConfigurePickerCard: View {
     var versions: () -> Void
     /// Gold for FastSign's pick, the app's colour for everything else.
     private var accent: Color { flavour.isPick ? ConfigureGold.deep : tint }
+    @Environment(\.tintedCard) private var card
 
     var body: some View {
+        let light = card.isLight
         let build = flavour.best.build
         let runs = flavour.editions.contains { AppGroup.runsHere($0.build) }
         let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: last ? 18 : 0,
@@ -156,7 +158,7 @@ private struct ConfigurePickerCard: View {
                         if let version = flavour.version {
                             Text(version)
                                 .font(.custom(Mono.regular, size: 14, relativeTo: .body))
-                                .foregroundStyle(.white.opacity(0.8))
+                                .foregroundStyle(Color.primary.opacity(0.8))
                                 .lineLimit(1)
                         }
                         if flavour.isPick {
@@ -167,13 +169,13 @@ private struct ConfigurePickerCard: View {
                         if selected {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(ConfigureColour.lift(accent, 0.5))
+                                .foregroundStyle(card.ink(accent))
                         }
                         Spacer(minLength: 0)
                     }
                     Text(subline(build, runs: runs))
                         .font(.footnote)
-                        .foregroundStyle(runs ? .white.opacity(0.62) : Theme.caution.opacity(0.9))
+                        .foregroundStyle(runs ? Color.primary.opacity(0.62) : Theme.caution.opacity(0.9))
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,11 +187,11 @@ private struct ConfigurePickerCard: View {
             .buttonStyle(ConfigureCardPress())
 
             if selected {
-                Rectangle().fill(.white.opacity(0.13)).frame(height: 0.5).padding(.horizontal, 15)
+                Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5).padding(.horizontal, 15)
                 HStack(spacing: 6) {
                     footer(build)
                         .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(Color.primary.opacity(0.75))
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     if flavour.editions.count > 1 {
@@ -199,7 +201,7 @@ private struct ConfigurePickerCard: View {
                                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
                             }
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(ConfigureColour.lift(accent, 0.5))
+                            .foregroundStyle(card.ink(accent))
                             .padding(.vertical, 6)
                             .contentShape(Rectangle())
                         }
@@ -213,24 +215,26 @@ private struct ConfigurePickerCard: View {
         }
         .background {
             ZStack {
-                Color(red: 0.085, green: 0.085, blue: 0.095)
-                LinearGradient(colors: [accent.opacity(selected ? 0.34 : flavour.isPick ? 0.22 : 0.13),
-                                        accent.opacity(selected ? 0.08 : flavour.isPick ? 0.05 : 0.02)],
+                card.base
+                LinearGradient(colors: [accent.opacity(card.wash(selected ? 0.34 : flavour.isPick ? 0.22 : 0.13)),
+                                        accent.opacity(card.wash(selected ? 0.08 : flavour.isPick ? 0.05 : 0.02))],
                                startPoint: .topTrailing, endPoint: .bottomLeading)
                 LinearGradient(colors: [.white.opacity(0.05), .clear], startPoint: .leading, endPoint: .trailing)
                 Color.clear.overlay(alignment: .topTrailing) {
-                    ConfigureEtch(colour: ConfigureColour.lift(accent, 0.45), strength: selected ? 0.42 : flavour.isPick ? 0.22 : 0)
+                    ConfigureEtch(colour: card.ink(accent), strength: selected ? 0.42 : flavour.isPick ? 0.22 : 0)
                         .frame(width: 139, height: 129)
                         .offset(x: 30, y: -26)
                 }
             }
             .clipShape(shape)
-            .shadow(color: .black.opacity(0.4), radius: 6, y: -2)
         }
+        .tintedCardEdge(shape)
         .overlay {
-            shape.stroke(LinearGradient(colors: [flavour.isPick ? ConfigureGold.star.opacity(0.45) : .white.opacity(selected ? 0.2 : 0.13),
-                                                 .white.opacity(0.02)],
-                                        startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+            if flavour.isPick {
+                shape.strokeBorder(LinearGradient(colors: [light ? ConfigureGold.deep : ConfigureGold.star.opacity(0.45),
+                                                            Color.primary.opacity(0.02)],
+                                                  startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+            }
         }
         .opacity(runs ? 1 : 0.7)
         .animation(Theme.smooth, value: selected)
@@ -268,6 +272,7 @@ private struct ConfigureVersions: View {
     let tint: Color
     var pick: (CatalogueBuild) -> Void
     var back: () -> Void
+    @Environment(\.tintedCard) private var card
 
     var body: some View {
         ScrollView {
@@ -280,7 +285,7 @@ private struct ConfigureVersions: View {
                                 Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))
                                 Text("Builds")
                             }
-                            .foregroundStyle(ConfigureColour.lift(tint, 0.5))
+                            .foregroundStyle(card.ink(tint))
                         }
                         Spacer()
                     }
@@ -317,26 +322,26 @@ private struct ConfigureVersions: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(b.version)
                         .font(.custom(Mono.regular, size: 18, relativeTo: .title3))
-                        .foregroundStyle(on ? ConfigureColour.lift(tint, 0.5) : .white)
+                        .foregroundStyle(on ? card.ink(tint) : Color.primary)
                     if let os = b.minOS, !os.isEmpty {
                         Text("Needs iOS \(ConfigurePrint.short(os))+")
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(runs ? .white.opacity(0.85) : Theme.caution)
+                            .foregroundStyle(runs ? Color.primary.opacity(0.85) : Theme.caution)
                     }
                 }
                 Text(([ConfigureChoices.source(b), b.size.flatMap { $0 > 0 ? Fmt.size($0) : nil }, Fmt.age(b.date)] + extra)
                         .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.primary.opacity(0.55))
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             if on {
-                Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(ConfigureColour.lift(tint, 0.5))
+                Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(card.ink(tint))
             }
         }
         .padding(.vertical, 14)
-        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
         .contentShape(Rectangle())
         .opacity(runs ? 1 : 0.6)
     }
@@ -352,13 +357,15 @@ private struct ConfigureVersions: View {
     }
 }
 
-/// The sheet's canvas: near black, lit from the top by the icon's colour.
+/// The sheet's canvas: near black in dark, grouped background in light, lit from the top by the icon's colour.
 private struct ConfigureSheetBackground: View {
     let tint: Color
+    @Environment(\.tintedCard) private var card
     var body: some View {
+        let light = card.isLight
         ZStack(alignment: .top) {
-            Color(red: 0.045, green: 0.045, blue: 0.05)
-            RadialGradient(colors: [tint.opacity(0.3), tint.opacity(0.08), .clear], center: .top, startRadius: 0, endRadius: 420)
+            light ? Theme.sheet : Color(red: 0.045, green: 0.045, blue: 0.05)
+            RadialGradient(colors: [tint.opacity(card.wash(0.3)), tint.opacity(card.wash(0.08)), .clear], center: .top, startRadius: 0, endRadius: 420)
                 .frame(height: 520)
         }
         .ignoresSafeArea()

@@ -4,10 +4,9 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 # The local test certificate bin/ship signs with: cert.p12, cert.mobileprovision, password.txt. Never in the repo.
 test_cert=$HOME/.local/share/fastsign-signer/test-cert
 
-# The bundle ID FastSign is installed under: the test profile's App ID without its team prefix.
+# Keep the development installation independent of the signing profile's explicit ID.
 test_bundle_id() {
-  openssl smime -inform der -verify -noverify -in "$test_cert/cert.mobileprovision" 2>/dev/null \
-    | awk '/<key>application-identifier<\/key>/{getline; gsub(/.*<string>[A-Z0-9]+\.|<\/string>.*/,""); print; exit}'
+  printf '%s\n' dev.fastsign.app
 }
 
 # Screenshot points are a third of the screen's pixels (440 x 956 on the test iPhone). pymobiledevice3 wants 0 to 1.

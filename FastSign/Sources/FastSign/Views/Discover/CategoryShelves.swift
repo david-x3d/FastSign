@@ -24,7 +24,7 @@ struct CategoryShelves: View {
     }
 }
 
-/// One category's cover: the phone's cover without its tab, lit the same way from the top left.
+/// One category's cover: the phone's cover without its tab, washed from the top in light.
 private struct ShelfCover: View {
     @Environment(AppModel.self) private var model
     @Environment(\.tintedCard) private var card
@@ -33,8 +33,6 @@ private struct ShelfCover: View {
     var body: some View {
         let mood = MoodStore.shared.mood(shelf.id)
         let loading = !model.catalogue.shelvesReady   // see ThumbIndex.cover
-        let style = card.coverStyle
-        let look = card.coverLook
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             NavigationLink(value: CategoryRoute(slug: shelf.id)) {
@@ -44,10 +42,7 @@ private struct ShelfCover: View {
                     } icon: {
                         Image(systemName: shelf.symbol)
                             .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(look == .cleanWhite
-                                ? card.pastel(mood.lead.color, saturation: TintedCardStyle.vividSaturation,
-                                              brightness: TintedCardStyle.vividBrightness)
-                                : Color.primary.opacity(0.62))
+                            .foregroundStyle(Color.primary.opacity(0.62))
                     }
                     Spacer(minLength: 8)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -74,13 +69,12 @@ private struct ShelfCover: View {
         .padding(.horizontal, Theme.margin)
         .padding(.bottom, 8)
         .background {
-            CoverSurface.backdrop(mood, card: style,
+            CoverSurface.backdrop(mood, card: card,
                                   lead: UnitPoint(x: 0.12, y: 0), leadRadius: 420,
                                   far: UnitPoint(x: 1, y: 1), farRadius: 320)
                 .animation(Theme.smooth, value: mood)
         }
         .clipShape(shape)
-        .environment(\.colorScheme, style.scheme)
         .tintedCardEdge(shape)
     }
 }

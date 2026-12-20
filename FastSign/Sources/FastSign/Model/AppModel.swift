@@ -198,7 +198,10 @@ final class AppModel {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
         #if DEBUG
-        // Screenshot switches, for this launch only (never saved): -FSAccent pink, -FSStartPage sources.
+        // Screenshot switches, for this launch only (never saved): -FSAccent pink, -FSStartPage sources, -FSAppearance dark.
+        if let raw = UserDefaults.standard.string(forKey: "FSAppearance"), let look = Preferences.Appearance(rawValue: raw) {
+            prefs.appearance = look
+        }
         if let raw = UserDefaults.standard.string(forKey: "FSAccent"), let accent = Preferences.Accent(rawValue: raw) {
             prefs.accent = accent
         }

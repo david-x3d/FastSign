@@ -308,8 +308,6 @@ struct PickTile: View {
         let name = model.catalogue.displayName(for: build.bundleID, fallback: build.rawName)
         let variant = model.catalogue.variant(of: build)
         let icon = model.catalogue.iconURL(for: build)
-        let style = card.coverStyle
-        let look = card.coverLook
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         PaletteReader(url: icon) { palette in
             HStack(spacing: 12) {
@@ -326,47 +324,30 @@ struct PickTile: View {
             .padding(.trailing, 12)
             .frame(maxWidth: .infinity, minHeight: 76)
             .background {
-                if style.isLight {
+                if card.isLight {
                     let hue = (palette ?? .neutral).dominant.color
-                    switch look ?? .brightPastel {
-                    case .cleanWhite:
+                    ZStack {
                         Theme.card
-                    case .brightPastel:
-                        ZStack {
-                            style.pastel(hue, saturation: TintedCardStyle.pastelSaturation)
-                            CoverSurface.radial(.white, strength: CoverSurface.highlightStrength,
-                                                center: UnitPoint(x: 0.1, y: 0), radius: 140)
-                            CoverSurface.radial(style.pastel(hue, saturation: TintedCardStyle.glowSaturation),
-                                                strength: CoverSurface.farGlowStrength,
-                                                center: UnitPoint(x: 0.9, y: 1), radius: 120)
-                        }
-                    case .topWash:
-                        ZStack {
-                            Theme.card
-                            LinearGradient(stops: [
-                                .init(color: style.pastel(hue, saturation: TintedCardStyle.washSaturation), location: 0),
-                                .init(color: Theme.card, location: TintedCardStyle.washExtent),
-                            ], startPoint: .leading, endPoint: .trailing)
-                        }
-                    case .darkObjects:
-                        darkTile(palette, style: style)
+                        LinearGradient(stops: [
+                            .init(color: card.pastel(hue, saturation: TintedCardStyle.washSaturation), location: 0),
+                            .init(color: Theme.card, location: TintedCardStyle.washExtent),
+                        ], startPoint: .leading, endPoint: .trailing)
                     }
                 } else {
-                    darkTile(palette, style: style)
+                    darkTile(palette)
                 }
             }
             .clipShape(shape)
-            .environment(\.colorScheme, style.scheme)
             .tintedCardEdge(shape)
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func darkTile(_ palette: IconPalette?, style: TintedCardStyle) -> some View {
+    private func darkTile(_ palette: IconPalette?) -> some View {
         ZStack {
-            style.base
+            card.base
             SoftGlow(palette: palette, center: UnitPoint(x: 0, y: 0.5), radius: 170)
-                .opacity(style.wash(0.45))
+                .opacity(card.wash(0.45))
         }
     }
 }

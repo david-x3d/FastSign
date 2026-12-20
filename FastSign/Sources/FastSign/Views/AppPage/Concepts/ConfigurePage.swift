@@ -4,6 +4,8 @@ import SwiftUI
 /// how big, which iOS), what else the build carries and what it is, and one quiet Get.
 struct ConfigurePage: View {
     let ctx: AppPageContext
+    let suggestion: CertificateIDChoice?
+    @Binding var selectedCertificateID: CertificateIDChoice?
     @State private var tweakSheet: TweakInfo?
     @State private var picking = false
     /// Drives the card separately from `picking`: the sheet's binding only clears once it has fully gone, so the
@@ -28,6 +30,11 @@ struct ConfigurePage: View {
                     .scaleEffect(cardAway ? 0.97 : 1, anchor: .top)
                     .blur(radius: cardAway ? 6 : 0)
                     .animation(.smooth(duration: cardAway ? 0.35 : 0.25), value: cardAway)
+                if let suggestion {
+                    CertificateIDCard(choice: suggestion, selection: $selectedCertificateID)
+                        .padding(.horizontal, layout.margin + 4)
+                        .padding(.top, 18)
+                }
                 ConfigureInfo(info: info, tint: tint, open: openTweak)
                     .padding(.horizontal, layout.margin + 4)
                     .padding(.top, 18)
@@ -114,7 +121,8 @@ struct ConfigurePage: View {
                 .foregroundStyle(check.level == .blocker ? Theme.failure : Theme.caution)
                 .multilineTextAlignment(.center)
             }
-            ConfigureGetButton(build: ctx.build, blocked: ctx.blocked, tint: tint)
+            ConfigureGetButton(build: ctx.build, blocked: ctx.blocked, tint: tint,
+                               choice: selectedCertificateID == suggestion ? suggestion : nil)
         }
         .padding(.horizontal, layout.margin + 4)
         .padding(.top, 22)
@@ -443,10 +451,11 @@ struct ConfigureGetButton: View {
     let build: CatalogueBuild
     var blocked: Bool
     let tint: Color
+    let choice: CertificateIDChoice?
     @Environment(\.tintedCard) private var card
 
     var body: some View {
-        let action = model.pageAction(for: build)
+        let action = model.pageAction(for: build, choice: choice)
         ZStack {
             switch action {
             case .progress:
@@ -460,13 +469,16 @@ struct ConfigureGetButton: View {
                 .onTapGesture { model.showInstallSheet = true }
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             case .reinstall:
-                face("Reinstall", symbol: "arrow.clockwise", enabled: !blocked) { model.get(build) }
+                face("Reinstall", symbol: "arrow.clockwise", enabled: !blocked) { model.get(build, using: choice) }
             case .open:
-                face("Open", symbol: nil, enabled: true) { model.open(build.bundleID) }
+                face("Open", symbol: nil, enabled: true) {
+                    if let choice, let app = model.certificateRecord(choice.id) { model.open(app) }
+                    else { model.open(build.bundleID) }
+                }
             case .update:
-                face("Update", symbol: "arrow.clockwise", enabled: !blocked) { model.get(build) }
+                face("Update", symbol: "arrow.clockwise", enabled: !blocked) { model.get(build, using: choice) }
             case .get:
-                face("Get", symbol: "icloud.and.arrow.down", enabled: !blocked) { model.get(build) }
+                face("Get", symbol: "icloud.and.arrow.down", enabled: !blocked) { model.get(build, using: choice) }
             case .blocked:
                 face("Another install is running", symbol: nil, enabled: false) {}
             }

@@ -93,6 +93,7 @@ extension AppModel {
     func saveCustomisation(_ options: SignOptions, for installedID: String) {
         var saved = options
         saved.expectedSHA256 = nil
+        saved.replacingCertificateApp = false
         let key = installedID.lowercased()
         let oldIcon = prefs.options[key]?.iconID
         updatePrefs { $0.options[key] = saved.isCustomised ? saved : nil }

@@ -118,5 +118,26 @@ for (name, order, selected, installed, reapply, want) in cases {
     check(action(order, selected, installed, reapply: reapply) == want, "matrix: \(name)")
 }
 
+typealias Policy = CertificateIDPolicy
+for app in ["com.google.ios.youtube", "com.google.ios.youtubemusic", "com.spotify.client"] {
+    check(Policy.suggested(app: app, feedID: "1", flag: nil), "legacy feed suggestion for \(app)")
+    check(!Policy.suggested(app: app, feedID: "1", flag: false), "server can disable a suggestion")
+}
+check(!Policy.suggested(app: "other", feedID: "1", flag: nil), "other apps default off")
+check(!Policy.suggested(app: "com.spotify.client", feedID: nil, flag: true), "external source ignored")
+check(Policy.suggested(app: "other", feedID: "1", flag: true), "server can recommend a new app")
+for invalid in ["TEAM.*", "TEAM.com.*", "OTHER.com.app", "TEAM.", "TEAM.com..app"] {
+    check(Policy.target(invalid, team: "TEAM") == nil, "invalid profile \(invalid)")
+}
+check(Policy.target("TEAM.com.app", team: "TEAM") == "com.app", "explicit profile")
+for (installed, owner, team, expected): (Bool?, Bool?, Bool, Policy.Status) in [
+    (nil, nil, false, .uncertain), (true, nil, false, .occupied), (true, false, true, .occupied),
+    (true, true, false, .occupied), (true, true, true, .existing), (false, false, false, .available),
+    (nil, false, true, .occupied)
+] {
+    check(Policy.status(id: "com.app", ownID: "com.fastsign", installed: installed, knownOwner: owner, sameTeam: team) == expected, "occupancy \(expected)")
+}
+check(Policy.status(id: "COM.APP", ownID: "com.app", installed: false, knownOwner: nil, sameTeam: false) == .own, "own ID always blocked")
+
 print("actioncheck: \(checks) checks, \(failures) failed")
 if failures > 0 { exit(1) }

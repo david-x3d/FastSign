@@ -7,6 +7,7 @@ struct AppPageView: View {
     @Environment(\.dismiss) private var dismiss
     let route: AppRoute
 
+    @State private var selectedCertificateID: CertificateIDChoice?
     @State private var selectedID: String?
     @State private var checks: [PreflightCheck] = []
     // Feed refreshes can change compatibility without changing a build's identifier.
@@ -14,6 +15,7 @@ struct AppPageView: View {
         let build: CatalogueBuild
         let localInspection: AppInspection?
         let certificate: Certificate?
+        let targetID: String?
     }
     @State private var checkedKey: CheckInputs?
     /// Customise: the page itself becomes the editor while this is set.
@@ -147,7 +149,12 @@ struct AppPageView: View {
 
     private func editorGet(build: CatalogueBuild) {
         guard let draft, draftValid else { return }
-        model.get(build, draft: draft)
+        if let selectedCertificateID, !draft.isCopy {
+            model.commit(draft)
+            model.get(build, using: selectedCertificateID)
+        } else {
+            model.get(build, draft: draft)
+        }
         closeEditor()
     }
 
@@ -188,10 +195,13 @@ struct AppPageView: View {
 
     /// Configure, the page in both debug and release builds.
     private func configure(group: AppGroup, build: CatalogueBuild) -> some View {
-        let key = CheckInputs(build: build, localInspection: imported?.inspection, certificate: model.activeCertificate)
+        let suggestion = model.certificateChoice(for: build)
+        let selected = suggestion == selectedCertificateID ? suggestion : nil
+        let key = CheckInputs(build: build, localInspection: imported?.inspection,
+                              certificate: model.activeCertificate, targetID: selected?.id)
         let current = checkedKey == key
         // Library changes are synchronous and do not require another network check.
-        let latest = current ? model.withLibraryChecks(checks, bundleID: build.bundleID) : []
+        let latest = current ? model.withLibraryChecks(checks, bundleID: selected?.id ?? build.bundleID) : []
         let attention = latest.filter { $0.level == .warning || $0.level == .blocker }
         return PaletteReader(url: group.iconURL ?? build.iconURL, data: iconPNG) { palette in
             let ctx = AppPageContext(
@@ -200,7 +210,8 @@ struct AppPageView: View {
                 facts: facts(build, group: group), attention: attention, checked: current,
                 blocked: !current || latest.worst == .blocker, imported: imported != nil,
                 select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
-            ConfigurePage(ctx: ctx)
+            ConfigurePage(ctx: ctx, suggestion: suggestion, selectedCertificateID: $selectedCertificateID)
+                .onChange(of: suggestion) { _, _ in selectedCertificateID = nil }
         }
         .task(id: key) { await runChecks(key) }
     }
@@ -230,9 +241,10 @@ struct AppPageView: View {
         let build = key.build
         // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads. An
         // imported app has the real inspection already.
-        let inspection = key.localInspection ?? build.inspection
+        var inspection = key.localInspection ?? build.inspection
+        if let target = key.targetID { inspection?.bundleID = target }
         var result = await model.engine.preflight(inspection, sizeBytes: build.size,
-                                                  minimumOS: build.minOS, bundleID: build.bundleID)
+                                                  minimumOS: build.minOS, bundleID: key.targetID ?? build.bundleID)
         // Without a certificate the engine stops before the app's own checks, but an encrypted file is worth
         // saying now: adding a certificate won't make it installable.
         if let inspection = key.localInspection, inspection.blockedByEncryption,

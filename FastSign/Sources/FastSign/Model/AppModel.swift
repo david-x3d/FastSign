@@ -165,6 +165,7 @@ final class AppModel {
     var showCertificateSheet = false
     var librarySheet: LibrarySheet?
     var showOnboarding = false
+    var certificateIDError: String?
     var importError: String?
     /// IPAs opened from files, by AppRoute.local.
     var imports: [String: ImportState] = [:]
@@ -648,6 +649,22 @@ final class AppModel {
             showCertificateSheet = true
             return
         }
+        var request = request
+        if let app = request.options.certificateApp {
+            guard let cert = activeCertificate, let id = request.options.bundleID,
+                  id == CertificateIDPolicy.target(cert.applicationIdentifier, team: cert.teamID),
+                  (catalogue.group(for: request.bundleID)?.id ?? request.bundleID).lowercased() == app.lowercased()
+            else {
+                certificateIDError = "The signing profile or app changed. Choose the certificate ID again."
+                return
+            }
+            let status = certificateStatus(id: id, app: app, team: cert.teamID)
+            guard !status.blocked else {
+                certificateIDError = "This bundle ID is already in use. Turn off Use certificate ID to install alongside the other app."
+                return
+            }
+            request.options.replacingCertificateApp = status == .existing
+        }
         getTaps += 1
         let current = InstallSession(request: request, isFirstInstall: !prefs.hasInstalledOnce)
         current.signer = activeCertificate     // a switch mid-install mustn't change whose app it is
@@ -790,6 +807,7 @@ final class AppModel {
         // A copy is any install under another bundle ID: Library shows it as its own app.
         let isCopy = installedID.caseInsensitiveCompare(request.bundleID) != .orderedSame
         var signed = request.options
+        signed.replacingCertificateApp = false
         signed.expectedSHA256 = nil
         var record = InstalledApp(installedBundleID: installedID, originalBundleID: request.bundleID,
                                   name: request.options.displayName ?? request.title,

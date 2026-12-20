@@ -122,6 +122,11 @@ struct RootView: View {
             } message: {
                 Text(model.selfUpdate.prompt?.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
             }
+            .alert("Certificate ID unavailable", isPresented: Binding(isPresent: $model.certificateIDError)) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.certificateIDError ?? "")
+            }
             .alert("Couldn't open that", isPresented: Binding(isPresent: $model.importError)) {
                 Button("OK", role: .cancel) {}
             } message: {

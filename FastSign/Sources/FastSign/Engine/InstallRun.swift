@@ -283,6 +283,20 @@ final class InstallRun {
         }
         if Task.isCancelled || phase == .finished { return }
 
+        // The download may have taken minutes. Recheck the target before handing anything to the signer.
+        if options.certificateApp != nil {
+            guard let id = options.bundleID, id == profile.explicitBundleID,
+                  id.lowercased() != Bundle.main.bundleIdentifier?.lowercased() else {
+                fail("Certificate ID unavailable", "Check the selected signing profile.", nil)
+                return
+            }
+            let existing = Workspace.copy(id)
+            if existing.installed == true && (!options.replacingCertificateApp || (existing.teamID != nil && existing.teamID != cert.teamID)) {
+                fail("Certificate ID already in use", "Turn off Use certificate ID to install alongside the other app.", nil)
+                return
+            }
+        }
+
         // 2. Completion scheme: one from our pool that no installed app answers yet.
         // Never for FastSign itself: it would answer its own check scheme and hold one of the 20 for good.
         checkScheme = selfUpdate != nil ? nil : SelfUpdate.checkSchemes.first { scheme in

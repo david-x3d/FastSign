@@ -242,6 +242,7 @@ extension AppModel {
     func reinstallRequest(for app: InstalledApp) -> InstallRequest? {
         // Its own remembered customisation: the original's under its ID, a copy's under the copy's.
         var options = customisation(for: app.installedBundleID)
+        options.certificateApp = app.options?.certificateApp
         options.secondCopy = app.secondCopy
         let sameID = app.installedBundleID.caseInsensitiveCompare(app.originalBundleID) == .orderedSame
         options.bundleID = sameID ? nil : app.installedBundleID
@@ -272,6 +273,7 @@ extension AppModel {
         guard app.secondCopy else { return get(build) }
         var options = customisation(for: app.installedBundleID)
         options.bundleID = app.installedBundleID
+        options.certificateApp = app.options?.certificateApp
         options.secondCopy = true
         options.notifications = false
         if options.displayName == nil { options.displayName = app.name }

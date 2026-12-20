@@ -59,6 +59,10 @@ public struct PreflightCheck: Codable, Hashable, Identifiable, Sendable {
 public struct SignOptions: Codable, Hashable, Sendable {
     public var bundleID: String?         // nil = keep original
     public var displayName: String?      // nil = keep original
+    /// Canonical app explicitly authorised to use the profile ID. Only saved with that install.
+    public var certificateApp: String? = nil
+    /// A fresh occupancy check is required on every attempt, including retries.
+    var replacingCertificateApp = false
     public var secondCopy: Bool = false  // install alongside an existing copy (changes bundle ID)
     public var removeExtensions: [String] = []
     /// Lower-case hex SHA-256 the downloaded IPA must match (from the app feed), checked before signing.
@@ -81,7 +85,7 @@ public struct SignOptions: Codable, Hashable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case bundleID, displayName, secondCopy, removeExtensions, expectedSHA256
+        case bundleID, displayName, certificateApp, secondCopy, removeExtensions, expectedSHA256
         case version, iconID, fileSharing, proMotion, gameMode, liquidGlassOff, keepURLSchemes, notifications
     }
 
@@ -90,6 +94,7 @@ public struct SignOptions: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         bundleID = try container.decodeIfPresent(String.self, forKey: .bundleID)
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        certificateApp = try container.decodeIfPresent(String.self, forKey: .certificateApp)
         secondCopy = try container.decodeIfPresent(Bool.self, forKey: .secondCopy) ?? false
         removeExtensions = try container.decodeIfPresent([String].self, forKey: .removeExtensions) ?? []
         expectedSHA256 = try container.decodeIfPresent(String.self, forKey: .expectedSHA256)

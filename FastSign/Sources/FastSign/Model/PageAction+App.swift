@@ -2,10 +2,19 @@ import Foundation
 
 extension AppModel {
     /// The page's action for the build shown, using the installed record's build identity.
-    func pageAction(for build: CatalogueBuild) -> PageAction {
+    func pageAction(for build: CatalogueBuild, choice: CertificateIDChoice? = nil) -> PageAction {
         if let current = session(for: build.bundleID), current.isRunning { return .progress }
         if isBusy { return .blocked }
-        guard let app = record(for: build.bundleID), isInstalled(build.bundleID) else { return .get }
+        let app: InstalledApp
+        if let choice {
+            guard let target = certificateRecord(choice.id), isInstalled(record: target),
+                  (target.options?.certificateApp ?? target.originalBundleID).lowercased() == choice.app
+            else { return .get }
+            app = target
+        } else {
+            guard let original = record(for: build.bundleID), isInstalled(build.bundleID) else { return .get }
+            app = original
+        }
         let selected = PageBuildIdentity(variant: catalogue.variant(of: build),
                                          downloadURL: build.downloadURL, feedID: build.feedID)
         let installed = installedIdentity(for: app, in: catalogue.group(for: build.bundleID))

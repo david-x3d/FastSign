@@ -151,6 +151,10 @@ extension AppModel {
             return app.downloadURL == nil && catalogue.group(for: app.originalBundleID) == nil
                 ? "Imported from a file FastSign no longer has." : "This version is no longer in your sources."
         }
+        if app.options?.certificateApp != nil,
+           CertificateIDPolicy.target(target.applicationIdentifier, team: target.teamID) != app.installedBundleID {
+            return "This app uses a different profile’s bundle ID. Choose the matching profile."
+        }
         // iOS won't install over a copy from another team; it has to go first, data and all.
         if app.teamID != target.teamID, isInstalled(record: app) {
             return app.teamID == nil

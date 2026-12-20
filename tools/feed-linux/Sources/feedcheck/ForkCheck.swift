@@ -23,6 +23,27 @@ func forkChecks(_ check: (Bool, @autoclosure () -> String) -> Void) {
     check(newBuild?.facts?.tweakIds == ["eeveespotify": "eeveespotifyreincarnated"],
           "FeedParse propagates tweakIds into BuildFacts")
 
+    // Optional certificate ID suggestion: true, false, absent and minimal rows.
+    for (flag, label) in [(true, "true"), (false, "false")] {
+        let json = #"{"id":"sc0000000001","bundleID":"com.spotify.client","ipa":"https://example.com/a.ipa","suggestCertificateID":\#(flag)}"#
+        let row = try? decoder.decode(FeedRow.self, from: Data(json.utf8))
+        check(row?.suggestCertificateID == flag, "suggestCertificateID \(label) decodes")
+        let build = row.flatMap { FeedParse.build(from: $0, hostedBase: nil) }
+        check(build?.facts?.suggestCertificateID == flag,
+              "suggestCertificateID \(label) maps into facts on a minimal row")
+        if let row, let data = try? encoder.encode(row), let back = try? decoder.decode(FeedRow.self, from: data) {
+            check(back == row && back.suggestCertificateID == flag, "suggestCertificateID \(label) round-trips")
+        } else {
+            check(false, "suggestCertificateID \(label) encodes and decodes")
+        }
+    }
+    let absentRow = try? decoder.decode(FeedRow.self, from: Data(#"{"id":"sc0000000002","bundleID":"com.spotify.client","ipa":"https://example.com/b.ipa"}"#.utf8))
+    check(absentRow?.suggestCertificateID == nil, "a row without suggestCertificateID decodes as absent")
+    check(absentRow.flatMap { FeedParse.build(from: $0, hostedBase: nil) }?.facts?.suggestCertificateID == nil,
+          "an absent suggestCertificateID stays nil in facts")
+    check(old?.suggestCertificateID == nil && oldBuild?.facts?.suggestCertificateID == nil,
+          "old feed rows leave suggestCertificateID absent")
+
     func resolved(_ tweaks: [String]?, _ injected: [String]?, _ ids: [String: String]? = nil) -> TweakLibrary.Resolution {
         TweakLibrary.resolve(tweaks: tweaks, injected: injected, tweakIds: ids)
     }

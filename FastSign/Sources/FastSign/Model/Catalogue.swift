@@ -62,6 +62,7 @@ struct BuildFacts: Codable, Hashable, Sendable {
     var category: String?
     var deviceFamily: [Int]?
     var capabilities: [String]?
+    var suggestCertificateID: Bool? = nil
 }
 
 /// All builds of one app, grouped by bundle ID, newest upload first. Everything a row shows is worked out once
@@ -583,7 +584,8 @@ enum FeedParse {
             extensions: known(row.extensions?.compactMap { $0.name ?? $0.bundleID }),
             hasWatchApp: row.watch != nil ? true : (inspected ? false : nil),
             hasAppClip: row.appClip != nil ? true : (inspected ? false : nil),
-            unpacked: row.unpacked, category: row.category, deviceFamily: row.deviceFamily, capabilities: row.capabilities)
+            unpacked: row.unpacked, category: row.category, deviceFamily: row.deviceFamily, capabilities: row.capabilities,
+            suggestCertificateID: row.suggestCertificateID)
         let name = (row.pickName ?? row.displayName).flatMap { $0.isEmpty ? nil : $0 }
         let developer = row.dev ?? ""
         return CatalogueBuild(

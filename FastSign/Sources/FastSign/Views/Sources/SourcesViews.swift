@@ -120,7 +120,7 @@ struct SourceShelf: View {
         let catalogue = model.catalogue
         let build = catalogue.current(upload)
         let name = catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName))
-        let state = model.getState(bundleID: build.bundleID, version: build.version)
+        let action = model.pageAction(for: build)
         return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
             VStack(spacing: 6) {
                 AppIcon(url: catalogue.iconURL(for: build), size: 60)
@@ -132,10 +132,10 @@ struct SourceShelf: View {
         .buttonStyle(PressScale())
         .accessibilityLabel(name)
         .contextMenu {
-            Button(state == .update ? "Update" : state == .open ? "Open" : "Get", systemImage: "arrow.down.circle") {
-                model.perform(state, build: build)
+            Button(action.title ?? "Get", systemImage: "arrow.down.circle") {
+                model.perform(action, build: build)
             }
-            .disabled(state == .blocked || state == .progress)
+            .disabled(action == .blocked || action == .progress)
         }
     }
 }

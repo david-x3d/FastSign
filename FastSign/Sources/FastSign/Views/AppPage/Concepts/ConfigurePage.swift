@@ -445,9 +445,9 @@ struct ConfigureGetButton: View {
     @Environment(\.tintedCard) private var card
 
     var body: some View {
-        let state = model.getState(bundleID: build.bundleID, version: build.version)
+        let action = model.pageAction(for: build)
         ZStack {
-            switch state {
+            switch action {
             case .progress:
                 Group {
                     if let session = model.session(for: build.bundleID) {
@@ -458,7 +458,7 @@ struct ConfigureGetButton: View {
                 }
                 .onTapGesture { model.showInstallSheet = true }
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
-            case .open where model.needsReapply(build.bundleID):
+            case .reinstall:
                 face("Reinstall", symbol: "arrow.clockwise", enabled: !blocked) { model.get(build) }
             case .open:
                 face("Open", symbol: nil, enabled: true) { model.open(build.bundleID) }
@@ -470,7 +470,7 @@ struct ConfigureGetButton: View {
                 face("Another install is running", symbol: nil, enabled: false) {}
             }
         }
-        .animation(Theme.morph, value: state)
+        .animation(Theme.morph, value: action)
     }
 
     private func face(_ title: String, symbol: String?, enabled: Bool, action: @escaping () -> Void) -> some View {

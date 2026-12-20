@@ -46,9 +46,6 @@ struct DiscoverView: View {
             // of the top, then jump the rest of the way once the bounce ends.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
-            // Keep the tab bar in the root's toolbar state so a system pop from an app page (which hides it)
-            // restores it with the push transition instead of popping it back in.
-            .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: AppRoute.self) { route in
                 AppPageView(route: route)
                     #if DEBUG

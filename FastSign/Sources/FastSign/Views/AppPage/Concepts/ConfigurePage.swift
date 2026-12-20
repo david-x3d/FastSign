@@ -47,6 +47,12 @@ struct ConfigurePage: View {
         .onChange(of: picking) { _, open in if !open { cardAway = false } }
         #if DEBUG
         .task { if UserDefaults.standard.integer(forKey: "FSPicker") > 0 { try? await Task.sleep(for: .seconds(1.5)); cardAway = true; picking = true } }
+        .task {
+            if UserDefaults.standard.bool(forKey: "FSTweaksOpen") {
+                try? await Task.sleep(for: .seconds(1.5))
+                withAnimation(.smooth(duration: 0.32)) { tweaksOpen = true }
+            }
+        }
         #endif
     }
 

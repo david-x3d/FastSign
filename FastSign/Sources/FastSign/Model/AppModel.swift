@@ -197,6 +197,15 @@ final class AppModel {
     init(engine: any SigningEngine = EngineFactory.make()) {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
+        #if DEBUG
+        // Screenshot switches, for this launch only (never saved): -FSAccent pink, -FSStartPage sources.
+        if let raw = UserDefaults.standard.string(forKey: "FSAccent"), let accent = Preferences.Accent(rawValue: raw) {
+            prefs.accent = accent
+        }
+        if let raw = UserDefaults.standard.string(forKey: "FSStartPage"), let page = DiscoverSide(rawValue: raw) {
+            prefs.startPage = page
+        }
+        #endif
         AccentState.shared.accent = prefs.accent
         // Discover opens on the start page each launch; switching sides still holds until the app is closed.
         UserDefaults.standard.set(prefs.startPage.rawValue, forKey: DiscoverSide.storageKey)

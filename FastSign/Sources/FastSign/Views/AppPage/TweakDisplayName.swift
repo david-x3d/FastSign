@@ -15,6 +15,11 @@ enum TweakDisplayName {
             let stem = String(base.dropLast(suffix.count))
             if !stem.isEmpty { return stem }
         }
-        return base
+        // A slash can also separate two names in a human-readable label.
+        let normal = path.replacingOccurrences(of: "\\", with: "/").lowercased()
+        if normal.hasPrefix("/") || normal.hasPrefix("frameworks/") || normal.contains(".framework/") {
+            return base
+        }
+        return path
     }
 }

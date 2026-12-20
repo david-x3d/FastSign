@@ -37,6 +37,8 @@ check("Return YouTube Dislike", "Return YouTube Dislike", "plain name unchanged"
 check("Foo.bar", "Foo.bar", "unknown dotted suffix preserved")
 check("com.example.Foo", "com.example.Foo", "project identifier preserved")
 check(".dylib", ".dylib", "a suffix alone does not become empty")
+check("NoAds / Adblock", "NoAds / Adblock", "two titles")
+check("Mimo: Learn Coding/Programming", "Mimo: Learn Coding/Programming", "slash in title")
 check("", "", "empty name unchanged")
 
 print("tweaknamecheck: \(checks) checks, \(failures) failed")

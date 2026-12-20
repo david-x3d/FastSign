@@ -35,6 +35,9 @@ struct SettingsSheet: View {
             .scrollContentBackground(.hidden)
             .background(Theme.sheet)
             .tint(.secondary)
+            // An open sheet ignores the window's preferred scheme until reopened, and Match iPhone (nil) can leave
+            // the old one behind: rebuild the list whenever appearance changes so the sheet always matches the app.
+            .id(model.prefs.appearance)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -42,7 +45,8 @@ struct SettingsSheet: View {
             }
         }
         .tint(.primary)
-        .presentationDetents([.medium, .large])
+        .preferredColorScheme(model.prefs.appearance.scheme)
+        .presentationDetents([.large])
         .presentationBackground(Theme.sheet)
         .task { await model.selfUpdate.refresh() }
         .alert(model.selfUpdate.blocked?.title ?? "", isPresented: Binding(get: { model.selfUpdate.blocked != nil },

@@ -70,7 +70,6 @@ struct CertificateImportView: View {
         .presentationDetents([detent])
         .presentationDragIndicator(.visible)
         .presentationBackground(Self.sheetColor)
-        .presentationCornerRadius(38)
         .filePicker(isPresented: $picking, types: FileTypes.certificatePicker, multiple: true) { urls in
             add(urls)
         }
@@ -100,14 +99,14 @@ struct CertificateImportView: View {
         .animation(Theme.smooth, value: flow.phase)
     }
 
-    /// Fitted to its content; large for the keyboard, and when large text makes it taller than the screen.
+    /// Medium when the content fits in about half the screen, large for the keyboard, more files or large text.
     private var detent: PresentationDetent {
         if flow.asksPassword { return .large }
         let bottom = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?
             .safeAreaInsets.bottom ?? 34
         let fit = (topInset + contentHeight + actionsHeight + bottom).rounded(.up)
         let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 900
-        return fit > screen - 96 ? .large : .height(fit)
+        return fit > screen * 0.5 ? .large : .medium
     }
 
     // MARK: - Main block (the pass, or the choice deck)

@@ -346,6 +346,7 @@ struct IconStack: View {
     var data: Data?
     let tint: Color
     let layers: Int
+    var pressed: Bool = false
     @State private var float = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -358,18 +359,29 @@ struct IconStack: View {
             .concatenating(CGAffineTransform(translationX: half, y: half))
     }
 
+    /// Press-in snaps; the release springs back, without overshoot when Reduce Motion is on.
+    private var pressAnimation: Animation {
+        if pressed { return .snappy(duration: 0.12) }
+        return reduceMotion ? .smooth(duration: 0.18) : .spring(duration: 0.32, bounce: 0.4)
+    }
+
     var body: some View {
+        let sink: CGFloat = pressed ? 10 : 0
+        let spread: CGFloat = pressed ? 0.5 : 1
+        let frontY: CGFloat = 74 + sink
+        let plateGap: CGFloat = pressed ? 11 : 19
+        let plateBottom: CGFloat = pressed ? 117 : 116
         ZStack {
-            // Light pooled under the stack.
+            // Light pooled under the stack tightens and brightens as the plates close.
             Ellipse()
-                .fill(tint.opacity(0.55))
-                .frame(width: 190, height: 70)
-                .blur(radius: 30)
-                .position(x: 130, y: 128)
+                .fill(tint.opacity(pressed ? 0.72 : 0.55))
+                .frame(width: pressed ? 162 : 190, height: pressed ? 58 : 70)
+                .blur(radius: pressed ? 26 : 30)
+                .position(x: 130, y: pressed ? 130 : 128)
 
             ForEach(0..<2, id: \.self) { i in
                 let shown = i >= 2 - layers
-                plate(y: 116 - CGFloat(i) * 19)
+                plate(y: plateBottom - CGFloat(i) * plateGap)
                     .opacity(shown ? 1 : 0)
                     .offset(y: shown ? 0 : 14)
             }
@@ -380,7 +392,7 @@ struct IconStack: View {
                         .brightness(-0.18 - Double(i) * 0.03)
                         .saturation(0.9)
                         .transformEffect(tilt)
-                        .position(x: 130, y: 82 - CGFloat(i))
+                        .position(x: 130, y: frontY + 2 + CGFloat(6 - i) * spread)
                 }
                 AppIcon(url: url, data: data, size: side)
                     .overlay { Squircle().stroke(.white.opacity(0.55), lineWidth: 1) }
@@ -389,12 +401,14 @@ struct IconStack: View {
                                                        endPoint: .center))
                     }
                     .transformEffect(tilt)
-                    .position(x: 130, y: 74)
+                    .position(x: 130, y: frontY)
             }
             .offset(y: float ? -4 : 3)
         }
         .frame(width: 260, height: 176)
+        .scaleEffect(pressed ? 0.985 : 1, anchor: .bottom)
         .animation(.spring(duration: 0.55, bounce: 0.3), value: layers)
+        .animation(pressAnimation, value: pressed)
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) { float = true }

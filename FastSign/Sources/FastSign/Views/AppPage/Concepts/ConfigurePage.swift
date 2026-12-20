@@ -51,6 +51,8 @@ struct ConfigurePage: View {
             .animation(Theme.smooth, value: ctx.build.id)
         }
         .scrollIndicators(.never)
+        // The hero glow would otherwise tint the bar's scroll-edge background into a hard band once scrolled.
+        .toolbarBackground(.hidden, for: .navigationBar)
         #if DEBUG
         // `-FSScrollEnd YES` opens the page scrolled to the bottom, for screenshots of long designs.
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "FSScrollEnd") ? .bottom : nil)

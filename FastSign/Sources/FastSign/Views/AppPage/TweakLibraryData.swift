@@ -1,6 +1,6 @@
 import Foundation
 
-// Generated from the tweak library (225 user-facing tweaks, ranked by how many live builds carry them).
+// Generated from the tweak library (223 user-facing tweaks, ranked by how many live builds carry them).
 // Checked against each tweak's own page where one exists; otherwise only what the binary clearly shows, else name only.
 
 struct TweakInfo: Identifiable, Hashable, Sendable {
@@ -229,8 +229,6 @@ enum TweakLibrary {
         .init(id: "libunityext", name: "libUnityExt", summary: "Shadow Fight 2 cheat panel with unlimited gems, coins and energy.", features: ["Unlimited gems", "Unlimited coins", "Unlimited energy", "Master volume"], author: "", link: "", symbol: "gamecontroller", rank: 210, keys: ["libunityext"]),
         .init(id: "stopreviews", name: "StopReviews", summary: "Stops apps from showing their in-app review prompts.", features: ["Suppress in-app review prompts", "Works in any hooked app"], author: "", link: "", symbol: "nosign", rank: 211, keys: ["stopreviews"]),
         .init(id: "yougroupsettings", name: "YouGroupSettings", summary: "Groups settings from other YouTube tweaks into a single Tweaks section.", features: ["Group tweak settings into one Tweaks section", "Shows tweak settings in YouTube's grouped settings screen"], author: "PoomSmart", link: "https://github.com/PoomSmart/YouGroupSettings", symbol: "slider.horizontal.3", rank: 212, keys: ["yougroupsettings"]),
-        .init(id: "spotifyglass", name: "Vitrine", summary: "Spotify mod with a Liquid Glass redesign, ad blocking and audio tools.", features: ["Hide ads, upsells and premium prompts", "Custom tab bar and navigation", "Audio effects and spatial voice", "Podcast SponsorBlock", "Export and import settings"], author: "My-Name-Is-Jeff", link: "https://github.com/My-Name-Is-Jeff/vitrine", symbol: "music.note", rank: 213, keys: ["spotifyglass"]),
-        .init(id: "spotifyaudioprobe", name: "SpotifyAudioProbe", summary: "Spotify add-on for native downloads, artist artwork and audio exports.", features: ["Download albums and tracks natively", "Choose download quality", "Load artist artwork and release pages", "Export and share audio files"], author: "Glongq", link: "https://github.com/Glongq/Vitrine-Pixie", symbol: "arrow.down.circle", rank: 214, keys: ["spotifyaudioprobe"]),
         .init(id: "igformat", name: "IGFormat", summary: "Instagram tweak with media downloads, ad hiding and layout customisation.", features: ["Download photos, videos and voice messages", "Hide ads and unwanted content", "Save music and audio clips", "Auto save and repost on like", "Edit the tab bar", "Keep deleted messages"], author: "DeNsor", link: "https://github.com/6gr8/IGFormat", symbol: "arrow.down.circle", rank: 215, keys: ["igformat"]),
         .init(id: "threadsaver", name: "ThreadSaver", summary: "Adds buttons to download photos and videos from Threads posts.", features: ["Download the photo or video on a post", "Download all media from a post"], author: "", link: "", symbol: "arrow.down.circle", rank: 216, keys: ["threadsaver"]),
         .init(id: "stopreviewpopup", name: "StopReviewPopup", summary: "Stops apps from showing their in-app review prompt.", features: ["Suppress in-app review prompts", "Works in any hooked app"], author: "", link: "", symbol: "nosign", rank: 217, keys: ["stopreviewpopup"]),

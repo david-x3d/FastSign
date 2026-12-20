@@ -51,6 +51,10 @@ struct ConfigurePage: View {
             .animation(Theme.smooth, value: ctx.build.id)
         }
         .scrollIndicators(.never)
+        #if DEBUG
+        // `-FSScrollEnd YES` opens the page scrolled to the bottom, for screenshots of long designs.
+        .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "FSScrollEnd") ? .bottom : nil)
+        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             dock(tint: tint, attention: design?.showsAttention == true ? [] : info.attention)
         }

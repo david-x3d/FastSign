@@ -154,6 +154,68 @@ func runInstallTests(_ t: TestRun, work: URL) throws {
         t.check(unknown.cause == .unexplained && unknown.action.contains("developer.apple.com") && unknown.action.contains("agreement"),
                 "diagnosis: unexplained refusal lists accepting Apple's agreement", unknown.action)
 
+        // Certificate ID conflicts: only with the explicit-ID install and a copy already using that ID.
+        var idFacts = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "AAAAAAAAAA",
+                        replacing: true, kind: .adHoc, developerModeOn: true, usesCertificateID: true)
+        let idConflict = InstallDiagnosis.verdict(idFacts)
+        t.check(idConflict.cause == .certificateIDInUse
+                && idConflict.action == "Turn off Use certificate ID to install alongside it",
+                "certificate ID: same-team copy with the explicit ID gives contextual guidance",
+                "\(idConflict.cause) \(idConflict.action)")
+        t.check(!idConflict.reason.contains("\u{2014}") && idConflict.reason.hasSuffix("."),
+                "certificate ID: conflict copy is plain and one sentence", idConflict.reason)
+
+        idFacts.replacing = false
+        idFacts.installedTeam = nil
+        let noEvidence = InstallDiagnosis.verdict(idFacts)
+        t.check(noEvidence.cause == .unexplained && !noEvidence.action.contains("certificate ID"),
+                "certificate ID: no copy evidence never blames the ID", noEvidence.action)
+
+        idFacts.replacing = true
+        idFacts.installedTeam = "AAAAAAAAAA"
+        idFacts.usesCertificateID = false
+        let ordinary = InstallDiagnosis.verdict(idFacts)
+        t.check(ordinary.cause == .unexplained && !ordinary.action.contains("certificate ID"),
+                "certificate ID: ordinary install without the toggle never suggests it")
+
+        let otherTeamID = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "BBBBBBBBBB",
+                            replacing: true, kind: .adHoc, developerModeOn: true, usesCertificateID: true)
+        let otherTeam = InstallDiagnosis.verdict(otherTeamID)
+        t.check(otherTeam.cause == .otherTeam && otherTeam.action.contains("Turn off Use certificate ID")
+                && otherTeam.action.contains("that clears its data"),
+                "certificate ID: another team's copy keeps its specific diagnosis and adds the ID option",
+                otherTeam.action)
+
+        let unknownTeamID = F(moment: .refused, signingTeam: "AAAAAAAAAA", replacing: true, usesCertificateID: true)
+        let unknownTeam = InstallDiagnosis.verdict(unknownTeamID)
+        t.check(unknownTeam.cause == .maybeOtherTeam
+                && unknownTeam.action == "Turn off Use certificate ID to install alongside it",
+                "certificate ID: a copy with unknown team gets the ID option", unknownTeam.action)
+
+        var specific = F(moment: .refused, revoked: true, expired: true, deviceIncluded: false,
+                         signingTeam: "AAAAAAAAAA", installedTeam: "AAAAAAAAAA", replacing: true,
+                         kind: .adHoc, freeBytes: 1_000_000, appBytes: 1_000_000_000,
+                         riskyEntitlements: ["com.apple.developer.media-device-discovery-extension"],
+                         usesCertificateID: true)
+        t.check(top(specific) == .revoked, "certificate ID: revoked stays specific")
+        specific.revoked = false
+        t.check(top(specific) == .expired, "certificate ID: expired stays specific")
+        specific.expired = false
+        t.check(top(specific) == .deviceNotInProfile, "certificate ID: device not in profile stays specific")
+        specific.deviceIncluded = nil
+        t.check(top(specific) == .storage, "certificate ID: storage stays specific")
+        specific.freeBytes = 20_000_000_000
+        t.check(top(specific) == .entitlement, "certificate ID: entitlement stays specific")
+        specific.riskyEntitlements = []
+        specific.developerModeOn = false
+        t.check(top(specific) == .developerMode, "certificate ID: Developer Mode stays specific")
+
+        var notFetchedID = F(moment: .notFetched, installedTeam: "AAAAAAAAAA", replacing: true,
+                             iOS: "27.0", usesCertificateID: true)
+        t.check(top(notFetchedID) == .iOS270, "certificate ID: never fetched keeps the iOS note")
+        notFetchedID.iOS = "26.4"
+        t.check(top(notFetchedID) == .unexplained, "certificate ID: never fetched never blames the ID")
+
         var n = F(moment: .notFetched, iOS: "27.0.1")
         t.check(top(n) == .iOS270, "diagnosis: 27.0, never fetched: the sandbox hand-off note")
         n.iOS = "27.2"

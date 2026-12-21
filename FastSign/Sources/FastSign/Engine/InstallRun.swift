@@ -68,6 +68,8 @@ final class InstallRun {
     private var certificate: Certificate?
     private var certPaths: CertificateStore.Paths?
     private var downloadSpaceChecked = false
+    /// Whether this run signs with the profile's explicit ID, for the failure diagnosis only.
+    private var usesCertificateID = false
 
     // Self-update
     private var selfUpdate: SelfUpdate.Target?
@@ -179,6 +181,7 @@ final class InstallRun {
         self.selfUpdate = selfUpdate
         certificate = cert
         certPaths = paths
+        usesCertificateID = options.certificateApp != nil
         emit(.queued)
         // Before iOS 26 there's no continued processing task: keep FastSign alive from the tap, not just from
         // Apple's prompt, so a big download or sign survives leaving the app.
@@ -770,7 +773,8 @@ final class InstallRun {
                 freeBytes: LiveEngine.freeSpace(),
                 appBytes: signedBytes,
                 riskyEntitlements: riskyEntitlements,
-                iOS: UIDevice.current.systemVersion)
+                iOS: UIDevice.current.systemVersion,
+                usesCertificateID: usesCertificateID)
             let verdict = InstallDiagnosis.verdict(facts)
             diagnosing = false
             fail(verdict.title, verdict.reason, verdict.action, detail: InstallDiagnosis.logLines(verdict).joined(separator: "\n"))

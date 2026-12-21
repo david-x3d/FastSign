@@ -112,7 +112,7 @@ enum InstallDiagnosis {
 
     enum Cause: String, CaseIterable, Sendable {
         case revoked, expired, deviceNotInProfile, otherTeam, storage, entitlement, developerMode, maybeOtherTeam,
-             iOS270, iOS272, unexplained
+             certificateIDInUse, iOS270, iOS272, unexplained
     }
 
     struct Facts: Sendable {
@@ -130,6 +130,8 @@ enum InstallDiagnosis {
         var appBytes: Int64 = 0              // the signed app, about what installd unpacks
         var riskyEntitlements: [String] = [] // kept because the profile grants them, but installd has refused them
         var iOS = ""                         // "27.2"
+        /// This install used the profile's explicit ID through Use certificate ID.
+        var usesCertificateID = false
 
         /// Free space installd wants: the app plus 10% and 200 MB.
         var spaceNeeded: Double { Double(appBytes) * 1.1 + 200_000_000 }
@@ -159,6 +161,10 @@ enum InstallDiagnosis {
             if !facts.riskyEntitlements.isEmpty { causes.append(.entitlement) }
             if (facts.kind == .development || facts.kind == .adHoc) && !facts.developerModeOn { causes.append(.developerMode) }
             if facts.replacing && (facts.installedTeam ?? "").isEmpty { causes.append(.maybeOtherTeam) }
+            // Only when a copy was already seen using this ID: never blame the ID without that evidence.
+            if certificateIDConflict(facts), !causes.contains(.otherTeam), !causes.contains(.maybeOtherTeam) {
+                causes.append(.certificateIDInUse)
+            }
         } else {
             if version(facts.iOS, is: 27, 0) { causes.append(.iOS270) }
             if atLeast(facts.iOS, 27, 2) { causes.append(.iOS272) }
@@ -188,7 +194,9 @@ enum InstallDiagnosis {
                     "Use a certificate made for this iPhone")
         case .otherTeam:
             return ("Another copy is in the way", "A copy of this app from another developer is installed, and iOS won't replace it.",
-                    "Delete the old copy first; that clears its data")
+                    certificateIDConflict(facts)
+                        ? "Turn off Use certificate ID to install alongside it, or delete the old copy first; that clears its data"
+                        : "Delete the old copy first; that clears its data")
         case .storage:
             return ("Not enough space", "iOS ran out of space while installing the app.",
                     "Free up \(SpacePlan.format(max(0, Int64(facts.spaceNeeded) - (facts.freeBytes ?? 0)))) and Try Again")
@@ -201,7 +209,12 @@ enum InstallDiagnosis {
                     "Turn it on in Settings, Privacy & Security, then Try Again")
         case .maybeOtherTeam:
             return ("iOS didn't install the app", "A copy of this app is already installed, and iOS won't replace one from another developer.",
-                    "If it didn't come from this certificate, delete the old copy first; that clears its data")
+                    certificateIDConflict(facts)
+                        ? "Turn off Use certificate ID to install alongside it"
+                        : "If it didn't come from this certificate, delete the old copy first; that clears its data")
+        case .certificateIDInUse:
+            return ("Certificate ID in use", "A copy is already installed with this ID, and iOS didn't replace it.",
+                    "Turn off Use certificate ID to install alongside it")
         case .iOS270:
             return ("iOS didn't fetch the app", "iOS 27.0 sometimes blocks the hand-off from Apple's prompt.",
                     "Restart this iPhone and Try Again, or update iOS")
@@ -219,6 +232,11 @@ enum InstallDiagnosis {
         let others = verdict.others.filter { $0 != .unexplained }
         return ["Most likely: \(verdict.cause.rawValue)"]
             + (others.isEmpty ? [] : ["Also possible: " + others.map(\.rawValue).joined(separator: ", ")])
+    }
+
+    /// A certificate-ID conflict needs both the explicit-ID install and a copy already seen with that ID.
+    private static func certificateIDConflict(_ facts: Facts) -> Bool {
+        facts.usesCertificateID && (facts.replacing || !(facts.installedTeam ?? "").isEmpty)
     }
 
     static func friendlyEntitlement(_ key: String) -> String {

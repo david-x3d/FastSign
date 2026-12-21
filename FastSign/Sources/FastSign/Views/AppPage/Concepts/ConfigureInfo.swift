@@ -216,6 +216,7 @@ struct ConfigureInfo: View {
                 Text("Overview")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
                 ClampedInfoText(text: text, lines: 5)
             }
             .padding(rowPadding)

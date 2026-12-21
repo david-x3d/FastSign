@@ -49,6 +49,7 @@ struct ConfigurePicker: View {
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 12, weight: .bold))
                                     .rotationEffect(.degrees(older ? 180 : 0))
+                                    .accessibilityHidden(true)
                             }
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.primary.opacity(0.6))
@@ -154,13 +155,14 @@ private struct ConfigurePickerCard: View {
                         if isRecommended {
                             Image(systemName: "star.fill")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(ConfigureGold.star)
+                                .foregroundStyle(light ? ConfigureGold.deep : ConfigureGold.star)
                                 .accessibilityLabel("FastSign pick")
                         }
                         if selected {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(card.ink(accent))
+                                .accessibilityHidden(true)
                         }
                         Spacer(minLength: 0)
                     }
@@ -194,6 +196,7 @@ private struct ConfigurePickerCard: View {
                             HStack(spacing: 3) {
                                 Text(flavour.versionCountLabel)
                                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                                    .accessibilityHidden(true)
                             }
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(card.ink(accent))
@@ -280,6 +283,7 @@ private struct ConfigureVersions: View {
                         Button(action: back) {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))
+                                    .accessibilityHidden(true)
                                 Text("Builds")
                             }
                             .foregroundStyle(card.ink(tint))
@@ -293,6 +297,7 @@ private struct ConfigureVersions: View {
                 ConfigurePickerCard(ctx: ctx, flavour: flavour, edition: shown,
                                     tint: tint, selected: false, last: true, pick: {}, versions: {}, showVersions: false)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
 
                 VStack(spacing: 0) {
                     ForEach(rows) { row in
@@ -325,7 +330,7 @@ private struct ConfigureVersions: View {
                 if row.isRecommended {
                     Image(systemName: "star.fill")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ConfigureGold.star)
+                        .foregroundStyle(card.isLight ? ConfigureGold.deep : ConfigureGold.star)
                         .accessibilityLabel("FastSign pick")
                 }
                 Spacer(minLength: 8)

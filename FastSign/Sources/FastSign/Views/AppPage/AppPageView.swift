@@ -35,7 +35,10 @@ struct AppPageView: View {
     private var build: CatalogueBuild? {
         guard let group else { return nil }
         if let id = selectedID ?? (route.exactEdition ? route.buildID : nil) {
-            return group.builds.first { $0.id == id }
+            if let exact = group.builds.first(where: { $0.id == id }) { return exact }
+            // A Latest row can be replaced during a background refresh: fall back instead of stranding the page.
+            if route.exactEdition { return group.rowBuild }
+            return nil
         }
         if let wanted = route.buildID, let named = group.builds.first(where: { $0.id == wanted }) {
             return group.freshest(like: named)

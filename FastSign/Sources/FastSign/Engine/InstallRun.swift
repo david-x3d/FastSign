@@ -70,6 +70,8 @@ final class InstallRun {
     private var downloadSpaceChecked = false
     /// Whether this run signs with the profile's explicit ID, for the failure diagnosis only.
     private var usesCertificateID = false
+    /// Whether the profile ID was authorised to replace the user's own same-team copy.
+    private var replacingCertificateApp = false
 
     // Self-update
     private var selfUpdate: SelfUpdate.Target?
@@ -182,6 +184,7 @@ final class InstallRun {
         certificate = cert
         certPaths = paths
         usesCertificateID = options.certificateApp != nil
+        replacingCertificateApp = options.replacingCertificateApp
         emit(.queued)
         // Before iOS 26 there's no continued processing task: keep FastSign alive from the tap, not just from
         // Apple's prompt, so a big download or sign survives leaving the app.
@@ -190,9 +193,13 @@ final class InstallRun {
         // tap itself, so the system prompt never lands mid-animation. Asked once per install of FastSign.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
+            var ask = true
+            #if DEBUG
             // Unattended lens runs never raise a system prompt unless asked (-FSLensNotify YES).
             let defaults = UserDefaults.standard
-            if defaults.string(forKey: "FSLens") == nil || defaults.bool(forKey: "FSLensNotify") { Notify.askOnce() }
+            ask = defaults.string(forKey: "FSLens") == nil || defaults.bool(forKey: "FSLensNotify")
+            #endif
+            if ask { Notify.askOnce() }
         }
         note("FastSign engine \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"), iOS \(UIDevice.current.systemVersion)")
         note("Certificate: \(cert.kind.rawValue), team \(cert.teamID), \(cert.applicationIdentifier)")
@@ -417,8 +424,23 @@ final class InstallRun {
         keepAlive.start()
         watchAppState()
         let nonce = Self.newNonce()
-        let (itms, host, base) = await ManifestEndpoint.reachableItmsURL(ipa: server.url, bundleID: out.bundleID,
-                                                                          version: out.version, title: appTitle, nonce: nonce)
+        let probe = await ManifestEndpoint.reachableItmsURL(ipa: server.url, bundleID: out.bundleID,
+                                                            version: out.version, title: appTitle, nonce: nonce)
+        let itms: URL
+        let host: String
+        let base: URL
+        switch probe {
+        case .reachable(let url, let name, let origin):
+            itms = url; host = name; base = origin
+        case .unchecked(let url, let name, let origin):
+            itms = url; host = name; base = origin
+        case .rejected(let status):
+            note("Manifest rejected by every host (HTTP \(status))")
+            fail("Install didn't start", "The manifest service refused this app's details, so iOS can't install it.",
+                 "Try Again; if it happens twice, change the app's name or version in Customise",
+                 detail: "HTTP \(status) from every manifest host")
+            return
+        }
         note("Manifest host: \(host)")
         itmsURL = itms
         freshItmsURL = { [ipa = server.url, bundleID = out.bundleID, version = out.version, title = appTitle] in
@@ -774,7 +796,8 @@ final class InstallRun {
                 appBytes: signedBytes,
                 riskyEntitlements: riskyEntitlements,
                 iOS: UIDevice.current.systemVersion,
-                usesCertificateID: usesCertificateID)
+                usesCertificateID: usesCertificateID,
+                replacingCertificateApp: replacingCertificateApp)
             let verdict = InstallDiagnosis.verdict(facts)
             diagnosing = false
             fail(verdict.title, verdict.reason, verdict.action, detail: InstallDiagnosis.logLines(verdict).joined(separator: "\n"))

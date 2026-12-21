@@ -115,6 +115,7 @@ struct ConfigurePage: View {
             if let check = attention.first(where: { $0.level == .blocker }) ?? attention.first(where: { $0.level == .warning }) {
                 HStack(spacing: 6) {
                     Image(systemName: check.level == .blocker ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .accessibilityHidden(true)
                     Text(check.detail ?? "\(check.label): \(check.value)").lineLimit(2)
                 }
                 .font(.footnote.weight(.medium))
@@ -223,13 +224,14 @@ struct ConfigurePrint: View {
                 if pick {
                     Image(systemName: "star.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(ConfigureGold.star)
+                        .foregroundStyle(card.isLight ? ConfigureGold.deep : ConfigureGold.star)
                         .accessibilityLabel("FastSign pick")
                 }
                 if chevron {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(card.ink(tint))
+                        .accessibilityHidden(true)
                 }
                 Spacer(minLength: 0)
             }
@@ -491,7 +493,12 @@ struct ConfigureGetButton: View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return Button(action: action) {
             HStack(spacing: 8) {
-                if let symbol { Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Theme.limeText) }
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.limeText)
+                        .accessibilityHidden(true)
+                }
                 Text(title).font(.headline)
             }
             .foregroundStyle(Color.primary)

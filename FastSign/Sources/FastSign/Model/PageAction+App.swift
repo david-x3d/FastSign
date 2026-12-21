@@ -6,21 +6,44 @@ extension AppModel {
         if let current = session(for: build.bundleID), current.isRunning { return .progress }
         if isBusy { return .blocked }
         let app: InstalledApp
+        let reapply: Bool
         if let choice {
             guard let target = certificateRecord(choice.id), isInstalled(record: target),
-                  (target.options?.certificateApp ?? target.originalBundleID).lowercased() == choice.app
+                  recordMatchesApp(target, app: choice.app)
             else { return .get }
             app = target
+            reapply = needsReapply(target, choice: choice, build: build)
         } else {
             guard let original = record(for: build.bundleID), isInstalled(build.bundleID) else { return .get }
             app = original
+            reapply = needsReapply(build.bundleID)
         }
         let selected = PageBuildIdentity(variant: catalogue.variant(of: build),
                                          downloadURL: build.downloadURL, feedID: build.feedID)
         let installed = installedIdentity(for: app, in: catalogue.group(for: build.bundleID))
         return PageAction.resolve(versionOrder: VersionOrder.compare(build.version, app.version),
                                   selected: selected, installed: installed,
-                                  needsReapply: needsReapply(build.bundleID))
+                                  needsReapply: reapply)
+    }
+
+    /// Whether the active certificate-ID copy was signed with different choices than the ones remembered now.
+    /// Certificate-ID installs force bundle ID, certificate app and notifications, so ignore those overrides.
+    private func needsReapply(_ app: InstalledApp, choice: CertificateIDChoice, build: CatalogueBuild) -> Bool {
+        var signed = app.options ?? SignOptions()
+        var remembered = customisation(for: build.bundleID)
+        signed.expectedSHA256 = nil
+        signed.replacingCertificateApp = false
+        signed.certificateApp = nil
+        if let id = signed.bundleID, id.caseInsensitiveCompare(choice.id) == .orderedSame {
+            signed.bundleID = nil
+        }
+        signed.notifications = false
+        remembered.expectedSHA256 = nil
+        remembered.replacingCertificateApp = false
+        remembered.certificateApp = nil
+        remembered.bundleID = nil
+        remembered.notifications = false
+        return remembered != signed
     }
 
     func perform(_ action: PageAction, build: CatalogueBuild) {

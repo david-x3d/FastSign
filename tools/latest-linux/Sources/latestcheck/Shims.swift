@@ -36,6 +36,7 @@ struct FeedRow {
     var date: String?
     var dev: String?
     var desc: String?
+    var overview: String? = nil
     var hosted: String?
     var ipa: String?
     var icon: String?

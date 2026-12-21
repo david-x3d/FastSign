@@ -245,10 +245,13 @@ enum SignPipeline {
             throw fail("Signature check failed", "The signed app's Info.plist can't be read.", "Try Again", "\(error)")
         }
         func output(_ signed: Signed, sizeBytes: Int64) -> Output {
-            Output(
+            let rawVersion = (info["CFBundleShortVersionString"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let version = rawVersion.isEmpty ? "1.0" : rawVersion
+            return Output(
                 signed: signed,
                 bundleID: info["CFBundleIdentifier"] as? String ?? plan.finalBundleID,
-                version: info["CFBundleShortVersionString"] as? String ?? "1.0",
+                version: version,
                 build: info["CFBundleVersion"] as? String ?? "1",
                 name: InstallTitle.fromInfo(info),
                 sizeBytes: sizeBytes,

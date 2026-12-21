@@ -132,6 +132,8 @@ enum InstallDiagnosis {
         var iOS = ""                         // "27.2"
         /// This install used the profile's explicit ID through Use certificate ID.
         var usesCertificateID = false
+        /// The certificate ID was authorised to replace the user's own same-team copy, not an unknown one.
+        var replacingCertificateApp = false
 
         /// Free space installd wants: the app plus 10% and 200 MB.
         var spaceNeeded: Double { Double(appBytes) * 1.1 + 200_000_000 }
@@ -160,7 +162,9 @@ enum InstallDiagnosis {
             if let free = facts.freeBytes, facts.appBytes > 0, Double(free) < facts.spaceNeeded { causes.append(.storage) }
             if !facts.riskyEntitlements.isEmpty { causes.append(.entitlement) }
             if (facts.kind == .development || facts.kind == .adHoc) && !facts.developerModeOn { causes.append(.developerMode) }
-            if facts.replacing && (facts.installedTeam ?? "").isEmpty { causes.append(.maybeOtherTeam) }
+            if facts.replacing && (facts.installedTeam ?? "").isEmpty && !facts.replacingCertificateApp {
+                causes.append(.maybeOtherTeam)
+            }
             // Only when a copy was already seen using this ID: never blame the ID without that evidence.
             if certificateIDConflict(facts), !causes.contains(.otherTeam), !causes.contains(.maybeOtherTeam) {
                 causes.append(.certificateIDInUse)
@@ -235,8 +239,13 @@ enum InstallDiagnosis {
     }
 
     /// A certificate-ID conflict needs both the explicit-ID install and a copy already seen with that ID.
+    /// An authorised replacement of the user's own same-team copy is not a conflict unless a different team shows up.
     private static func certificateIDConflict(_ facts: Facts) -> Bool {
-        facts.usesCertificateID && (facts.replacing || !(facts.installedTeam ?? "").isEmpty)
+        guard facts.usesCertificateID else { return false }
+        let installed = facts.installedTeam ?? ""
+        let otherTeam = !installed.isEmpty && !facts.signingTeam.isEmpty && installed != facts.signingTeam
+        if facts.replacingCertificateApp && !otherTeam { return false }
+        return facts.replacing || !installed.isEmpty
     }
 
     static func friendlyEntitlement(_ key: String) -> String {

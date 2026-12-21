@@ -8,6 +8,9 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
     var id: String { installedBundleID }
     var installedBundleID: String
     var originalBundleID: String
+    /// Canonical app identity (CatalogueBuild.groupKey) when it differs from the listed bundle ID.
+    /// Optional, so records written before this field decode unchanged; ownership also checks the catalogue group.
+    var canonicalBundleID: String? = nil
     var name: String
     var variant: String?
     var version: String
@@ -246,7 +249,11 @@ final class AppModel {
         }
         let defaults = UserDefaults.standard
         Self.dropPersistedLaunchKeys(defaults)
+        #if DEBUG
         let lens = defaults.string(forKey: "FSLens") != nil
+        #else
+        let lens = false
+        #endif
         // A self-update ends with FastSign closing; this launch says how it went (instead of the notice below).
         let selfUpdated = selfUpdate.readPendingAtLaunch()
         if let title = defaults.string(forKey: Self.inFlightKey) {
@@ -533,6 +540,14 @@ final class AppModel {
     func rememberedOptions(for bundleID: String) -> SignOptions {
         var options = prefs.options[bundleID.lowercased()] ?? SignOptions()
         options.expectedSHA256 = nil      // belongs to one build, never remembered
+        // A certificate-ID install's overrides belong to that install only: never carry a stale entry's
+        // certificate app, forced bundle ID or forced notifications into an ordinary Get.
+        if options.certificateApp != nil {
+            options.certificateApp = nil
+            options.bundleID = nil
+            options.secondCopy = false
+            options.notifications = true
+        }
         return options
     }
 
@@ -691,8 +706,16 @@ final class AppModel {
             // Signed as the running FastSign; it closes at the end, so no in-flight notice and no record.
             stream = updater.installSelf(request.source, sha256: request.options.expectedSHA256)
         } else {
-            // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
-            saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
+            if request.options.certificateApp != nil {
+                // A certificate-ID install's bundle ID, certificate app and notification override are for that
+                // install only: keep the user's customisation under the app's own ID, never under the certificate ID.
+                var saved = rememberedOptions(for: request.bundleID)
+                saved.certificateApp = nil
+                saveCustomisation(saved, for: request.bundleID)
+            } else {
+                // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
+                saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
+            }
             stream = engine.install(request.source, title: request.title, options: request.options)
             UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
         }
@@ -825,7 +848,9 @@ final class AppModel {
         var signed = request.options
         signed.replacingCertificateApp = false
         signed.expectedSHA256 = nil
+        let canonicalID = catalogue.group(for: request.bundleID)?.id ?? request.options.certificateApp ?? request.bundleID
         var record = InstalledApp(installedBundleID: installedID, originalBundleID: request.bundleID,
+                                  canonicalBundleID: canonicalID.lowercased(),
                                   name: request.options.displayName ?? request.title,
                                   variant: request.subtitle, version: request.version,
                                   sizeBytes: request.sizeBytes ?? done.downloadTotal,

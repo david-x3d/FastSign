@@ -3,7 +3,87 @@ import Foundation
 // enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper] [--remove-encrypted] [--refuse-encrypted] [--ellekit DYLIB]
 // enginecheck tests WORKDIR
 let args = CommandLine.arguments
-if args.count == 3, args[1] == "tests" { exit(try runTests(work: URL(fileURLWithPath: args[2]))) }
+func runManifestAndDiagnosisTests() -> Int32 {
+    let t = TestRun()
+    typealias M = ManifestEndpoint
+    // Manifest version sanitising: always satisfies the Worker's VERSION rule, else "1.0".
+    t.check(M.sanitiseManifestVersion("1.2.3") == "1.2.3", "manifest version: normal kept")
+    t.check(M.sanitiseManifestVersion("  2.0.1  ") == "2.0.1", "manifest version: trimmed")
+    t.check(M.sanitiseManifestVersion("8.2.4 Beta") == "8.2.4 Beta", "manifest version: letters and space allowed")
+    t.check(M.sanitiseManifestVersion("1.0~beta8") == "1.0~beta8", "manifest version: tilde allowed")
+    t.check(M.sanitiseManifestVersion("1.2.3 (45)") == "1.2.3 (45)", "manifest version: parentheses allowed")
+    t.check(M.sanitiseManifestVersion("360.0_0.34.0") == "360.0_0.34.0", "manifest version: underscore kept")
+    t.check(M.sanitiseManifestVersion("1.0/2") == "1.0", "manifest version: slash falls back to 1.0")
+    t.check(M.sanitiseManifestVersion("") == "1.0", "manifest version: empty falls back to 1.0")
+    t.check(M.sanitiseManifestVersion("   \n\t") == "1.0", "manifest version: whitespace falls back to 1.0")
+    t.check(M.sanitiseManifestVersion("<bad>") == "1.0", "manifest version: angle brackets fall back to 1.0")
+    t.check(M.sanitiseManifestVersion(".1") == "1.0", "manifest version: must start with a letter or digit")
+    t.check(M.sanitiseManifestVersion(String(repeating: "9", count: 64)) == String(repeating: "9", count: 64),
+            "manifest version: 64 characters kept")
+    t.check(M.sanitiseManifestVersion(String(repeating: "9", count: 65)) == "1.0",
+            "manifest version: over 64 characters falls back to 1.0")
+
+    // Manifest title sanitising: drops control/format/bidi, maps newlines and tabs to spaces, clamps to 64.
+    t.check(M.sanitiseManifestTitle("YouTube") == "YouTube", "manifest title: normal kept")
+    t.check(M.sanitiseManifestTitle("Caf\u{E9} \u{1F680}") == "Caf\u{E9} \u{1F680}", "manifest title: letters and emoji kept")
+    t.check(M.sanitiseManifestTitle("  Line\nBreak\tTab  ") == "Line Break Tab", "manifest title: newlines and tabs become spaces")
+    t.check(M.sanitiseManifestTitle("App\u{202E}Name\u{200E}\u{0}") == "AppName",
+            "manifest title: bidi format and control characters stripped")
+    t.check(M.sanitiseManifestTitle("A\r\nB") == "A  B" || M.sanitiseManifestTitle("A\r\nB") == "A B",
+            "manifest title: CRLF becomes spaces")
+    let long = String(repeating: "A", count: 100)
+    t.check(M.sanitiseManifestTitle(long) == String(repeating: "A", count: 64), "manifest title: clamped to 64")
+    t.check(M.sanitiseManifestTitle("") == "App", "manifest title: empty becomes App")
+    t.check(M.sanitiseManifestTitle(" \n\t\u{202E} ") == "App", "manifest title: only control or whitespace becomes App")
+    let cleaned = M.sanitiseManifestTitle("Bad\u{0007}\u{202A}Name\nHere")
+    t.check(!cleaned.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format },
+            "manifest title: output has no control or format characters", cleaned)
+
+    // InstallDiagnosis: authorised same-team certificate-ID replacement is not blamed on a certificate ID conflict.
+    typealias F = InstallDiagnosis.Facts
+    func top(_ f: F) -> InstallDiagnosis.Cause { InstallDiagnosis.verdict(f).cause }
+    let authorisedSameTeam = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "AAAAAAAAAA",
+                               replacing: true, kind: .adHoc, developerModeOn: true,
+                               usesCertificateID: true, replacingCertificateApp: true)
+    let authorisedVerdict = InstallDiagnosis.verdict(authorisedSameTeam)
+    t.check(authorisedVerdict.cause == .unexplained, "diagnosis: authorised same-team cert-ID replace is unexplained",
+            "\(authorisedVerdict.cause)")
+    t.check(!authorisedVerdict.action.contains("certificate ID") && !authorisedVerdict.action.contains("Use certificate ID"),
+            "diagnosis: authorised same-team cert-ID replace never suggests turning it off", authorisedVerdict.action)
+    let authorisedUnknownTeam = F(moment: .refused, signingTeam: "AAAAAAAAAA",
+                                  replacing: true, kind: .adHoc, developerModeOn: true,
+                                  usesCertificateID: true, replacingCertificateApp: true)
+    let unknownVerdict = InstallDiagnosis.verdict(authorisedUnknownTeam)
+    t.check(unknownVerdict.cause == .unexplained, "diagnosis: authorised replace with no team evidence stays unexplained",
+            "\(unknownVerdict.cause)")
+    let authorisedOtherTeam = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "BBBBBBBBBB",
+                                replacing: true, kind: .adHoc, developerModeOn: true,
+                                usesCertificateID: true, replacingCertificateApp: true)
+    let otherVerdict = InstallDiagnosis.verdict(authorisedOtherTeam)
+    t.check(otherVerdict.cause == .otherTeam && otherVerdict.action.contains("Turn off Use certificate ID"),
+            "diagnosis: authorised replace with a real other-team copy still reports the conflict", otherVerdict.action)
+    let unauthorisedSameTeam = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "AAAAAAAAAA",
+                                 replacing: true, kind: .adHoc, developerModeOn: true, usesCertificateID: true)
+    t.check(top(unauthorisedSameTeam) == .certificateIDInUse,
+            "diagnosis: unauthorised same-team cert-ID replace keeps conflict guidance")
+    let unknownCopy = F(moment: .refused, signingTeam: "AAAAAAAAAA", replacing: true,
+                        kind: .adHoc, developerModeOn: true, usesCertificateID: true)
+    let unknownCopyVerdict = InstallDiagnosis.verdict(unknownCopy)
+    t.check(unknownCopyVerdict.cause == .maybeOtherTeam
+            && unknownCopyVerdict.action.contains("Turn off Use certificate ID"),
+            "diagnosis: unauthorised unknown copy keeps conflict guidance", unknownCopyVerdict.action)
+    let ordinary = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "AAAAAAAAAA",
+                     replacing: true, kind: .adHoc, developerModeOn: true)
+    t.check(top(ordinary) == .unexplained, "diagnosis: ordinary same-team replace stays unexplained")
+
+    print("\(t.count - t.failures)/\(t.count) manifest and diagnosis checks passed")
+    return t.failures == 0 ? 0 : 1
+}
+if args.count == 3, args[1] == "tests" {
+    let extra = runManifestAndDiagnosisTests()
+    let base = try runTests(work: URL(fileURLWithPath: args[2]))
+    exit(extra == 0 && base == 0 ? 0 : 1)
+}
 if args.count >= 3, args[1] == "tweakfix" {   // enginecheck tweakfix APPDIR...: tweak fixes on unpacked .app folders (edits them)
     var status: Int32 = 0
     for path in args.dropFirst(2) {

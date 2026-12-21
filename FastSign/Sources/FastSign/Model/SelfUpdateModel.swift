@@ -160,9 +160,11 @@ extension AppModel {
     }
 
     func launchSelfUpdateCheck() async {
-        guard !showOnboarding, !showInstallSheet, session == nil,
-              UserDefaults.standard.string(forKey: "FSLens") == nil,
+        guard !showOnboarding, !showInstallSheet, session == nil else { return }
+        #if DEBUG
+        guard UserDefaults.standard.string(forKey: "FSLens") == nil,
               !UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto") else { return }
+        #endif
         await selfUpdate.launchCheck()
     }
 

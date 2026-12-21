@@ -22,10 +22,22 @@ extension AppModel {
         library.first { $0.installedBundleID.caseInsensitiveCompare(id) == .orderedSame }
     }
 
+    /// Whether a library record belongs to this canonical app, matching aliased listed bundle IDs and
+    /// records saved before canonicalBundleID existed.
+    func recordMatchesApp(_ record: InstalledApp, app: String) -> Bool {
+        let wanted = catalogue.group(for: app)?.id.lowercased() ?? app.lowercased()
+        let identities = [record.options?.certificateApp, record.canonicalBundleID, record.originalBundleID]
+            .compactMap { $0 }
+        return identities.contains { id in
+            let lower = id.lowercased()
+            return lower == wanted || (catalogue.group(for: id)?.id.lowercased() ?? lower) == wanted
+        }
+    }
+
     func certificateStatus(id: String, app: String, team: String) -> CertificateIDPolicy.Status {
         let record = certificateRecord(id)
         let copy = Workspace.copy(id)
-        let same = record.map { ($0.options?.certificateApp ?? $0.originalBundleID).lowercased() == app.lowercased() }
+        let same = record.map { recordMatchesApp($0, app: app) } ?? false
         return CertificateIDPolicy.status(id: id, ownID: Bundle.main.bundleIdentifier,
             installed: copy.installed, knownOwner: same,
             sameTeam: record?.teamID == team && (copy.teamID == nil || copy.teamID == team))

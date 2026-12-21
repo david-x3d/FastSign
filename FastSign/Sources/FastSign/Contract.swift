@@ -335,30 +335,112 @@ public enum ManifestEndpoint {
     public static let base = URL(string: "https://fastsign.dev/local/manifest.plist")!
     public static let fallback = URL(string: "https://get.kitty.delivery/local/manifest.plist")!
 
-    /// The itms-services URL on the first host that answers with a manifest (primary, then fallback). If neither
-    /// answers, the primary's URL (installd may still reach it when our own check couldn't).
+    /// What probing the manifest hosts found: a working manifest, a validation rejection (HTTP 400 from
+    /// every host), or fallback to the primary's URL when the network couldn't be checked.
+    public enum Probe: Sendable {
+        case reachable(itms: URL, host: String, base: URL)
+        case unchecked(itms: URL, host: String, base: URL)
+        case rejected(status: Int)
+    }
+
+    /// The manifest version the Worker accepts: trimmed, at most 64 ASCII characters, starting with a letter or
+    /// digit and using only the Worker's allowed set. Anything else falls back to "1.0". This only affects the
+    /// manifest's metadata; the signed app's Info.plist version is left alone.
+    public static func sanitiseManifestVersion(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 64,
+              let first = trimmed.unicodeScalars.first, isASCIIAlphanumeric(first),
+              trimmed.unicodeScalars.allSatisfy(isAllowedVersionScalar)
+        else { return "1.0" }
+        return trimmed
+    }
+
+    /// The manifest title the Worker accepts: control and format/bidi characters removed (newlines and tabs
+    /// become spaces), trimmed, at most 64 characters, and "App" when nothing is left.
+    public static func sanitiseManifestTitle(_ raw: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in raw.unicodeScalars {
+            let value = scalar.value
+            switch scalar.properties.generalCategory {
+            case .control:
+                if value == 0x09 || value == 0x0A || value == 0x0B || value == 0x0C || value == 0x0D {
+                    scalars.append(" ")
+                }
+            case .lineSeparator, .paragraphSeparator:
+                scalars.append(" ")
+            case .format, .privateUse, .surrogate, .unassigned:
+                break
+            case .spaceSeparator,
+                 .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .nonspacingMark, .spacingMark, .enclosingMark,
+                 .decimalNumber, .letterNumber, .otherNumber,
+                 .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation,
+                 .initialPunctuation, .finalPunctuation, .otherPunctuation,
+                 .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol:
+                scalars.append(scalar)
+            @unknown default:
+                break
+            }
+        }
+        let trimmed = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "App" }
+        var out = ""
+        var count = 0
+        for character in trimmed {
+            let size = character.unicodeScalars.count
+            if count + size > 64 { break }
+            out.append(character)
+            count += size
+        }
+        let limited = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return limited.isEmpty ? "App" : limited
+    }
+
+    private static func isASCIIAlphanumeric(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return (48...57).contains(value) || (65...90).contains(value) || (97...122).contains(value)
+    }
+
+    private static func isAllowedVersionScalar(_ scalar: Unicode.Scalar) -> Bool {
+        guard scalar.value < 0x80 else { return false }
+        let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-~ ()"
+        return allowed.unicodeScalars.contains(scalar)
+    }
+
+    /// Probes the manifest hosts (primary, then fallback). If both answer HTTP 400 the request itself was
+    /// rejected, so the caller can fail fast instead of opening a doomed itms-services link.
     public static func reachableItmsURL(ipa: URL, bundleID: String, version: String, title: String,
-                                        nonce: String) async -> (url: URL, host: String, base: URL) {
+                                        nonce: String) async -> Probe {
         var bases = [base, fallback]
         #if DEBUG
         if UserDefaults.standard.string(forKey: "dev.fastsign.manifestHost") == "fallback" { bases = [fallback] }
         #endif
+        var statuses: [Int] = []
         for host in bases {
             var request = URLRequest(url: manifestURL(base: host, ipa: ipa, bundleID: bundleID, version: version,
                                                       title: title, nonce: nonce), timeoutInterval: 4)
             request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            if let (data, response) = try? await URLSession.shared.data(for: request),
-               (response as? HTTPURLResponse)?.statusCode == 200,
-               String(decoding: data.prefix(512), as: UTF8.self).contains("<plist") {
-                return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: host),
-                        host.host ?? "", host)
+            if let (data, response) = try? await URLSession.shared.data(for: request) {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 200, String(decoding: data.prefix(512), as: UTF8.self).contains("<plist") {
+                    return .reachable(itms: itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title,
+                                                    nonce: nonce, base: host),
+                                      host: host.host ?? "", base: host)
+                }
+                statuses.append(status)
             }
         }
-        return (itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce, base: bases[0]),
-                (bases[0].host ?? "") + " (unchecked)", bases[0])
+        if statuses.count == bases.count, !statuses.isEmpty, statuses.allSatisfy({ $0 == 400 }) {
+            return .rejected(status: 400)
+        }
+        return .unchecked(itms: itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: nonce,
+                                        base: bases[0]),
+                          host: (bases[0].host ?? "") + " (unchecked)", base: bases[0])
     }
 
     static func manifestURL(base: URL, ipa: URL, bundleID: String, version: String, title: String, nonce: String) -> URL {
+        let version = sanitiseManifestVersion(version)
+        let title = sanitiseManifestTitle(title)
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         components.queryItems = [
             .init(name: "u", value: ipa.absoluteString),

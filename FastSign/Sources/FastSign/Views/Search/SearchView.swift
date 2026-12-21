@@ -108,13 +108,9 @@ private struct PageSearchField: ViewModifier {
         @Bindable var model = model
         if SearchView.fieldInTabBar {
             // Inline for the same reason as Discover: a hidden large title breaks the bounce at the top.
-            content
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar(.hidden, for: .navigationBar)
-                .toolbar(.visible, for: .tabBar)
+            content.navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .navigationBar)
         } else {
             content
-                .toolbar(.visible, for: .tabBar)
                 .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)

@@ -579,14 +579,17 @@ private struct ConfigureProgress: View {
 /// version and source when the names say nothing.
 struct ConfigureChoices {
     struct Edition: Identifiable {
+        /// The exact build the row installs: the selected upload when it belongs here, else a safe default.
         let build: CatalogueBuild
         var label: String
         let detail: String
         /// Cleaned name and tweak version, kept for catalogue version ordering.
         let nameLabel: NameCleaner.Label?
+        /// Every upload in this row. More than one only when their full SHA-256 is valid and identical.
+        let builds: [CatalogueBuild]
         var id: String { build.id }
-        /// True only for the exact upload FastSign marks as its pick.
-        var isPick: Bool { build.pickNote != nil }
+        /// True when this row contains the exact upload FastSign marks as its pick.
+        var isPick: Bool { builds.contains { $0.pickNote != nil } }
     }
     struct Flavour: Identifiable {
         let id: String
@@ -601,12 +604,16 @@ struct ConfigureChoices {
         var recommended: Edition? { newest(editions.filter(\.isPick)) }
         /// Whether this is that exact edition, not just another build in the same flavour.
         func isRecommended(_ edition: Edition) -> Bool { recommended?.id == edition.id }
+        /// True when any row carries more than one verified-identical download.
+        var hasMultipleSources: Bool { editions.contains { $0.builds.count > 1 } }
+        /// Count of distinct rows, not raw uploads.
+        var versionCountLabel: String { editions.count == 1 ? "1 version" : "\(editions.count) versions" }
         /// The hand-picked edition when it runs here, else the newest runnable edition by catalogue version order.
         var best: Edition {
             let runnable = editions.filter { AppGroup.runsHere($0.build) }
-            if let pick = newest(runnable.filter { $0.build.pickNote != nil }) { return pick }
+            if let pick = newest(runnable.filter(\.isPick)) { return pick }
             if let newestRunnable = newest(runnable) { return newestRunnable }
-            if let pick = newest(editions.filter { $0.build.pickNote != nil }) { return pick }
+            if let pick = newest(editions.filter(\.isPick)) { return pick }
             return newest(editions) ?? editions[0]
         }
         /// The newest edition this iPhone can run, else the newest by catalogue version order.
@@ -625,17 +632,86 @@ struct ConfigureChoices {
         }
     }
 
+    struct VersionSource: Identifiable {
+        let build: CatalogueBuild
+        let label: String
+        let isCurrent: Bool
+        var id: String { build.id }
+    }
+    struct TechnicalDetail: Identifiable {
+        let label: String
+        let value: String
+        var id: String { label }
+    }
+    struct VersionRow: Identifiable {
+        let edition: Edition
+        let appVersion: String
+        let tweakVersion: String?
+        let marks: [String]
+        let source: String?
+        let age: String?
+        let incompatibleOS: String?
+        let size: String
+        let isRecommended: Bool
+        let isCurrent: Bool
+        let sources: [VersionSource]
+        let technical: [TechnicalDetail]
+        var id: String { edition.build.id }
+        /// The quiet second line: tweak version, meaningful marks, source only when needed, then age.
+        var secondaryLine: String {
+            var parts: [String] = []
+            if let tweakVersion, !tweakVersion.isEmpty { parts.append(tweakVersion) }
+            parts.append(contentsOf: marks)
+            if let source, !source.isEmpty { parts.append(source) }
+            if let age, !age.isEmpty { parts.append(age) }
+            return parts.joined(separator: " · ")
+        }
+        var technicalSummary: String { technical.map { "\($0.label): \($0.value)" }.joined(separator: "\n") }
+    }
+    private struct Draft {
+        var edition: Edition
+        var baseMarks: [String]
+        var compatibility: String?
+        var extraMarks: [String]
+        var sourceShown: Bool
+        var age: String?
+        var incompatibleOS: String?
+        var size: String
+        var appVersion: String
+        var source: String
+        var tweakVersion: String?
+        var signature: String {
+            [appVersion, tweakVersion ?? "", baseMarks.joined(separator: "|"), extraMarks.joined(separator: "|"),
+             sourceShown ? source : "", age ?? "", incompatibleOS ?? "", size].joined(separator: "\t")
+        }
+        func shows(_ value: String) -> Bool {
+            let key = value.lowercased()
+            let fields = [appVersion, tweakVersion ?? "", age ?? "", incompatibleOS ?? "", size] + baseMarks + extraMarks
+                + (sourceShown ? [source] : [])
+            return fields.contains { $0.lowercased() == key }
+        }
+    }
+
     var flavours: [Flavour] = []
     var currentFlavour: Flavour?
     var currentEdition: Edition?
     var anyTweaks = false
     var plainOnly = false
+    /// The exact selected build ID, kept stable through grouping and refreshes.
+    let selectedID: String
+    private let versionNow: Date
 
-    var showsEditions: Bool { (currentFlavour?.editions.count ?? 0) > 1 }
+    var showsEditions: Bool {
+        guard let flavour = currentFlavour else { return false }
+        return flavour.editions.count > 1 || flavour.hasMultipleSources
+    }
     var showsCard: Bool { flavours.count > 1 || showsEditions }
     var editionTitle: String { plainOnly ? "Version" : "Edition" }
 
     init(ctx: AppPageContext, now: Date = .now) {
+        let selected = ctx.build
+        selectedID = selected.id
+        versionNow = now
         let group = ctx.group
         var seen = Set<String>()
         var lines: [String: [CatalogueBuild]] = [:]
@@ -658,7 +734,19 @@ struct ConfigureChoices {
             // One tweak version across the flavour: it goes in the flavour's name. Several: each edition says its own.
             let versions = Set(builds.map { NameCleaner.label(rawName: $0.rawName, groupName: group.name, source: $0.sourceName)?.version ?? "" })
             let sharedVersion = versions.count == 1 ? label?.version : nil
-            var editions = builds.map { build -> Edition in
+            var grouped: [[CatalogueBuild]] = []
+            var byHash: [String: Int] = [:]
+            for build in builds {
+                let hash = Self.validSHA256(build)
+                if let hash, let existing = byHash[hash] {
+                    grouped[existing].append(build)
+                } else {
+                    if let hash { byHash[hash] = grouped.count }
+                    grouped.append([build])
+                }
+            }
+            var editions = grouped.map { members -> Edition in
+                let build = Self.representative(members, selectedID: selected.id)
                 let own = NameCleaner.label(rawName: build.rawName, groupName: group.name, source: build.sourceName)
                 var parts = Self.marks(build.rawName)
                 if sharedVersion == nil, let version = own?.version { parts.insert(version, at: 0) }
@@ -666,7 +754,7 @@ struct ConfigureChoices {
                 let detail = [group.name + " " + build.version, Self.source(build), Fmt.age(build.date, now: now)]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 return Edition(build: build, label: parts.isEmpty ? "Standard" : parts.joined(separator: " · "),
-                               detail: detail, nameLabel: own)
+                               detail: detail, nameLabel: own, builds: members)
             }
             // Same name twice: app version, source, iOS, date and build number tell them apart.
             // Distinct build IDs are never dropped, only given a unique label.
@@ -709,7 +797,7 @@ struct ConfigureChoices {
             var flavour = Flavour(id: line, name: name, version: label == nil ? nil : sharedVersion, editions: editions, detail: detail)
             flavour.isPick = builds.contains { $0.pickNote != nil }
             flavours.append(flavour)
-            if let edition = editions.first(where: { $0.build.id == ctx.build.id }) {
+            if let edition = editions.first(where: { $0.builds.contains { $0.id == selected.id } }) {
                 currentFlavour = flavour
                 currentEdition = edition
             }
@@ -728,28 +816,194 @@ struct ConfigureChoices {
         return currentFlavour.isRecommended(currentEdition)
     }
 
-    /// The quiet line under a version row: the edition's own label, source, size, age and uploader marks, with
-    /// repeats removed because the label already carries the marks.
-    static func versionDetails(for edition: Edition, now: Date = .now) -> String {
+    /// A full, valid SHA-256 is the only proof two uploads are the same file. Anything else stays separate.
+    static func validSHA256(_ build: CatalogueBuild) -> String? {
+        guard let raw = build.facts?.sha256, raw.count == 64 else { return nil }
+        let hex = Set("0123456789abcdefABCDEF")
+        guard raw.allSatisfy({ hex.contains($0) }) else { return nil }
+        return raw.lowercased()
+    }
+
+    /// The exact selected upload wins, then a runnable pick, then any runnable copy, then the pick, then the first.
+    static func representative(_ members: [CatalogueBuild], selectedID: String) -> CatalogueBuild {
+        if let chosen = members.first(where: { $0.id == selectedID }) { return chosen }
+        if let pick = members.first(where: { $0.pickNote != nil && AppGroup.runsHere($0) }) { return pick }
+        if let runnable = members.first(where: { AppGroup.runsHere($0) }) { return runnable }
+        if let pick = members.first(where: { $0.pickNote != nil }) { return pick }
+        return members[0]
+    }
+
+    static func shortOS(_ os: String) -> String { os.hasSuffix(".0") ? String(os.dropLast(2)) : os }
+
+    static func incompatibleRequirement(for build: CatalogueBuild) -> String? {
+        guard let raw = build.minOS?.trimmingCharacters(in: .whitespaces), !raw.isEmpty, !AppGroup.runsHere(build) else { return nil }
+        return "Needs iOS \(shortOS(raw))+"
+    }
+
+    static func isCompatibilityMark(_ mark: String) -> Bool {
+        guard mark.hasPrefix("iOS "), mark.hasSuffix("+") else { return false }
+        let digits = mark.dropFirst(4).dropLast()
+        return !digits.isEmpty && digits.allSatisfy(\.isNumber)
+    }
+
+    static func technicalDetails(for edition: Edition) -> [TechnicalDetail] {
         let build = edition.build
-        var parts: [String] = []
-        var seen = Set<String>()
-        func add(_ raw: String?) {
-            guard let value = raw?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return }
-            let key = value.lowercased()
-            guard seen.insert(key).inserted else { return }
-            parts.append(value)
+        var items: [TechnicalDetail] = []
+        func add(_ label: String, _ raw: String?) {
+            guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
+            items.append(TechnicalDetail(label: label, value: value))
         }
-        if edition.label != "Standard", edition.label != build.version {
-            for part in edition.label.components(separatedBy: " · ") {
-                if part.trimmingCharacters(in: .whitespaces) == build.version { continue }
-                add(part)
+        add("App version", build.version)
+        if let own = edition.nameLabel { add("Tweak", own.text) }
+        add("Build number", build.facts?.build)
+        add("Build ID", build.id)
+        add("SHA-256", build.facts?.sha256)
+        add("Source", build.sourceName)
+        add("Size", build.size.flatMap { $0 > 0 ? Fmt.size($0) : nil })
+        add("Minimum iOS", build.minOS)
+        add("Uploaded", build.date)
+        add("Download URL", build.downloadURL.absoluteString)
+        return items
+    }
+
+    static func sources(for edition: Edition, selectedID: String) -> [VersionSource] {
+        let ordered = [edition.build] + edition.builds.filter { $0.id != edition.build.id }
+        let bases = ordered.map { build -> String in
+            let value = source(build).trimmingCharacters(in: .whitespaces)
+            return value.isEmpty ? "Unknown" : value
+        }
+        var labels = bases
+        let buckets = Dictionary(grouping: ordered.indices, by: { bases[$0].lowercased() })
+        for indices in buckets.values where indices.count > 1 {
+            for i in indices {
+                let link = ordered[i].downloadURL
+                var suffix = link.host() ?? ""
+                if suffix.isEmpty { suffix = link.lastPathComponent }
+                labels[i] = suffix.isEmpty ? "\(bases[i]) \(i + 1)" : "\(bases[i]) · \(suffix)"
             }
         }
-        add(source(build))
-        add(build.size.flatMap { $0 > 0 ? Fmt.size($0) : nil })
-        add(Fmt.age(build.date, now: now))
-        for mark in marks(build.rawName) { add(mark) }
+        var used = Set<String>()
+        for i in labels.indices {
+            var value = labels[i]
+            if used.contains(value.lowercased()) {
+                let file = ordered[i].downloadURL.lastPathComponent
+                let candidate = file.isEmpty ? value + " \(i + 1)" : value + " · " + file
+                value = candidate
+                var n = 2
+                while used.contains(value.lowercased()) { value = "\(candidate) \(n)"; n += 1 }
+                labels[i] = value
+            }
+            used.insert(value.lowercased())
+        }
+        return zip(ordered, labels).map { build, label in
+            VersionSource(build: build, label: label, isCurrent: build.id == selectedID)
+        }
+    }
+
+    /// One clean row per version group: app version and size first, then tweak version, marks, source only when
+    /// it tells rows apart, and age. Compatible OS requirements stay hidden; only an incompatible one shows.
+    func versionRows(for flavour: Flavour) -> [VersionRow] {
+        var drafts: [Draft] = flavour.editions.map { edition in
+            let build = edition.build
+            let source = Self.source(build)
+            let allMarks = Self.marks(build.rawName)
+            let compatibility = allMarks.first { Self.isCompatibilityMark($0) }
+            var meaningful = allMarks.filter { !Self.isCompatibilityMark($0) }
+            if !source.isEmpty {
+                meaningful = meaningful.filter { $0.caseInsensitiveCompare(source) != .orderedSame }
+            }
+            let version = edition.nameLabel?.version?.trimmingCharacters(in: .whitespaces)
+            let app = build.version.trimmingCharacters(in: .whitespaces)
+            let size = build.size.flatMap { $0 > 0 ? Fmt.size($0) : nil } ?? ""
+            return Draft(edition: edition, baseMarks: meaningful, compatibility: compatibility, extraMarks: [],
+                         sourceShown: false, age: Fmt.age(build.date, now: versionNow),
+                         incompatibleOS: Self.incompatibleRequirement(for: build),
+                         size: size, appVersion: app.isEmpty ? "Unknown version" : app, source: source,
+                         tweakVersion: (version?.isEmpty == false) ? version : nil)
+        }
+
+        for _ in 0..<12 {
+            let groups = Dictionary(grouping: drafts.indices, by: { drafts[$0].signature })
+            let collisions = groups.values.filter { $0.count > 1 }
+            if collisions.isEmpty { break }
+            var changed = false
+            for indices in collisions {
+                let kinds: [(Draft) -> String] = [
+                    { $0.source },
+                    { $0.compatibility ?? "" },
+                    { draft in
+                        let value = (draft.edition.build.facts?.build ?? "").trimmingCharacters(in: .whitespaces)
+                        return value.isEmpty ? "" : "Build " + value
+                    },
+                    { $0.edition.build.downloadURL.host() ?? "" },
+                    { $0.edition.build.downloadURL.lastPathComponent },
+                    { draft in Self.validSHA256(draft.edition.build).map { String($0.prefix(8)) } ?? "" },
+                    { $0.edition.build.id },
+                ]
+                var applied = false
+                for (kindIndex, kind) in kinds.enumerated() {
+                    let values = indices.map { kind(drafts[$0]).trimmingCharacters(in: .whitespaces) }
+                    let nonEmpty = values.filter { !$0.isEmpty }
+                    guard !nonEmpty.isEmpty else { continue }
+                    guard Set(values.map { $0.lowercased() }).count > 1 else { continue }
+                    var additions: [(Int, String)] = []
+                    for (position, index) in indices.enumerated() {
+                        let value = values[position]
+                        guard !value.isEmpty else { continue }
+                        if kindIndex == 0 {
+                            if !drafts[index].sourceShown { additions.append((index, value)) }
+                        } else if !drafts[index].shows(value) {
+                            additions.append((index, value))
+                        }
+                    }
+                    guard !additions.isEmpty else { continue }
+                    for (index, value) in additions {
+                        if kindIndex == 0 { drafts[index].sourceShown = true }
+                        else { drafts[index].extraMarks.append(value) }
+                    }
+                    applied = true
+                    changed = true
+                    break
+                }
+                if !applied {
+                    for (position, index) in indices.enumerated() {
+                        let value = "Option \(position + 1)"
+                        if !drafts[index].shows(value) { drafts[index].extraMarks.append(value) }
+                    }
+                    changed = true
+                }
+            }
+            if !changed { break }
+        }
+
+        return drafts.map { draft in
+            let edition = draft.edition
+            return VersionRow(edition: edition, appVersion: draft.appVersion, tweakVersion: draft.tweakVersion,
+                              marks: draft.baseMarks + draft.extraMarks,
+                              source: draft.sourceShown && !draft.source.isEmpty ? draft.source : nil,
+                              age: draft.age, incompatibleOS: draft.incompatibleOS, size: draft.size,
+                              isRecommended: flavour.isRecommended(edition),
+                              isCurrent: edition.builds.contains { $0.id == selectedID },
+                              sources: Self.sources(for: edition, selectedID: selectedID),
+                              technical: Self.technicalDetails(for: edition))
+        }
+    }
+
+    /// The quiet line for one edition: tweak version, meaningful marks and age. Compatible OS text, source,
+    /// size, build numbers and repeated labels stay out; the sheet adds a source only when it tells rows apart.
+    static func versionDetails(for edition: Edition, now: Date = .now) -> String {
+        let build = edition.build
+        let source = Self.source(build)
+        let all = marks(build.rawName)
+        var parts: [String] = []
+        if let version = edition.nameLabel?.version?.trimmingCharacters(in: .whitespaces), !version.isEmpty {
+            parts.append(version)
+        }
+        for mark in all where !isCompatibilityMark(mark) {
+            if !source.isEmpty, mark.caseInsensitiveCompare(source) == .orderedSame { continue }
+            if !parts.contains(where: { $0.caseInsensitiveCompare(mark) == .orderedSame }) { parts.append(mark) }
+        }
+        if let age = Fmt.age(build.date, now: now) { parts.append(age) }
         return parts.joined(separator: " · ")
     }
 

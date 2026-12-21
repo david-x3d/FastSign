@@ -14,13 +14,15 @@ let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 12
 
 func build(_ id: String, _ raw: String, version: String = "1.0", date: String = "2026-01-01",
            minOS: String? = "17", pick: Bool = false, source: String = "Store",
-           buildNumber: String? = nil) -> CatalogueBuild {
-    CatalogueBuild(rawName: raw, bundleID: "com.example.app", developer: "Dev", version: version,
-                   date: date, size: 1024, minOS: minOS,
-                   downloadURL: URL(string: "https://example.com/\(id).ipa")!,
-                   sourceName: source, sourceURL: nil, appURL: nil,
-                   pickNote: pick ? "Recommended" : nil, feedID: id, displayName: "App",
-                   facts: buildNumber.map { BuildFacts(build: $0) })
+           buildNumber: String? = nil, sha: String? = nil, size: Int64 = 1024,
+           downloadURL: String? = nil) -> CatalogueBuild {
+    let facts: BuildFacts? = (buildNumber != nil || sha != nil) ? BuildFacts(build: buildNumber, sha256: sha) : nil
+    return CatalogueBuild(rawName: raw, bundleID: "com.example.app", developer: "Dev", version: version,
+                          date: date, size: size, minOS: minOS,
+                          downloadURL: URL(string: downloadURL ?? "https://example.com/\(id).ipa")!,
+                          sourceName: source, sourceURL: nil, appURL: nil,
+                          pickNote: pick ? "Recommended" : nil, feedID: id, displayName: "App",
+                          facts: facts)
 }
 
 func group(_ builds: [CatalogueBuild], name: String = "App") -> AppGroup {
@@ -215,6 +217,216 @@ check(occurrences("Not patched", in: betaRowDetails) == 1,
       "Not patched appears once in version details: \(betaRowDetails)")
 check(occurrences("0.60.5 beta 2", in: betaRowDetails) == 1,
       "the Taurus beta version appears once in version details: \(betaRowDetails)")
+
+
+// MARK: Verified identical SHA-256 merging
+
+let shaA = String(repeating: "a", count: 64)
+let shaB = String(repeating: "b", count: 64)
+let shaAUpper = String(repeating: "A", count: 64)
+
+let mergePick = build("merge-pick", "YTKACE 1.2.2 Patched", version: "21.50.4", date: "2026-12-10",
+                      pick: true, source: "TubeVault", buildNumber: "55", sha: shaA, size: 164_000_000)
+let mergeAlt = build("merge-alt", "YTKACE 1.2.2 Patched", version: "21.50.4", date: "2026-12-10",
+                     source: "OtherRepo", buildNumber: "55", sha: shaAUpper, size: 164_000_000)
+let mergeOther = build("merge-other", "YTKACE 1.2.2 Not patched", version: "21.50.4", date: "2026-12-09",
+                       source: "TubeVault", sha: shaB, size: 150_000_000)
+let mergeGroup = group([mergePick, mergeAlt, mergeOther], name: "YouTube")
+let mergeChoices = ConfigureChoices(ctx: AppPageContext(group: mergeGroup, build: mergeAlt), now: now)
+let mergeFlavour = mergeChoices.flavours.first { $0.id == "ytkace" }
+let mergedEdition = mergeFlavour?.editions.first { $0.builds.contains { $0.id == "merge-alt" } }
+check(mergeFlavour?.editions.count == 2, "two valid hashes become two version groups, not three rows")
+check(mergeFlavour?.detail.hasPrefix("2 editions") == true, "flavour count counts groups: \(mergeFlavour?.detail ?? "-")")
+check(mergeFlavour?.versionCountLabel == "2 versions", "version button counts groups: \(mergeFlavour?.versionCountLabel ?? "-")")
+check(mergedEdition?.builds.count == 2, "identical valid hashes merge inside the flavour")
+check(mergedEdition?.build.id == "merge-alt", "selected exact build ID stays the representative")
+check(mergedEdition?.build.downloadURL.absoluteString == "https://example.com/merge-alt.ipa",
+      "selected exact download URL is preserved")
+check(mergedEdition?.id == "merge-alt", "merged edition id is the selected exact ID")
+check(mergedEdition?.isPick == true, "merged row keeps the recommended status of its pick member")
+check(mergeFlavour?.isRecommended(mergedEdition!) == true, "merged row stays the recommended edition")
+check(mergeChoices.currentIsRecommended == true, "page picks the recommended status for the merged row")
+check(mergeChoices.currentEdition?.build.id == "merge-alt", "current edition resolves by selected exact ID")
+let mergeRows = mergeChoices.versionRows(for: mergeFlavour!)
+let mergeAltRow = mergeRows.first { $0.isCurrent }
+check(mergeAltRow?.appVersion == "21.50.4", "row first line carries app version: \(mergeAltRow?.appVersion ?? "-")")
+check(mergeAltRow?.size == "164 MB", "row right side carries size: \(mergeAltRow?.size ?? "-")")
+check(mergeAltRow?.isRecommended == true, "recommended star stays on merged row")
+check(mergeAltRow?.isCurrent == true, "current tick stays on merged row")
+check(mergeAltRow?.source == nil, "source hidden on a merged row that does not collide")
+let mergeSources = mergeAltRow?.sources ?? []
+check(mergeSources.count == 2, "merged row keeps both selectable sources")
+check(mergeSources.first?.build.id == "merge-alt" && mergeSources.first?.isCurrent == true,
+      "selected source comes first and is marked current")
+check(mergeSources.contains { $0.build.id == "merge-pick" && !$0.isCurrent && $0.build.downloadURL.absoluteString == "https://example.com/merge-pick.ipa" },
+      "alternate source keeps its exact ID and URL")
+check(Set(mergeSources.map { $0.label }).count == 2, "source choices have distinct labels: \(mergeSources.map { $0.label })")
+let mergeTech: [String: String] = Dictionary(uniqueKeysWithValues: (mergeAltRow?.technical ?? []).map { item in (item.label, item.value) })
+check(mergeTech["Build ID"] == "merge-alt", "technical details carry exact selected build ID")
+check(mergeTech["SHA-256"] == shaAUpper, "technical details carry the full provided SHA-256")
+check(mergeTech["Build number"] == "55", "technical details carry internal build number")
+check(mergeTech["Download URL"] == "https://example.com/merge-alt.ipa", "technical details carry exact URL")
+check(mergeAltRow?.secondaryLine.contains("Patched") == true, "meaningful Patched mark stays on second line")
+check(mergeAltRow?.secondaryLine.contains("Build") == false, "redundant build IDs stay off the second line")
+check(mergeAltRow?.secondaryLine.contains("TubeVault") == false && mergeAltRow?.secondaryLine.contains("OtherRepo") == false,
+      "source names stay off the row when not needed")
+
+let mergePickChoices = ConfigureChoices(ctx: AppPageContext(group: mergeGroup, build: mergePick), now: now)
+let mergePickRow = mergePickChoices.versionRows(for: mergePickChoices.currentFlavour!).first { $0.isCurrent }
+check(mergePickChoices.currentEdition?.build.id == "merge-pick", "selecting the pick keeps its exact ID")
+check(mergePickRow?.isRecommended == true && mergePickRow?.isCurrent == true, "selecting the pick shows both star and tick")
+check(mergePickRow?.sources.first?.build.id == "merge-pick", "selected pick is first in source choices")
+
+// A verified alternate selected through long press resolves to that exact upload after rebuilding.
+let alternatePick = mergeSources.first { !$0.isCurrent }!.build
+let afterAlternate = ConfigureChoices(ctx: AppPageContext(group: mergeGroup, build: alternatePick), now: now)
+let afterAlternateRow = afterAlternate.versionRows(for: afterAlternate.currentFlavour!).first { $0.isCurrent }
+check(afterAlternate.currentEdition?.build.id == "merge-pick", "alternate selection keeps its exact ID")
+check(afterAlternateRow?.edition.build.downloadURL.absoluteString == "https://example.com/merge-pick.ipa",
+      "alternate selection keeps its exact URL")
+check(afterAlternateRow?.isRecommended == true, "alternate copy of the recommended file stays recommended")
+
+// MARK: Unknown or invalid hashes never merge
+
+let badHashes: [String?] = [nil, "", String(repeating: "a", count: 63), String(repeating: "a", count: 65),
+                            String(repeating: "g", count: 64), String(repeating: "a", count: 32),
+                            " " + String(repeating: "a", count: 64), String(repeating: "a", count: 64) + " "]
+for (i, bad) in badHashes.enumerated() {
+    let one = build("bad-a-\(i)", "YTKACE 1.2.2", version: "1.0", source: "Store", sha: bad)
+    let two = build("bad-b-\(i)", "YTKACE 1.2.2", version: "1.0", source: "Store", sha: bad)
+    let c = choices([one, two], selected: one, name: "YouTube")
+    check(c.flavours.first?.editions.count == 2, "unknown or invalid hash \(i) keeps distinct rows")
+    check(c.flavours.first?.editions.allSatisfy { $0.builds.count == 1 } == true,
+          "unknown or invalid hash \(i) never forms a merged row")
+}
+
+// Same valid SHA-256 in different flavours stays separate.
+let crossOne = build("cross-a", "YTKACE 1.2.2", version: "1.0", source: "Store", sha: shaA)
+let crossTwo = build("cross-b", "YTPlus 1.2.2", version: "1.0", source: "Store", sha: shaA)
+let crossChoice = choices([crossOne, crossTwo], selected: crossOne, name: "YouTube")
+check(crossChoice.flavours.count == 2, "same hash across flavours keeps two flavours")
+check(crossChoice.flavours.allSatisfy { $0.editions.count == 1 && $0.editions[0].builds.count == 1 } == true,
+      "same hash never merges across flavours")
+
+// A single merged group still exposes its alternate source.
+let singleMergedGroup = group([mergePick, mergeAlt], name: "YouTube")
+let singleMerged = ConfigureChoices(ctx: AppPageContext(group: singleMergedGroup, build: mergeAlt), now: now)
+let singleMergedFlavour = singleMerged.currentFlavour
+check(singleMergedFlavour?.editions.count == 1, "two identical uploads count as one version group")
+check(singleMergedFlavour?.versionCountLabel == "1 version", "single merged group counts one version")
+check(singleMerged.showsEditions == true, "a single merged group remains choosable for alternate sources")
+
+// MARK: Safe defaults with merged hashes
+
+let unrunPick = build("unrun-pick", "YTKACE 1.2.2 Patched", version: "1.0", date: "2026-01-02", minOS: "26",
+                      pick: true, source: "Store", sha: shaA)
+let runAlt = build("run-alt", "YTKACE 1.2.2 Patched", version: "1.0", date: "2026-01-01", minOS: "17",
+                   source: "Store", sha: shaA)
+let plainCurrent = build("plain-current", "Spotify 9.0", version: "9.0", date: "2026-01-03", source: "Store")
+let safeGroup = group([plainCurrent, unrunPick, runAlt], name: "Spotify")
+let safeChoice = ConfigureChoices(ctx: AppPageContext(group: safeGroup, build: plainCurrent), now: now)
+let safeFlavour = safeChoice.flavours.first { $0.id == "ytkace" }
+check(safeFlavour?.editions.count == 1, "unrunnable pick and runnable copy merge by hash")
+check(safeFlavour?.best.build.id == "run-alt", "runnable copy is the safe merged default: \(safeFlavour?.best.id ?? "-")")
+check(safeFlavour?.best.isPick == true, "merged default still carries recommended status")
+check(safeFlavour?.isRecommended(safeFlavour!.best) == true, "merged default still shows the exact row star")
+let safeRow = safeChoice.versionRows(for: safeFlavour!).first
+check(safeRow?.isRecommended == true, "merged row shows star even when runnable copy is representative")
+check(AppGroup.runsHere(safeRow!.edition.build), "merged default runs on this iPhone")
+
+let unrunPlain = build("unrun-plain", "YTKACE 1.2.2", version: "1.0", date: "2026-01-02", minOS: "26",
+                       source: "Store", sha: shaB)
+let runnablePlain = build("runnable-plain", "YTKACE 1.2.2", version: "1.0", date: "2026-01-01", minOS: "17",
+                          source: "Store", sha: shaB)
+let safePlainGroup = group([plainCurrent, unrunPlain, runnablePlain], name: "Spotify")
+let safePlain = ConfigureChoices(ctx: AppPageContext(group: safePlainGroup, build: plainCurrent), now: now)
+let safePlainFlavour = safePlain.flavours.first { $0.id == "ytkace" }
+check(safePlainFlavour?.best.build.id == "runnable-plain",
+      "merged group without pick defaults to runnable copy: \(safePlainFlavour?.best.id ?? "-")")
+
+// MARK: Version row content hides noise and shows variants
+
+AppGroup.deviceOS = "17.0"
+let rowBuild = build("row-taurus", "Taurus (v0.60.5-BETA2) Patched iOS 16+", version: "9.2.10",
+                     date: "2026-12-19", minOS: "17", source: "TubeVault", sha: shaA, size: 164_000_000)
+let rowChoices = choices([rowBuild], selected: rowBuild, name: "Spotify")
+let singleRow = rowChoices.versionRows(for: rowChoices.currentFlavour!).first
+check(singleRow?.appVersion == "9.2.10", "first line is app version")
+check(singleRow?.tweakVersion == "0.60.5 beta 2", "second line starts with tweak version: \(singleRow?.tweakVersion ?? "-")")
+check(singleRow?.marks.contains("Patched") == true, "second line carries meaningful patched mark")
+check(singleRow?.age == "yesterday", "second line carries age: \(singleRow?.age ?? "-")")
+check(singleRow?.secondaryLine == "0.60.5 beta 2 · Patched · yesterday",
+      "second line is clean: \(singleRow?.secondaryLine ?? "-")")
+check(singleRow?.incompatibleOS == nil, "compatible OS requirement is hidden")
+check(singleRow?.secondaryLine.contains("iOS") == false, "compatible OS text stays off second line")
+check(singleRow?.source == nil, "single source name is hidden")
+check(singleRow?.secondaryLine.contains("TubeVault") == false && singleRow?.secondaryLine.contains("Build") == false,
+      "redundant source and build ID stay hidden")
+check(singleRow?.isRecommended == false, "non-pick row has no star")
+let rowTech: [String: String] = Dictionary(uniqueKeysWithValues: (singleRow?.technical ?? []).map { item in (item.label, item.value) })
+check(rowTech["SHA-256"] == shaA && rowTech["Build ID"] == "row-taurus", "technical details remain available on long press")
+
+let plainBuild = build("row-plain", "Spotify 9.2.10", version: "9.2.10", date: "2026-12-19", source: "TubeVault")
+let plainChoices = choices([plainBuild], selected: plainBuild, name: "Spotify")
+let plainRow = plainChoices.versionRows(for: plainChoices.currentFlavour!).first
+check(plainRow?.tweakVersion == nil, "plain app has no tweak version")
+check(plainRow?.marks.isEmpty == true, "plain app has no invented marks")
+check(plainRow?.secondaryLine == "yesterday", "plain app second line is just age: \(plainRow?.secondaryLine ?? "-")")
+
+let highBuild = build("row-high", "YTKACE 1.2.2 iOS 18+", version: "1.0", date: "2026-12-19", minOS: "18", source: "Store")
+let highChoices = choices([highBuild], selected: highBuild, name: "YouTube")
+let highRow = highChoices.versionRows(for: highChoices.currentFlavour!).first
+check(highRow?.incompatibleOS == "Needs iOS 18+", "incompatible OS requirement shows in amber text field: \(highRow?.incompatibleOS ?? "-")")
+check(highRow?.secondaryLine.contains("iOS") == false, "raw compatible marker remains separate from second line")
+check(highRow?.secondaryLine.contains("Needs iOS") == false, "incompatible requirement is not duplicated in second line")
+
+let patchedOne = build("marks-patched", "YTKACE 1.2.2 Patched", version: "1.0", date: "2026-12-19", source: "Store", sha: shaA)
+let patchedTwo = build("marks-not", "YTKACE 1.2.2 Not patched", version: "1.0", date: "2026-12-19", source: "Store", sha: shaB)
+let marksChoices = choices([patchedOne, patchedTwo], selected: patchedOne, name: "YouTube")
+let marksRows = marksChoices.versionRows(for: marksChoices.currentFlavour!)
+check(marksRows.count == 2, "patched and not patched stay separate rows")
+check(marksRows.contains { $0.marks.contains("Patched") } == true, "patched row says Patched")
+check(marksRows.contains { $0.marks.contains("Not patched") } == true, "unpatched row says Not patched")
+check(marksRows.allSatisfy { $0.source == nil }, "same source hidden when marks already distinguish rows")
+
+let sourceOne = build("source-one", "YTKACE 1.2.2", version: "1.0", date: "2026-12-19", source: "StoreA", sha: shaA)
+let sourceTwo = build("source-two", "YTKACE 1.2.2", version: "1.0", date: "2026-12-19", source: "StoreB", sha: shaB)
+let sourceChoices = choices([sourceOne, sourceTwo], selected: sourceOne, name: "YouTube")
+let sourceRows = sourceChoices.versionRows(for: sourceChoices.currentFlavour!)
+check(sourceRows.count == 2, "different hashes stay separate even with same labels")
+check(sourceRows.allSatisfy { $0.source != nil } == true, "source appears when it distinguishes rows: \(sourceRows.map { $0.source ?? "-" })")
+check(sourceRows.contains { $0.secondaryLine.contains("StoreA") } && sourceRows.contains { $0.secondaryLine.contains("StoreB") },
+      "distinguishing sources appear in second lines")
+
+let sameSourceOne = build("same-one", "YTKACE 1.2.2", version: "1.0", date: "2026-12-19", source: "Store", sha: shaA)
+let sameSourceTwo = build("same-two", "YTKACE 1.2.2", version: "1.1", date: "2026-12-19", source: "Store", sha: shaB)
+let sameSourceChoices = choices([sameSourceOne, sameSourceTwo], selected: sameSourceOne, name: "YouTube")
+let sameSourceRows = sameSourceChoices.versionRows(for: sameSourceChoices.currentFlavour!)
+check(sameSourceRows.count == 2, "different app versions stay separate")
+check(sameSourceRows.allSatisfy { $0.source == nil }, "identical source names are hidden")
+
+let buildNoOne = build("bno-one", "YTKACE 1.2.2", version: "1.0", date: "2026-12-19", source: "Store",
+                       buildNumber: "10", sha: shaA)
+let buildNoTwo = build("bno-two", "YTKACE 1.2.2", version: "1.0", date: "2026-12-19", source: "Store",
+                       buildNumber: "11", sha: shaB)
+let buildNoChoices = choices([buildNoOne, buildNoTwo], selected: buildNoOne, name: "YouTube")
+let buildNoRows = buildNoChoices.versionRows(for: buildNoChoices.currentFlavour!)
+check(buildNoRows.count == 2, "same visible fields still keep distinct hashes")
+check(buildNoRows.allSatisfy { $0.source == nil }, "same source stays hidden even in a collision")
+check(buildNoRows.contains { $0.marks.contains("Build 10") } && buildNoRows.contains { $0.marks.contains("Build 11") },
+      "build numbers appear only when needed to distinguish variants: \(buildNoRows.map(\.marks))")
+check(buildNoRows.allSatisfy { $0.secondaryLine.contains("Option") == false }, "fallback option labels are not used when facts differ")
+
+let sameHashSourceA = build("dup-source-a", "YTKACE 1.2.2", version: "1.0", date: "2026-12-19",
+                            source: "TubeVault", sha: shaA, downloadURL: "https://example.com/a.ipa")
+let sameHashSourceB = build("dup-source-b", "YTKACE 1.2.2", version: "1.0", date: "2026-12-19",
+                            source: "TubeVault", sha: shaA, downloadURL: "https://example.com/b.ipa")
+let dupSourceChoices = choices([sameHashSourceA, sameHashSourceB], selected: sameHashSourceA, name: "YouTube")
+let dupSourceRow = dupSourceChoices.versionRows(for: dupSourceChoices.currentFlavour!).first
+let dupLabels = dupSourceRow?.sources.map(\.label) ?? []
+check(dupSourceRow?.sources.count == 2, "merged uploads from the same repo keep both source choices")
+check(Set(dupLabels).count == 2, "same-name source choices get unique labels: \(dupLabels)")
+check(dupLabels.allSatisfy { $0.hasPrefix("TubeVault") }, "disambiguated source labels keep the source name")
 
 print("\(checks - failures)/\(checks) picker checks passed")
 if failures > 0 { exit(1) }

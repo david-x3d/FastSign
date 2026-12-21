@@ -74,14 +74,15 @@ struct ConfigurePicker: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
                 if let flavour = choices.flavours.first(where: { $0.id == id }) {
-                    ConfigureVersions(ctx: ctx, flavour: flavour, tint: tint, pick: pick, back: { path.removeLast() })
+                    ConfigureVersions(ctx: ctx, choices: choices, flavour: flavour, tint: tint, pick: pick, back: { path.removeLast() })
                 }
             }
             .background(ConfigureSheetBackground(tint: tint))
         }
         #if DEBUG
         .task {
-            if UserDefaults.standard.integer(forKey: "FSPicker") == 2, let id = choices.flavours.first(where: { $0.editions.count > 1 })?.id {
+            if UserDefaults.standard.integer(forKey: "FSPicker") == 2,
+               let id = choices.flavours.first(where: { $0.editions.count > 1 || $0.hasMultipleSources })?.id {
                 try? await Task.sleep(for: .seconds(1)); path = [id]
             }
         }
@@ -126,7 +127,7 @@ private struct ConfigurePickerCard: View {
     var showVersions = true
     /// Gold only for FastSign's exact recommended edition, the app's colour for everything else.
     private var isRecommended: Bool { flavour.isRecommended(edition) }
-    private var hasVersions: Bool { showVersions && flavour.editions.count > 1 }
+    private var hasVersions: Bool { showVersions && (flavour.editions.count > 1 || flavour.hasMultipleSources) }
     private var showsFooter: Bool { selected || hasVersions }
     private var accent: Color { isRecommended ? ConfigureGold.deep : tint }
     @Environment(\.tintedCard) private var card
@@ -191,7 +192,7 @@ private struct ConfigurePickerCard: View {
                     if hasVersions {
                         Button(action: versions) {
                             HStack(spacing: 3) {
-                                Text("\(flavour.editions.count) versions")
+                                Text(flavour.versionCountLabel)
                                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
                             }
                             .font(.footnote.weight(.medium))
@@ -245,8 +246,7 @@ private struct ConfigurePickerCard: View {
 
     private func footer(_ build: CatalogueBuild) -> Text {
         let size = build.size.flatMap { $0 > 0 ? Fmt.size($0) : nil }
-        let os = build.minOS.flatMap { $0.isEmpty ? nil : "Needs iOS \(ConfigurePrint.short($0))+" }
-        return Text([size, os].compactMap { $0 }.joined(separator: "  ·  "))
+        return Text(size ?? "")
     }
 }
 
@@ -262,6 +262,7 @@ private struct ConfigureCardPress: ButtonStyle {
 
 private struct ConfigureVersions: View {
     let ctx: AppPageContext
+    let choices: ConfigureChoices
     let flavour: ConfigureChoices.Flavour
     let tint: Color
     var pick: (CatalogueBuild) -> Void
@@ -269,7 +270,9 @@ private struct ConfigureVersions: View {
     @Environment(\.tintedCard) private var card
 
     var body: some View {
-        ScrollView {
+        let rows = choices.versionRows(for: flavour)
+        let shown = flavour.editions.first { $0.builds.contains { $0.id == ctx.build.id } } ?? flavour.best
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     Text("Versions").font(.headline)
@@ -287,15 +290,15 @@ private struct ConfigureVersions: View {
                 .padding(.top, 22)
                 .padding(.bottom, 18)
 
-                ConfigurePickerCard(ctx: ctx, flavour: flavour,
-                                    edition: flavour.editions.first { $0.build.id == ctx.build.id } ?? flavour.best,
+                ConfigurePickerCard(ctx: ctx, flavour: flavour, edition: shown,
                                     tint: tint, selected: false, last: true, pick: {}, versions: {}, showVersions: false)
                     .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
-                    ForEach(flavour.editions) { edition in
-                        Button { pick(edition.build) } label: { row(edition) }
+                    ForEach(rows) { row in
+                        Button { pick(row.edition.build) } label: { versionRow(row) }
                             .buttonStyle(ConfigureCardPress())
+                            .contextMenu { detailsMenu(row) }
                     }
                 }
                 .padding(.top, 10)
@@ -308,44 +311,84 @@ private struct ConfigureVersions: View {
         .background(ConfigureSheetBackground(tint: tint))
     }
 
-    private func row(_ edition: ConfigureChoices.Edition) -> some View {
-        let b = edition.build
-        let on = b.id == ctx.build.id
-        let runs = AppGroup.runsHere(b)
-        let recommended = flavour.isRecommended(edition)
-        let details = ConfigureChoices.versionDetails(for: edition)
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(b.version)
-                        .font(.custom(Mono.regular, size: 18, relativeTo: .title3))
-                        .foregroundStyle(on ? card.ink(tint) : Color.primary)
-                    if recommended {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(ConfigureGold.star)
-                            .accessibilityLabel("FastSign pick")
+    /// Two quiet lines: app version, optional pick star, size right; then tweak version, marks, age and tick.
+    private func versionRow(_ row: ConfigureChoices.VersionRow) -> some View {
+        let runs = row.incompatibleOS == nil
+        let hasSecondLine = !row.secondaryLine.isEmpty || row.incompatibleOS != nil || row.isCurrent
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(row.appVersion)
+                    .font(.custom(Mono.regular, size: 18, relativeTo: .title3))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if row.isRecommended {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(ConfigureGold.star)
+                        .accessibilityLabel("FastSign pick")
+                }
+                Spacer(minLength: 8)
+                if !row.size.isEmpty {
+                    Text(row.size)
+                        .font(Mono.font(.footnote, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.75))
+                        .lineLimit(1)
+                }
+            }
+            if hasSecondLine {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(spacing: 4) {
+                        if !row.secondaryLine.isEmpty {
+                            Text(row.secondaryLine)
+                                .font(.footnote)
+                                .foregroundStyle(Color.primary.opacity(0.55))
+                                .lineLimit(1)
+                        }
+                        if let os = row.incompatibleOS {
+                            if !row.secondaryLine.isEmpty {
+                                Text("·").font(.footnote).foregroundStyle(Color.primary.opacity(0.55))
+                            }
+                            Text(os)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(Theme.caution)
+                                .lineLimit(1)
+                        }
                     }
-                    if let os = b.minOS, !os.isEmpty {
-                        Text("Needs iOS \(ConfigurePrint.short(os))+")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(runs ? Color.primary.opacity(0.85) : Theme.caution)
+                    Spacer(minLength: 8)
+                    if row.isCurrent {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(card.ink(tint))
+                            .accessibilityLabel("Current")
                     }
                 }
-                Text(details)
-                    .font(.footnote)
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if on {
-                Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(card.ink(tint))
             }
         }
         .padding(.vertical, 14)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
         .contentShape(Rectangle())
-        .opacity(runs ? 1 : 0.6)
+        .opacity(runs ? 1 : 0.72)
+    }
+
+    /// A long press exposes the exact file facts and lets someone choose an alternate verified copy.
+    @ViewBuilder private func detailsMenu(_ row: ConfigureChoices.VersionRow) -> some View {
+        Section("Technical details") {
+            ForEach(row.technical) { item in
+                Text("\(item.label): \(item.value)")
+            }
+        }
+        Section("Download source") {
+            ForEach(row.sources) { source in
+                if source.isCurrent {
+                    Label(source.label, systemImage: "checkmark")
+                } else {
+                    Button { pick(source.build) } label: {
+                        Text(source.label)
+                    }
+                }
+            }
+        }
     }
 }
 

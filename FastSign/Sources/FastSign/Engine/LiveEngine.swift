@@ -534,8 +534,9 @@ extension LiveEngine: SelfUpdating {
         return SelfUpdateReadiness(certificate: cert, reason: pick?.reason, problems: problems, target: target)
     }
 
-    func installSelf(_ source: AppSource, sha256: String?) -> AsyncStream<InstallStage> {
-        let readiness = selfUpdateReadiness()
+    func installSelf(_ source: AppSource, sha256: String?, returningTo: SelfUpdate.Version?) -> AsyncStream<InstallStage> {
+        var readiness = selfUpdateReadiness()
+        readiness.target.returningTo = returningTo
         var base = SignOptions()
         base.expectedSHA256 = sha256
         return start(source, title: "FastSign", options: SelfUpdate.signOptions(base, target: readiness.target),

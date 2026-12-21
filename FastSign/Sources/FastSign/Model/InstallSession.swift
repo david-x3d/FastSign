@@ -17,6 +17,8 @@ struct InstallRequest: Hashable, Sendable {
     var options: SignOptions
     /// A newer FastSign over the running one (SelfUpdateModel). Never in the Library.
     var isSelfUpdate = false
+    /// Return to Stable: the older version this self-update may install.
+    var returningTo: SelfUpdate.Version?
 }
 
 /// One Get, from tap to the last stage. Drives the install sheet and the in-place Get progress.

@@ -120,7 +120,7 @@ enum SignPipeline {
         }
 
         var options = input.options
-        // Self-update: only a newer FastSign, signed as the running one with nothing customised.
+        // Self-update: only a newer FastSign (or the Stable that Return to Stable named), signed as the running one with nothing customised.
         if let target = input.selfUpdate {
             let info = (try? InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))) ?? [:]
             if let refusal = SelfUpdate.refusal(info: info, target: target) {

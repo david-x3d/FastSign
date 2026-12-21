@@ -62,6 +62,8 @@ enum SelfUpdateLive {
     /// Info.plist key for the feed (https JSON, see SelfUpdate.parseFeed): https://fastsign.dev/ios/latest.json,
     /// DEBUG builds also take `-FSSelfUpdate <link, feed, file URL or Documents/…>`.
     static let feedInfoKey = "FSSelfUpdateFeedURL"
+    /// The same for Beta updates, asked only while the setting is on. DEBUG: `-FSSelfUpdateBeta <feed>`.
+    static let betaFeedInfoKey = "FSSelfUpdateBetaFeedURL"
 
     static var configuredSource: SelfUpdate.Source? {
         #if DEBUG
@@ -69,11 +71,24 @@ enum SelfUpdateLive {
             return SelfUpdate.source(fromArgument: arg, home: NSHomeDirectory())
         }
         #endif
-        if let link = Bundle.main.object(forInfoDictionaryKey: feedInfoKey) as? String, let url = URL(string: link),
-           url.scheme?.lowercased() == "https" {
-            return .feed(url)
+        return feed(feedInfoKey)
+    }
+
+    static var betaSource: SelfUpdate.Source? {
+        #if DEBUG
+        let defaults = UserDefaults.standard
+        if let arg = defaults.string(forKey: "FSSelfUpdateBeta") {
+            return SelfUpdate.source(fromArgument: arg, home: NSHomeDirectory())
         }
-        return nil
+        if defaults.string(forKey: "FSSelfUpdate") != nil { return nil }   // a test source stands alone
+        #endif
+        return feed(betaFeedInfoKey)
+    }
+
+    private static func feed(_ key: String) -> SelfUpdate.Source? {
+        guard let link = Bundle.main.object(forInfoDictionaryKey: key) as? String, let url = URL(string: link),
+              url.scheme?.lowercased() == "https" else { return nil }
+        return .feed(url)
     }
 
     enum LookupError: Error { case unreachable, badFeed, missingFile, notAnApp }
@@ -143,5 +158,6 @@ struct SelfUpdateReadiness {
 protocol SelfUpdating: AnyObject {
     func selfUpdateReadiness() -> SelfUpdateReadiness
     /// Like `install`, signed with the readiness's certificate as the running FastSign, then handed off.
-    func installSelf(_ source: AppSource, sha256: String?) -> AsyncStream<InstallStage>
+    /// `returningTo`: the Stable version Return to Stable may go back to; nil refuses anything older.
+    func installSelf(_ source: AppSource, sha256: String?, returningTo: SelfUpdate.Version?) -> AsyncStream<InstallStage>
 }

@@ -168,7 +168,7 @@ final class InstallRun {
             #endif
             if ask { Notify.askOnce() }
         }
-        note("FastSign engine \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"), iOS \(UIDevice.current.systemVersion)")
+        note("FastSign engine \(SelfUpdateLive.runningVersion), iOS \(UIDevice.current.systemVersion)")
         note("Certificate: \(cert.kind.rawValue), team \(cert.teamID), \(cert.applicationIdentifier)")
         if let target = selfUpdate {
             handOff = SelfUpdateLive.handOff()

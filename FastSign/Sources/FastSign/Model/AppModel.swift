@@ -174,6 +174,8 @@ final class AppModel {
     var showCertificateSheet = false
     var librarySheet: LibrarySheet?
     var showOnboarding = false
+    /// The early access note, once, for a copy that never shows the welcome screen (EarlyAccess.swift).
+    var showEarlyAccess = false
     var certificateIDError: String?
     var importError: String?
     /// IPAs opened from files, by AppRoute.local.
@@ -268,6 +270,9 @@ final class AppModel {
         if welcome {
             selfUpdate.notice = nil
             interruptedNotice = nil
+        } else if !hasSeenEarlyAccess, selfUpdate.notice?.succeeded == true {
+            // The early access note follows; two things to dismiss in a row is one too many.
+            selfUpdate.notice = nil
         }
         // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
         Notify.opened = { [weak self] in
@@ -399,7 +404,7 @@ final class AppModel {
     private static func dropPersistedLaunchKeys(_ defaults: UserDefaults) {
         guard let id = Bundle.main.bundleIdentifier, var saved = defaults.persistentDomain(forName: id) else { return }
         let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle", "FSSelfUpdate",
-                     "FSSelfUpdateAuto", "FSSelfUpdateAllowSame", "FSSelfUpdateSHA256", "FSSelfUpdateHandOff",
+                     "FSSelfUpdateBeta", "FSSelfUpdateAuto", "FSSelfUpdateAllowSame", "FSSelfUpdateSHA256", "FSSelfUpdateHandOff",
                      "FSSelfUpdateSettle", "FSSelfUpdateExitDelay", "FSDescFixture"].filter { saved[$0] != nil }
         guard !stale.isEmpty else { return }
         for key in stale { saved[key] = nil }
@@ -704,7 +709,8 @@ final class AppModel {
         let stream: AsyncStream<InstallStage>
         if request.isSelfUpdate, let updater = engine as? SelfUpdating {
             // Signed as the running FastSign; it closes at the end, so no in-flight notice and no record.
-            stream = updater.installSelf(request.source, sha256: request.options.expectedSHA256)
+            stream = updater.installSelf(request.source, sha256: request.options.expectedSHA256,
+                                         returningTo: request.returningTo)
         } else {
             if request.options.certificateApp != nil {
                 // A certificate-ID install's bundle ID, certificate app and notification override are for that
@@ -876,6 +882,15 @@ final class AppModel {
     // MARK: Inbound files and links
 
     func handle(url: URL) {
+        if showEarlyAccess {
+            // A sheet can't open over another: the note goes first, then the link carries on.
+            showEarlyAccess = false
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                handle(url: url)
+            }
+            return
+        }
         if url.isFileURL {
             let ext = url.pathExtension.lowercased()
             if FileTypes.appExtensions.contains(ext) {

@@ -28,6 +28,7 @@ struct SettingsSheet: View {
                 if model.selfUpdate.state != .unconfigured { updateSection }
                 Section {
                     NavigationLink("About FastSign") { AboutView() }
+                    DiscordLink()
                     NavigationLink("Acknowledgements") { AcknowledgementsView() }
                 }
             }
@@ -48,6 +49,7 @@ struct SettingsSheet: View {
         .preferredColorScheme(model.prefs.appearance.scheme)
         .presentationDetents([.large])
         .presentationBackground(Theme.sheet)
+        // Always a fresh look: Later and Skip This Version only quiet the launch alert.
         .task { await model.selfUpdate.refresh() }
         .alert(model.selfUpdate.blocked?.title ?? "", isPresented: Binding(get: { model.selfUpdate.blocked != nil },
                                                                          set: { if !$0 { model.selfUpdate.blocked = nil } })) {
@@ -72,10 +74,11 @@ struct SettingsSheet: View {
         .padding(.vertical, 6)
     }
 
-    /// Only when an update source is configured (none in release builds yet). docs/SELF-UPDATE.md has the detail.
+    /// Only when an update source is configured. docs/SELF-UPDATE.md has the detail.
     private var updateSection: some View {
         let update = model.selfUpdate
-        let available = if case .available = update.state { true } else { false }
+        let returning = if case .returnToStable = update.state { true } else { false }
+        let available = if case .available = update.state { true } else { returning }
         return Section {
             Button {
                 switch model.prepareSelfUpdate() {
@@ -87,7 +90,7 @@ struct SettingsSheet: View {
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Update FastSign").foregroundStyle(available ? .primary : .secondary)
+                        Text(returning ? "Return to Stable" : "Update FastSign").foregroundStyle(available ? .primary : .secondary)
                         Text(update.line).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
@@ -102,6 +105,7 @@ struct SettingsSheet: View {
             }
             .disabled(!available)
             .accessibilityHint(available ? "Signs the update with your certificate. FastSign closes to finish it." : "")
+            BetaToggle().padding(.vertical, 4)
         } footer: {
             Text("FastSign signs the update on this \(Device.name) with your certificate, then closes to finish it. Your certificates and apps stay.")
         }
@@ -152,9 +156,6 @@ struct AboutView: View {
     }
 
     private var version: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(version) (\(build))"
+        SelfUpdateLive.runningVersion.description
     }
 }

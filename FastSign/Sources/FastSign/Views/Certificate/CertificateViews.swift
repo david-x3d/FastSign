@@ -24,31 +24,12 @@ struct WelcomeView: View {
                     if model.activeCertificate != nil { model.showOnboarding = false } else { importing = false }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    Spacer()
-                    Text("[ ] * [ ]")
-                        .font(.custom(Mono.medium, size: 28))
-                        .foregroundStyle(Theme.limeText)
-                        .accessibilityHidden(true)
-                        .padding(.bottom, 24)
-                    Text(Device.isPad ? "Get any app on this iPad" : "Get any app on this iPhone")
-                        .font(.largeTitle.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(Device.isPad ? "Signed with your own developer certificate, right here on the iPad."
-                                      : "Signed with your own developer certificate, right here on the phone.")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 12)
-                    Spacer()
-                    PrimaryButton(title: "Add Certificate") { withAnimation(Theme.smooth) { importing = true } }
-                    Button("Look Around First") { model.skipCertificate() }
-                        .font(.body.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .padding(.top, 4)
+                // Small iPhones and large text: the same page, scrolling.
+                ViewThatFits(in: .vertical) {
+                    page
+                    ScrollView { page }.scrollBounceBehavior(.basedOnSize)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
-                .modifier(PadReadableWidth())
+                .frame(maxHeight: .infinity)
                 // A certificate link opened before any certificate: straight to Add Certificate, which runs it.
                 .onChange(of: model.incomingCertificateLinks, initial: true) { _, links in
                     if !links.isEmpty { withAnimation(Theme.smooth) { importing = true } }
@@ -56,6 +37,38 @@ struct WelcomeView: View {
                 .background(Theme.canvas)
             }
         }
+        .onAppear { model.markEarlyAccessSeen() }
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: 8)
+            Text("[ ] * [ ]")
+                .font(.custom(Mono.medium, size: 28))
+                .foregroundStyle(Theme.limeText)
+                .accessibilityHidden(true)
+                .padding(.bottom, 16)
+            Text(Device.isPad ? "Get any app on this iPad" : "Get any app on this iPhone")
+                .font(.largeTitle.bold())
+                .fixedSize(horizontal: false, vertical: true)
+            Text(Device.isPad ? "Signed with your own developer certificate, right here on the iPad."
+                              : "Signed with your own developer certificate, right here on the phone.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
+            Spacer(minLength: 16)
+            EarlyAccessCard()
+                .padding(.bottom, 16)
+            PrimaryButton(title: "Add Certificate") { withAnimation(Theme.smooth) { importing = true } }
+            Button("Look Around First") { model.skipCertificate() }
+                .font(.body.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .padding(.top, 4)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+        .modifier(PadReadableWidth())
     }
 }
 

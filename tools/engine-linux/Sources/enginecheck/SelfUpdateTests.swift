@@ -209,15 +209,27 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
     let pNow = Date(timeIntervalSince1970: 2_000_000_000)
     let run = V(short: "1.2", build: "7")
     let newer = SelfUpdate.Offer(version: V(short: "1.3", build: "9"), location: .remote(feed), sizeBytes: nil, sha256: nil)
-    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, lastPrompt: nil, now: pNow), "self-update prompt: newer version asks")
-    t.check(!SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.3 (9)", lastPrompt: nil, now: pNow), "self-update prompt: skipped version stays quiet")
-    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.2 (8)", lastPrompt: nil, now: pNow), "self-update prompt: a later version than the skipped one asks")
-    t.check(!SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, lastPrompt: pNow.addingTimeInterval(-3600), now: pNow), "self-update prompt: Later waits a day")
-    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, lastPrompt: pNow.addingTimeInterval(-90_000), now: pNow), "self-update prompt: asks again after a day")
+    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, snooze: nil, now: pNow), "self-update prompt: newer version asks")
+    t.check(!SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.3 (9)", snooze: nil, now: pNow), "self-update prompt: skipped version stays quiet")
+    t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.2 (8)", snooze: nil, now: pNow), "self-update prompt: a later version than the skipped one asks")
+    // Later quiets everything for a day; Update quiets only that version; an update that lands ends either.
+    let later = SelfUpdate.Snooze(at: pNow, running: run, only: nil)
+    let nextBuild = SelfUpdate.Offer(version: V(short: "1.3", build: "10"), location: newer.location, sizeBytes: nil, sha256: nil)
+    func asks(_ offer: SelfUpdate.Offer, _ snooze: SelfUpdate.Snooze, after: TimeInterval, running: V = run) -> Bool {
+        SelfUpdate.shouldPrompt(offer, running: running, skipped: nil, snooze: snooze, now: pNow.addingTimeInterval(after))
+    }
+    t.check(!asks(newer, later, after: 3600) && !asks(nextBuild, later, after: 3600), "self-update prompt: Later quiets every version")
+    t.check(asks(newer, later, after: 90_000), "self-update prompt: Later ends after a day")
+    t.check(asks(nextBuild, later, after: 60, running: newer.version!), "self-update prompt: after an update the next build asks at once")
+    t.check(asks(newer, later, after: -60), "self-update prompt: a clock set back doesn't stretch Later")
+    let accepted = SelfUpdate.Snooze(at: pNow, running: run, only: newer.version)
+    t.check(!asks(newer, accepted, after: 60), "self-update prompt: a cancelled update isn't offered again at once")
+    t.check(asks(nextBuild, accepted, after: 60), "self-update prompt: a newer build than the cancelled one asks")
+    t.check(asks(nextBuild, accepted, after: 60, running: newer.version!), "self-update prompt: ten updates a day are fine")
     var sameV = newer; sameV.version = run
-    t.check(!SelfUpdate.shouldPrompt(sameV, running: run, skipped: nil, lastPrompt: nil, now: pNow), "self-update prompt: same version never asks")
+    t.check(!SelfUpdate.shouldPrompt(sameV, running: run, skipped: nil, snooze: nil, now: pNow), "self-update prompt: same version never asks")
     var bare = newer; bare.version = nil
-    t.check(!SelfUpdate.shouldPrompt(bare, running: run, skipped: nil, lastPrompt: nil, now: pNow), "self-update prompt: a bare IPA link never asks")
+    t.check(!SelfUpdate.shouldPrompt(bare, running: run, skipped: nil, snooze: nil, now: pNow), "self-update prompt: a bare IPA link never asks")
 
     }
 
@@ -234,4 +246,51 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
     t.check(SelfUpdate.source(fromArgument: "Documents/../../x.ipa", home: home) == nil, "self-update argument: .. out of the container refused")
     t.check(SelfUpdate.source(fromArgument: "  ", home: home) == nil && SelfUpdate.source(fromArgument: "https:///x", home: home) == nil,
             "self-update argument: empty or hostless refused")
+
+    // MARK: Beta updates
+    do {
+        func offer(_ short: String, _ build: String, beta: Bool = false) -> SelfUpdate.Offer {
+            SelfUpdate.Offer(version: V(short: short, build: build, beta: beta), location: .remote(URL(string: "https://x/F.ipa")!),
+                             sizeBytes: nil, sha256: nil)
+        }
+        let stable = offer("1.1", "9"), beta = offer("1.1", "10", beta: true), next = offer("1.1.1", "12")
+        let onStable = V(short: "1.1", build: "9"), onBeta = V(short: "1.1", build: "10", beta: true)
+        func choose(_ s: SelfUpdate.Offer?, _ b: SelfUpdate.Offer?, _ wants: Bool, _ running: V) -> SelfUpdate.Choice? {
+            SelfUpdate.choose(stable: s, beta: b, wantsBeta: wants, running: running)
+        }
+        t.check(choose(stable, beta, true, onStable) == .update(beta), "beta: on, the beta is offered over Stable")
+        t.check(choose(stable, beta, false, onStable) == .upToDate(onStable), "beta: off, the beta is never offered")
+        t.check(choose(next, beta, true, onBeta) == .update(next), "beta: a Stable that overtakes the beta reaches beta users")
+        t.check(choose(stable, nil, true, onStable) == .upToDate(onStable), "beta: no beta feed leaves Stable working")
+        t.check(choose(next, nil, true, onStable) == .update(next), "beta: no beta feed still offers a new Stable")
+        t.check(choose(nil, beta, true, onStable) == .update(beta), "beta: the beta is offered when Stable can't be read")
+        t.check(choose(nil, beta, false, onStable) == nil, "beta: off and no Stable feed, nothing to say")
+        t.check(choose(stable, beta, true, onBeta) == .upToDate(onBeta), "beta: on the newest beta, up to date")
+        t.check(choose(stable, beta, false, onBeta) == .returnToStable(stable), "beta: off while on a beta offers Return to Stable")
+        t.check(choose(next, beta, false, onBeta) == .update(next), "beta: off, a newer Stable is an ordinary update")
+        t.check(choose(stable, nil, false, V(short: "1.2", build: "20")) == .upToDate(onStable), "beta: a newer build that isn't a beta never goes back")
+        t.check(!SelfUpdate.shouldPrompt(stable, running: onBeta, skipped: nil, snooze: nil, now: Date()), "beta: the launch alert never offers Stable backwards")
+
+        // Refusals: only the exact Stable that was named.
+        var info = fsInfo; info["CFBundleShortVersionString"] = "1.1"; info["CFBundleVersion"] = "9"
+        var going = target; going.running = onBeta
+        t.check(SelfUpdate.refusal(info: info, target: going) != nil, "return to Stable: refused unless asked for")
+        going.returningTo = onStable
+        t.check(SelfUpdate.refusal(info: info, target: going) == nil, "return to Stable: the named version goes ahead")
+        info["CFBundleVersion"] = "8"
+        t.check(SelfUpdate.refusal(info: info, target: going) != nil, "return to Stable: any other older version is refused")
+        info["CFBundleVersion"] = "9"; info["FSReleaseChannel"] = "beta"
+        t.check(SelfUpdate.refusal(info: info, target: going) != nil, "return to Stable: a beta isn't Stable")
+
+        // Names, the stamp, the feed and older records.
+        t.check(onBeta.description == "1.1 Beta (10)" && onBeta.title == "1.1 Beta (10)" && onStable.title == "1.1", "beta: named 1.1 Beta (10)")
+        t.check(V(info: ["CFBundleShortVersionString": "1.1", "CFBundleVersion": "10", "FSReleaseChannel": "beta"]) == onBeta, "beta: read from the stamp")
+        let feedJSON = Data(#"{"version":"1.1","build":"10","url":"beta/F.ipa","channel":"beta"}"#.utf8)
+        let parsed = SelfUpdate.parseFeed(feedJSON, feedURL: URL(string: "https://fastsign.dev/ios/beta.json")!)
+        t.check(parsed?.version == onBeta && parsed?.location == .remote(URL(string: "https://fastsign.dev/ios/beta/F.ipa")!), "beta: the feed says beta")
+        t.check((try? JSONDecoder().decode(V.self, from: Data(#"{"short":"1.1","build":"9"}"#.utf8))) == onStable, "beta: a version saved by an older FastSign reads")
+        let back = SelfUpdate.Pending(bundleID: running, from: onBeta, to: onStable, startedAt: Date())
+        t.check(SelfUpdate.outcome(back, running: onStable, bundleID: running, now: Date()) == .returned(onStable), "return to Stable: the next launch says so")
+        t.check(SelfUpdate.outcome(back, running: onBeta, bundleID: running, now: Date()) == .notApplied(onBeta), "return to Stable: iOS refusing it is reported")
+    }
 }

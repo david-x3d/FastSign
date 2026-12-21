@@ -24,7 +24,12 @@ struct RootView: View {
             #endif
             .task { await model.catalogue.load() }
             .task {
-                // "FastSign 1.3 is available", at most once a day, never over onboarding, a lens or a Get.
+                // After the first frame, so a link that opened FastSign has put its own screen up.
+                try? await Task.sleep(for: .seconds(1))
+                model.offerEarlyAccess()
+            }
+            .task {
+                // "FastSign 1.3 is available", never over onboarding, the early access note, a lens or a Get.
                 try? await Task.sleep(for: .seconds(3))
                 await model.launchSelfUpdateCheck()
             }
@@ -57,6 +62,11 @@ struct RootView: View {
                     model.refreshEngine()   // apps deleted or installed while away, certificates checked
                     Task { await model.catalogue.revalidate() }
                     Task { await model.launchSelfUpdateCheck() }
+                    Task {
+                        // A link that brought FastSign forward puts its own screen up first.
+                        try? await Task.sleep(for: .seconds(1))
+                        model.offerEarlyAccess()
+                    }
                 }
                 // FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts on
                 // Discover. Without this, iOS shows the last screen's snapshot while FastSign starts, which looks like
@@ -81,6 +91,9 @@ struct RootView: View {
             }
             .fullScreenCover(isPresented: $model.showOnboarding) {
                 WelcomeView()
+            }
+            .sheet(isPresented: $model.showEarlyAccess, onDismiss: { model.earlyAccessClosed() }) {
+                EarlyAccessSheet().padSheet()
             }
             .sheet(isPresented: $model.showCertificateSheet) {
                 NavigationStack { CertificateImportView(initialFiles: []) }
@@ -112,13 +125,13 @@ struct RootView: View {
             } message: {
                 Text(model.selfUpdate.notice?.message ?? "")
             }
-            .alert("FastSign \(model.selfUpdate.prompt?.version?.short ?? "") is available",
+            .alert("FastSign \(model.selfUpdate.prompt?.version?.title ?? "") is available",
                    isPresented: Binding(get: { model.selfUpdate.prompt != nil && model.selfUpdate.notice == nil
                                             && model.interruptedNotice == nil },
                                         set: { if !$0 { model.selfUpdate.prompt = nil } })) {
                 Button("Update") { model.startPromptedSelfUpdate() }
                 Button("Skip This Version") { if let offer = model.selfUpdate.prompt { model.selfUpdate.skip(offer) } }
-                Button("Later", role: .cancel) {}
+                Button("Later", role: .cancel) { model.selfUpdate.later() }
             } message: {
                 Text(model.selfUpdate.prompt?.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
             }

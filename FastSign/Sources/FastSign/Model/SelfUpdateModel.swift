@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import UIKit
 
-/// The Settings row "Update FastSign" and the note after an update. The source is pluggable
-/// (SelfUpdateLive.configuredSource): none in release builds until hosting is decided, so the row stays hidden.
+/// The Settings row "Update FastSign", the Beta updates setting and the note after an update. The source is pluggable
+/// (SelfUpdateLive.configuredSource); without one the row stays hidden.
 @MainActor
 @Observable
 final class SelfUpdateModel {
@@ -12,6 +12,7 @@ final class SelfUpdateModel {
         case checking
         case upToDate(SelfUpdate.Version)     // the source's build isn't newer
         case available(SelfUpdate.Offer)
+        case returnToStable(SelfUpdate.Offer) // Beta updates is off, a beta is running, and this is Stable
         case unavailable(String)              // the source couldn't be read: one plain line
     }
 
@@ -19,30 +20,61 @@ final class SelfUpdateModel {
     /// Why this certificate can't update FastSign, shown as an alert from the row.
     var blocked: SelfUpdate.Problem?
     /// Said once at launch after a self-update: title, message and the old run's log for Copy Log.
-    var notice: (title: String, message: String, showLog: Bool)?
+    var notice: (title: String, message: String, showLog: Bool, succeeded: Bool)?
     /// The last self-update's log (kept after the alert closes, for Copy Log).
     @ObservationIgnored private(set) var lastLog = ""
-    @ObservationIgnored private var lastCheck: Date?
+    /// Bumped by every check, so a slower one that started earlier (or before Beta updates changed) is dropped.
+    @ObservationIgnored private var checkID = 0
     /// The launch alert's offer ("FastSign 1.3 is available"): Update, Later or Skip This Version.
     var prompt: SelfUpdate.Offer?
 
-    private static let lastPromptKey = "selfUpdate.lastPrompt"
+    /// Beta updates. Until it's been set, a copy that is itself a beta counts as on.
+    private(set) var wantsBeta = UserDefaults.standard.object(forKey: SelfUpdateModel.betaKey) as? Bool
+        ?? SelfUpdateLive.runningVersion.isBeta
+
+    private static let betaKey = "selfUpdate.beta"
+    private static let snoozeKey = "selfUpdate.snooze"
     private static let skippedKey = "selfUpdate.skipped"
+
+    /// Saves the setting and looks again. An earlier Later was about the other channel, so it no longer counts.
+    func setBeta(_ on: Bool) {
+        wantsBeta = on
+        prompt = nil
+        UserDefaults.standard.set(on, forKey: Self.betaKey)
+        UserDefaults.standard.removeObject(forKey: Self.snoozeKey)
+        Task { await refresh() }
+    }
 
     /// At launch: ask the source quietly and raise the alert when SelfUpdate.shouldPrompt says so.
     func launchCheck() async {
         guard SelfUpdateLive.configuredSource != nil else { return }
         let defaults = UserDefaults.standard
-        let last = defaults.object(forKey: Self.lastPromptKey) as? Date
-        // Nothing to do inside a day of the last alert: don't even ask the server.
-        if let last, Date().timeIntervalSince(last) < 86_400 { return }
-        await refresh(force: true)
+        let snooze = defaults.data(forKey: Self.snoozeKey).flatMap { try? JSONDecoder().decode(SelfUpdate.Snooze.self, from: $0) }
+        // Everything is quiet for now: don't even ask the server.
+        if let snooze, snooze.only == nil, snooze.covers(nil, running: running, at: Date()) { return }
+        await refresh()
         guard case .available(let offer) = state,
               SelfUpdate.shouldPrompt(offer, running: running, skipped: defaults.string(forKey: Self.skippedKey),
-                                      lastPrompt: last, now: Date())
+                                      snooze: snooze, now: Date())
         else { return }
-        defaults.set(Date(), forKey: Self.lastPromptKey)
         prompt = offer
+    }
+
+    /// Later: no alert for a day, unless FastSign is updated before then.
+    func later() {
+        snooze(only: nil)
+        prompt = nil
+    }
+
+    /// Update: this version isn't offered again for a day if the update is cancelled; a newer one is.
+    func accept(_ offer: SelfUpdate.Offer) {
+        snooze(only: offer.version)
+        prompt = nil
+    }
+
+    private func snooze(only version: SelfUpdate.Version?) {
+        let snooze = SelfUpdate.Snooze(at: Date(), running: running, only: version)
+        if let data = try? JSONEncoder().encode(snooze) { UserDefaults.standard.set(data, forKey: Self.snoozeKey) }
     }
 
     func skip(_ offer: SelfUpdate.Offer) {
@@ -68,32 +100,56 @@ final class SelfUpdateModel {
             #if DEBUG
             showLog = true
             #endif
-            notice = (said.title, said.message, showLog)
+            var succeeded = true
+            if case .notApplied = outcome { succeeded = false }
+            notice = (said.title, said.message, showLog, succeeded)
         }
         return true
     }
 
-    /// Asks the source what it offers, at most once a minute unless `force`.
-    func refresh(force: Bool = false) async {
+    /// Asks the feeds what they offer. The beta feed can only add an offer: when it's missing or broken, Stable
+    /// carries on as if it weren't there.
+    func refresh() async {
         guard let source = SelfUpdateLive.configuredSource else { state = .unconfigured; return }
-        if !force, let last = lastCheck, Date().timeIntervalSince(last) < 60, state != .checking { return }
-        lastCheck = Date()
+        checkID += 1
+        let id = checkID, wantsBeta = wantsBeta
         state = .checking
+        async let betaOffer = Self.betaOffer(wantsBeta)
+        let result: State
         do {
-            let offer = try await SelfUpdateLive.offer(from: source)
-            if let version = offer.version, SelfUpdate.order(version, against: running) != .newer, !allowSame {
-                state = .upToDate(version)
-            } else {
-                state = .available(offer)
-            }
-        } catch SelfUpdateLive.LookupError.missingFile {
-            state = .unavailable("The update file isn't there.")
-        } catch SelfUpdateLive.LookupError.notAnApp {
-            state = .unavailable("The update file isn't an app.")
-        } catch SelfUpdateLive.LookupError.badFeed {
-            state = .unavailable("The update information couldn't be read.")
+            let stable = try await SelfUpdateLive.offer(from: source)
+            result = Self.state(SelfUpdate.choose(stable: stable, beta: await betaOffer, wantsBeta: wantsBeta,
+                                                  running: running, allowSame: allowSame))
         } catch {
-            state = .unavailable("Couldn't check for an update. Check your connection.")
+            if case .update(let offer) = SelfUpdate.choose(stable: nil, beta: await betaOffer, wantsBeta: wantsBeta, running: running) {
+                result = .available(offer)
+            } else {
+                result = .unavailable(Self.reason(error))
+            }
+        }
+        if id == checkID { state = result }
+    }
+
+    private static func betaOffer(_ wanted: Bool) async -> SelfUpdate.Offer? {
+        guard wanted, let source = SelfUpdateLive.betaSource else { return nil }
+        return try? await SelfUpdateLive.offer(from: source)
+    }
+
+    private static func state(_ choice: SelfUpdate.Choice?) -> State {
+        switch choice {
+        case .update(let offer): .available(offer)
+        case .returnToStable(let offer): .returnToStable(offer)
+        case .upToDate(let version): .upToDate(version)
+        case nil: .unavailable("The update information couldn't be read.")
+        }
+    }
+
+    private static func reason(_ error: Error) -> String {
+        switch error as? SelfUpdateLive.LookupError {
+        case .missingFile: "The update file isn't there."
+        case .notAnApp: "The update file isn't an app."
+        case .badFeed: "The update information couldn't be read."
+        default: "Couldn't check for an update. Check your connection."
         }
     }
 
@@ -115,6 +171,7 @@ final class SelfUpdateModel {
             if offer.version != nil { return "Available" }
             if case .remote(let url) = offer.location { return "Test build from \(url.host ?? "a link")" }
             return "Test build from a file"
+        case .returnToStable: return "You're on \(running)"
         case .unavailable(let why): return why
         }
     }
@@ -122,7 +179,7 @@ final class SelfUpdateModel {
     /// The Mono figure at the row's end: the offered version, or the running one when up to date.
     var figure: String? {
         switch state {
-        case .available(let offer): return offer.version?.description
+        case .available(let offer), .returnToStable(let offer): return offer.version?.description
         case .upToDate: return running.description
         default: return nil
         }
@@ -140,7 +197,14 @@ extension AppModel {
     /// The Settings row's tap, checked before the sheet closes: the request for the normal install screen, signed
     /// with the certificate FastSign is signed with when it's one of yours (else the active one), or why not.
     func prepareSelfUpdate() -> SelfUpdatePrep {
-        guard case .available(let offer) = selfUpdate.state, let updater = engine as? SelfUpdating else { return .nothing }
+        let offer: SelfUpdate.Offer
+        var returningTo: SelfUpdate.Version?
+        switch selfUpdate.state {
+        case .available(let update): offer = update
+        case .returnToStable(let stable): offer = stable; returningTo = stable.version
+        default: return .nothing
+        }
+        guard let updater = engine as? SelfUpdating else { return .nothing }
         let ready = updater.selfUpdateReadiness()
         guard ready.certificate != nil else { return .noCertificate }
         if let problem = ready.problems.first { return .blocked(problem) }
@@ -151,16 +215,16 @@ extension AppModel {
         case .file(let url): .local(url)
         }
         let request = InstallRequest(source: source, title: "FastSign",
-                                     subtitle: offer.version.map { "Update to \($0)" } ?? "Update",
+                                     subtitle: offer.version.map { returningTo == nil ? "Update to \($0)" : "Return to Stable \($0)" } ?? "Update",
                                      bundleID: Bundle.main.bundleIdentifier ?? SelfUpdate.builtBundleID,
                                      version: offer.version?.short ?? "", sizeBytes: offer.sizeBytes,
                                      iconURL: nil, iconPNG: SelfUpdateLive.iconPNG, sourceName: nil, downloadURL: nil,
-                                     options: options, isSelfUpdate: true)
+                                     options: options, isSelfUpdate: true, returningTo: returningTo)
         return .ready(request)
     }
 
     func launchSelfUpdateCheck() async {
-        guard !showOnboarding, !showInstallSheet, session == nil else { return }
+        guard !showOnboarding, !earlyAccessDue, !showEarlyAccess, !showInstallSheet, session == nil else { return }
         #if DEBUG
         guard UserDefaults.standard.string(forKey: "FSLens") == nil,
               !UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto") else { return }
@@ -170,7 +234,7 @@ extension AppModel {
 
     /// The launch alert's Update: the same path as the Settings row.
     func startPromptedSelfUpdate() {
-        selfUpdate.prompt = nil
+        if let offer = selfUpdate.prompt { selfUpdate.accept(offer) }
         startPreparedSelfUpdate()
     }
 
@@ -190,7 +254,7 @@ extension AppModel {
         guard UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto") else { return }
         showOnboarding = false
         try? await Task.sleep(for: .seconds(1.5))
-        await selfUpdate.refresh(force: true)
+        await selfUpdate.refresh()
         startPreparedSelfUpdate { importError = "No FastSign update: \(selfUpdate.line)" }
     }
     #endif

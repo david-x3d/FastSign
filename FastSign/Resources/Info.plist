@@ -10,6 +10,8 @@
 	<string>9</string>
 	<key>FSSelfUpdateFeedURL</key>
 	<string>https://fastsign.dev/ios/latest.json</string>
+	<key>FSSelfUpdateBetaFeedURL</key>
+	<string>https://fastsign.dev/ios/beta.json</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UILaunchScreen</key>

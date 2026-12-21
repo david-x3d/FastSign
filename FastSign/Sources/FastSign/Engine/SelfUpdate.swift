@@ -17,18 +17,33 @@ enum SelfUpdate {
     /// CFBundleURLName of the check-scheme entry InfoPlistEditor adds to apps it installs.
     static let checkURLName = "dev.fastsign.check"
 
+    /// Info.plist key, only in beta builds.
+    static let channelKey = "FSReleaseChannel"
+    static let betaChannel = "beta"
+
     // MARK: - Versions
 
     struct Version: Codable, Hashable, Sendable, CustomStringConvertible {
         var short: String     // CFBundleShortVersionString
         var build: String     // CFBundleVersion
-        init(short: String, build: String) { self.short = short; self.build = build }
+        /// A Beta updates build. Optional so records written without it still read. Never part of the order.
+        var beta: Bool?
+        var isBeta: Bool { beta == true }
+        init(short: String, build: String, beta: Bool = false) {
+            self.short = short; self.build = build; self.beta = beta ? true : nil
+        }
         init?(info: [String: Any]) {
             guard let version = info["CFBundleShortVersionString"] as? String ?? info["CFBundleVersion"] as? String else { return nil }
             short = version
             build = info["CFBundleVersion"] as? String ?? version
+            beta = info[SelfUpdate.channelKey] as? String == SelfUpdate.betaChannel ? true : nil
         }
-        var description: String { short == build ? short : "\(short) (\(build))" }
+        var description: String {
+            let name = isBeta ? "\(short) Beta" : short
+            return short == build ? name : "\(name) (\(build))"
+        }
+        /// For a title: betas share a marketing version, so theirs keeps the build number.
+        var title: String { isBeta ? description : short }
     }
 
     enum Order: Equatable, Sendable { case older, same, newer }
@@ -52,6 +67,8 @@ enum SelfUpdate {
         var appGroups: [String] = []          // signed com.apple.security.application-groups
         /// DEBUG (-FSSelfUpdateAllowSame): reinstall the same version, for testing the hand-off.
         var allowSameVersion = false
+        /// Return to Stable: the one older version that may be installed. nil everywhere else.
+        var returningTo: Version?
     }
 
     /// Is this Info.plist FastSign's? The executable name is fixed by the build, and every FastSign build has the
@@ -76,7 +93,8 @@ enum SelfUpdate {
         return options
     }
 
-    /// Refuses a build that isn't FastSign, or isn't newer than the running one. nil = go ahead.
+    /// Refuses a build that isn't FastSign, or isn't newer than the running one (Return to Stable aside).
+    /// nil = go ahead.
     static func refusal(info: [String: Any], target: Target) -> (title: String, reason: String)? {
         guard isFastSign(info) else {
             return ("That isn't FastSign", "The update file is another app, so it wasn't signed.")
@@ -88,6 +106,7 @@ enum SelfUpdate {
         case .newer: return nil
         case .same where target.allowSameVersion: return nil
         case .same: return ("Already up to date", "This is the FastSign you have (\(version)).")
+        case .older where target.returningTo.map { order(version, against: $0) == .same && !version.isBeta } ?? false: return nil
         case .older: return ("That's an older FastSign", "The update is \(version) and this iPhone has \(target.running). FastSign doesn't go back a version.")
         }
     }
@@ -263,6 +282,7 @@ enum SelfUpdate {
 
     enum Outcome: Equatable, Sendable {
         case updated(Version)            // the new build is running
+        case returned(Version)           // Return to Stable: the older build is running
         case notApplied(Version)         // still the old build: iOS didn't apply it
         case stale                       // too old, another app, or something else since: say nothing
     }
@@ -271,8 +291,10 @@ enum SelfUpdate {
 
     static func outcome(_ pending: Pending, running: Version, bundleID: String, now: Date) -> Outcome {
         guard pending.bundleID == bundleID, now.timeIntervalSince(pending.startedAt) < pendingLifetime else { return .stale }
-        if order(running, against: pending.to) == .same { return .updated(pending.to) }
-        if order(running, against: pending.from) == .same { return .notApplied(pending.from) }
+        if order(running, against: pending.to) == .same {
+            return order(pending.to, against: pending.from) == .older ? .returned(running) : .updated(running)
+        }
+        if order(running, against: pending.from) == .same { return .notApplied(running) }
         return .stale
     }
 
@@ -280,6 +302,7 @@ enum SelfUpdate {
     static func notice(_ outcome: Outcome) -> (title: String, message: String)? {
         switch outcome {
         case .updated(let version): return ("FastSign updated", "Now on \(version). Your certificates and apps are still here.")
+        case .returned(let version): return ("You're back on Stable", "Now on \(version). Your certificates and apps are still here.")
         case .notApplied(let version): return ("FastSign wasn't updated", "It's still on \(version). Try again from Settings.")
         case .stale: return nil
         }
@@ -355,13 +378,58 @@ enum SelfUpdate {
         var notes: String? = nil
     }
 
+    /// What the feeds mean for this copy.
+    enum Choice: Equatable, Sendable {
+        case update(Offer)
+        case upToDate(Version)
+        /// Beta updates is off but a beta is running: Stable is on offer, never installed by itself.
+        case returnToStable(Offer)
+    }
+
+    /// Beta updates on: the newest of both feeds, so a beta user also gets a Stable that overtakes the beta. Off:
+    /// Stable only. An offer without a version (a DEBUG IPA link) always goes ahead; the pipeline checks it.
+    static func choose(stable: Offer?, beta: Offer?, wantsBeta: Bool, running: Version, allowSame: Bool = false) -> Choice? {
+        var best = stable
+        if wantsBeta, let beta, let version = beta.version {
+            if let current = stable {
+                if let known = current.version, order(version, against: known) == .newer { best = beta }
+            } else {
+                best = beta
+            }
+        }
+        guard let offer = best else { return nil }
+        guard let version = offer.version else { return .update(offer) }
+        switch order(version, against: running) {
+        case .newer: return .update(offer)
+        case .same: return allowSame ? .update(offer) : .upToDate(version)
+        case .older: return running.isBeta && !wantsBeta && !version.isBeta ? .returnToStable(offer) : .upToDate(version)
+        }
+    }
+
+    /// Why the launch alert keeps quiet for a day. It belongs to the version that was running, so an update that
+    /// lands ends it and the next build is offered straight away.
+    struct Snooze: Codable, Equatable, Sendable {
+        var at: Date
+        var running: Version
+        /// Update was tapped for this version: only it stays quiet (a cancelled update isn't offered again each time
+        /// FastSign opens). nil: Later was tapped, so everything does.
+        var only: Version?
+
+        static let length: TimeInterval = 86_400
+
+        func covers(_ version: Version?, running now: Version, at date: Date) -> Bool {
+            guard order(now, against: running) == .same, (0..<Self.length).contains(date.timeIntervalSince(at)) else { return false }
+            guard let only else { return true }
+            return version.map { order($0, against: only) == .same } ?? false
+        }
+    }
+
     /// The launch check's alert ("FastSign 1.3 is available"): only for a real, newer version the user hasn't
-    /// skipped, and at most once a day (Later waits a day; Skip This Version waits for the next one).
-    static func shouldPrompt(_ offer: Offer, running: Version, skipped: String?, lastPrompt: Date?, now: Date) -> Bool {
+    /// skipped or snoozed (Later waits a day; Skip This Version waits for the next one).
+    static func shouldPrompt(_ offer: Offer, running: Version, skipped: String?, snooze: Snooze?, now: Date) -> Bool {
         guard let version = offer.version, order(version, against: running) == .newer else { return false }
         if let skipped, skipped == version.description { return false }
-        if let lastPrompt, now.timeIntervalSince(lastPrompt) < 86_400 { return false }
-        return true
+        return !(snooze?.covers(version, running: running, at: now) ?? false)
     }
 
     enum Location: Equatable, Sendable {
@@ -377,7 +445,7 @@ enum SelfUpdate {
     }
 
     /// The feed's JSON: {"version": "1.2", "build": "7", "url": "FastSign-1.2.ipa", "size": 123, "sha256": "…",
-    /// "notes": "What's new, a line or two"}.
+    /// "notes": "What's new, a line or two"}, plus "channel": "beta" in the beta feed.
     /// `url` may be relative to the feed. https only (http only for a local network test feed, `allowHTTP`).
     static func parseFeed(_ data: Data, feedURL: URL, allowHTTP: Bool = false) -> Offer? {
         guard let feed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -389,7 +457,8 @@ enum SelfUpdate {
         let sha = (feed["sha256"] as? String)?.lowercased()
         let validSHA = sha.flatMap { $0.count == 64 && $0.allSatisfy(\.isHexDigit) ? $0 : nil }
         let notes = (feed["notes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Offer(version: Version(short: short, build: build), location: .remote(url), sizeBytes: size, sha256: validSHA,
+        let beta = feed["channel"] as? String == betaChannel
+        return Offer(version: Version(short: short, build: build, beta: beta), location: .remote(url), sizeBytes: size, sha256: validSHA,
                      notes: notes.flatMap { $0.isEmpty ? nil : String($0.prefix(400)) })
     }
 

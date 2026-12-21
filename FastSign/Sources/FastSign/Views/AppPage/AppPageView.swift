@@ -30,11 +30,13 @@ struct AppPageView: View {
     }
     private var iconPNG: Data? { imported?.inspection.iconPNG }
 
-    /// A build picked in the picker is installed exactly. A build the route names (a trending row, a pick,
-    /// Latest, a link) moves to the newest on its line, so a fresh Get is never a version behind the update check.
+    /// A row with its own Get action must open the very same edition, even far down Latest.
+    /// Only unpinned links follow the newest release on their line.
     private var build: CatalogueBuild? {
         guard let group else { return nil }
-        if let selectedID, let picked = group.builds.first(where: { $0.id == selectedID }) { return picked }
+        if let id = selectedID ?? (route.exactEdition ? route.buildID : nil) {
+            return group.builds.first { $0.id == id }
+        }
         if let wanted = route.buildID, let named = group.builds.first(where: { $0.id == wanted }) {
             return group.freshest(like: named)
         }

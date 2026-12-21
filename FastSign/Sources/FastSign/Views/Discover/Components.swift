@@ -4,6 +4,7 @@ struct AppRoute: Hashable {
     var groupKey: String
     var buildID: String?
     var fromCard = false
+    var exactEdition = false
     /// An IPA opened from a file (AppModel.imports): the page reads it instead of the catalogue.
     var local: String? = nil
 }
@@ -167,7 +168,7 @@ struct BuildRow<Trailing: View>: View {
 
     var body: some View {
         let catalogue = model.catalogue
-        NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
+        NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id, exactEdition: true)) {
             AppRow(iconURL: catalogue.iconURL(for: build),
                    title: catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
                    subtitle: subtitle ?? catalogue.variant(of: build) ?? build.version,

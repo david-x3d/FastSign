@@ -25,7 +25,7 @@ struct SearchView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if Self.fieldInTabBar { PageHeader(title: "Search") }
+                    if Self.fieldInTabBar { PageHeader(title: "Search", closesSearch: true) }
                     content
                 }
                 .padding(.bottom, 24)

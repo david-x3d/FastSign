@@ -137,7 +137,13 @@ final class AppModel {
     let engine: any SigningEngine
     let catalogue = CatalogueStore()
 
-    var tab: AppTab = .browse
+    /// The tab Search returns to: the most recent non-search tab, Discover until another is chosen.
+    private(set) var lastNonSearchTab: AppTab = .browse
+    var tab: AppTab = .browse {
+        didSet {
+            if tab != .search { lastNonSearchTab = tab }
+        }
+    }
     /// The search field's text. On iOS 26 the field lives in the tab bar (RootView), so it's held here, not in the page.
     var searchQuery = ""
     let recentSearches = RecentSearches()
@@ -185,6 +191,11 @@ final class AppModel {
     private(set) var warnings = 0
 
     @ObservationIgnored private var installTask: Task<Void, Never>?
+
+    /// Leave Search for the tab it was opened from. The query stays, so reopening Search keeps its results.
+    func leaveSearch() {
+        tab = lastNonSearchTab
+    }
 
     /// A Get was still running when FastSign last closed (iOS ended it in the background, or a crash).
     /// Said once at the next launch so it never just vanishes.

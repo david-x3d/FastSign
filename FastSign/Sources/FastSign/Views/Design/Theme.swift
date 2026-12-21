@@ -326,13 +326,16 @@ struct CloseButton: View {
 
 /// Tab root header: the large title and the + share one row, so there's no empty bar above the title.
 /// `extra` sits before the + as another 44 pt glass circle (Library's settings gear), 8 pt apart. With `side`
-/// the title is Discover's switch between its two halves instead.
+/// the title is Discover's switch between its two halves instead. On Search, a glass X takes the +'s place and
+/// leaves search for the last other tab.
 struct PageHeader<Extra: View>: View {
     let title: String
     var side: Binding<DiscoverSide>? = nil
+    var closesSearch = false
     @ViewBuilder var extra: () -> Extra
     @Environment(\.pageLayout) private var layout
     @Environment(AppModel.self) private var model
+    @Environment(\.dismissSearch) private var dismissSearch
 
     var body: some View {
         HStack(alignment: .center) {
@@ -347,7 +350,13 @@ struct PageHeader<Extra: View>: View {
             HStack(spacing: 8) {
                 extra()
                 // On FastSign's half search takes the +'s place; sources and the other tabs keep the +.
-                if side?.wrappedValue == .fastSign {
+                if closesSearch {
+                    HeaderCircleButton(systemImage: "xmark", label: "Close search") {
+                        dismissSearch()
+                        model.leaveSearch()
+                    }
+                    .transition(.opacity)
+                } else if side?.wrappedValue == .fastSign {
                     HeaderCircleButton(systemImage: "magnifyingglass", label: "Search") { model.tab = .search }
                         .transition(.opacity)
                 } else {
@@ -363,7 +372,9 @@ struct PageHeader<Extra: View>: View {
 }
 
 extension PageHeader where Extra == EmptyView {
-    init(title: String, side: Binding<DiscoverSide>? = nil) { self.init(title: title, side: side) { EmptyView() } }
+    init(title: String, side: Binding<DiscoverSide>? = nil, closesSearch: Bool = false) {
+        self.init(title: title, side: side, closesSearch: closesSearch) { EmptyView() }
+    }
 }
 
 /// "FastSign  Sources": the bold word is the half on show, the regular grey one is a tap away. Weight carries the

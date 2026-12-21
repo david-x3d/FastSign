@@ -25,4 +25,10 @@ r = await get(q(good) + '&u=' + encodeURIComponent('https://evil.example/a.ipa')
 r = await get(q(good) + '&x=1'); assert.equal(r.status, 400, 'extra key');
 const { u, ...missing } = good; r = await get(q(missing)); assert.equal(r.status, 400);
 r = await get(q({ ...good, t: 'Instagram ✨ Rocket' })); assert.equal(r.status, 200);
-console.log('ok', bad.length + 9, 'cases');
+for (const v of ['360.0_0.34.0', '8.2.4 Beta', '1.0~beta8', '1.0 (build 2)']) {
+  r = await get(q({ ...good, v })); assert.equal(r.status, 200, `version ${v}`);
+}
+for (const b of ['com.kdt.l!vecontainer', 'cypwn.AppStore++_TS.1.0.3', 'com.TDMbest(toncho_).Irule']) {
+  r = await get(q({ ...good, b })); assert.equal(r.status, 200, `bundle ${b}`);
+}
+console.log('ok', bad.length + 16, 'cases');

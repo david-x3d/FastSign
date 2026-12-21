@@ -4,8 +4,8 @@
 // http://127.0.0.1, a link built here can only ever install something already being served on the same phone.
 
 const IPA = /^http:\/\/127\.0\.0\.1:(\d{4,5})\/([A-Za-z0-9_-]{16,64})\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})\.ipa$/;
-const BUNDLE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$/;
-const VERSION = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$/;
+const BUNDLE = /^[A-Za-z0-9][A-Za-z0-9._+\-!()]{0,154}$/;
+const VERSION = /^[A-Za-z0-9][A-Za-z0-9._+\-~ ()]{0,63}$/;
 const NONCE = /^[A-Za-z0-9_-]{8,64}$/;
 // Letters, marks, numbers, spaces and ordinary punctuation; no control or format characters.
 const TITLE = /^[\p{L}\p{M}\p{N}\p{Zs}\p{P}\p{S}]{1,64}$/u;
@@ -34,14 +34,15 @@ export function manifest(params) {
   const port = Number(m[1]);
   if (port < 1024 || port > 65535) return null;
   if (!BUNDLE.test(b) || b.includes('..') || b.endsWith('.')) return null;
-  if (!VERSION.test(v) || !NONCE.test(n)) return null;
+  const version = v.trim();
+  if (!VERSION.test(version) || !NONCE.test(n)) return null;
   const title = t.trim();
   if (!TITLE.test(title)) return null;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>items</key><array><dict>
 <key>assets</key><array><dict><key>kind</key><string>software-package</string><key>url</key><string>${esc(u)}</string></dict></array>
-<key>metadata</key><dict><key>bundle-identifier</key><string>${esc(b)}</string><key>bundle-version</key><string>${esc(v)}</string><key>kind</key><string>software</string><key>title</key><string>${esc(title)}</string></dict>
+<key>metadata</key><dict><key>bundle-identifier</key><string>${esc(b)}</string><key>bundle-version</key><string>${esc(version)}</string><key>kind</key><string>software</string><key>title</key><string>${esc(title)}</string></dict>
 </dict></array></dict></plist>
 `;
 }

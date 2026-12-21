@@ -18,16 +18,15 @@ struct CertificateIDCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // Fixed dark green and a dark environment keep the switch independent of the app's accent and appearance.
-        // The fixed dark card gives the thumb and track the same strong contrast in light and dark mode.
+        // Rich green tint keeps strong white-thumb-on-track contrast independent of the app's lime accent,
+        // while Theme.raised adapts cleanly to light and dark mode alongside the build card above.
         .tint(Self.onTint)
-        .environment(\.colorScheme, .dark)
         .disabled(status?.blocked != false || model.isBusy)
         .accessibilityLabel("Use certificate ID")
         .accessibilityValue(selection == choice ? "On" : "Off")
         .accessibilityHint(accessibilityHint)
         .padding(ConfigurePrint.inset)
-        .background(Theme.pickCard, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .task(id: choice) { refresh() }
         .onChange(of: phase) { _, new in if new == .active { refresh() } }
         .onChange(of: model.isBusy) { _, busy in if !busy { refresh() } }
@@ -39,7 +38,7 @@ struct CertificateIDCard: View {
         if result.blocked { selection = nil }
     }
 
-    private static let onTint = Color(red: 30 / 255, green: 117 / 255, blue: 53 / 255)
+    private static let onTint = Color(red: 40 / 255, green: 167 / 255, blue: 69 / 255)
 
     private var message: String {
         switch status {

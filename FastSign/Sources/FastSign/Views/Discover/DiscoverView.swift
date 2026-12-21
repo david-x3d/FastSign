@@ -47,6 +47,7 @@ struct DiscoverView: View {
             // of the top, then jump the rest of the way once the bounce ends.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: AppRoute.self) { route in
                 AppPageView(route: route)
                     #if DEBUG

@@ -7,12 +7,17 @@ enum LatestIconPrefetch {
     static func run(_ urls: [URL]) async {
         for chunk in LatestTimeline.prefetchChunks(urls) {
             guard !Task.isCancelled else { return }
-            await withTaskGroup(of: Void.self) { group in
-                for url in chunk {
-                    if IconStore.shared.cached(url) != nil { continue }
-                    group.addTask { @MainActor in
-                        _ = await IconStore.shared.image(url)
-                    }
+            let missing = chunk.filter { IconStore.shared.cached($0) == nil }
+            guard !missing.isEmpty else { continue }
+            await fetchChunk(missing)
+        }
+    }
+
+    nonisolated private static func fetchChunk(_ urls: [URL]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for url in urls {
+                group.addTask {
+                    _ = await IconStore.shared.image(url)
                 }
             }
         }

@@ -197,6 +197,11 @@ final class AppModel {
         tab = lastNonSearchTab
     }
 
+    /// Compact iPad windows drop sidebar-only category tabs, so Search must fall back to Discover instead.
+    func clearSidebarCategoryReturn() {
+        if case .category = lastNonSearchTab { lastNonSearchTab = .browse }
+    }
+
     /// A Get was still running when FastSign last closed (iOS ended it in the background, or a crash).
     /// Said once at the next launch so it never just vanishes.
     var interruptedNotice: String?

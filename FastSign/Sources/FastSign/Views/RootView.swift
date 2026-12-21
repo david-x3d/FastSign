@@ -318,7 +318,10 @@ private struct PadTabView: View {
             }
         }
         .onChange(of: sizeClass) { _, size in
-            if size == .compact { foldCategoryIntoBrowse() }
+            if size == .compact {
+                model.clearSidebarCategoryReturn()
+                foldCategoryIntoBrowse()
+            }
         }
     }
 

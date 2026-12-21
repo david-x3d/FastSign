@@ -44,6 +44,8 @@ final class CatalogueStore {
     @ObservationIgnored private var aliasGroupKey: [String: String] = [:]
     private(set) var buildCount = 0
     private(set) var fullyLoaded = false
+    /// Observed mirror of `!fastSignBuilds.isEmpty` so Latest wakes up on the first streamed chunk even if `latest` is empty.
+    private(set) var hasFastSignBuilds = false
     /// `groups` are built from the complete catalogue. Grouping runs off the main actor, so this follows
     /// `fullyLoaded` by a moment; until then groups may hold only the index's builds.
     private(set) var groupsComplete = false
@@ -67,7 +69,12 @@ final class CatalogueStore {
     /// Discover has something to show.
     var hasBrowse: Bool { home != nil || feedIndex != nil }
 
-    @ObservationIgnored private var fastSignBuilds: [CatalogueBuild] = []
+    @ObservationIgnored private var fastSignBuilds: [CatalogueBuild] = [] {
+        didSet {
+            let nonEmpty = !fastSignBuilds.isEmpty
+            if hasFastSignBuilds != nonEmpty { hasFastSignBuilds = nonEmpty }
+        }
+    }
     /// Every build each source lists, by SourceRecord.id: all of them join the catalogue.
     @ObservationIgnored var sourceBuilds: [String: [CatalogueBuild]] = [:]
     /// What each source's page lists: one build per app and build line (ParsedSource.rows).
@@ -497,8 +504,8 @@ extension CatalogueStore {
     /// 0: nothing yet, 1: the index's newest rows or a still-streaming feed, 2: the complete FastSign catalogue.
     /// Once 2 is reached a refresh does not change it, so an open Latest page keeps its snapshot.
     var latestTimelineStage: Int {
-        if fullyLoaded && !fastSignBuilds.isEmpty { return 2 }
-        if !latest.isEmpty || !fastSignBuilds.isEmpty { return 1 }
+        if fullyLoaded && hasFastSignBuilds { return 2 }
+        if !latest.isEmpty || hasFastSignBuilds { return 1 }
         return 0
     }
 

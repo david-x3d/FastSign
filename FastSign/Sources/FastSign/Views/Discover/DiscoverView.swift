@@ -395,22 +395,150 @@ struct TrendingListView: View {
 struct LatestListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
+    @State private var timeline: LatestTimeline?
+    @State private var visibleBuilds = LatestTimeline.initialCount
+    /// The last row seen, moved as the list scrolls, drives the bounded icon prefetch just ahead.
+    @State private var prefetchAnchor = 0
+
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                let items = model.catalogue.latest
-                ForEach(Array(items.enumerated()), id: \.element.id) { i, upload in
-                    let build = model.catalogue.current(upload)
-                    BuildRow(build: build, showsSeparator: i < items.count - 1) {
-                        RowGetButton(build: build)
-                    }
-                }
+        Group {
+            if let timeline, !timeline.isEmpty {
+                list(timeline)
+            } else if case .failed(let message) = model.catalogue.phase {
+                offline(message)
+            } else if timeline != nil || model.catalogue.phase == .ready {
+                nothingYet
+            } else {
+                loading
             }
-            .padding(.horizontal, layout.margin)
         }
         .background(Theme.canvas)
         .navigationTitle("Latest")
         .navigationBarTitleDisplayMode(.large)
+        .task(id: model.catalogue.latestTimelineStage) { await syncSnapshot() }
+    }
+
+    private func list(_ timeline: LatestTimeline) -> some View {
+        let limit = timeline.itemCount(forBuilds: visibleBuilds)
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(timeline.items.prefix(limit)) { item in
+                    itemView(item, in: timeline)
+                }
+                footer(timeline)
+                    .padding(.horizontal, layout.margin)
+                    .padding(.top, 20)
+                    .padding(.bottom, 36)
+            }
+        }
+        .task(id: "\(prefetchAnchor / 4)-\(timeline.total)-\(timeline.isPartial)") {
+            await prefetchNear(timeline)
+        }
+    }
+
+    @ViewBuilder private func itemView(_ item: LatestTimeline.Item, in timeline: LatestTimeline) -> some View {
+        switch item.kind {
+        case .day(let day):
+            Text(day.title)
+                .font(.title3.bold())
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, layout.margin)
+                .padding(.top, item.position == 0 ? 8 : 26)
+                .padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
+        case .build(let index, let lastInDay):
+            let build = timeline.entries[index]
+            BuildRow(build: build, showsSeparator: !lastInDay) {
+                RowGetButton(build: build)
+            }
+            .padding(.horizontal, layout.margin)
+            .onAppear { rowAppeared(buildIndex: index, in: timeline) }
+        }
+    }
+
+    @ViewBuilder private func footer(_ timeline: LatestTimeline) -> some View {
+        if visibleBuilds < timeline.total {
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: 1)
+                .onAppear { loadMore(timeline) }
+        } else if timeline.isPartial {
+            Text("Showing the newest builds. Connect to load the rest.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        } else {
+            Text("That's every build.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var loading: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(0..<8, id: \.self) { _ in SkeletonRow() }
+            }
+            .padding(.horizontal, layout.margin)
+        }
+        .accessibilityLabel("Loading")
+    }
+
+    private var nothingYet: some View {
+        ContentUnavailableView("Nothing here yet", systemImage: "square.stack.3d.up")
+    }
+
+    private func offline(_ message: String) -> some View {
+        ContentUnavailableView {
+            Label("Offline", systemImage: "wifi.slash")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again") { Task { await model.catalogue.load(force: true) } }
+                .glassAction()
+        }
+        .padding(.top, 80)
+    }
+
+    /// Builds the immutable snapshot off the main actor. The complete catalogue upgrades a partial index
+    /// snapshot once; after that a refresh leaves the open page exactly as it was.
+    private func syncSnapshot() async {
+        let stage = model.catalogue.latestTimelineStage
+        guard stage > 0 else { return }
+        if let timeline {
+            let upgrade = timeline.isPartial && (stage == 2 || timeline.isEmpty)
+            guard upgrade else { return }
+        }
+        let snapshot = await model.catalogue.makeLatestTimeline()
+        guard !Task.isCancelled else { return }
+        timeline = snapshot
+        if snapshot.total == 0 {
+            visibleBuilds = 0
+        } else {
+            let floor = LatestTimeline.initialVisibleCount(total: snapshot.total)
+            visibleBuilds = min(max(visibleBuilds, floor), snapshot.total)
+        }
+    }
+
+    private func rowAppeared(buildIndex: Int, in timeline: LatestTimeline) {
+        if timeline.shouldPrefetch(buildIndex: buildIndex, visibleBuilds: visibleBuilds) {
+            loadMore(timeline)
+        }
+        if buildIndex > prefetchAnchor { prefetchAnchor = buildIndex }
+    }
+
+    private func loadMore(_ timeline: LatestTimeline) {
+        let next = LatestTimeline.nextVisibleCount(after: visibleBuilds, total: timeline.total)
+        if next != visibleBuilds { visibleBuilds = next }
+    }
+
+    private func prefetchNear(_ timeline: LatestTimeline) async {
+        let urls = timeline.prefetchIconURLs(after: prefetchAnchor) { build in
+            model.catalogue.iconURL(for: build)
+        }
+        await LatestIconPrefetch.run(urls)
     }
 }
 

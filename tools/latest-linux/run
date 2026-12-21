@@ -1,0 +1,5 @@
+#!/bin/sh
+# Latest timeline engine checks on Linux (the iOS toolkit).
+set -e
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+exec "$repo/bin/ios" "cd /work/tools/latest-linux && swift run -c release --scratch-path /work/.ios-cache/latest-linux latestcheck"

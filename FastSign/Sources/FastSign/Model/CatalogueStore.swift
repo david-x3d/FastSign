@@ -485,6 +485,44 @@ final class CatalogueStore {
     }
 }
 
+// MARK: - Latest timeline
+
+/// What the Latest timeline builds from, captured on the main actor before sorting off it.
+struct LatestTimelineSource: Sendable {
+    var builds: [CatalogueBuild]
+    var partial: Bool
+}
+
+extension CatalogueStore {
+    /// 0: nothing yet, 1: the index's newest rows or a still-streaming feed, 2: the complete FastSign catalogue.
+    /// Once 2 is reached a refresh does not change it, so an open Latest page keeps its snapshot.
+    var latestTimelineStage: Int {
+        if fullyLoaded && !fastSignBuilds.isEmpty { return 2 }
+        if !latest.isEmpty || !fastSignBuilds.isEmpty { return 1 }
+        return 0
+    }
+
+    /// Only FastSign's own catalogue, never user sources: the whole feed when it is loaded, else the index's
+    /// newest rows while the rest is still loading or unavailable offline.
+    var latestTimelineSource: LatestTimelineSource {
+        if fullyLoaded && !fastSignBuilds.isEmpty {
+            return LatestTimelineSource(builds: fastSignBuilds, partial: false)
+        }
+        if !latest.isEmpty {
+            return LatestTimelineSource(builds: latest, partial: true)
+        }
+        return LatestTimelineSource(builds: fastSignBuilds, partial: !fullyLoaded)
+    }
+
+    /// Sorts, deduplicates and groups the catalogue off the main actor, returning one immutable snapshot.
+    func makeLatestTimeline(now: Date = .now, timeZone: TimeZone = .current) async -> LatestTimeline {
+        let source = latestTimelineSource
+        return await Task.detached(priority: .userInitiated) {
+            LatestTimeline(builds: source.builds, partial: source.partial, now: now, timeZone: timeZone)
+        }.value
+    }
+}
+
 // MARK: - Small helpers
 
 enum Net {

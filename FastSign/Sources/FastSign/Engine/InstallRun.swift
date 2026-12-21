@@ -27,8 +27,6 @@ final class InstallRun {
 
     private var server: LocalServer?
     private var downloader: Downloader?
-    /// Keeps download and signing going in the background: continued processing on iOS 26+, else a grace period.
-    var background: BackgroundWork?
     private var appTitle = ""
     private let keepAlive = KeepAlive()
     private var work: URL?
@@ -95,7 +93,6 @@ final class InstallRun {
     private func emit(_ stage: InstallStage) {
         guard phase != .finished else { return }
         cont.yield(stage)
-        background?.update(stage)
     }
 
     func finish(_ stage: InstallStage) {
@@ -113,34 +110,6 @@ final class InstallRun {
         onFinished?()
         onFinished = nil
     }
-
-    /// A line in the install log (BackgroundWork reports here).
-    func log(_ line: String) { note(line) }
-
-    /// iOS took the continued processing task back (the user tapped Stop in its Live Activity, or iOS needed the
-    /// resources). In the background that stops the Get; in the foreground the Get just carries on.
-    func backgroundExpired() {
-        guard phase == .preparing else { return }
-        if UIApplication.shared.applicationState == .active {
-            note("Carrying on in FastSign")
-            return
-        }
-        downloader?.cancel()
-        task?.cancel()
-        fail("Install stopped", "iOS stopped the signing while FastSign was in the background.",
-             "Try Again and keep FastSign open until it's signed")
-    }
-
-    /// The short grace period ran out with no continued task (iOS 17-25, or iOS refused it): iOS is about to
-    /// suspend FastSign. A download carries on by itself (background URLSession); unzipping and signing pause until
-    /// FastSign is opened again, so say that rather than leave the user guessing.
-    func gracePeriodEnded() {
-        guard phase == .preparing, downloader == nil, UIApplication.shared.applicationState == .background else { return }
-        note("Background time ran out; paused until FastSign is opened")
-        Notify.post("\(appTitle.isEmpty ? "The install" : appTitle) is paused", "Open FastSign to finish signing it.")
-        pausedInBackground = true
-    }
-    private var pausedInBackground = false
 
     private func note(_ line: String) {
         let elapsed = String(format: "%6.1f", Date().timeIntervalSince(started))
@@ -170,7 +139,6 @@ final class InstallRun {
         server?.stop()
         server = nil
         keepAlive.stop()
-        background?.end(success: false)
         if let work { DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: work) } }
         work = nil
     }
@@ -186,9 +154,8 @@ final class InstallRun {
         usesCertificateID = options.certificateApp != nil
         replacingCertificateApp = options.replacingCertificateApp
         emit(.queued)
-        // Before iOS 26 there's no continued processing task: keep FastSign alive from the tap, not just from
-        // Apple's prompt, so a big download or sign survives leaving the app.
-        if #unavailable(iOS 26) { keepAlive.start() }
+        // Keep FastSign alive from the tap so a download and sign survive leaving the app without a Live Activity.
+        keepAlive.start()
         // Notification permission ("ready to install" while away) once the Get is visibly underway, not on the
         // tap itself, so the system prompt never lands mid-animation. Asked once per install of FastSign.
         Task { @MainActor in
@@ -233,13 +200,10 @@ final class InstallRun {
             emit(.downloading(received: 0, total: nil))
             let cont = self.cont
             let throttle = Throttle(interval: 0.15)
-            let background = self.background
             let download = Downloader(destination: work.appendingPathComponent("download.ipa"), title: title) { [weak self] received, total in
                 guard throttle.ready() else { return }
                 if let total, total > 0 { Task { @MainActor in self?.checkDownloadSpace(total: total) } }
-                let stage = InstallStage.downloading(received: received, total: total)
-                cont.yield(stage)
-                background?.update(stage)
+                cont.yield(.downloading(received: received, total: total))
             }
             downloader = download
             do {
@@ -262,12 +226,8 @@ final class InstallRun {
                 return
             }
             downloader = nil
-            if UIApplication.shared.applicationState == .background, background?.isContinued != true {
-                // iOS woke FastSign for the finished download: use the short grace to sign, and ask the user back
-                // in case it isn't enough.
+            if UIApplication.shared.applicationState == .background {
                 note("Downloaded in the background")
-                background?.renewGrace()
-                Notify.post("\(title) downloaded", "Open FastSign to finish.")
             }
             // The feed's hash, when it gave one: never sign a file that isn't the one the catalogue lists.
             if let expected = options.expectedSHA256?.lowercased(), !expected.isEmpty {
@@ -322,11 +282,10 @@ final class InstallRun {
         signInput.selfUpdate = selfUpdate
         let input = signInput
         let cont = self.cont
-        let background = self.background
         let lines = LineBuffer()
         let result: Result<SignPipeline.Output, InstallFailure> = await Task.detached(priority: .userInitiated) {
             do {
-                return .success(try SignPipeline.run(input, report: { cont.yield($0); background?.update($0) }, log: { lines.append($0) }))
+                return .success(try SignPipeline.run(input, report: { cont.yield($0) }, log: { lines.append($0) }))
             } catch let failure as InstallFailure {
                 return .failure(failure)
             } catch {
@@ -372,10 +331,10 @@ final class InstallRun {
         watch = InstallWatch(hasScheme: checkScheme != nil, proxyReliable: Workspace.proxyReliable && Workspace.available,
                              limit: InstallWatch.limit(bytes: out.sizeBytes))
 
-        // Signed. The background work ends here: Apple's prompt only opens with FastSign in the foreground, so if
-        // the user is away, a notification asks them back and the Get waits (suspended) until they come.
-        background?.end(success: true)
+        // Signed. Apple's prompt only opens with FastSign in the foreground, so if the user is away, stop keeping
+        // FastSign awake, ask them back with a notification, and wait (suspended) until they open FastSign.
         if UIApplication.shared.applicationState != .active {
+            keepAlive.stop()
             if UIApplication.shared.applicationState == .background {
                 note("Signed in the background; waiting for FastSign to open")
                 Notify.post("\(title) is ready to install", "Open FastSign to finish.")
@@ -385,7 +344,6 @@ final class InstallRun {
                 if Task.isCancelled || phase == .finished { return }
             }
             note("Back in FastSign")
-            if pausedInBackground { pausedInBackground = false }
             // Let the scene settle before Apple's prompt.
             try? await Task.sleep(nanoseconds: 600_000_000)
             if Task.isCancelled || phase == .finished { return }

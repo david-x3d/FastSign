@@ -10,8 +10,7 @@ import SwiftUI
 ///   `-FSLens install-fail-revoked`  refused: the certificate was revoked
 ///   `-FSLens install-fail-unknown`  refused with nothing known (lists Apple's agreement)
 ///   `-FSLens install-warn-team`     the app page with the "delete the old copy first" warning before Get
-///   `-FSLens background-progress`   the install screen signing, with the "you can leave" line; a real continued
-///                                   processing task mirrors the fake progress, so leaving shows iOS's own UI
+///   `-FSLens background-progress`   the install screen signing, with the "you can leave" line
 extension AppModel {
     /// YouTube's Best Pick (or the first pick), once the catalogue has fully loaded. `-FSLensApp` picks another app.
     private func lensBuild() async -> CatalogueBuild? {
@@ -109,22 +108,13 @@ extension AppModel {
             for (time, stage) in script { lens.apply(stage, at: start.addingTimeInterval(time)) }
             lens.forceLeaveHint = true
             showLensSession(lens)
-            // Mirror the fake signing into a real continued task, so leaving FastSign shows iOS's progress.
-            let work = BackgroundWork(title: request.title, hasDownload: true) { line in
-                FSLog.engine.notice("lens: \(line, privacy: .public)")
-            }
-            work.start()
-            work.update(.downloading(received: total, total: total))
-            work.update(.preparing)
             for step in 0...40 {
-                guard session === lens else { work.end(success: false); return }
+                guard session === lens else { return }
                 let stage = InstallStage.signing(fraction: Double(step) / 40)
                 lens.receive(stage)
-                work.update(stage)
                 try? await Task.sleep(for: .seconds(1))
             }
             lens.receive(.verifying)
-            work.end(success: true)
             return
         }
 

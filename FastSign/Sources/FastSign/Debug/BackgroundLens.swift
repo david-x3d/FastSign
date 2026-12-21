@@ -4,8 +4,8 @@ import SwiftUI
 
 /// DEBUG lenses for background work. Nothing is signed or installed; files stay in Caches/Lens.
 ///   `-FSLens bg-download`  a real catalogue IPA through the background URLSession, with live progress
-///   `-FSLens bg-sign`      a BGContinuedProcessingTask with fake prepare and sign progress over about 60 s
-///   `-FSLens bg-get`       both under one continued task: the real download, then fake signing
+///   `-FSLens bg-sign`      KeepAlive with fake prepare and sign progress over about 60 s
+///   `-FSLens bg-get`       both under KeepAlive: the real download, then fake signing
 /// `-FSLensApp <bundle ID>` picks the app (default YouTube's Best Pick). `-FSLensNotify YES` asks for notification
 /// permission at the start and posts the "ready" notification if the lens ends in the background (no system
 /// prompt otherwise, so the lens is safe to run unattended).
@@ -18,8 +18,7 @@ final class BackgroundLens {
     private(set) var download = ""
     private(set) var phase = "Starting"
     private(set) var started = Date()
-    @ObservationIgnored private(set) var work: BackgroundWork?
-    @ObservationIgnored private var stopped = false
+    @ObservationIgnored private let keepAlive = KeepAlive()
 
     init(name: String) { self.name = name }
 
@@ -29,10 +28,8 @@ final class BackgroundLens {
         if lines.count > 9 { lines.removeFirst(lines.count - 9) }
     }
 
-    var continuedText: String {
-        guard let work else { return "none (download only)" }
-        let percent = Int((work.reportedFraction * 100).rounded())
-        return work.isContinued ? "running, \(percent)% reported" : "not running, \(percent)% reported"
+    var keepAliveText: String {
+        keepAlive.active ? "active" : "inactive"
     }
 
     static var appState: String {
@@ -62,18 +59,12 @@ final class BackgroundLens {
         if notify { Notify.askOnce() }
 
         let hasDownload = name != "bg-sign"
-        if name != "bg-download" {
-            let continued = BackgroundWork(title: request.title, hasDownload: hasDownload) { [weak self] line in
-                Task { @MainActor in self?.add(line) }
-            }
-            continued.onExpire = { [weak self] in
-                guard let self else { return }
-                self.stopped = true
-                self.phase = "Stopped by iOS"
-            }
-            work = continued
-            continued.start()
+        let useKeepAlive = name != "bg-download"
+        if useKeepAlive {
+            keepAlive.start()
+            add("KeepAlive started")
         }
+        defer { keepAlive.stop() }
 
         if hasDownload {
             guard case .remote(let url) = request.source else { add("Not a remote build"); return }
@@ -85,11 +76,9 @@ final class BackgroundLens {
             phase = "Downloading"
             add("GET \(url.host ?? "?")")
             let throttle = Throttle(interval: 0.25)
-            let continued = work
             let startedAt = Date()
             let downloader = Downloader(destination: dest, title: request.title) { [weak self] got, total in
                 guard throttle.ready() else { return }
-                continued?.update(.downloading(received: got, total: total))
                 Task { @MainActor in
                     guard let self else { return }
                     let seconds = max(0.1, Date().timeIntervalSince(startedAt))
@@ -112,26 +101,19 @@ final class BackgroundLens {
             } catch {
                 add("Download failed: \(error.localizedDescription)")
                 phase = "Failed"
-                work?.end(success: false)
                 return
             }
-            if stopped { return }
         }
 
-        if let work {
+        if useKeepAlive {
             phase = "Preparing"
-            work.update(.preparing)
             try? await Task.sleep(for: .seconds(3))
-            for step in 0...50 where !stopped {
+            for step in 0...50 {
                 phase = "Signing (fake) \(step * 2)%"
-                work.update(.signing(fraction: Double(step) / 50))
                 try? await Task.sleep(for: .seconds(1))
             }
-            if stopped { return }
             phase = "Checking (fake)"
-            work.update(.verifying)
             try? await Task.sleep(for: .seconds(2))
-            work.end(success: true)
         }
         phase = "Finished, nothing installed"
         add("Finished")
@@ -160,7 +142,7 @@ struct BackgroundLensPanel: View {
                 Text("Lens \(lens.name)  \(lens.app)").bold()
                 Text("Phase: \(lens.phase)")
                 if !lens.download.isEmpty { Text("Download: \(lens.download)") }
-                Text("Continued task: \(lens.continuedText)")
+                Text("KeepAlive: \(lens.keepAliveText)")
                 Text("App: \(BackgroundLens.appState)  iOS \(UIDevice.current.systemVersion)")
                 Divider()
                 ForEach(Array(lens.lines.enumerated()), id: \.offset) { _, line in

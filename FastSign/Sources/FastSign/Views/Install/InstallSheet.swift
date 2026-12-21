@@ -336,10 +336,7 @@ private struct RingInstallView: View {
     /// Said while FastSign updates itself, because it really does close at the end.
     static let selfUpdateLine = "FastSign will close to finish the update."
 
-    static var leaveHint: String {
-        if #available(iOS 26, *) { return "You can leave FastSign. iOS shows the progress until it's ready." }
-        return "You can leave FastSign. It keeps going and tells you when it's ready."
-    }
+    static let leaveHint = "You can leave FastSign. It keeps going and tells you when it's ready."
 
     @ViewBuilder private func buttons(phase: InstallPhase) -> some View {
         VStack(spacing: InstallMetrics.buttonGap) {

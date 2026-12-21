@@ -18,8 +18,9 @@ with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED)
         data = zi.read(info)
         if info.filename.count("/") == 2 and info.filename.endswith(".app/Info.plist"):
             p = plistlib.loads(data)
-            ids = p.get("BGTaskSchedulerPermittedIdentifiers", [])
-            p["BGTaskSchedulerPermittedIdentifiers"] = [bid + i[len("dev.fastsign.app"):] if i.startswith("dev.fastsign.app.") else i for i in ids]
+            ids = p.get("BGTaskSchedulerPermittedIdentifiers")
+            if ids:
+                p["BGTaskSchedulerPermittedIdentifiers"] = [bid + i[len("dev.fastsign.app"):] if i.startswith("dev.fastsign.app.") else i for i in ids]
             data = plistlib.dumps(p, fmt=plistlib.FMT_BINARY)
         zo.writestr(info, data)
 PY

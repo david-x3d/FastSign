@@ -471,17 +471,6 @@ final class LiveEngine: SigningEngine {
         if case .local(let url) = source, url.path.hasPrefix(Self.importsDir.path) {
             importInUse = url.deletingLastPathComponent().lastPathComponent
         }
-        // From the tap, while FastSign is in the foreground: continued processing on iOS 26+, else a grace
-        // period. Notification permission is asked once the Get is underway (InstallRun.perform).
-        var hasDownload = false
-        if case .remote = source { hasDownload = true }
-        let background = BackgroundWork(title: title, hasDownload: hasDownload) { [weak run] line in
-            Task { @MainActor in run?.log(line) }
-        }
-        background.onExpire = { [weak run] in run?.backgroundExpired() }
-        background.onGraceExpired = { [weak run] in run?.gracePeriodEnded() }
-        run.background = background
-        background.start()
         run.task = Task {
             await run.perform(source: source, title: title, options: options, cert: cert, paths: paths, password: password,
                               selfUpdate: selfUpdate)

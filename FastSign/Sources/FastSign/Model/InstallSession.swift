@@ -51,7 +51,7 @@ final class InstallSession: Identifiable {
     /// size decides (`mayLeaveHint`).
     @ObservationIgnored var forceLeaveHint = false
 
-    /// Big jobs keep going when the user leaves (continued processing on iOS 26+, keep-alive before), so
+    /// Big jobs keep going when the user leaves (KeepAlive + background URLSession), so
     /// say so while downloading and signing anything over 100 MB.
     var mayLeaveHint: Bool {
         switch stage {

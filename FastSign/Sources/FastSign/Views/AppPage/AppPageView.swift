@@ -291,8 +291,11 @@ struct AppPageView: View {
                 note: "YTLite 6.0.2. Adds DontEatMyContent, YouTubeNativeShare, Return YouTube Dislike and the Open in YouTube Safari extension.")
         }
         #endif
+        let buildOverview = build.overview.flatMap { $0.isEmpty ? nil : $0 }
         let about = model.catalogue.about(for: group)
-        return AppDescription(about: about?.text, aboutSource: about?.sourceLabel, note: model.catalogue.buildNote(build))
+        let customOverview = buildOverview ?? (about?.isCustom == true ? about?.text : nil)
+        return AppDescription(overview: customOverview, about: about?.text, aboutSource: about?.sourceLabel,
+                              note: model.catalogue.buildNote(build))
     }
 
     /// An imported file has no build line, whatever a source carrying the same bundle ID calls its builds.

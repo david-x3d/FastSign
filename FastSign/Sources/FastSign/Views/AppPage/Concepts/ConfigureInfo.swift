@@ -206,51 +206,20 @@ struct ConfigureInfo: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: About
-
-    private var aboutCard: some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let about = info.about.about.flatMap { $0.isEmpty ? nil : $0 }
-        let note = info.about.note.flatMap { $0.isEmpty ? nil : $0 }
-        return VStack(alignment: .leading, spacing: 0) {
-            if let about {
-                VStack(alignment: .leading, spacing: 8) {
-                    aboutHeading(info.about.aboutSource)
-                    ClampedInfoText(text: about, lines: 4)
-                }
-                .padding(rowPadding)
-                if note != nil { RowSeparator(leadingInset: rowPadding) }
-            }
-            if let note {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("This build")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    ClampedInfoText(text: note, lines: 5)
-                }
-                .padding(rowPadding)
-            }
-        }
-        .infoSurface(shape, tint: tint, strength: 0.06)
-    }
+    // MARK: Overview
 
     @ViewBuilder
-    private func aboutHeading(_ source: String?) -> some View {
-        let title = Text("About").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-        let detail = source.flatMap { $0.isEmpty ? nil : $0 }
-        if let detail, !typeSize.isAccessibilitySize {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                title
-                Spacer(minLength: 8)
-                Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+    private var aboutCard: some View {
+        if let text = info.about.text {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Overview")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                ClampedInfoText(text: text, lines: 5)
             }
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
-                title
-                if let detail {
-                    Text(detail).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
+            .padding(rowPadding)
+            .infoSurface(shape, tint: tint, strength: 0.06)
         }
     }
 }

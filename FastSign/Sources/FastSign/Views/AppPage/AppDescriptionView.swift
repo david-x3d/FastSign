@@ -1,20 +1,51 @@
 import SwiftUI
 
-/// What the app page says about the app and this build: the App Store's first paragraph (or the repo's own text
-/// for apps the App Store doesn't have) and the cleaned note for this build.
+/// What the app page says in its single Overview section: a unified FastSign overview when the feed provides one,
+/// otherwise the app's description and this build's cleaned note merged cleanly into one block.
 struct AppDescription: Equatable {
-    var about: String?
-    /// "From the App Store", or nil for a repo's own text.
-    var aboutSource: String?
-    var note: String?
+    var overview: String? = nil
+    var about: String? = nil
+    /// "From the App Store", or nil for FastSign's own or a repo's text.
+    var aboutSource: String? = nil
+    var note: String? = nil
 
-    var isEmpty: Bool { (about ?? "").isEmpty && (note ?? "").isEmpty }
+    /// Single resolved Overview text shown on the app page.
+    var text: String? {
+        if let custom = Self.cleaned(overview) { return custom }
+        let base = Self.cleaned(about)
+        let extra = Self.cleaned(note)
+        switch (base, extra) {
+        case let (a?, b?):
+            if a.caseInsensitiveCompare(b) == .orderedSame || a.localizedCaseInsensitiveContains(b) { return a }
+            if b.localizedCaseInsensitiveContains(a) { return b }
+            return "\(a)\n\n\(b)"
+        case let (a?, nil):
+            return a
+        case let (nil, b?):
+            return b
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    /// Attribution label beside Overview; suppressed whenever a unified custom overview is active.
+    var sourceLabel: String? {
+        guard Self.cleaned(overview) == nil, Self.cleaned(about) != nil else { return nil }
+        return Self.cleaned(aboutSource)
+    }
+
+    var isEmpty: Bool { text == nil }
+
+    private static func cleaned(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
 }
 
-/// The about paragraph, clamped with a More that opens it in place.
+/// The overview paragraph, clamped with a More that opens it in place.
 private struct ClampedText: View {
     let text: String
-    var lines = 4
+    var lines = 5
     @State private var open = false
     @State private var full: CGFloat = 0
     @State private var shown: CGFloat = 0
@@ -41,27 +72,16 @@ private struct ClampedText: View {
     }
 }
 
-/// About, then This build: headed sections, plain text on the page.
+/// Single Overview section, plain text on the page.
 struct AppDescriptionView: View {
     let description: AppDescription
     @Environment(\.pageLayout) private var layout
 
-    private var about: String? { description.about.flatMap { $0.isEmpty ? nil : $0 } }
-    private var note: String? { description.note.flatMap { $0.isEmpty ? nil : $0 } }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.groupGap) {
-            if let about {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "About", detail: description.aboutSource)
-                    ClampedText(text: about).padding(.horizontal, layout.margin + 8)
-                }
-            }
-            if let note {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "This build")
-                    ClampedText(text: note, lines: 6).padding(.horizontal, layout.margin + 8)
-                }
+        if let text = description.text {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: "Overview")
+                ClampedText(text: text).padding(.horizontal, layout.margin + 8)
             }
         }
     }

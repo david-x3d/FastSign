@@ -5,7 +5,7 @@ import UserNotifications
 @main
 struct FastSignApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model: AppModel
+    @ViewState private var model: AppModel
 
     init() {
         LaunchTiming.begin()

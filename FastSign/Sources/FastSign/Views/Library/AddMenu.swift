@@ -5,8 +5,8 @@ struct AddMenu: View {
     enum Style { case toolbar, floating }
     var style: Style = .toolbar
     @Environment(AppModel.self) private var model
-    @State private var pickingIPA = false
-    @State private var addingSource = false
+    @ViewState private var pickingIPA = false
+    @ViewState private var addingSource = false
 
     var body: some View {
         Menu {

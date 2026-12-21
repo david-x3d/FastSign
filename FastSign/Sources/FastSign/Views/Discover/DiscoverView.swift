@@ -5,14 +5,14 @@ struct DiscoverView: View {
     @Environment(\.pageLayout) private var layout
     @Environment(\.scenePhase) private var scenePhase
     #if DEBUG
-    @State private var didOpenLens = false
+    @ViewState private var didOpenLens = false
     @Namespace private var zoom
     #endif
     /// The category the thumb index shows. Remembered on this phone only (a convenience, not state that matters).
     @AppStorage("browse.category") private var category = "social"
     /// Which half the title shows, remembered the same way, so someone who lives in their sources lands on them.
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
-    @State private var pull = PullState()
+    @ViewState private var pull = PullState()
 
     var body: some View {
         @Bindable var model = model
@@ -397,10 +397,10 @@ struct TrendingListView: View {
 struct LatestListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
-    @State private var timeline: LatestTimeline?
-    @State private var visibleBuilds = LatestTimeline.initialCount
+    @ViewState private var timeline: LatestTimeline?
+    @ViewState private var visibleBuilds = LatestTimeline.initialCount
     /// The last row seen, moved as the list scrolls, drives the bounded icon prefetch just ahead.
-    @State private var prefetchAnchor = 0
+    @ViewState private var prefetchAnchor = 0
 
     var body: some View {
         Group {

@@ -213,7 +213,7 @@ struct ThumbIndex: View {
     @Environment(AppModel.self) private var model
     @Environment(\.tintedCard) private var card
     @Binding var selected: String
-    @State private var drag: CGFloat = 0
+    @ViewState private var drag: CGFloat = 0
     /// Lifts the menu chevron so its middle sits on the middle of the title's capitals (Title 2 bold 22: caps
     /// about 15.6 pt, so their middle is 7.8 pt up; the bold footnote chevron's middle is about 3.9 pt up).
     @ScaledMetric(relativeTo: .title2) private var chevronLift: CGFloat = 4

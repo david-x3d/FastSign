@@ -5,7 +5,7 @@ struct CertificateIDCard: View {
     @Binding var selection: CertificateIDChoice?
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
-    @State private var status: CertificateIDPolicy.Status?
+    @ViewState private var status: CertificateIDPolicy.Status?
 
     var body: some View {
         Toggle(isOn: Binding(get: { selection == choice }, set: { enabled in

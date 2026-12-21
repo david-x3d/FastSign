@@ -7,7 +7,7 @@ struct RootView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad in a regular window: the install shows as a centred form sheet. Chosen when it opens and held while it's
     /// up, so a resize never re-presents it. Always false on iPhone.
-    @State private var installAsSheet = false
+    @ViewState private var installAsSheet = false
 
     var body: some View {
         @Bindable var model = model
@@ -262,10 +262,10 @@ private struct PadTabView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The tab bar is showing as the sidebar (reported by the tab content, which is where SwiftUI says it).
-    @State private var sidebarShown = false
+    @ViewState private var sidebarShown = false
     /// The sidebar category last open in a regular window. Kept apart from the selection because the TabView may
     /// move its own selection off a sidebar-only tab as it turns compact, before onChange(of: sizeClass) runs.
-    @State private var openCategory: String?
+    @ViewState private var openCategory: String?
 
     var body: some View {
         @Bindable var model = model
@@ -277,7 +277,7 @@ private struct PadTabView: View {
                 LibraryView().modifier(PadTabContent(sidebarShown: $sidebarShown))
             }
             Tab(value: AppTab.search, role: .search) {
-                SearchView().modifier(PadTabContent(sidebarShown: $sidebarShown))
+                PadSearchTab().modifier(PadTabContent(sidebarShown: $sidebarShown))
             }
             // On iPad the categories live in the sidebar, by name, and each opens its page.
             TabSection("Categories") {
@@ -340,6 +340,17 @@ private struct PadTabContent: ViewModifier {
         content
             .modifier(PageLayoutReader())
             .onChange(of: placement == .sidebar, initial: true) { _, shown in sidebarShown = shown }
+    }
+}
+
+/// On iPad, the search field only lives in the tab bar when the adaptable tab view has collapsed to a bottom bar
+/// (compact Split View / Slide Over). In a regular window (sidebar or top bar), SearchView shows its own nav bar.
+@available(iOS 18, *)
+private struct PadSearchTab: View {
+    @Environment(\.tabBarPlacement) private var placement
+
+    var body: some View {
+        SearchView(bottomTabs: placement == .bottomBar)
     }
 }
 

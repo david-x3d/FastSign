@@ -46,19 +46,19 @@ struct CertificateFan: View {
 
     /// Each card behind shows its top 72: name 28, type 20, 16 above and 8 of air.
     @ScaledMetric(relativeTo: .title2) private var step: CGFloat = 72
-    @State private var heights: [String: CGFloat] = [:]
-    @State private var width: CGFloat = 0
-    @State private var line: FanLine?
-    @State private var confirmRemove: Certificate?
+    @ViewState private var heights: [String: CGFloat] = [:]
+    @ViewState private var width: CGFloat = 0
+    @ViewState private var line: FanLine?
+    @ViewState private var confirmRemove: Certificate?
     /// The front card when the fan opened, so closing can say what changed.
-    @State private var openedWith: Certificate?
-    @State private var pending: Task<Void, Never>?
-    @State private var lineTimer: Task<Void, Never>?
-    @State private var scroll = FanScroll()
-    @State private var openTicks = 0
-    @State private var swapTicks = 0
-    @State private var landTicks = 0
-    @State private var pressTicks = 0
+    @ViewState private var openedWith: Certificate?
+    @ViewState private var pending: Task<Void, Never>?
+    @ViewState private var lineTimer: Task<Void, Never>?
+    @ViewState private var scroll = FanScroll()
+    @ViewState private var openTicks = 0
+    @ViewState private var swapTicks = 0
+    @ViewState private var landTicks = 0
+    @ViewState private var pressTicks = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

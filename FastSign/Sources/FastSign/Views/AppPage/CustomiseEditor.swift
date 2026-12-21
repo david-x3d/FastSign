@@ -20,12 +20,12 @@ struct CustomiseEditor: View {
     /// Get / Get a Copy: the page commits the draft and starts the install.
     let get: () -> Void
 
-    @State private var showPhotos = false
-    @State private var showFiles = false
-    @State private var photo: PhotosPickerItem?
-    @State private var savingIcon = false
-    @State private var iconError = false
-    @State private var block: NotificationBlock?
+    @ViewState private var showPhotos = false
+    @ViewState private var showFiles = false
+    @ViewState private var photo: PhotosPickerItem?
+    @ViewState private var savingIcon = false
+    @ViewState private var iconError = false
+    @ViewState private var block: NotificationBlock?
     @FocusState private var focus: Field?
 
     enum Field: Hashable { case name, bundleID, version }

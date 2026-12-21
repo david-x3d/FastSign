@@ -74,7 +74,7 @@ extension TweakInfo {
 struct TweakDetailSheet: View {
     let tweak: TweakInfo
     var tint: Color
-    @State private var contentHeight: CGFloat = 0
+    @ViewState private var contentHeight: CGFloat = 0
 
     private let margin: CGFloat = 24
     private let top: CGFloat = 30

@@ -7,9 +7,9 @@ struct AppPageView: View {
     @Environment(\.dismiss) private var dismiss
     let route: AppRoute
 
-    @State private var selectedCertificateID: CertificateIDChoice?
-    @State private var selectedID: String?
-    @State private var checks: [PreflightCheck] = []
+    @ViewState private var selectedCertificateID: CertificateIDChoice?
+    @ViewState private var selectedID: String?
+    @ViewState private var checks: [PreflightCheck] = []
     // Feed refreshes can change compatibility without changing a build's identifier.
     private struct CheckInputs: Equatable {
         let build: CatalogueBuild
@@ -17,10 +17,10 @@ struct AppPageView: View {
         let certificate: Certificate?
         let targetID: String?
     }
-    @State private var checkedKey: CheckInputs?
+    @ViewState private var checkedKey: CheckInputs?
     /// Customise: the page itself becomes the editor while this is set.
-    @State private var draft: CustomiseDraft?
-    @State private var moreOpen = false
+    @ViewState private var draft: CustomiseDraft?
+    @ViewState private var moreOpen = false
     @Namespace private var hero
 
     /// An IPA opened from a file: the page reads it instead of the catalogue.

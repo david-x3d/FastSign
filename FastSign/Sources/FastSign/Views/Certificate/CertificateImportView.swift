@@ -13,20 +13,20 @@ struct CertificateImportView: View {
     let initialFiles: [URL]
     var onDone: (() -> Void)? = nil
 
-    @State private var flow = CertImportFlow()
-    @State private var picking = false
-    @State private var dropTargeted = false
-    @State private var showPassword = false
+    @ViewState private var flow = CertImportFlow()
+    @ViewState private var picking = false
+    @ViewState private var dropTargeted = false
+    @ViewState private var showPassword = false
     @FocusState private var passwordFocused: Bool
-    @State private var mint = MintState()
-    @State private var passFrame: CGRect = .zero
-    @State private var contentHeight: CGFloat = 300
-    @State private var actionsHeight: CGFloat = 120
-    @State private var topInset: CGFloat = 56
-    @State private var landed = false
-    @State private var started = false
+    @ViewState private var mint = MintState()
+    @ViewState private var passFrame: CGRect = .zero
+    @ViewState private var contentHeight: CGFloat = 300
+    @ViewState private var actionsHeight: CGFloat = 120
+    @ViewState private var topInset: CGFloat = 56
+    @ViewState private var landed = false
+    @ViewState private var started = false
     /// The blank pass's title block, so the sleeve leaves exactly it showing at any text size.
-    @State private var passHeader: CGFloat = 48
+    @ViewState private var passHeader: CGFloat = 48
 
     /// #141414 in dark so the pass (#18181a) lifts off it; the grouped background in light.
     static var sheetColor: Color {

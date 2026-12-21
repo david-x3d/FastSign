@@ -75,7 +75,7 @@ struct LibrarySummary: View {
 struct ReinstallOfferCard: View {
     @Environment(AppModel.self) private var model
     let offer: ReinstallOffer
-    @State private var showsSkipped = false
+    @ViewState private var showsSkipped = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -239,7 +239,7 @@ struct ReinstallProgressCard: View {
 /// Remove from Library; tap for its page.
 struct LibraryManageView: View {
     @Environment(AppModel.self) private var model
-    @State private var confirmRemove: InstalledApp?
+    @ViewState private var confirmRemove: InstalledApp?
 
     private var apps: [InstalledApp] {
         model.library.sorted { a, b in

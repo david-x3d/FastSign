@@ -6,11 +6,11 @@ struct ConfigurePage: View {
     let ctx: AppPageContext
     let suggestion: CertificateIDChoice?
     @Binding var selectedCertificateID: CertificateIDChoice?
-    @State private var tweakSheet: TweakInfo?
-    @State private var picking = false
+    @ViewState private var tweakSheet: TweakInfo?
+    @ViewState private var picking = false
     /// Drives the card separately from `picking`: the sheet's binding only clears once it has fully gone, so the
     /// close button and a pick bring the card back as the sheet starts to leave.
-    @State private var cardAway = false
+    @ViewState private var cardAway = false
     @Environment(\.pageLayout) private var layout
     @Environment(AppModel.self) private var model
 
@@ -321,7 +321,7 @@ struct IconStack: View {
     var pressed: Bool = false
     /// The groundhog easter egg, when it is out: its body behind the icon's back edge and its claws over it.
     var peek: GroundhogPeek?
-    @State private var float = false
+    @ViewState private var float = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let side: CGFloat = 118

@@ -9,7 +9,7 @@ struct CategoryPageView: View {
     let slug: String
     /// Deals the next category forward (Discover's index follows).
     let next: (String) -> Void
-    @State private var scrolled = false
+    @ViewState private var scrolled = false
 
     var body: some View {
         let catalogue = model.catalogue

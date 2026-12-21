@@ -2,23 +2,25 @@ import SwiftUI
 
 /// Search across every source, one row per app.
 ///
-/// iOS 26+: the field lives in the tab bar (SearchView puts `.searchable` on its NavigationStack inside the search
-/// tab, and RootView activates it on selection, like Music and the App Store). Before 26 the field sits in this
-/// page's navigation bar.
+/// iOS 26+: when bottom tabs are showing (iPhone, or compact iPad), the field lives in the tab bar and RootView
+/// activates it on selection. In a regular iPad window (sidebar or top bar), SearchView keeps its navigation bar
+/// visible with a permanently shown drawer field. Before 26 the field sits in this page's navigation bar.
 /// Before typing: recent searches and the feed's categories. While typing: the catalogue's app groups, matched by
 /// name, developer, tweak and bundle ID (SearchIndex), each app once with its build lines as a quiet second line.
 struct SearchView: View {
+    /// True on iPhone and compact iPad (bottom tab bar); false on regular iPad (sidebar or top bar).
+    var bottomTabs = true
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
-    @State private var hits: [SearchHit] = []
-    @State private var searched = ""
-    @State private var path = NavigationPath()
+    @ViewState private var hits: [SearchHit] = []
+    @ViewState private var searched = ""
+    @ViewState private var path = NavigationPath()
 
     private var trimmed: String { model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// The tab bar holds the field (iOS 26+).
-    static var fieldInTabBar: Bool {
-        if #available(iOS 26, *) { return true }
+    /// The bottom tab bar holds the search field (iOS 26+ with bottom tabs only).
+    private var fieldInTabBar: Bool {
+        if #available(iOS 26, *) { return bottomTabs }
         return false
     }
 
@@ -26,7 +28,7 @@ struct SearchView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if Self.fieldInTabBar { PageHeader(title: "Search", closesSearch: true) }
+                    if fieldInTabBar { PageHeader(title: "Search", closesSearch: true) }
                     content
                 }
                 .padding(.bottom, 24)
@@ -34,7 +36,7 @@ struct SearchView: View {
             .scrollDismissesKeyboard(.immediately)
             .background(Theme.canvas)
             .navigationTitle("Search")
-            .modifier(PageSearchField())
+            .modifier(PageSearchField(inTabBar: fieldInTabBar))
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
             .navigationDestination(for: CategoryRoute.self) { route in
                 CategoryPageView(slug: route.slug) { next in
@@ -63,7 +65,7 @@ struct SearchView: View {
                 searched = query
             }
         }
-        .modifier(TabSearchField())
+        .modifier(TabSearchField(inTabBar: fieldInTabBar))
     }
 
     @ViewBuilder private var content: some View {
@@ -102,16 +104,22 @@ struct SearchView: View {
     }
 }
 
-/// iOS 26+: `.searchable` sits on SearchView's NavigationStack inside `Tab(role: .search)` so the search field
-/// renders in the tab bar without attaching a search-bar scroll detent to Discover or Library.
+/// iOS 26+: `.searchable` stays on SearchView's NavigationStack regardless of window width so resizing on iPad never
+/// changes the stack's structural identity. Bottom tabs take automatic tab-bar placement; sidebar / top-bar windows
+/// keep a permanently visible navigation-bar drawer field.
 private struct TabSearchField: ViewModifier {
     @Environment(AppModel.self) private var model
+    let inTabBar: Bool
 
     func body(content: Content) -> some View {
         @Bindable var model = model
-        if SearchView.fieldInTabBar {
+        if #available(iOS 26, *) {
             content
-                .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)
+                .searchable(
+                    text: $model.searchQuery,
+                    placement: inTabBar ? .automatic : .navigationBarDrawer(displayMode: .always),
+                    prompt: SearchPrompt.text
+                )
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .onSubmit(of: .search) { model.recentSearches.add(model.searchQuery) }
@@ -121,15 +129,19 @@ private struct TabSearchField: ViewModifier {
     }
 }
 
-/// Before iOS 26 the search tab has no field of its own in the tab bar: the page carries it.
+/// Before iOS 26 the search tab has no field of its own in the tab bar: the page carries it. On iOS 26+, the nav bar
+/// stays hidden only while the bottom tab bar holds the field; on regular iPad it stays visible to host the drawer.
 private struct PageSearchField: ViewModifier {
     @Environment(AppModel.self) private var model
+    let inTabBar: Bool
 
     func body(content: Content) -> some View {
         @Bindable var model = model
-        if SearchView.fieldInTabBar {
+        if #available(iOS 26, *) {
             // Inline for the same reason as Discover: a hidden large title breaks the bounce at the top.
-            content.navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .navigationBar)
+            content
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(inTabBar ? .hidden : .visible, for: .navigationBar)
         } else {
             content
                 .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)

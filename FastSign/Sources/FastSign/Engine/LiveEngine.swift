@@ -413,10 +413,10 @@ final class LiveEngine: SigningEngine {
 
     nonisolated static func manifestReachable() async -> Reach {
         var offline = true
-        for host in [ManifestEndpoint.base, ManifestEndpoint.fallback] {
+        for host in [ManifestEndpoint.reachabilityProbe, ManifestEndpoint.fallback] {
             var request = URLRequest(url: host, timeoutInterval: 4)
             request.httpMethod = "HEAD"
-            // Any HTTP answer (even 400 for missing parameters) proves the host is reachable.
+            // Any HTTP answer proves the host is reachable; the static asset avoids invoking the manifest Worker.
             do {
                 if try await URLSession.shared.data(for: request).1 is HTTPURLResponse { return .ok }
                 offline = false

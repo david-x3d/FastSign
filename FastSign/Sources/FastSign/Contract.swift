@@ -334,6 +334,8 @@ public struct CertificateImportProblem: Error, Sendable, Equatable {
 public enum ManifestEndpoint {
     public static let base = URL(string: "https://fastsign.dev/local/manifest.plist")!
     public static let fallback = URL(string: "https://get.kitty.delivery/local/manifest.plist")!
+    /// Static asset on the primary host for connectivity preflight without invoking the manifest Worker.
+    public static let reachabilityProbe = URL(string: "https://fastsign.dev/ios/latest.json")!
 
     /// What probing the manifest hosts found: a working manifest, a validation rejection (HTTP 400 from
     /// every host), or fallback to the primary's URL when the network couldn't be checked.

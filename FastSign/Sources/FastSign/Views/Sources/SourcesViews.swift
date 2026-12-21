@@ -203,8 +203,8 @@ struct SourceAppsView: View {
     @Environment(\.pageLayout) private var layout
     @Environment(\.dismiss) private var dismiss
     let sourceID: String
-    @State private var confirmRemove = false
-    @State private var showTitle = false
+    @ViewState private var confirmRemove = false
+    @ViewState private var showTitle = false
 
     var body: some View {
         Group {
@@ -392,11 +392,11 @@ struct AddSourceSheet: View {
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
 
     enum Stage { case entering, checking, ready(SourceCandidate) }
-    @State private var stage: Stage = .entering
-    @State private var text = ""
-    @State private var problem: SourceProblem?
-    @State private var clipboardHasText = false
-    @State private var detent: PresentationDetent = .medium
+    @ViewState private var stage: Stage = .entering
+    @ViewState private var text = ""
+    @ViewState private var problem: SourceProblem?
+    @ViewState private var clipboardHasText = false
+    @ViewState private var detent: PresentationDetent = .medium
     @FocusState private var focused: Bool
 
     var body: some View {

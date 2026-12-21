@@ -126,17 +126,17 @@ private struct StackHero: View {
     let layers: Int
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var taps = 0
-    @State private var lastTap = Date.distantPast
-    @State private var eggTask: Task<Void, Never>?
-    @State private var rise: CGFloat = 0
-    @State private var look: CGFloat = 0
-    @State private var burrow = false
-    @State private var pop = 0
+    @ViewState private var taps = 0
+    @ViewState private var lastTap = Date.distantPast
+    @ViewState private var eggTask: Task<Void, Never>?
+    @ViewState private var rise: CGFloat = 0
+    @ViewState private var look: CGFloat = 0
+    @ViewState private var burrow = false
+    @ViewState private var pop = 0
     /// Holds the squish for a beat on a tap, so a quick tap still shows the whole press (inside a scroll view
     /// the button's own pressed state can come and go before a frame draws it).
-    @State private var held = false
-    @State private var holdTask: Task<Void, Never>?
+    @ViewState private var held = false
+    @ViewState private var holdTask: Task<Void, Never>?
 
     /// Taps in a row less than 1.5 s apart; a pause or the egg itself starts the count again.
     private func tap() {
@@ -230,7 +230,7 @@ struct GroundhogPeek: Equatable {
 /// a window that ends at that edge, looks about with a blink, then drops back. Artwork: Assets/Groundhog.
 struct GroundhogBody: View {
     let peek: GroundhogPeek
-    @State private var blinking = false
+    @ViewState private var blinking = false
 
     static let width: CGFloat = 76
     static let height: CGFloat = 62

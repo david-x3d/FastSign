@@ -56,7 +56,7 @@ enum Device {
 /// tab's navigation and scroll state survive a resize.
 struct PageLayoutReader: ViewModifier {
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var width: CGFloat = 0
+    @ViewState private var width: CGFloat = 0
 
     func body(content: Content) -> some View {
         content

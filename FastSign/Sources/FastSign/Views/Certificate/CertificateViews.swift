@@ -15,7 +15,7 @@ extension Certificate.Kind {
 /// First launch: what FastSign does, then Add Certificate or a look around without one.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
-    @State private var importing = false
+    @ViewState private var importing = false
 
     var body: some View {
         NavigationStack {

@@ -6,7 +6,7 @@ import UIKit
 struct InstallSheet: View {
     @Environment(AppModel.self) private var model
     let session: InstallSession
-    @State private var showSteps = false
+    @ViewState private var showSteps = false
 
     /// Library > Appearance > Install screen. DEBUG builds also take `-FSInstallStyle fullColour|ring`.
     private var style: Preferences.InstallStyle {
@@ -141,8 +141,8 @@ private struct RingInstallView: View {
     let session: InstallSession
     let style: Preferences.InstallStyle
     @Binding var showSteps: Bool
-    @State private var promptHint = false
-    @State private var copied = false
+    @ViewState private var promptHint = false
+    @ViewState private var copied = false
 
     /// Full colour puts the app's colour behind everything, so lime never appears on it: the ring and Open turn
     /// white. A failure drains the field to graphite, where lime is fine again.
@@ -548,7 +548,7 @@ private struct HeroGlow: View {
 struct InstallStepsSheet: View {
     let session: InstallSession
     @Environment(\.dismiss) private var dismiss
-    @State private var copied = false
+    @ViewState private var copied = false
 
     var body: some View {
         NavigationStack {

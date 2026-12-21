@@ -4,11 +4,11 @@ struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmForget: InstalledApp?
+    @ViewState private var confirmForget: InstalledApp?
     /// A new certificate landing from Add Certificate: its pass starts where the sheet's pass was.
-    @State private var passOffset: CGFloat = 0
-    @State private var stackTop: CGFloat = 0
-    @State private var fanOpen = false
+    @ViewState private var passOffset: CGFloat = 0
+    @ViewState private var stackTop: CGFloat = 0
+    @ViewState private var fanOpen = false
 
     var body: some View {
         @Bindable var model = model

@@ -177,10 +177,10 @@ struct AppIcon: View {
     var data: Data? = nil
     var size: CGFloat
 
-    @State private var loadedSource: IconSource?
-    @State private var image: UIImage?
-    @State private var plate = false
-    @State private var rounded = false
+    @ViewState private var loadedSource: IconSource?
+    @ViewState private var image: UIImage?
+    @ViewState private var plate = false
+    @ViewState private var rounded = false
 
     var body: some View {
         ZStack {
@@ -240,8 +240,8 @@ struct PaletteReader<Content: View>: View {
     let url: URL?
     var data: Data? = nil
     @ViewBuilder var content: (IconPalette?) -> Content
-    @State private var palette: IconPalette?
-    @State private var loadedSource: IconSource?
+    @ViewState private var palette: IconPalette?
+    @ViewState private var loadedSource: IconSource?
 
     var body: some View {
         let source = IconSource(url: url, data: data)

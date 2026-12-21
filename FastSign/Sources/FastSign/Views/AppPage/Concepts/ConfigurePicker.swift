@@ -10,8 +10,8 @@ struct ConfigurePicker: View {
     let tint: Color
     /// Called just before the sheet dismisses itself, so the page can bring its card back during the slide down.
     var leaving: () -> Void = {}
-    @State private var path: [String] = []
-    @State private var older = false
+    @ViewState private var path: [String] = []
+    @ViewState private var older = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

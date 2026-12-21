@@ -249,9 +249,9 @@ private struct InfoGlyph: View {
 private struct ClampedInfoText: View {
     let text: String
     var lines = 4
-    @State private var open = false
-    @State private var full: CGFloat = 0
-    @State private var shown: CGFloat = 0
+    @ViewState private var open = false
+    @ViewState private var full: CGFloat = 0
+    @ViewState private var shown: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

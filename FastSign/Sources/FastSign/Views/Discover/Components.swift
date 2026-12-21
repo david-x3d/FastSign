@@ -127,6 +127,7 @@ struct AppRow<Trailing: View>: View {
                     .font(.headline)
                     .monospacedDigit()
                     .frame(minWidth: 14)
+                    .padding(.bottom, 2)
             }
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -141,6 +142,8 @@ struct AppRow<Trailing: View>: View {
                             .truncationMode(.tail)
                     }
                 }
+                // Compensate for SF Pro's top ascender room so the two lines sit optically centred beside the 48 pt icon.
+                .padding(.bottom, 4)
                 Spacer(minLength: 8)
                 trailing()
             }

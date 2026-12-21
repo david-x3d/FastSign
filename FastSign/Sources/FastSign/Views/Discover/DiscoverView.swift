@@ -227,6 +227,7 @@ struct DiscoverView: View {
             Text(Fmt.count(item.trend.downloads))
                 .font(.custom(Mono.regular, size: 15, relativeTo: .subheadline))
                 .foregroundStyle(.secondary)
+                .padding(.bottom, 4)
                 .accessibilityLabel("\(item.trend.downloads) downloads this week")
         }
     }
@@ -379,6 +380,7 @@ struct TrendingListView: View {
                             Text(Fmt.count(item.trend.downloads))
                                 .font(Mono.font(.subheadline))
                                 .foregroundStyle(.secondary)
+                                .padding(.bottom, 4)
                                 .accessibilityLabel("\(item.trend.downloads) downloads")
                         }
                     }

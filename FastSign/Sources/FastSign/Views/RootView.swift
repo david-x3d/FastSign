@@ -175,21 +175,14 @@ struct RootView: View {
     }
 }
 
-/// iOS 26: the search tab is a search field in the tab bar. `.searchable` sits on the TabView itself (on the tab's
-/// own NavigationStack it was a page search that never reached the bar, so the field didn't show), and choosing the
-/// tab brings the keyboard straight up, like Music and the App Store. Before 26, SearchView carries its own field.
+/// iOS 26: choosing the search tab brings the keyboard straight up, like Music and the App Store. The `.searchable`
+/// modifier itself lives on SearchView's NavigationStack rather than on the TabView: placing `.searchable` on the
+/// TabView attaches a search-bar scroll detent to every tab's NavigationStack, causing Discover's top bounce to snap
+/// the final 2.67 pt to rest.
 private struct TabBarSearch: ViewModifier {
-    @Environment(AppModel.self) private var model
-
     func body(content: Content) -> some View {
-        @Bindable var model = model
         if #available(iOS 26, *) {
-            content
-                .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)
-                .tabViewSearchActivation(.searchTabSelection)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onSubmit(of: .search) { model.recentSearches.add(model.searchQuery) }
+            content.tabViewSearchActivation(.searchTabSelection)
         } else {
             content
         }

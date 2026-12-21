@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Search across every source, one row per app.
 ///
-/// iOS 26+: the field lives in the tab bar (RootView puts `.searchable` on the TabView and the search tab opens
-/// with the keyboard up, like Music and the App Store). Before 26 the field sits in this page's navigation bar.
+/// iOS 26+: the field lives in the tab bar (SearchView puts `.searchable` on its NavigationStack inside the search
+/// tab, and RootView activates it on selection, like Music and the App Store). Before 26 the field sits in this
+/// page's navigation bar.
 /// Before typing: recent searches and the feed's categories. While typing: the catalogue's app groups, matched by
 /// name, developer, tweak and bundle ID (SearchIndex), each app once with its build lines as a quiet second line.
 struct SearchView: View {
@@ -62,6 +63,7 @@ struct SearchView: View {
                 searched = query
             }
         }
+        .modifier(TabSearchField())
     }
 
     @ViewBuilder private var content: some View {
@@ -97,6 +99,25 @@ struct SearchView: View {
         VStack(spacing: 0) { ForEach(0..<6, id: \.self) { _ in SkeletonRow() } }
             .padding(.horizontal, layout.margin)
             .padding(.top, 8)
+    }
+}
+
+/// iOS 26+: `.searchable` sits on SearchView's NavigationStack inside `Tab(role: .search)` so the search field
+/// renders in the tab bar without attaching a search-bar scroll detent to Discover or Library.
+private struct TabSearchField: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        @Bindable var model = model
+        if SearchView.fieldInTabBar {
+            content
+                .searchable(text: $model.searchQuery, prompt: SearchPrompt.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit(of: .search) { model.recentSearches.add(model.searchQuery) }
+        } else {
+            content
+        }
     }
 }
 

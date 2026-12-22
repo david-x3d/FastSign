@@ -81,7 +81,7 @@ class App:
 
     def name(self):
         self.names += 1
-        return self.r.choice(["Kit", "Core", "Share", "My Thing", "Ünï", "x", "A.B", "日本", "wid-get", "_z", "Big&Co"]) + str(self.names)
+        return self.r.choice(["Kit", "Core", "Share", "My Thing", "Ünï", "x", "A.B", "日本", "wid-get", "_z", "Big&Co", "a:b"]) + str(self.names)
 
     def strange(self):
         return self.r.random() < self.odd

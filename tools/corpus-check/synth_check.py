@@ -235,6 +235,7 @@ EXPECT = {
                        lambda r: r["sign_rc"] == 0 and r["verify"] == "fail=1 PlugIns/Other.appex: bundle ID 'com.other.widget' not prefixed by 'com.fastsign.syn.'"
                        and "XPCServices/Svc.xpc seal=True" in r["finding"]),
     "names": ("names kept byte for byte with the UTF-8 flag", lambda r: _ok(r) and "'Resources/trailing '" in r["finding"]),
+    "names_colon": ("signs, with the colon kept", _ok),
     "names_cp437": ("raw UTF-8 names round-trip and match the seal", _ok),
     "duplicates": ("refused, naming the duplicate", lambda r: _refused(r, "dup.txt")),
     "loose_object": ("object files and GPU code are resources", _ok),

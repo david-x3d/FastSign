@@ -371,6 +371,17 @@ def c_names(p):
     write(p, f)
 
 
+@case("names_colon", "a colon in the name of a tweak, a resource bundle and a picture (MyFitnessPal, Gizmo) is an ordinary character")
+def c_colon(p):
+    f = base_files()
+    f[APP + "Tg:Tweak.dylib"] = mk_macho(MH_DYLIB, dylib_id="@executable_path/Tg:Tweak.dylib")
+    f[APP + "Frameworks/K.framework/Info.plist"] = plistlib.dumps(info(BID + ".K", "K", CFBundlePackageType="FMWK"))
+    f[APP + "Frameworks/K.framework/K"] = mk_macho(MH_DYLIB)
+    f[APP + "Frameworks/K.framework/com.x:shared.bundle/Contents/Resources/en.lproj/Localizable.strings"] = b'"a" = "b";'
+    f[APP + "C:/art: one.jpg"] = b"picture"
+    write(p, f)
+
+
 @case("names_cp437", "a non-ASCII name stored without the UTF-8 flag (CP437 per the spec)")
 def c_cp437(p):
     write(p, base_files())

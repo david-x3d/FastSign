@@ -38,6 +38,7 @@ fc53194; every change since is marked `FASTSIGN` in the source.
 | openssl.h | `ZSignAsset::PrivateKey()` | The flash signer (`flash/`) signs with the key directly |
 | macho.cpp | `Classify`/`ProbeFile`: a Mach-O that no process on an iPhone loads (an object file, code for a GPU) isn't code to sign, so it is sealed as a resource | A leftover .o file or a GPU binary made the whole app fail with "no __LINKEDIT" or "no room" |
 | common/archive.cpp | A second entry with the same name, size and checksum is skipped | Harmless, and other signers take such IPAs. Two different files under one name are still refused |
+| common/archive.cpp | `_IsPathSafe` refuses a colon only on Windows | Real apps have one in a file name (a tweak, a bundle, pictures), and were refused as writing outside the app |
 | common/log.{h,cpp} | `ZLog::Quiet` mutes one thread's output while it exists | FastSign's own signer (`../flash`) uses a few zsign helpers from its worker threads; their messages must not reach the sink of a zsign run on another thread |
 
 #415 (ExtensionKit points) is covered by B15 in Swift. #419 is tested end to end by the `ent_escape` synthetic case

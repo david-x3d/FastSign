@@ -368,9 +368,12 @@ static bool _IsPathSafe(const string& strPath)
 	if (strNormalized[0] == '/' || strNormalized[0] == '\\') {
 		return false;
 	}
+#ifdef _WIN32
+	// FASTSIGN: a drive letter or a stream there. Anywhere else it is an ordinary character, and apps use it.
 	if (string::npos != strNormalized.find(':')) {
 		return false;
 	}
+#endif
 
 	size_t start = 0;
 	size_t len = strNormalized.size();

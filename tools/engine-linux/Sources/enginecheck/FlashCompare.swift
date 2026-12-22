@@ -351,6 +351,18 @@ func runFlashDesk(_ args: [String]) throws -> Int32 {
     group.wait()
     expect(bad.all.isEmpty, "8 threads at once: \(bad.all.first ?? "every byte right")")
 
+    // Letting go of an app stops its check, which is not a failure, and frees it.
+    FlashDesk.shared.clear()
+    weak var gone: FlashApp?
+    var letGo = true
+    for _ in 0..<20 {
+        gone = try sign(base).app
+        FlashDesk.shared.clear()
+        letGo = letGo && gone == nil
+    }
+    expect(letGo, "an app nobody wants is let go while its check runs")
+    expect(!FlashDesk.shared.distrusted, "and that says nothing about the signer")
+
     // The file is damaged after it was hashed. Nothing past the held part may leave, and the next tap goes the classic way.
     FlashDesk.shared.clear()
     let source = try FlashDesk.shared.open(ipa)
@@ -369,7 +381,7 @@ func runFlashDesk(_ args: [String]) throws -> Int32 {
     if let app = broken?.app {
         expect((try? app.waitForCheck()) == nil, "damage after hashing fails the check")
         expect((try? app.read(at: app.size - 1, count: 1)) == nil, "and the end of the app never leaves")
-        FlashDesk.shared.distrust()
+        expect(FlashDesk.shared.distrusted, "and nothing more is signed this way")
     } else { expect(true, "damage after hashing is noticed before signing") }
     FlashDesk.shared.distrust()
     try put(4)

@@ -298,10 +298,34 @@ class App:
         if r.random() < .5:
             self.files[root + "PkgInfo"] = b"APPL????"
         self.stuff(root, r.randint(2, 12))
+        if self.odd and r.random() < .12:
+            self.rare(root)
         if self.odd:
             for extra in ("iTunesMetadata.plist", "__MACOSX/Payload/._x", "Payload/.DS_Store", "SwiftSupport/x.dylib", "META-INF/a"):
                 if r.random() < .15:
                     self.files[extra] = b"outside"
+
+    def rare(self, root):
+        """Names and links that readers disagree about."""
+        way, data = self.r.choice(["break", "control", "latin1", "nodsym", "twofolders", "kelvin", "spaces", "entity"]), b"rare"
+        if way == "break":
+            self.files[root + self.r.choice(["Icon\r", "sub/Icon\r", "a\nb.txt", "a\tb", "Resources\n/x"])] = data
+        elif way == "control":
+            self.files[root + self.r.choice(["a\x01b", "sub/\x1f", "a\x7fb"])] = data
+            self.links[root + "ctl-link"] = "a\x01b"
+        elif way == "latin1":
+            self.links[root + "caf-link"] = b"caf\xe9.txt"
+        elif way == "nodsym":
+            self.files[root + self.r.choice([".dSYM/", ".dsym/", "x.DSYM/"]) + "lib.dylib"] = code(self.r, MH_DYLIB)
+        elif way == "twofolders":
+            self.files[root + "res/\u00e9/a.txt"] = self.files[root + "res/e\u0301/b.txt"] = data
+        elif way == "kelvin":
+            self.files[root + "\u212aelvin/caf\u00e9.txt"] = self.files[root + "Kelvin/b.txt"] = data
+        elif way == "spaces":
+            self.files[root + "x "] = self.files[root + " y"] = data
+            self.links[root + "space-link"] = "x "
+        elif way == "entity":
+            self.files[root + "a&lt;b.txt"] = self.files[root + "c&#65;.txt"] = data
 
     def write(self, path):
         r = self.r
@@ -310,7 +334,7 @@ class App:
         parents = {n[:k] for n in list(self.files) + list(self.links) + list(self.folders) for k in range(len(n)) if n[k] == "/"}
         files = {n: d for n, d in self.files.items() if n not in parents and n not in self.links}
         links = {n: t for n, t in self.links.items() if n not in parents}
-        entries = [(n, d, "file") for n, d in files.items()] + [(n, t.encode(), "link") for n, t in links.items()]
+        entries = [(n, d, "file") for n, d in files.items()] + [(n, t if isinstance(t, bytes) else t.encode(), "link") for n, t in links.items()]
         listed = r.random() < .6
         entries += [(d + "/", b"", "folder") for d in parents if listed] + [(d, b"", "folder") for d in self.folders if not listed or d[:-1] not in parents]
         entries.sort()

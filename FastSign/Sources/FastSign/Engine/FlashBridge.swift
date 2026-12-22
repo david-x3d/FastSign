@@ -70,7 +70,7 @@ final class FlashSource: @unchecked Sendable {
         try check(fl_wait(raw, &error), error)
     }
 
-    /// Paths with characters outside ASCII.
+    /// Paths with characters outside ASCII, and the folders on the way to them.
     var oddNames: [String] {
         var length = 0
         guard let names = fl_odd_names(raw, &length) else { return [] }
@@ -122,10 +122,26 @@ final class FlashApp: ServedBody, @unchecked Sendable {
     private let raw: OpaquePointer
     let size: Int64
     private let held: Int64                    // nothing from here on leaves before the check has passed
-    private let condition = NSCondition()
-    private var result = Check.running
-    private var checkLine: String?
+    private let state = State()
     let bundles: [Bundle]
+
+    /// Outlives the app, whose check may still be running when the last one to want it lets go.
+    private final class State: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var result = Check.running, line: String?, going = false, unwanted = false
+
+        func begin() { condition.withLock { going = true } }
+        func end(_ outcome: Check, _ note: String) -> Bool {
+            condition.withLock { result = outcome; line = note; going = false; condition.broadcast(); return !unwanted }
+        }
+        func drop() { condition.withLock { unwanted = true } }
+        var checked: Check { condition.withLock { result } }
+        var note: String? { condition.withLock { line } }
+        func waitUntilIdle() { condition.withLock { while going { condition.wait() } } }
+        func waitForResult() -> Check {
+            condition.withLock { while case .running = result { condition.wait() }; return result }
+        }
+    }
 
     init(tree: FlashTree, identity: FlashIdentity, entitlements: [String: Data], remove: [String], gone: [String],
          reuseSeconds: Double, keepSlack: Bool = false) throws {
@@ -171,55 +187,62 @@ final class FlashApp: ServedBody, @unchecked Sendable {
     }
 
     deinit {
-        // Waits for whatever is still running, which the main thread shouldn't.
+        // Nobody wants it any more: signing and the check stop. Waiting for that isn't for the main thread.
         nonisolated(unsafe) let raw = raw
-        DispatchQueue.global(qos: .utility).async { fl_signed_free(raw) }
+        state.drop()
+        fl_cancel(raw)
+        DispatchQueue.global(qos: .utility).async { [state] in
+            state.waitUntilIdle()
+            fl_signed_free(raw)
+        }
     }
 
     /// Checks the whole signed IPA in the background, from its bytes. Call once, or nothing after `held` is ever sent.
     func startCheck() {
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        nonisolated(unsafe) let raw = raw
+        state.begin()
+        DispatchQueue.global(qos: .userInitiated).async { [state] in
             let started = Date()
-            var error = zs_error()
-            var machs: Int32 = 0, sealed: Int32 = 0, bundles: Int32 = 0
-            let outcome: Check, line: String
             do {
-                try check(fl_check(raw, &machs, &sealed, &bundles, &error), error)
-                outcome = .passed
-                line = "Verified \(machs) Mach-O files and \(sealed) sealed files in \(bundles) bundles in \(String(format: "%.2f", Date().timeIntervalSince(started))) s"
+                let (machs, sealed, bundles) = try Self.checkAll(raw)
+                _ = state.end(.passed, "Verified \(machs) Mach-O files and \(sealed) sealed files in \(bundles) bundles in \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
             } catch {
-                outcome = .failed("\(error)")
-                line = "The signed app didn't pass its check: \(error)"
+                // It failed, unless it was told to stop. Whatever the reason, no other app is signed this way.
+                if state.end(.failed("\(error)"), "The signed app didn't pass its check: \(error)") { FlashDesk.shared.distrust() }
             }
-            condition.lock()
-            result = outcome
-            checkLine = line
-            condition.broadcast()
-            condition.unlock()
         }
     }
 
-    var checked: Check {
-        condition.lock(); defer { condition.unlock() }
-        return result
+    private static func checkAll(_ raw: OpaquePointer) throws -> (machs: Int32, sealed: Int32, bundles: Int32) {
+        var error = zs_error()
+        var machs: Int32 = 0, sealed: Int32 = 0, bundles: Int32 = 0
+        try check(fl_check(raw, &machs, &sealed, &bundles, &error), error)
+        // That read the seals with the signer's own plist reader. iOS reads them with this one.
+        var listed = 0
+        for index in 0..<fl_bundle_count(raw) {
+            var length = 0
+            guard let bytes = fl_seal(raw, index, &length) else { throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "No seal.", file: "") }
+            let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: length, deallocator: .none)
+            guard let seal = try? PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary,
+                  seal["files"] is NSDictionary, let files = seal["files2"] as? NSDictionary, seal["rules2"] is NSDictionary else {
+                throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "CodeResources can't be read.", file: String(cString: fl_bundle_at(raw, index).path))
+            }
+            listed += files.count
+        }
+        guard listed == Int(sealed) else {
+            throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "CodeResources lists \(listed) files, not \(sealed).", file: "")
+        }
+        return (machs, sealed, bundles)
     }
 
+    var checked: Check { state.checked }
+
     /// What the check found, for the log. nil while it runs.
-    var checkNote: String? {
-        condition.lock(); defer { condition.unlock() }
-        return checkLine
-    }
+    var checkNote: String? { state.note }
 
     /// Blocks until the check has ended.
     func waitForCheck() throws {
-        condition.lock(); defer { condition.unlock() }
-        while true {
-            switch result {
-            case .running: condition.wait()
-            case .passed: return
-            case .failed(let why): throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: why, file: "")
-            }
-        }
+        if case .failed(let why) = state.waitForResult() { throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: why, file: "") }
     }
 
     func read(at offset: Int64, count: Int) throws -> Data {

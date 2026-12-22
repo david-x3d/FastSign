@@ -619,6 +619,8 @@ final class InstallRun {
                 failNotFetched(title: "Install didn't start", reason: "Apple's prompt wasn't answered.", action: "Try Again and tap Install")
             }
         case .transfer:
+            // The end of the app waits for its check, which isn't iOS standing still.
+            if let flash, case .running = flash.checked { lastByte = Date() }
             if selfUpdate != nil { selfUpdateTransferTick() }
             // A self-update may have gone to the Home Screen for iOS to carry on: give it longer.
             if Date().timeIntervalSince(lastByte) > (selfUpdate != nil ? 120 : 60) {

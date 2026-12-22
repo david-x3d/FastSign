@@ -66,7 +66,12 @@ enum SignPipeline {
     static func run(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
         if input.flash {
             report(.preparing)
+            let there = FileManager.default.fileExists(atPath: input.work.path)
             if let output = FlashSigner.sign(input, report: report, log: log) { return output }
+            // Cancelled: the work folder was deleted under it. The classic path would make it again and unpack the app.
+            if there, !FileManager.default.fileExists(atPath: input.work.path) {
+                throw fail("Signing failed", "Something unexpected went wrong.", "Try Again", "the work folder is gone")
+            }
         }
         return try classic(input, report: report, log: log)
     }

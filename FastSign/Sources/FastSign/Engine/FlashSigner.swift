@@ -195,6 +195,8 @@ final class FlashDesk: @unchecked Sendable {
     private var ready: Ready?
     private var making: Key?
     private var wanted = 0
+    private var opening = false
+    private var dropped = 0         // counts clear and close, so what was being opened meanwhile isn't kept
     private var failedCheck = false
 
     /// A signed app failed its check since FastSign started. That is a bug, so nothing more is signed this way.
@@ -205,14 +207,14 @@ final class FlashDesk: @unchecked Sendable {
     func clear() {
         lock.lock()
         source = nil; ready = nil; identity = nil
-        wanted += 1
+        wanted += 1; dropped += 1
         lock.unlock()
     }
 
     /// Lets go of an IPA that is about to be deleted, or its space wouldn't be freed.
     func close(_ ipa: URL) {
         lock.lock()
-        if source?.stamp.path == ipa.path { source = nil; ready = nil; wanted += 1 }
+        if opening || source?.stamp.path == ipa.path { source = nil; ready = nil; wanted += 1; dropped += 1 }
         lock.unlock()
     }
 
@@ -221,19 +223,31 @@ final class FlashDesk: @unchecked Sendable {
     func open(_ ipa: URL, identity: FlashIdentity? = nil) throws -> FlashSource {
         guard let stamp = Stamp(ipa) else { throw FlashUnsupported(reason: "can't be read", file: ipa.lastPathComponent) }
         lock.lock(); defer { lock.unlock() }
+        while opening { lock.wait() }
         if let source, source.stamp == stamp { return source.source }
         source = nil; ready = nil
-        let new = try FlashSource(ipa: ipa, identity: identity)
-        source = (stamp, new)
-        return new
+        // Not under the lock: the main thread takes it to let go of things.
+        opening = true
+        let turn = dropped
+        lock.unlock()
+        let new = Result { try FlashSource(ipa: ipa, identity: identity) }
+        lock.lock()
+        opening = false
+        lock.broadcast()
+        let opened = try new.get()
+        if turn == dropped { source = (stamp, opened) }
+        return opened
     }
 
     private func identity(_ input: SignPipeline.Input) throws -> FlashIdentity {
         guard let stamp = Stamp(input.p12) else { throw FlashUnsupported(reason: "no certificate file") }
-        lock.lock(); defer { lock.unlock() }
-        if let identity, identity.stamp == stamp, identity.profile == input.profile.raw { return identity.identity }
+        lock.lock()
+        let kept = identity, turn = dropped
+        lock.unlock()
+        if let kept, kept.stamp == stamp, kept.profile == input.profile.raw { return kept.identity }
         let new = try FlashIdentity(p12: input.p12, password: input.password, profile: input.profileURL)
-        identity = (stamp, input.profile.raw, new)
+        lock.lock(); defer { lock.unlock() }
+        if turn == dropped { identity = (stamp, input.profile.raw, new) }
         return new
     }
 
@@ -245,8 +259,9 @@ final class FlashDesk: @unchecked Sendable {
         if let key = Key(input) {
             lock.lock()
             while making == key { lock.wait() }
-            let ready = ready
+            let ready = ready, failed = failedCheck
             lock.unlock()
+            if failed { throw FlashUnsupported(reason: "an app signed this way didn't pass its check") }
             if let ready, ready.key == key, usable(ready) { return (ready.output, ready.log, true) }
         }
         return (try make(source, identity), [], false)

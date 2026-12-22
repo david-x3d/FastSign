@@ -227,6 +227,36 @@ def c_phantom(p):
     write(p, f)
 
 
+TEXT_PLIST = b'{\n\t"CFBundleIdentifier" = "com.fastsign.syn.old";\n\tCFBundlePackageType = BNDL;\n\t"UIDeviceFamily" = (\n\t\t1,\n\t);\n}'
+
+
+@case("bundle_text_plist", "a resource .bundle whose Info.plist is in the old text format (Pokemon GO's AdventureSyncResources) is sealed as resources")
+def c_text_plist(p):
+    f = base_files()
+    f[APP + "Frameworks/K.framework/Info.plist"] = plistlib.dumps(info(BID + ".K", "K", CFBundlePackageType="FMWK"))
+    f[APP + "Frameworks/K.framework/K"] = mk_macho(MH_DYLIB)
+    for d in (APP, APP + "Frameworks/K.framework/"):
+        f[d + "Old.bundle/Info.plist"] = TEXT_PLIST
+        f[d + "Old.bundle/en.lproj/strings.txt"] = b"hello"
+    write(p, f)
+
+
+@case("bundle_text_plist_code", "the same with code inside, or an executable named: the fast signer leaves these to the classic one")
+def c_text_plist_code(p):
+    f = base_files()
+    f[APP + "Old.bundle/Info.plist"] = TEXT_PLIST.replace(b"CFBundlePackageType = BNDL", b"CFBundleExecutable = Old")
+    f[APP + "Old.bundle/Old"] = mk_macho(MH_DYLIB)
+    write(p, f)
+
+
+@case("bundle_text_plist_loose", "the same with code nobody names")
+def c_text_plist_loose(p):
+    f = base_files()
+    f[APP + "Old.bundle/Info.plist"] = TEXT_PLIST
+    f[APP + "Old.bundle/tool"] = mk_macho(MH_DYLIB)
+    write(p, f)
+
+
 @case("framework_no_plist", "a .framework without Info.plist, and one whose Info.plist lacks CFBundleIdentifier (zsign drops both from the bundle list)")
 def c_fw(p):
     f = base_files()

@@ -36,6 +36,7 @@ fc53194; every change since is marked `FASTSIGN` in the source.
 | zsign_api.cpp (`zs_ocsp_parse`) | The OCSP answer counts only when `OCSP_basic_verify` accepts it against the issuer (directly, or a responder certificate the issuer made with id-kp-OCSPSigning, as Apple does) and `OCSP_check_validity` says it is current (5 minutes' clock slack); otherwise unknown | H1/C10: a hostile network could forge "good" or "revoked", or replay an old "good". tools/cert-linux: 16 OCSP cases, 7.3k fuzzed answers with no good/revoked flip, and a real answer from ocsp.apple.com verifies (`run --ocsp`) |
 | signing.cpp (`_DER`) | Integers are written with their real length in two's complement (the length byte used to be the value itself, right only for 1); data becomes an OCTET STRING (was an assert) | An integer entitlement other than 1 gave DER that iOS can't parse, next to XML that looked fine |
 | openssl.h | `ZSignAsset::PrivateKey()` | The flash signer (`flash/`) signs with the key directly |
+| common/log.{h,cpp} | `ZLog::Quiet` mutes one thread's output while it exists | FastSign's own signer (`../flash`) uses a few zsign helpers from its worker threads; their messages must not reach the sink of a zsign run on another thread |
 
 #415 (ExtensionKit points) is covered by B15 in Swift. #419 is tested end to end by the `ent_escape` synthetic case
 (`& < > " '` and a literal `&amp;` survive the entitlements round trip).

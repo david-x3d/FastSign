@@ -428,6 +428,34 @@ def c_plist_link(p):
     write(p, f, symlinks={d + "Info.plist": "E-Info.plist"})
 
 
+@case("old_signature", "files of an old signature that iOS never counts as part of an app, at every place that has a seal")
+def c_old_signature(p):
+    f = base_files()
+    code = {"": None, "Frameworks/K.framework/": "K", "PlugIns/E.appex/": "E", "Resources/Code.bundle/": "Code"}
+    links = {}
+    for at, name in code.items():
+        d = APP + at
+        if name:
+            kind = {"K": "FMWK", "E": "XPC!", "Code": "BNDL"}[name]
+            f[d + "Info.plist"] = plistlib.dumps(info(BID + "." + name, name, CFBundlePackageType=kind))
+            f[d + name] = mk_macho(MH_EXECUTE if name == "E" else MH_DYLIB)
+        f[d + "_CodeSignature/CodeResources"] = b"old seal"
+        f[d + "_CodeSignature/ResourceRules"] = b"old rules"
+        f[d + "_CodeSignature/deep/CodeDirectory"] = b"old"
+        f[d + "_MASReceipt/receipt"] = b"receipt"
+    f[APP + "_CodeSignature/CodeSignature"] = PATTERN * (3 * 1024 * 1024 // len(PATTERN))
+    f[APP + "_CodeSignature/tool"] = mk_macho(MH_EXECUTE)
+    links[APP + "CodeResources"] = "_CodeSignature/CodeResources"
+    links[APP + "Frameworks/K.framework/CodeResources"] = "nowhere"
+    f[APP + "PlugIns/E.appex/CodeResources"] = b"old"
+    f[APP + "Resources/Code.bundle/CodeResources"] = b"old"
+    # Resources all the same: only the top of a bundle with a seal counts.
+    f[APP + "Data/CodeResources"] = b"data"
+    f[APP + "Resources/Plain.bundle/CodeResources"] = b"data"
+    f[APP + "Resources/Plain.bundle/_CodeSignature/CodeResources"] = b"data"
+    write(p, f, symlinks=links)
+
+
 @case("outside_payload", "entries outside Payload/ (__MACOSX, a top-level file, SC_Info) are ignored, not signed into the app")
 def c_out(p):
     f = base_files()

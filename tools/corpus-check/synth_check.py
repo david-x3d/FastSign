@@ -242,6 +242,8 @@ EXPECT = {
     "fw_no_code": ("raw zsign refuses a framework without code by name (BundleHygiene removes it first)", lambda r: _refused(r, ".framework")),
     "old_profile": ("raw zsign keeps the extension's old profile (BundleHygiene replaces it)", _ok),
     "plist_link": ("signs, the link sealed as a link", _ok),
+    "old_signature": ("raw zsign seals them, which verify.py must see (BundleHygiene removes them first)",
+                      lambda r: r["sign_rc"] == 0 and "iOS never counts" in r["verify"]),
     "outside_payload": ("only Payload/ is extracted and zipped", lambda r: _ok(r) and r["finding"] == "output keeps: "),
     "data_descriptors": ("signs", _ok),
     "method_bzip2": ("refused by method and name", lambda r: _refused(r, "bzip2", "b.txt")),

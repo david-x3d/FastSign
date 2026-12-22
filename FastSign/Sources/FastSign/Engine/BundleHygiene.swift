@@ -55,7 +55,10 @@ enum BundleHygiene {
     static func clean(app: URL) throws -> Report {
         var report = Report()
         let fm = FileManager.default
-        let dirs = FileTree.list(app.path).filter { $0.kind == .dir }.map(\.rel)
+        // Watch apps never go along, so nothing about them is worth a word.
+        let dirs = FileTree.list(app.path).filter { file in
+            file.kind == .dir && !FlashSigner.watch.contains { file.rel == $0 || file.rel.hasPrefix($0 + "/") }
+        }.map(\.rel)
         var gone: [String] = []
         let isGone = { (rel: String) in gone.contains { rel == $0 || rel.hasPrefix($0 + "/") } }
         func remove(_ rel: String) throws {
@@ -73,19 +76,26 @@ enum BundleHygiene {
                           action: "Choose another file", detail: "main executable \(exe) is empty or not Mach-O")
         }
 
-        // attributesOfItem doesn't follow links, so a dangling CodeResources link is found too.
-        let codeBundles = [""] + dirs.filter { ["app", "appex", "framework", "xpc"].contains(($0 as NSString).pathExtension.lowercased()) }.map { $0 + "/" }
-        for prefix in codeBundles {
-            for file in ["CodeResources", "_MASReceipt"]
-            where (try? fm.attributesOfItem(atPath: app.appendingPathComponent(prefix + file).path)) != nil {
+        // Every bundle that gets a seal of its own. Links aren't followed, so a dangling CodeResources link is found too.
+        let sealed = [""] + dirs.filter { rel in
+            switch (rel as NSString).pathExtension.lowercased() {
+            case "app", "appex", "framework", "xpc", "xctest": return true
+            case "bundle":
+                let url = app.appendingPathComponent(rel)
+                return declaredExecutable(url).map { isCode(url.appendingPathComponent($0)) } ?? false
+            default: return false
+            }
+        }.map { $0 + "/" }
+        for prefix in sealed {
+            for file in ["CodeResources", "_MASReceipt", "_CodeSignature"] {
+                guard let type = (try? fm.attributesOfItem(atPath: app.appendingPathComponent(prefix + file).path))?[.type] as? FileAttributeType,
+                      file != "_CodeSignature" || type != .typeDirectory else { continue }
                 try remove(prefix + file)
                 report.log.append("Removed \(prefix)\(file): left over from an old signature.")
             }
         }
 
         for rel in dirs.sorted() where !isGone(rel) {
-            // Watch apps never go along, so nothing about them is worth a word.
-            if let top = rel.split(separator: "/").first, FlashSigner.watch.contains(String(top)) { continue }
             let url = app.appendingPathComponent(rel)
             let bundleName = name(rel)
             if bundleName == "_CodeSignature" {

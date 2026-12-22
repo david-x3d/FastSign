@@ -306,11 +306,11 @@ def seal_check(app, b, info, rep):
             if not isinstance(e, dict) or e.get("hash2") != h.digest():
                 rep.fail(where, "stale hash for %s" % rel)
     for k, v in files2.items():
-        if k in seen or k in nested_cdhash:
-            continue
         optional = isinstance(v, dict) and v.get("optional")
-        if not optional:
+        if k not in seen and k not in nested_cdhash and not optional:
             rep.fail(where, "sealed file missing on disk: %s" % k)
+        if k.split("/")[0] in ("CodeResources", "_CodeSignature", "_MASReceipt"):
+            rep.fail(where, "iOS never counts %s, so it can't be sealed" % k)
     rules2 = cr.get("rules2", {})
     if not rules2:
         rep.fail(where, "no rules2")

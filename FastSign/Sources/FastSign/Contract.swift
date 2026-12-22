@@ -144,6 +144,17 @@ public enum InstallStage: Equatable, Sendable {
     case failed(InstallFailure)
 }
 
+/// What an install has to say about its signing besides the stages. Measured, never estimated.
+public enum SigningNews: Equatable, Sendable {
+    /// The app is here (downloaded, or tapped when it was imported) and signing begins.
+    case began
+    /// Burrow left the app to the classic signer, which takes longer.
+    case classic
+    /// Every file is signed. `seconds` counts from `began`, or is what it took when that was ahead of the tap.
+    /// `files`: how many the app's seal lists.
+    case signed(files: Int, seconds: Double)
+}
+
 public struct InstallFailure: Error, Equatable, Sendable {
     public var title: String             // "Install didn't start"
     public var reason: String            // one plain sentence
@@ -183,6 +194,10 @@ public protocol SigningEngine: AnyObject {
     /// Returns a stream of stages; the last element is .done or .failed.
     func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage>
     func cancel()
+    /// Told about the signing of the install that is running.
+    var onSigning: ((SigningNews) -> Void)? { get set }
+    /// The share of the app Burrow has hashed so far, which is most of its work. nil when it has none open.
+    var hashed: @Sendable () -> Double? { get }
     /// Open Apple's install prompt again (it was dismissed or never noticed). No-op once iOS is fetching the app.
     func reopenPrompt()
 

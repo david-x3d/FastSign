@@ -122,6 +122,8 @@ func runFlashCompare(_ args: [String]) throws -> Int32 {
             if ourLines != classicLines { complain("log lines: \(ourLines) / \(classicLines)"); continue }
             if a.bundleID != b.bundleID || a.version != b.version || a.build != b.build || a.name != b.name || a.notes != b.notes
                 || a.groupLedger != b.groupLedger || a.riskyEntitlements != b.riskyEntitlements { complain("output fields"); continue }
+            // What the signing screen says was signed.
+            if app.files != b.files || app.files == 0 { complain("file counts \(app.files) / \(b.files)"); continue }
             // Through read(), as the server sends it, not write().
             let ours = flashWork.appendingPathComponent("flash.ipa")
             _ = fm.createFile(atPath: ours.path, contents: nil)

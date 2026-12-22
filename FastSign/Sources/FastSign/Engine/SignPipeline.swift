@@ -26,6 +26,8 @@ enum SignPipeline {
         var elleKit: URL? = TweakFixer.bundledElleKit()
         /// Try the flash signer first. Whatever it leaves alone is signed the classic way.
         var flash = FlashSigner.enabled
+        /// Told when the classic way begins.
+        var onClassic: (@Sendable () -> Void)? = nil
     }
 
     /// The signed app: a STORE zip on disk, the signed folder (holding Payload/) to serve as a virtual zip, or the
@@ -41,6 +43,8 @@ enum SignPipeline {
         var name: String
         var sizeBytes: Int64         // about what iOS writes: the zip on disk; flash signer: the app unpacked; virtual zip: SpacePlan's Z (within 2% on the corpus)
         var signSeconds: Double
+        /// How many files the app's own seal lists.
+        var files = 0
         /// One-line notes for the user, such as encrypted extensions removed. Calm news, not errors.
         var notes: [String] = []
         /// The ledger with this app's App Groups recorded, for the caller to save.
@@ -88,6 +92,7 @@ enum SignPipeline {
     }
 
     static func classic(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
+        input.onClassic?()
         let fm = FileManager.default
         let root = input.work.appendingPathComponent("root", isDirectory: true)
         let entitlementsDir = input.work.appendingPathComponent("entitlements", isDirectory: true)
@@ -181,7 +186,7 @@ enum SignPipeline {
         // 4. Verify.
         report(.verifying)
         let verifyStart = Date()
-        try verify(app: app, expected: prepared.expected, profile: input.profile, log: log)
+        let files = try verify(app: app, expected: prepared.expected, profile: input.profile, log: log)
         log("Verified in \(String(format: "%.1f", Date().timeIntervalSince(verifyStart))) s")
 
         // 5. Zip (STORE) and drop the unpacked copy.
@@ -193,7 +198,9 @@ enum SignPipeline {
             throw fail("Signature check failed", "The signed app's Info.plist can't be read.", "Try Again", "\(error)")
         }
         func output(_ signed: Signed, sizeBytes: Int64) -> Output {
-            describe(prepared, info: info, signed: signed, sizeBytes: sizeBytes, signSeconds: signSeconds)
+            var output = describe(prepared, info: info, signed: signed, sizeBytes: sizeBytes, signSeconds: signSeconds)
+            output.files = files
+            return output
         }
         if space.virtualZip {
             log("Virtual zip: serving the signed folder, no zip written")
@@ -385,7 +392,9 @@ enum SignPipeline {
 
     /// Signature of every Mach-O, entitlements as planned, embedded profile present, and every bundle's
     /// files on disk match its CodeResources files2 (hash, symlink target, nothing unsealed, nothing missing).
-    static func verify(app: URL, expected: [String: [String: Any]], profile: ProvisioningProfile, log: Log) throws {
+    /// Gives how many files the app's own seal lists.
+    @discardableResult
+    static func verify(app: URL, expected: [String: [String: Any]], profile: ProvisioningProfile, log: Log) throws -> Int {
         let bundles = codeBundles(app)
         let fm = FileManager.default
         var exes: [String: (dir: URL, rel: String)] = [:]
@@ -425,9 +434,14 @@ enum SignPipeline {
             throw fail("Signature check failed", "The provisioning profile wasn't embedded in the app.", "Try Again")
         }
         var hashes: [String: Data] = [:]
-        var sealed = 0
-        for bundle in bundles { sealed += try checkSeal(bundle, bundles: bundles, hashes: &hashes) }
+        var sealed = 0, own = 0
+        for bundle in bundles {
+            let files = try checkSeal(bundle, bundles: bundles, hashes: &hashes)
+            sealed += files
+            if bundle.rel == "/" { own = files }
+        }
         log("Verified \(checked) Mach-O files and \(sealed) sealed files in \(bundles.count) bundles")
+        return own
     }
 
     /// A bundle executable followed through symlinks to a regular file inside the bundle, or nil when the chain is

@@ -76,6 +76,16 @@ func runManifestAndDiagnosisTests() -> Int32 {
                      replacing: true, kind: .adHoc, developerModeOn: true)
     t.check(top(ordinary) == .unexplained, "diagnosis: ordinary same-team replace stays unexplained")
 
+    // How long signing took: hashing before it counts, the pause between the two doesn't, an overlap counts once.
+    let zero = Date(timeIntervalSince1970: 1000)
+    func took(_ hashing: (Double, Double), _ signing: (Double, Double)) -> Double {
+        SignTime.seconds(hashing: .init(from: zero + hashing.0, to: zero + hashing.1), signing: .init(from: zero + signing.0, to: zero + signing.1))
+    }
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.0001 }
+    t.check(near(took((0.1, 0.4), (0, 0.5)), 0.5), "sign time: a download counts from its last byte")
+    t.check(near(took((0, 0.3), (5, 5.1)), 0.4), "sign time: signed ahead of the tap counts the hashing, not the wait")
+    t.check(near(took((0, 2), (1.5, 2.2)), 2.2), "sign time: tapped while it was still hashing")
+
     print("\(t.count - t.failures)/\(t.count) manifest and diagnosis checks passed")
     return t.failures == 0 ? 0 : 1
 }

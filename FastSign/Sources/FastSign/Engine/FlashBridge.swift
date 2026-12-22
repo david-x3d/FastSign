@@ -51,6 +51,7 @@ final class FlashIdentity: @unchecked Sendable {
 /// An opened IPA. Hashing starts at once, in the background, and goes on until it's done or this is released.
 final class FlashSource: @unchecked Sendable {
     fileprivate let raw: OpaquePointer
+    private let opened = Date()
 
     init(ipa: URL, identity: FlashIdentity?) throws {
         var error = zs_error()
@@ -65,6 +66,16 @@ final class FlashSource: @unchecked Sendable {
         nonisolated(unsafe) let raw = raw
         DispatchQueue.global(qos: .utility).async { fl_close(raw) }
     }
+
+    /// The share of the app hashed so far, 0 to 1.
+    var hashed: Double {
+        var done: UInt64 = 0, total: UInt64 = 0
+        fl_progress(raw, &done, &total)
+        return total > 0 ? min(1, Double(done) / Double(total)) : 1
+    }
+
+    /// When hashing began and when it got to the last file, once it has.
+    fileprivate var hashing: SignTime.Span { .init(from: opened, to: opened + fl_hash_seconds(raw)) }
 
     /// Bytes the app takes unpacked, in 4 KB blocks.
     var unpackedBytes: Int64 { Int64(clamping: fl_unpacked(raw)) }
@@ -94,9 +105,22 @@ final class FlashSource: @unchecked Sendable {
     }
 }
 
+/// How long signing took, for the person who waited for it.
+enum SignTime {
+    struct Span: Sendable { var from: Date, to: Date }
+
+    /// `signing` and the hashing that went into it. Hashing starts when an app is opened, so some or all of it can be
+    /// over before signing begins; the time between the two isn't counted, and what overlaps counts once.
+    static func seconds(hashing: Span, signing: Span) -> Double {
+        let before = max(0, min(hashing.to, signing.from).timeIntervalSince(hashing.from))
+        return before + max(0, signing.to.timeIntervalSince(signing.from))
+    }
+}
+
 /// A small stand-in for the unpacked app, to plan on and edit like the real thing. Good for one signing.
 final class FlashTree {
     fileprivate let raw: OpaquePointer
+    fileprivate let source: FlashSource
     let folder: URL
 
     init(source: FlashSource, folder: URL) throws {
@@ -105,6 +129,7 @@ final class FlashTree {
         try check(fl_tree_make(source.raw, folder.path, &out, &error), error)
         guard let out else { throw FlashUnsupported(reason: "no tree") }
         raw = out
+        self.source = source
         self.folder = folder
     }
 
@@ -129,15 +154,29 @@ final class FlashApp: ServedBody, @unchecked Sendable {
     private let held: Int64                    // nothing from here on leaves before the check has passed
     private let state = State()
     let bundles: [Bundle]
+    /// How many files the app's own seal lists.
+    let files: Int
+    private let source: FlashSource
+    private let began: Date
 
     /// Outlives the app, whose check may still be running when the last one to want it lets go.
     private final class State: @unchecked Sendable {
         private let condition = NSCondition()
         private var result = Check.running, line: String?, going = false, unwanted = false
+        private var signedAt: Date?, waiting: [@Sendable (Date) -> Void] = []
 
         func begin() { condition.withLock { going = true } }
         func end(_ outcome: Check, _ note: String) -> Bool {
             condition.withLock { result = outcome; line = note; going = false; condition.broadcast(); return !unwanted }
+        }
+        func signed() {
+            let now = Date()
+            let calls = condition.withLock { signedAt = now; defer { waiting = [] }; return waiting }
+            calls.forEach { $0(now) }
+        }
+        func whenSigned(_ call: @escaping @Sendable (Date) -> Void) {
+            let at = condition.withLock { if signedAt == nil { waiting.append(call) }; return signedAt }
+            if let at { call(at) }
         }
         func drop() { condition.withLock { unwanted = true } }
         var checked: Check { condition.withLock { result } }
@@ -149,7 +188,7 @@ final class FlashApp: ServedBody, @unchecked Sendable {
     }
 
     init(tree: FlashTree, identity: FlashIdentity, entitlements: [String: Data], remove: [String], gone: [String],
-         reuseSeconds: Double, keepSlack: Bool = false) throws {
+         reuseSeconds: Double, keepSlack: Bool = false, began: Date = Date()) throws {
         let paths = entitlements.keys.sorted()
         let xml = try paths.map { path -> String in
             // The C side takes text, so what it signs has to come back as the same bytes.
@@ -184,6 +223,9 @@ final class FlashApp: ServedBody, @unchecked Sendable {
         raw = out
         size = Int64(fl_size(out))
         held = Int64(fl_last_part(out))
+        files = Int(fl_sealed(out))
+        source = tree.source
+        self.began = began
         bundles = (0..<fl_bundle_count(out)).map { index in
             let bundle = fl_bundle_at(out, index)
             return Bundle(path: String(cString: bundle.path), identifier: String(cString: bundle.identifier),
@@ -209,7 +251,7 @@ final class FlashApp: ServedBody, @unchecked Sendable {
         DispatchQueue.global(qos: .userInitiated).async { [state] in
             let started = Date()
             do {
-                let (machs, sealed, bundles) = try Self.checkAll(raw)
+                let (machs, sealed, bundles) = try Self.checkAll(raw, signed: { state.signed() })
                 _ = state.end(.passed, "Verified \(machs) Mach-O files and \(sealed) sealed files in \(bundles) bundles in \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
             } catch let error as FlashUnsupported where error.damaged {
                 _ = state.end(.damaged("\(error)"), "The IPA is damaged: \(error)")
@@ -220,9 +262,10 @@ final class FlashApp: ServedBody, @unchecked Sendable {
         }
     }
 
-    private static func checkAll(_ raw: OpaquePointer) throws -> (machs: Int32, sealed: Int32, bundles: Int32) {
+    private static func checkAll(_ raw: OpaquePointer, signed: () -> Void) throws -> (machs: Int32, sealed: Int32, bundles: Int32) {
         var error = zs_error()
         try check(fl_finish(raw, &error), error)
+        signed()
         // The checker reads the seals with the signer's own plist reader. iOS reads them with Apple's, so that has a
         // go too, at the same time.
         let count = Int(fl_bundle_count(raw))
@@ -271,6 +314,13 @@ final class FlashApp: ServedBody, @unchecked Sendable {
             throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "CodeResources can't be read.", file: String(cString: fl_bundle_at(raw, index).path))
         }
         return files.count
+    }
+
+    /// Says how long signing took once every file is signed: from `start`, or from when it was signed if that was
+    /// ahead of time. On any thread; never, if signing fails.
+    func whenSigned(since start: Date, _ call: @escaping @Sendable (Double) -> Void) {
+        let from = min(start, began), source = source
+        state.whenSigned { at in call(SignTime.seconds(hashing: source.hashing, signing: .init(from: from, to: at))) }
     }
 
     var checked: Check { state.checked }

@@ -64,6 +64,7 @@ enum FlashSigner {
 
     fileprivate static func make(_ input: SignPipeline.Input, source: FlashSource, identity: FlashIdentity,
                                  report: SignPipeline.Report, log: @escaping SignPipeline.Log) throws -> SignPipeline.Output {
+        let began = Date()
         try source.refuseLookalikes()
         // Nothing is written but the stand-in, so the only copy to make room for is the one iOS installs.
         let need = source.unpackedBytes + source.unpackedBytes / 100 + SpacePlan.fixedHeadroom
@@ -94,7 +95,7 @@ enum FlashSigner {
         let signClock = Date()
         let signed = try FlashApp(tree: tree, identity: identity, entitlements: prepared.entitlements,
                                   remove: prepared.plan.remove + watch, gone: prepared.removed, reuseSeconds: reuse,
-                                  keepSlack: keepSlack)
+                                  keepSlack: keepSlack, began: began)
         try compareBundles(signed.bundles, app: app)
         let info = try InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))
         signed.startCheck()
@@ -205,6 +206,9 @@ final class FlashDesk: @unchecked Sendable {
     /// A signed app failed its check since FastSign started. That is a bug, so nothing more is signed this way.
     var distrusted: Bool { lock.lock(); defer { lock.unlock() }; return failedCheck }
     func distrust() { lock.lock(); failedCheck = true; ready = nil; lock.unlock() }
+
+    /// The share hashed so far of the app that is open, which is most of signing it. nil when none is.
+    var hashed: Double? { lock.withLock { source?.source }?.hashed }
 
     /// Frees the opened app and the key, for low memory.
     func clear() {

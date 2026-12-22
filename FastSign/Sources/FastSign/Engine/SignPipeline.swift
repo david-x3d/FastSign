@@ -436,6 +436,10 @@ enum SignPipeline {
         where !bundles.contains(where: { $0.dir.standardizedFileURL.path == bundle.dir.appendingPathComponent(rel).standardizedFileURL.path }) {
             throw bad("A nested bundle sealed by cdhash has no seal of its own", rel)
         }
+        // iOS never counts these at the top of a bundle, so sealed ones read as deleted.
+        if let stray = files2.keys.first(where: { $0 == "CodeResources" || $0.hasPrefix("_CodeSignature/") || $0.hasPrefix("_MASReceipt/") }) {
+            throw bad("A signature file is sealed as part of the app", stray)
+        }
         func underNested(_ rel: String) -> Bool { nested.contains { rel == $0 || rel.hasPrefix($0 + "/") } }
         func omitted(_ rel: String) -> Bool {
             rel == "Info.plist" || rel == "PkgInfo" || (rel as NSString).lastPathComponent == ".DS_Store" || rel.hasSuffix(".lproj/locversion.plist")

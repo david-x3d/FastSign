@@ -19,6 +19,8 @@ final class SelfUpdateModel {
     private(set) var state: State = .unconfigured
     /// Why this certificate can't update FastSign, shown as an alert from the row.
     var blocked: SelfUpdate.Problem?
+    /// This iOS can't update FastSign from inside: the row's alert with the website instead.
+    var byBrowser = false
     /// Said once at launch after a self-update: title, message and the old run's log for Copy Log.
     var notice: (title: String, message: String, showLog: Bool, succeeded: Bool)?
     /// The last self-update's log (kept after the alert closes, for Copy Log).
@@ -29,8 +31,10 @@ final class SelfUpdateModel {
     /// The launch alert's offer ("FastSign 1.3 is available"): Update, Later or Skip This Version.
     var prompt: SelfUpdate.Offer?
 
-    /// Beta updates. Until it's been set, a copy that is itself a beta counts as on.
-    private(set) var wantsBeta = UserDefaults.standard.object(forKey: SelfUpdateModel.betaKey) as? Bool
+    /// Beta updates. Until it's been set, a copy that is itself a beta counts as on. Never where the update comes from
+    /// the website, which only has Stable.
+    var wantsBeta: Bool { SelfUpdateLive.updatesItself && betaSetting }
+    private var betaSetting = UserDefaults.standard.object(forKey: SelfUpdateModel.betaKey) as? Bool
         ?? SelfUpdateLive.runningVersion.isBeta
 
     private static let betaKey = "selfUpdate.beta"
@@ -39,7 +43,7 @@ final class SelfUpdateModel {
 
     /// Saves the setting and looks again. An earlier Later was about the other channel, so it no longer counts.
     func setBeta(_ on: Bool) {
-        wantsBeta = on
+        betaSetting = on
         prompt = nil
         UserDefaults.standard.set(on, forKey: Self.betaKey)
         UserDefaults.standard.removeObject(forKey: Self.snoozeKey)
@@ -197,6 +201,7 @@ enum SelfUpdatePrep {
     case ready(InstallRequest)
     case blocked(SelfUpdate.Problem)
     case noCertificate
+    case byBrowser
     case nothing
 }
 
@@ -212,6 +217,7 @@ extension AppModel {
     }
 
     private func prepareSelfUpdate(_ offer: SelfUpdate.Offer, returningTo: SelfUpdate.Version? = nil) -> SelfUpdatePrep {
+        guard SelfUpdateLive.updatesItself else { return .byBrowser }
         guard let updater = engine as? SelfUpdating else { return .nothing }
         let ready = updater.selfUpdateReadiness()
         guard ready.certificate != nil else { return .noCertificate }
@@ -254,6 +260,7 @@ extension AppModel {
         case .ready(let request): start(request)
         case .blocked(let problem): importError = problem.title + ". " + problem.reason
         case .noCertificate: showCertificateSheet = true
+        case .byBrowser: UIApplication.shared.open(SelfUpdateLive.websiteURL)
         case .nothing: ifNothing()
         }
     }

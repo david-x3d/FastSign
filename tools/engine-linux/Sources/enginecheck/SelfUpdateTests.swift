@@ -183,6 +183,8 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
     }
 
     // MARK: Hand-off
+    t.check([17, 18].allSatisfy { !SelfUpdate.updatesItself(iOSMajor: $0) } && [26, 27, 28].allSatisfy { SelfUpdate.updatesItself(iOSMajor: $0) },
+            "self-update: before iOS 26 the update comes from the website")
     let h = SelfUpdate.HandOff.standard(iOSMajor: 26)
     t.check(h.action == .suspendThenExit && h.settle == 1.5 && h.exitDelay == 1, "self-update: hand-off default: suspend, then exit")
     let o2 = h.overridden(action: "EXIT", settle: 4, exitDelay: nil)

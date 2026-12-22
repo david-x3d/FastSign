@@ -328,6 +328,16 @@ enum SelfUpdate {
         func clear() { try? FileManager.default.removeItem(at: url) }
     }
 
+    // MARK: - Which iOS can do it
+
+    /// Before iOS 26, iOS closes FastSign as it starts updating it. FastSign is what serves the update, so the install
+    /// ends in "Unable to Install". There the update comes from the website instead, installed over this copy.
+    static func updatesItself(iOSMajor: Int) -> Bool { iOSMajor >= 26 }
+
+    static func browserSteps(iOSMajor: Int) -> String {
+        "FastSign can't update itself on iOS \(iOSMajor). On the website, tap Install from browser and use the same certificate as before.\n\nDon't delete FastSign first. It updates in place, so your apps and certificates stay."
+    }
+
     // MARK: - Hand-off
 
     /// How FastSign gets out of the way once iOS has the whole update. iOS 26+ stages an update to a running app
@@ -350,7 +360,7 @@ enum SelfUpdate {
         var stallBeforeSuspend: TimeInterval = 8
 
         static func standard(iOSMajor: Int) -> HandOff {
-            // Same everywhere for now: before 26 iOS usually kills FastSign first and this never runs.
+            // Only iOS 26+ gets this far (SelfUpdate.updatesItself), and it's the same on each of them.
             _ = iOSMajor
             return HandOff()
         }

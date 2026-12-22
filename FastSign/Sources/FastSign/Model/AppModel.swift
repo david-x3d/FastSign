@@ -414,7 +414,7 @@ final class AppModel {
         guard let id = Bundle.main.bundleIdentifier, var saved = defaults.persistentDomain(forName: id) else { return }
         let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle", "FSSelfUpdate",
                      "FSSelfUpdateBeta", "FSSelfUpdateAuto", "FSSelfUpdateAllowSame", "FSSelfUpdateSHA256", "FSSelfUpdateHandOff",
-                     "FSSelfUpdateSettle", "FSSelfUpdateExitDelay", "FSDescFixture"].filter { saved[$0] != nil }
+                     "FSSelfUpdateSettle", "FSSelfUpdateExitDelay", "FSSelfUpdateByBrowser", "FSDescFixture"].filter { saved[$0] != nil }
         guard !stale.isEmpty else { return }
         for key in stale { saved[key] = nil }
         defaults.setPersistentDomain(saved, forName: id)

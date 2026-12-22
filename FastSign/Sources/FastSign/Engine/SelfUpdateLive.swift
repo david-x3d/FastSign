@@ -42,11 +42,24 @@ enum SelfUpdateLive {
     /// SHA-256 of each certificate in FastSign's embedded profile: the same hex as Certificate.id.
     static var signerIDs: [String] { SelfSigner.mine?.certificateIDs ?? [] }
 
+    @MainActor static var iOSMajor: Int { Int(UIDevice.current.systemVersion.split(separator: ".").first ?? "") ?? 0 }
+
+    /// False before iOS 26, where the update has to come from the website. DEBUG `-FSSelfUpdateByBrowser YES` shows
+    /// that on any iOS.
+    @MainActor static var updatesItself: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "FSSelfUpdateByBrowser") { return false }
+        #endif
+        return SelfUpdate.updatesItself(iOSMajor: iOSMajor)
+    }
+
+    /// The page with Install from browser.
+    static let websiteURL = URL(string: "https://app.fastsign.dev")!
+
     /// The hand-off for this iOS, with DEBUG overrides (-FSSelfUpdateHandOff, -FSSelfUpdateSettle,
     /// -FSSelfUpdateExitDelay).
     @MainActor static func handOff() -> SelfUpdate.HandOff {
-        let major = Int(UIDevice.current.systemVersion.split(separator: ".").first ?? "") ?? 0
-        let base = SelfUpdate.HandOff.standard(iOSMajor: major)
+        let base = SelfUpdate.HandOff.standard(iOSMajor: iOSMajor)
         #if DEBUG
         let defaults = UserDefaults.standard
         func number(_ key: String) -> Double? { defaults.object(forKey: key) == nil ? nil : defaults.double(forKey: key) }

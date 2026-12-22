@@ -31,6 +31,9 @@ struct SearchView: View {
                     if fieldInTabBar { PageHeader(title: "Search", closesSearch: true) }
                     content
                 }
+                // A scroll view is only as wide as its content, so one short line would leave the canvas as a stripe
+                // down the middle of an iPad.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.immediately)

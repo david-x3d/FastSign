@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#else
+import Darwin
+#endif
 
 /// Load-command reading and editing for the tweak fixes. Pure Foundation, so it runs in tools/engine-linux.
 ///
@@ -90,22 +95,29 @@ enum MachOEdit {
     private static func read(_ handle: FileHandle, _ offset: Int, _ count: Int) -> [UInt8]? {
         guard count >= 0 else { return nil }
         if count == 0 { return [] }
-        do {
-            try handle.seek(toOffset: UInt64(offset))
-            guard let data = try handle.read(upToCount: count), data.count == count else { return nil }
-            return [UInt8](data)
-        } catch { return nil }
+        let fd = handle.fileDescriptor
+        var short = false
+        let bytes = [UInt8](unsafeUninitializedCapacity: count) { buffer, filled in
+            while filled < count {
+                let got = pread(fd, buffer.baseAddress! + filled, count - filled, off_t(offset + filled))
+                if got < 0, errno == EINTR { continue }
+                guard got > 0 else { short = true; return }
+                filled += got
+            }
+        }
+        return short ? nil : bytes
     }
 
-    private static func fileSize(_ url: URL) -> Int {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+    /// A link's own size, not its target's; 0 when it can't be read.
+    static func fileSize(_ url: URL) -> Int {
+        var st = stat()
+        return lstat(url.path, &st) == 0 ? Int(st.st_size) : 0
     }
 
     /// Whether the file starts with a Mach-O or fat magic (cheap, 4 bytes).
     static func looksLikeMachO(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let head = read(handle, 0, 4) else { return false }
+        let head = FileTree.head(url.path, 4)
+        guard head.count == 4 else { return false }
         let magic = u32(head, 0)
         return magic == 0xFEED_FACF || magic == 0xFEED_FACE || u32be(head, 0) == 0xCAFE_BABE
     }

@@ -233,6 +233,11 @@ final class FlashApp: ServedBody, @unchecked Sendable {
         return data
     }
 
+    func waitUntilSigned() throws {
+        var error = zs_error()
+        try check(fl_finish(raw, &error), error)
+    }
+
     /// Writes the signed IPA to a file, without waiting for the check.
     func write(to url: URL) throws {
         var error = zs_error()

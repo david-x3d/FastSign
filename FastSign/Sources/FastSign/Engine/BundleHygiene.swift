@@ -25,8 +25,7 @@ enum BundleHygiene {
     }
 
     private static func isCode(_ url: URL) -> Bool {
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-        return size > 0 && MachOEdit.looksLikeMachO(url)
+        MachOEdit.fileSize(url) > 0 && MachOEdit.looksLikeMachO(url)
     }
 
     private static func plist(_ url: URL) -> [String: Any]? {
@@ -42,9 +41,9 @@ enum BundleHygiene {
         return exe
     }
 
-    /// The bundle's declared executable when that file exists but is empty or isn't a Mach-O.
-    private static func brokenExecutable(_ bundle: URL) -> String? {
-        guard let exe = declaredExecutable(bundle) else { return nil }
+    /// The bundle's declared executable `exe` when that file exists but is empty or isn't a Mach-O.
+    private static func broken(_ exe: String?, in bundle: URL) -> String? {
+        guard let exe else { return nil }
         let url = bundle.appendingPathComponent(exe)
         return FileManager.default.fileExists(atPath: url.path) && !isCode(url) ? exe : nil
     }
@@ -66,7 +65,7 @@ enum BundleHygiene {
         }
 
         // The main executable first: nothing else matters if the app itself has no code.
-        if let exe = brokenExecutable(app) {
+        if let exe = broken(declaredExecutable(app), in: app) {
             throw Refusal(title: "This app is damaged", reason: "The app's main code file is empty or isn't an iOS app, so it can't open.",
                           action: "Choose another file", detail: "main executable \(exe) is empty or not Mach-O")
         }
@@ -82,15 +81,16 @@ enum BundleHygiene {
             }
             let hasInfo = fm.fileExists(atPath: url.appendingPathComponent("Info.plist").path)
             if ["appex", "app", "xpc"].contains(ext) {
+                let declared = hasInfo ? declaredExecutable(url) : nil
                 if !hasInfo {
                     try remove(rel)
                     report.log.append("Removed \(rel): no Info.plist.")
                     report.notes.append("Removed \(bundleName) from the app: it has no Info.plist, so iOS would refuse to install the whole app.")
-                } else if let exe = brokenExecutable(url) {
+                } else if let exe = broken(declared, in: url) {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is empty or not Mach-O.")
                     report.notes.append("Removed \(bundleName) from the app: its code file is empty or damaged, so it could never run.")
-                } else if let exe = declaredExecutable(url), !fm.fileExists(atPath: url.appendingPathComponent(exe).path) {
+                } else if let exe = declared, !fm.fileExists(atPath: url.appendingPathComponent(exe).path) {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is missing.")
                     report.notes.append("Removed \(bundleName) from the app: its code file is missing, so it could never run.")
@@ -106,7 +106,7 @@ enum BundleHygiene {
                                       reason: "\(bundleName) inside the app has no Info.plist, so iOS can't load it. The IPA was put together incorrectly.",
                                       action: "Choose another file", detail: "\(rel): code without Info.plist")
                     }
-                } else if ext == "framework", let exe = brokenExecutable(url) {
+                } else if ext == "framework", let exe = broken(declaredExecutable(url), in: url) {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is empty or not Mach-O.")
                     report.notes.append("Removed \(bundleName) from the app: its code file is empty or isn't code, so it could never load.")

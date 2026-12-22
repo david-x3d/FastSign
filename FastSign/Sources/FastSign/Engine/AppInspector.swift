@@ -111,6 +111,43 @@ enum AppInspector {
         (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] ?? [:]
     }
 
+    /// What signing needs to know of an unpacked app: the same answers as `inspect(app:)`, without the icon, the size
+    /// and the rest that is only for showing.
+    struct SigningFacts { var bundleID: String, version: String, build: String, encryptedParts: [String] }
+
+    static func signingFacts(app: URL) throws -> SigningFacts {
+        guard let infoData = try? Data(contentsOf: app.appendingPathComponent("Info.plist")) else {
+            throw InspectError.notAnApp("The app's Info.plist is missing.")
+        }
+        let info = plist(infoData)
+        guard let bundleID = info["CFBundleIdentifier"] as? String, let exe = info["CFBundleExecutable"] as? String else {
+            throw InspectError.notAnApp("The app's Info.plist has no bundle ID or executable.")
+        }
+        var encrypted: Set<String> = []
+        // The executable by its own name too, which may be a link.
+        for path in [exe] + FileTree.list(app.path).filter({ $0.kind == .file }).map(\.rel)
+        where isMachOMagic(FileTree.head(app.path + "/" + path, 4)) {
+            let macho = ZS.inspectMachO(app.appendingPathComponent(path))
+            if macho.isMachO && macho.encrypted { encrypted.insert(path) }
+        }
+        return SigningFacts(bundleID: bundleID, version: info["CFBundleShortVersionString"] as? String ?? "",
+                            build: info["CFBundleVersion"] as? String ?? "", encryptedParts: encrypted.sorted())
+    }
+
+    /// Thin and fat Mach-O magics in either byte order; other files are skipped before anything else is read.
+    private static func isMachOMagic(_ b: [UInt8]) -> Bool {
+        guard b.count == 4 else { return false }
+        switch (b[0], b[1], b[2], b[3]) {
+        case (0xce, 0xfa, 0xed, 0xfe), (0xfe, 0xed, 0xfa, 0xce),
+             (0xcf, 0xfa, 0xed, 0xfe), (0xfe, 0xed, 0xfa, 0xcf),
+             (0xca, 0xfe, 0xba, 0xbe), (0xbe, 0xba, 0xfe, 0xca),
+             (0xca, 0xfe, 0xba, 0xbf), (0xbf, 0xba, 0xfe, 0xca):
+            return true
+        default:
+            return false
+        }
+    }
+
     private static func inspect(source: Source) throws -> AppInspection {
         guard let infoData = try? source.read("Info.plist", limit: 4 << 20) else {
             throw InspectError.notAnApp("The app's Info.plist is missing.")
@@ -150,19 +187,9 @@ enum AppInspector {
                 for dylib in macho.dylibs where isTweakLoad(dylib) { injected.append((dylib as NSString).lastPathComponent) }
             }
         }
-        // Thin and fat Mach-O magics in either byte order; other files are skipped before extraction.
         func looksLikeMachO(_ path: String) -> Bool {
             guard let head = try? source.read(path, limit: 4), head.count == 4 else { return false }
-            let b = [UInt8](head)
-            switch (b[0], b[1], b[2], b[3]) {
-            case (0xce, 0xfa, 0xed, 0xfe), (0xfe, 0xed, 0xfa, 0xce),
-                 (0xcf, 0xfa, 0xed, 0xfe), (0xfe, 0xed, 0xfa, 0xcf),
-                 (0xca, 0xfe, 0xba, 0xbe), (0xbe, 0xba, 0xfe, 0xca),
-                 (0xca, 0xfe, 0xba, 0xbf), (0xbf, 0xba, 0xfe, 0xca):
-                return true
-            default:
-                return false
-            }
+            return isMachOMagic([UInt8](head))
         }
         var checked = Set<String>()
         func checkFile(_ path: String, main: Bool) {

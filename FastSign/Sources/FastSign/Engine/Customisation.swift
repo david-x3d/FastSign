@@ -174,11 +174,12 @@ enum LocalizedNames {
         var log: [String] = []
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(at: app, includingPropertiesForKeys: nil)) ?? []
-        for dir in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where dir.pathExtension == "lproj" {
-            let url = dir.appendingPathComponent("InfoPlist.strings")
-            guard fm.fileExists(atPath: url.path) else { continue }
-            let rel = dir.lastPathComponent + "/InfoPlist.strings"
-            if try renameStrings(url, file: rel, name: name) { log.append("\(rel): CFBundleDisplayName -> \(name)") }
+        let files = items.filter { $0.pathExtension == "lproj" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { (url: $0.appendingPathComponent("InfoPlist.strings"), rel: $0.lastPathComponent + "/InfoPlist.strings") }
+            .filter { fm.fileExists(atPath: $0.url.path) }
+        // Big apps have a hundred languages, each its own file.
+        for (file, renamed) in zip(files, concurrently(files.count) { try renameStrings(files[$0].url, file: files[$0].rel, name: name) }) {
+            if try renamed.get() { log.append("\(file.rel): CFBundleDisplayName -> \(name)") }
         }
         let table = app.appendingPathComponent("InfoPlist.loctable")
         if fm.fileExists(atPath: table.path) {
@@ -196,6 +197,16 @@ enum LocalizedNames {
             }
         }
         return log
+    }
+
+    /// `body` for 0..<count on every core, results in order.
+    private static func concurrently<T: Sendable>(_ count: Int, _ body: @Sendable (Int) throws -> T) -> [Result<T, Error>] {
+        [Result<T, Error>?](unsafeUninitializedCapacity: count) { buffer, filled in
+            buffer.initialize(repeating: nil)
+            nonisolated(unsafe) let slots = buffer
+            DispatchQueue.concurrentPerform(iterations: count) { index in slots[index] = Result { try body(index) } }
+            filled = count
+        }.map { $0! }
     }
 
     /// One strings file: binary and XML plists stay what they are; the text format is written back as text in its

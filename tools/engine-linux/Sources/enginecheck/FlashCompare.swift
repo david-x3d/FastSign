@@ -144,3 +144,98 @@ func runFlashCompare(_ args: [String]) throws -> Int32 {
     print("\(same) the same, \(refused) refused by both, \(left) left to classic, \(bad) DIFFERENT")
     return bad == 0 ? 0 : 1
 }
+
+// enginecheck flash-bench P12 PASSWORD PROFILE WORKDIR IPA...
+// The time from the tap to an app that can be served, in ms: cold (IPA never opened), open (hashed, but the options
+// have just changed), ahead (signed while on screen), then the whole classic path. TSV.
+func runFlashBench(_ args: [String]) throws -> Int32 {
+    let p12 = URL(fileURLWithPath: args[0]), password = args[1], profileURL = URL(fileURLWithPath: args[2])
+    let work = URL(fileURLWithPath: args[3])
+    let fm = FileManager.default
+    let profile = try ProvisioningProfile(data: Data(contentsOf: profileURL))
+    let id = try ZS.openP12(p12, password: password)
+    let cert = Certificate(id: id.sha256, name: id.commonName, teamID: profile.teamID, teamName: profile.teamName,
+                           kind: profile.kind(leafCommonName: id.commonName), applicationIdentifier: profile.applicationIdentifier,
+                           expires: min(profile.expiration, id.notAfter), deviceCount: profile.devices.count, includesThisDevice: nil,
+                           grantedEntitlements: profile.entitlements.keys.sorted(), appGroups: profile.appGroups, revoked: nil, checkedAt: nil)
+    let classicToo = !args.contains("--no-classic")
+    print("app\tcold\tcold+signed\tcold+checked\topen\topen+signed\tahead\tclassic\tdetails")
+    for path in args.dropFirst(4) where !path.hasPrefix("--") {
+        let ipa = URL(fileURLWithPath: path), name = ipa.deletingPathExtension().lastPathComponent
+        var input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: false, work: work, certificate: cert, p12: p12, password: password,
+                                       profileURL: profileURL, profile: profile, options: SignOptions(), checkScheme: "fsck07")
+        input.encryptedPolicy = .removeEncryptedExtensions
+        input.elleKit = args.first { $0.hasPrefix("--ellekit=") }.map { URL(fileURLWithPath: String($0.dropFirst(10))) }
+        input.flash = true
+        try? fm.removeItem(at: work)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        let lines = LineBox()
+        func timed(_ body: () throws -> Void) rethrows -> Double { let t = Date(); try body(); return Date().timeIntervalSince(t) * 1000 }
+        func run(_ input: SignPipeline.Input) throws -> FlashApp? {
+            let out = try SignPipeline.run(input, report: { _ in }, log: { lines.add($0) })
+            if case .flash(let app) = out.signed { return app }
+            return nil
+        }
+        FlashDesk.shared.clear()
+        var app: FlashApp?
+        var cells: [Double] = []
+        cells.append(try timed { app = try run(input) })
+        guard app != nil else { print("\(name)\tleft to classic: \(lines.all.first { $0.contains("left to") } ?? "")"); continue }
+        // The last byte leaves only after the check, so finishing is timed on its own.
+        cells.append(try cells[0] + timed { try app!.waitUntilSigned() })
+        cells.append(try cells[1] + timed { try app!.waitForCheck() })
+        var opens: [(Double, Double)] = []
+        for round in 0..<5 {
+            input.options.displayName = "Round \(round)"
+            var ready = 0.0
+            ready = try timed { app = try run(input) }
+            let signed = try ready + timed { try app!.waitUntilSigned() }
+            opens.append((ready, signed))
+            try app!.waitForCheck()
+        }
+        let best = opens.sorted { $0.1 < $1.1 }[2]
+        cells.append(best.0); cells.append(best.1)
+        let detail = lines.all.last { $0.hasPrefix("Flash: stand-in") } ?? ""
+        FlashDesk.shared.signAhead(input)
+        cells.append(try timed { app = try run(input) })
+        app = nil
+        if classicToo {
+            input.flash = false
+            cells.append(try timed { _ = try SignPipeline.run(input, report: { _ in }, log: { _ in }) })
+        }
+        print(name + "\t" + cells.map { String(format: "%.1f", $0) }.joined(separator: "\t") + "\t" + detail)
+    }
+    let status = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
+    print(status.split(separator: "\n").filter { $0.hasPrefix("VmHWM") || $0.hasPrefix("RssAnon") }.joined(separator: "  "))
+    return 0
+}
+
+// enginecheck flash-steps PROFILE WORKDIR IPA: how long each planning step takes on the stand-in, in ms, three rounds.
+func runFlashSteps(_ args: [String]) throws -> Int32 {
+    let profile = try ProvisioningProfile(data: Data(contentsOf: URL(fileURLWithPath: args[0])))
+    let work = URL(fileURLWithPath: args[1])
+    let source = try FlashSource(ipa: URL(fileURLWithPath: args[2]), identity: nil)
+    try source.waitUntilHashed()
+    for round in 0..<3 {
+        try? FileManager.default.removeItem(at: work)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        var cells: [String] = []
+        func timed<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+            let t = Date(); let value = try body()
+            cells.append("\(name) \(String(format: "%.1f", Date().timeIntervalSince(t) * 1000))")
+            return value
+        }
+        let tree = try timed("tree") { try FlashTree(source: source, folder: work.appendingPathComponent("t")) }
+        let app = try timed("find") { AppInspector.findApp(in: tree.folder)! }
+        _ = try timed("hygiene") { try BundleHygiene.clean(app: app) }
+        _ = try timed("facts") { try AppInspector.signingFacts(app: app) }
+        var options = SignOptions()
+        options.displayName = "Round \(round)"
+        let plan = timed("plan") { EntitlementPlanner.plan(app: app, profile: profile, options: options) }
+        _ = try timed("plists") { try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: "fsck07", icon: nil, selfUpdate: nil) }
+        _ = try timed("versions") { try BundleHygiene.fillVersions(app: app, remove: plan.remove) }
+        _ = try timed("tweaks") { try TweakFixer.run(app: app, remove: plan.remove, elleKit: args.count > 3 ? URL(fileURLWithPath: args[3]) : nil) }
+        print(cells.joined(separator: "  "))
+    }
+    return 0
+}

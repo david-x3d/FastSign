@@ -131,11 +131,11 @@ enum InfoPlistEditor {
         }
 
         // ExtensionKit point definitions (Extensions/*.appexpt) carry the app's ID in EXExtensionPointIdentifier too.
-        if idChanged, let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil) {
-            for case let point as URL in walk where point.pathExtension == "appexpt" {
-                let url = point.appendingPathComponent("Info.plist")
+        if idChanged {
+            for (point, _) in FileTree.list(app.path) where (point as NSString).pathExtension == "appexpt" {
+                let rel = point + "/Info.plist"
+                let url = app.appendingPathComponent(rel)
                 guard FileManager.default.fileExists(atPath: url.path) else { continue }
-                let rel = relative(url, to: app)
                 try edit(url, file: rel) { info in
                     let before = NSDictionary(dictionary: info)
                     info = rewrite(info, key: nil, rel: rel) as? [String: Any] ?? info
@@ -218,12 +218,6 @@ enum InfoPlistEditor {
         do { try out.write(to: url, options: .atomic) } catch {
             throw Failure(file: file, reason: "Couldn't write the Info.plist (storage full?)")
         }
-    }
-
-    static func relative(_ url: URL, to app: URL) -> String {
-        let base = app.standardizedFileURL.path + "/"
-        let path = url.standardizedFileURL.path
-        return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : url.lastPathComponent
     }
 }
 

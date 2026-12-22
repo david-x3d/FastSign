@@ -44,6 +44,16 @@ enum FileTree {
         walk(root, "")
         return items
     }
+
+    /// Up to `count` bytes from the start of a file; empty when it can't be read.
+    static func head(_ path: String, _ count: Int) -> [UInt8] {
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return [] }
+        defer { close(fd) }
+        var bytes = [UInt8](repeating: 0, count: count)
+        let got = read(fd, &bytes, count)
+        return got > 0 ? Array(bytes.prefix(got)) : []
+    }
 }
 
 /// What LocalServer sends: a file, a zip laid out over a folder, or an app still being signed. Reads may block, and

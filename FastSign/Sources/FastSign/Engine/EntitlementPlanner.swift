@@ -71,10 +71,8 @@ enum EntitlementPlanner {
             found.append(NestedBundle(relativePath: rel, info: info, executable: exe))
         }
         add(app, rel: "/")
-        if let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey]) {
-            for case let url as URL in walk where url.pathExtension == "appex" || url.pathExtension == "app" {
-                add(url, rel: InfoPlistEditor.relative(url, to: app))
-            }
+        for (rel, _) in FileTree.list(app.path) where ["appex", "app"].contains((rel as NSString).pathExtension) {
+            add(app.appendingPathComponent(rel), rel: rel)
         }
         return found
     }

@@ -119,7 +119,8 @@ enum TweakFixer {
 
         // Every Mach-O that will be signed, headers only.
         var files: [String: MachOEdit.File] = [:]
-        for (rel, kind) in FileTree.list(app.path) where kind == .file && !removed(rel) {
+        let tree = FileTree.list(app.path)
+        for (rel, kind) in tree where kind == .file && !removed(rel) {
             let url = app.appendingPathComponent(rel)
             guard MachOEdit.looksLikeMachO(url), let file = MachOEdit.read(url) else { continue }
             files[rel] = file
@@ -185,7 +186,14 @@ enum TweakFixer {
         var substrate: [(loader: String, path: String, weak: Bool, framesInPath: Bool)] = []
         var needRpath = false
         let realApp = app.resolvingSymlinksInPath().path
+        let links = Set(tree.lazy.filter { $0.kind == .link }.map(\.rel))
+        func passesLink(_ rel: String) -> Bool {
+            var path = rel
+            while !path.isEmpty { if links.contains(path) { return true }; path = dirname(path) }
+            return false
+        }
         func canonical(_ rel: String) -> String? {
+            if links.isEmpty || !passesLink(rel) { return files[rel] != nil ? rel : nil }
             let resolved = app.appendingPathComponent(rel).resolvingSymlinksInPath().path
             guard resolved.hasPrefix(realApp + "/") else { return nil }
             let resolvedRel = String(resolved.dropFirst(realApp.count + 1))

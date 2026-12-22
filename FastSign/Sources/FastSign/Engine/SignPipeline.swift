@@ -223,8 +223,8 @@ enum SignPipeline {
         } catch let refusal as BundleHygiene.Refusal {
             throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
         }
-        let inspection: AppInspection
-        do { inspection = try AppInspector.inspect(app: app) } catch {
+        let facts: AppInspector.SigningFacts
+        do { facts = try AppInspector.signingFacts(app: app) } catch {
             let reason = (error as? LocalizedError)?.errorDescription ?? "FastSign couldn't read the app inside this IPA."
             throw fail("Couldn't open the app", reason, "Choose another file", "\(error)")
         }
@@ -234,13 +234,13 @@ enum SignPipeline {
         if let target = input.selfUpdate {
             let info = (try? InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))) ?? [:]
             if let refusal = SelfUpdate.refusal(info: info, target: target) {
-                throw fail(refusal.title, refusal.reason, nil, "self-update: \(inspection.bundleID) \(inspection.version) (\(inspection.build))")
+                throw fail(refusal.title, refusal.reason, nil, "self-update: \(facts.bundleID) \(facts.version) (\(facts.build))")
             }
             options = SelfUpdate.signOptions(options, target: target)
-            log("Self-update: FastSign \(inspection.version) (\(inspection.build)) over \(target.running) as \(target.bundleID)")
+            log("Self-update: FastSign \(facts.version) (\(facts.build)) over \(target.running) as \(target.bundleID)")
         }
         // Encrypted code: EncryptedPolicy decides, here and in preflight.
-        let encryptedParts = inspection.encryptedParts ?? []
+        let encryptedParts = facts.encryptedParts
         let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: encryptedParts)
         var removeEncrypted: [String] = []
         switch EncryptedPolicy.decide(encryptedParts: encryptedParts, points: points, policy: input.encryptedPolicy) {

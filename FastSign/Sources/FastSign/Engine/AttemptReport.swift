@@ -99,6 +99,7 @@ enum AttemptReport {
         if a.stage == .copying, a.lastByteAt == nil { return "iOS kept it waiting, most likely for other installs or updates" + proven }
         if a.stage == .copying { return "iOS stopped fetching the app part way" + proven }
         if a.replacing, a.askedToCloseAt != nil { return "Old copy still open, so iOS is holding the update" + proven }
+        if a.stage == .installing, a.progressLast != nil, a.progressGoneAt == nil { return "iOS was still installing it when FastSign stopped" + proven }
         if hiddenCopy(a), a.stage == .installing { return "Maybe an old copy FastSign can't see, like the App Store's" + proven }
         return "Unknown"
     }

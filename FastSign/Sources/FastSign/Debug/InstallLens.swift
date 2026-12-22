@@ -9,6 +9,7 @@ import SwiftUI
 ///   `-FSLens install-fail-device`   refused: this iPhone isn't in the profile
 ///   `-FSLens install-fail-revoked`  refused: the certificate was revoked
 ///   `-FSLens install-fail-hidden`   refused where iOS hides other apps: there may be a copy FastSign cannot see
+///   `-FSLens install-fail-slow`     iOS was still installing it when FastSign stopped waiting
 ///   `-FSLens install-fail-unknown`  refused with nothing known (lists Apple's agreement)
 ///   `-FSLens install-warn-team`     the app page with the "delete the old copy first" warning before Get
 ///   `-FSLens install-queued`        iOS keeping the install waiting for its turn
@@ -232,6 +233,7 @@ extension AppModel {
         case "install-fail-team": facts.installedTeam = "BBBBBBBBBB"; facts.replacing = true
         case "install-fail-device": facts.deviceIncluded = false
         case "install-fail-revoked": facts.revoked = true
+        case "install-fail-slow": facts.moment = .tooLong; facts.stillInstalling = true
         case "install-fail-hidden": facts.copyMayBeHidden = true; facts.developerModeOn = false; facts.appName = "Earn to Die 2"
         default: break
         }

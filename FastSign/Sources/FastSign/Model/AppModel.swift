@@ -397,23 +397,57 @@ final class AppModel {
         installedBundles = Set(library.filter(probeInstalled).map(\.installedBundleID))
     }
 
-    /// Installs that landed after FastSign stopped watching. Library's record of an updated app follows the copy that
-    /// is on the phone now; without its new check scheme the app would look deleted.
+    /// Installs that landed after FastSign stopped watching. Library follows the copy that is on the phone now, and an
+    /// install screen still saying it failed says it's done.
     @discardableResult
     func noteLateLandings() -> [InstallAttempt] {
         guard !isBusy else { return [] }
         let landed = engine.lateLandings()
         for attempt in landed.reversed() {
-            guard let i = library.firstIndex(where: { $0.installedBundleID.caseInsensitiveCompare(attempt.bundleID) == .orderedSame }),
-                  let scheme = attempt.checkScheme else { continue }
-            library[i].checkScheme = scheme
-            if let version = attempt.new.version { library[i].version = version }
-            library[i].teamID = attempt.new.teamID ?? library[i].teamID
-            library[i].installedAt = attempt.landedAt ?? .now
-            Disk.save(library, "library.json")
-            installedBundles.insert(library[i].installedBundleID)
+            if let updated = LateRecords.landed(attempt, waiting: waitingRecords(), library: library) {
+                library = updated
+                Disk.save(library, "library.json")
+                installedBundles.insert(attempt.bundleID)
+            }
+            forgetLanding(attempt.bundleID)
+            if let run = reinstallRun {
+                for i in run.items.indices where run.items[i].state == .failed
+                    && run.items[i].app.installedBundleID.caseInsensitiveCompare(attempt.bundleID) == .orderedSame {
+                    run.items[i].state = .done
+                }
+            }
+            if let session, session.failure != nil, engine.lastAttempt?.id == attempt.id {
+                session.receive(.done(seconds: Date().timeIntervalSince(session.startedAt), notes: engine.lastReceipt?.notes ?? []))
+                successes += 1
+                updatePrefs { $0.hasInstalledOnce = true }
+            }
         }
         return landed
+    }
+
+    private func waitingRecords() -> [InstalledApp] {
+        LateRecords.current(Disk.loadList(InstalledApp.self, LateRecords.file) ?? [])
+    }
+
+    private func forgetLanding(_ bundleID: String) {
+        let waiting = waitingRecords()
+        guard !waiting.isEmpty else { return }
+        Disk.save(LateRecords.removing(bundleID, from: waiting), LateRecords.file)
+    }
+
+    @ObservationIgnored private var landingWatch: Task<Void, Never>?
+
+    /// iOS may still finish an install FastSign has given up on. Asks for half an hour, while FastSign is open; after
+    /// that, coming back to FastSign asks.
+    private func watchForLateLanding() {
+        landingWatch?.cancel()
+        landingWatch = Task { [weak self] in
+            for _ in 0..<360 {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self else { return }
+                if !self.noteLateLandings().isEmpty { return }
+            }
+        }
     }
 
     /// Whether this copy is on the phone right now. Its check scheme answering is public API and proof; records
@@ -441,7 +475,7 @@ final class AppModel {
 
     /// The Imports/<folder> each record's kept IPA lives in (ImportedIPA.relativePath).
     private var keptImportFolders: Set<String> {
-        Set(library.compactMap { $0.importedIPA?.split(separator: "/").first.map(String.init) })
+        Set((library + waitingRecords()).compactMap { $0.importedIPA?.split(separator: "/").first.map(String.init) })
     }
 
     private func saveLibrary() {
@@ -699,6 +733,7 @@ final class AppModel {
             request.options.replacingCertificateApp = status == .existing
         }
         getTaps += 1
+        landingWatch?.cancel()
         let current = InstallSession(request: request, isFirstInstall: !prefs.hasInstalledOnce)
         current.signer = activeCertificate     // a switch mid-install mustn't change whose app it is
         session = current
@@ -727,13 +762,20 @@ final class AppModel {
         current.report = { [engine] in engine.lastAttempt.map(AttemptLog.report) }
         installTask = Task { [weak self] in
             defer { UserDefaults.standard.removeObject(forKey: AppModel.inFlightKey) }
+            var handedOver = false
             for await stage in stream {
                 guard let self else { return }
                 current.receive(stage)
                 switch stage {
+                case .installing, .waitingForIOS, .waitingForClose:
+                    guard !handedOver, !request.isSelfUpdate else { break }
+                    handedOver = true
+                    Disk.save(LateRecords.adding(self.record(of: current), to: self.waitingRecords()), LateRecords.file)
                 case .done: self.finished(current)
                 case .failed(let failure) where failure.isCancellation: self.closeCancelled(current)
-                case .failed: self.warnings += 1
+                case .failed:
+                    self.warnings += 1
+                    if handedOver { self.watchForLateLanding() }
                 default: break
                 }
             }
@@ -843,8 +885,24 @@ final class AppModel {
     private func finished(_ done: InstallSession) {
         successes += 1
         updatePrefs { $0.hasInstalledOnce = true }
+        guard !done.request.isSelfUpdate else { return }
+        let record = record(of: done)
+        let installedID = record.installedBundleID
+        library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
+        // The scheme was free when this install began, so no other copy answers it any more: another record holding
+        // it is stale (its app was deleted and the scheme reused).
+        if let scheme = record.checkScheme {
+            for i in library.indices where library[i].checkScheme == scheme { library[i].checkScheme = nil }
+        }
+        library.insert(record, at: 0)
+        Disk.save(library, "library.json")
+        forgetLanding(installedID)
+        installedBundles.insert(installedID)
+    }
+
+    /// Library's record of what this install puts on the phone.
+    private func record(of done: InstallSession) -> InstalledApp {
         let request = done.request
-        guard !request.isSelfUpdate else { return }
         // The engine's receipt says what really landed; the request's IDs are what was asked for.
         let receipt = engine.lastReceipt
         let installedID = receipt?.bundleID ?? request.options.bundleID ?? request.bundleID
@@ -867,15 +925,7 @@ final class AppModel {
                                   signerExpires: signer?.expires, options: signed)
         record.checkScheme = receipt?.checkScheme
         if case .local(let url) = request.source { record.importedIPA = ImportedIPA.relativePath(url) }
-        library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
-        // The scheme was free when this install began, so no other copy answers it any more: another record holding
-        // it is stale (its app was deleted and the scheme reused).
-        if let scheme = record.checkScheme {
-            for i in library.indices where library[i].checkScheme == scheme { library[i].checkScheme = nil }
-        }
-        library.insert(record, at: 0)
-        Disk.save(library, "library.json")
-        installedBundles.insert(installedID)
+        return record
     }
 
     // MARK: Inbound files and links

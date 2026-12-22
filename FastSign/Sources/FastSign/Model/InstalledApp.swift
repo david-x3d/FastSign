@@ -77,3 +77,45 @@ extension InstalledApp {
         return own
     }
 }
+
+/// Library records of installs iOS has been handed and not finished. iOS can finish one after FastSign gave up on it or
+/// was closed, and a first install has nothing in Library yet for the landing to correct.
+enum LateRecords {
+    static let file = "landing.json"
+
+    /// The ones that may still land. An imported app's file is kept while its record waits, so none wait for ever.
+    static func current(_ waiting: [InstalledApp], now: Date = Date()) -> [InstalledApp] {
+        waiting.filter { now.timeIntervalSince($0.installedAt) < InstallAttempt.landingWindow }
+    }
+
+    /// `record` waits with the others, one per bundle ID.
+    static func adding(_ record: InstalledApp, to waiting: [InstalledApp]) -> [InstalledApp] {
+        [record] + removing(record.installedBundleID, from: waiting)
+    }
+
+    static func removing(_ bundleID: String, from waiting: [InstalledApp]) -> [InstalledApp] {
+        waiting.filter { !same($0.installedBundleID, bundleID) }
+    }
+
+    /// Library once `attempt` has landed: its waiting record, else the record of the copy it replaced, corrected.
+    /// nil when Library has nothing to say about it.
+    static func landed(_ attempt: InstallAttempt, waiting: [InstalledApp], library: [InstalledApp]) -> [InstalledApp]? {
+        guard let scheme = attempt.checkScheme else { return nil }
+        let old = library.firstIndex { same($0.installedBundleID, attempt.bundleID) }
+        guard var record = waiting.first(where: { $0.checkScheme == scheme && same($0.installedBundleID, attempt.bundleID) })
+                ?? old.map({ library[$0] }) else { return nil }
+        record.checkScheme = scheme
+        if let version = attempt.new.version { record.version = version }
+        record.teamID = attempt.new.teamID ?? record.teamID
+        record.installedAt = attempt.landedAt ?? .now
+        var library = library
+        if let old { library[old] = record } else { library.insert(record, at: 0) }
+        // The scheme was free when this install began, so another record holding it is of an app deleted since.
+        for i in library.indices where library[i].checkScheme == scheme && !same(library[i].installedBundleID, attempt.bundleID) {
+            library[i].checkScheme = nil
+        }
+        return library
+    }
+
+    private static func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+}

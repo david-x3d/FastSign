@@ -59,6 +59,7 @@ struct InstallWatch {
     var hasScheme: Bool
     var proxyReliable: Bool
     var limit: TimeInterval
+    var workingLimit: TimeInterval
     /// Seconds with no progress after it was seen before calling it refused. A landed app answers its scheme
     /// within a second or two of progress ending; 12 s leaves room for a slow LaunchServices update.
     var vanishGrace: TimeInterval = 12
@@ -68,14 +69,22 @@ struct InstallWatch {
     private(set) var sawProgress = false
     private var progressGoneAt: TimeInterval?
 
-    init(hasScheme: Bool, proxyReliable: Bool, limit: TimeInterval) {
+    init(hasScheme: Bool, proxyReliable: Bool, limit: TimeInterval, workingLimit: TimeInterval) {
         self.hasScheme = hasScheme
         self.proxyReliable = proxyReliable
         self.limit = limit
+        self.workingLimit = max(limit, workingLimit)
     }
 
-    /// How long iOS may take to install an app of `bytes`: 60 s plus 60 s per GB (RyukSign's figure).
-    static func limit(bytes: Int64) -> TimeInterval { 60 + 60 * Double(max(0, bytes)) / 1_000_000_000 }
+    /// How long iOS may take to install an app of `bytes` when it reports nothing meanwhile: 2 minutes plus 3 per GB.
+    /// Giving up early is the worse mistake: it calls an install that is about to land a failure.
+    static func limit(bytes: Int64) -> TimeInterval { 120 + 180 * gigabytes(bytes) }
+
+    /// The same while iOS still reports the app as installing: 10 minutes plus 10 per GB. It can sit on one figure for
+    /// minutes and then land (a 2 GB app on an iPhone 15 took over three), so this only ends one that is truly stuck.
+    static func workingLimit(bytes: Int64) -> TimeInterval { 600 + 600 * gigabytes(bytes) }
+
+    private static func gigabytes(_ bytes: Int64) -> Double { Double(max(0, bytes)) / 1_000_000_000 }
 
     /// An update iOS holds until the old copy closes: the user needs time to read the screen and close it.
     static func updateLimit(bytes: Int64) -> TimeInterval { 300 + limit(bytes: bytes) }
@@ -101,7 +110,8 @@ struct InstallWatch {
         if sawProgress, tick.progress == nil, let back = tick.sinceActiveAgain, back >= alertGrace {
             return .refused("back in FastSign and nothing is installing")
         }
-        return tick.elapsed > limit ? .timedOut : .waiting
+        let working = (tick.progress ?? -1) >= 0
+        return tick.elapsed > (working ? workingLimit : limit) ? .timedOut : .waiting
     }
 }
 
@@ -165,7 +175,7 @@ enum InstallDiagnosis {
 
     enum Cause: String, CaseIterable, Sendable {
         case revoked, expired, deviceNotInProfile, otherTeam, otherAppID, storage, updateHeld, entitlement, maybeOtherTeam,
-             certificateIDInUse, unseenCopy, iOS270, iOS272, unexplained, developerMode
+             certificateIDInUse, stillInstalling, unseenCopy, iOS270, iOS272, unexplained, developerMode
     }
 
     struct Facts: Sendable {
@@ -194,6 +204,8 @@ enum InstallDiagnosis {
         var signingAppID: String?
         /// The update sat still with the old copy possibly open (HoldWatch).
         var held = false
+        /// iOS still reported the app as installing when FastSign stopped waiting, so it hasn't refused anything.
+        var stillInstalling = false
         var appName = ""
 
         /// Free space installd wants: the app plus 10% and 200 MB.
@@ -233,6 +245,7 @@ enum InstallDiagnosis {
             if certificateIDConflict(facts), !causes.contains(.otherTeam), !causes.contains(.maybeOtherTeam) {
                 causes.append(.certificateIDInUse)
             }
+            if facts.moment == .tooLong, facts.stillInstalling { causes.append(.stillInstalling) }
             // The certificate's own ID is never an App Store app's, so an unseen copy says nothing there.
             if facts.copyMayBeHidden, !facts.replacing, !facts.usesCertificateID { causes.append(.unseenCopy) }
         } else {
@@ -296,6 +309,9 @@ enum InstallDiagnosis {
         case .certificateIDInUse:
             return ("Certificate ID in use", "A copy is already installed with this ID, and iOS didn't replace it.",
                     "Turn off Use certificate ID to install alongside it")
+        case .stillInstalling:
+            return ("iOS hasn't finished installing the app", "It's taking much longer than usual.",
+                    "Check your Home Screen before trying again")
         case .unseenCopy:
             return ("iOS didn't install the app", "iOS refused it without saying why.",
                     "If you already have \(facts.appName.isEmpty ? "this app" : facts.appName), delete it first; that clears its data")

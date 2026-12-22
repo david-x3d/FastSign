@@ -153,7 +153,7 @@ func runAttemptTests(_ t: TestRun, work: URL) throws {
         t.check(!h.isHeld(elapsed: 9, progress: 0.4) && !h.isHeld(elapsed: 16, progress: 0.4) && h.isHeld(elapsed: 17, progress: 0.4), "hold: movement starts the wait again")
         var big = HoldWatch(possible: true, bytes: 2_000_000_000)
         t.check(!big.isHeld(elapsed: 20, progress: nil) && big.isHeld(elapsed: 28, progress: nil), "hold: big apps get longer")
-        t.check(InstallWatch.updateLimit(bytes: 0) == 360, "hold: six minutes for an update")
+        t.check(InstallWatch.updateLimit(bytes: 0) == 420, "hold: seven minutes for an update")
         var f = InstallDiagnosis.Facts(moment: .tooLong, signingTeam: team, installedTeam: team, replacing: true, kind: .adHoc, held: true, appName: "MyNotes")
         let v = InstallDiagnosis.verdict(f)
         t.check(v.cause == .updateHeld && v.action == "Close MyNotes in the app switcher, then Try Again", "diagnosis: a held update asks to close the app", v.action)

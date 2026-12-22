@@ -173,7 +173,7 @@ final class InstallSession: Identifiable {
         progress = computeProgress
         let running: Bool, done: Bool
         switch next {
-        case .done: running = false; done = true
+        case .done: running = false; done = true; if failure != nil { failure = nil }   // it can land after a failure
         case .failed(let failed): running = false; done = false; if failure != failed { failure = failed }
         default: running = true; done = false
         }
@@ -212,6 +212,8 @@ final class InstallSession: Identifiable {
         if let current, timings[current]?.end == nil { timings[current]?.end = now }
         if let upcoming, timings[upcoming] == nil { timings[upcoming] = StepTiming(start: now) }
         if case .failed = next { failedDetail = current }
+        // It landed after a failure: the step that failed took until now.
+        if case .done = next, let failed = failedDetail { timings[failed]?.end = now; failedDetail = nil }
         if next.isFinal { endedAt = now }
     }
 

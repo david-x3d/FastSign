@@ -205,7 +205,7 @@ public protocol SigningEngine: AnyObject {
     func isInstalled(bundleID: String) -> Bool
     func open(bundleID: String) -> Bool
 
-    /// What the last install that reached `.done` put on the phone, read by the UI when `.done` arrives.
+    /// What the newest install puts on the phone, known once its app is signed.
     var lastReceipt: InstallReceipt? { get }
 
     /// What has been recorded about the newest install, live while it runs (Copy Log).
@@ -221,9 +221,12 @@ public protocol SigningEngine: AnyObject {
 public struct InstallReceipt: Equatable, Sendable {
     public var bundleID: String
     public var checkScheme: String?
-    public init(bundleID: String, checkScheme: String?) {
+    /// The done screen's notes.
+    public var notes: [String]
+    public init(bundleID: String, checkScheme: String?, notes: [String] = []) {
         self.bundleID = bundleID
         self.checkScheme = checkScheme
+        self.notes = notes
     }
 }
 

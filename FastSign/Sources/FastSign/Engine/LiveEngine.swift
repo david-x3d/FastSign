@@ -23,7 +23,7 @@ final class LiveEngine: SigningEngine {
 
     @ObservationIgnored private let store = CertificateStore.shared
     @ObservationIgnored private var current: InstallRun?
-    /// Set by the run just before it reports `.done` (Contract: lastReceipt).
+    /// Set by the run once the app is signed (Contract: lastReceipt).
     @ObservationIgnored private(set) var lastReceipt: InstallReceipt?
     @ObservationIgnored private var lastRun: InstallRun?
     var lastAttempt: InstallAttempt? { lastRun?.attempt }
@@ -472,7 +472,7 @@ final class LiveEngine: SigningEngine {
         run.describe(title: title, source: source, options: options, cert: cert, selfUpdate: selfUpdate != nil)
         lastReceipt = nil
         run.onSigning = { [weak self, weak run] news in if let run, self?.current === run { self?.onSigning?(news) } }
-        run.onDone = { [weak self] receipt in self?.lastReceipt = receipt }
+        run.onSigned = { [weak self] receipt in self?.lastReceipt = receipt }
         // perform() returns once Apple's prompt is open; the run lives on (prompt, transfer, installd) until it
         // finishes, and Show Apple's Prompt Again and Cancel need it until then.
         run.onFinished = { [weak self, weak run] in if let run, self?.current === run { self?.current = nil } }

@@ -55,7 +55,7 @@ final class InstallRun {
     private var activeAgainAt: Date?
     private var transferFraction = 0.0
     private var installFraction: Double?
-    private var watch = InstallWatch(hasScheme: false, proxyReliable: false, limit: 60)
+    private var watch = InstallWatch(hasScheme: false, proxyReliable: false, limit: 60, workingLimit: 600)
     private var hold = HoldWatch(possible: false, bytes: 0)
     private var held = false
     private var diagnosing = false
@@ -100,8 +100,8 @@ final class InstallRun {
     private var installdProgress: Double?
     private var installdSeenAt: Date?
 
-    /// Told what landed (bundle ID and check scheme) just before `.done` goes out.
-    var onDone: ((InstallReceipt) -> Void)?
+    /// Told what this install puts on the phone, once it is signed.
+    var onSigned: ((InstallReceipt) -> Void)?
     /// Told how the signing goes (SigningNews).
     var onSigning: ((SigningNews) -> Void)?
     /// Called once the run has ended, however it ended.
@@ -430,7 +430,8 @@ final class InstallRun {
         scrubber.ids.append(installedTeam ?? "")
         note("Before: \(replacing ? "a copy is installed" : "no copy seen")\(installedTeam.map { ", team \($0)" } ?? ""); proxy \(Workspace.proxyReliable ? "works" : "unreliable on this iOS")")
         watch = InstallWatch(hasScheme: checkScheme != nil, proxyReliable: Workspace.proxyReliable && Workspace.available,
-                             limit: InstallWatch.limit(bytes: out.sizeBytes))
+                             limit: InstallWatch.limit(bytes: out.sizeBytes),
+                             workingLimit: InstallWatch.workingLimit(bytes: out.sizeBytes))
         if selfUpdate == nil,
            HoldWatch.possible(replacing: replacing, installedTeam: installedTeam, signingTeam: profile.teamID,
                               iOS: UIDevice.current.systemVersion) {
@@ -438,6 +439,7 @@ final class InstallRun {
             watch.limit = InstallWatch.updateLimit(bytes: out.sizeBytes)
         }
         recordCopies(out, profile: profile, copy: copy)
+        onSigned?(InstallReceipt(bundleID: bundleID, checkScheme: checkScheme, notes: notes))
 
         // Signed. Apple's prompt only opens with FastSign in the foreground, so if the user is away, stop keeping
         // FastSign awake, ask them back with a notification, and wait (suspended) until they open FastSign.
@@ -1048,6 +1050,7 @@ final class InstallRun {
                 if let answer = result.revoked { attempt.new.revoked = answer; revoked = answer; note("Revocation re-checked: \(answer ? "revoked" : "valid")") }
             }
             if phase == .finished { return }
+            let stillInstalling = Workspace.installProgress(bundleID) != nil
             // Late landing while we asked Apple: still a success.
             if let scheme = checkScheme, UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!) {
                 note("Installed (check scheme answered late)")
@@ -1074,6 +1077,7 @@ final class InstallRun {
                 installedAppID: attempt.old.appID,
                 signingAppID: attempt.new.appID,
                 held: attempt.askedToCloseAt != nil,
+                stillInstalling: stillInstalling,
                 appName: attempt.name)
             let verdict = InstallDiagnosis.verdict(facts)
             diagnosing = false
@@ -1110,7 +1114,6 @@ final class InstallRun {
     private func done() {
         let seconds = Date().timeIntervalSince(started)
         note(String(format: "Done in %.1f s", seconds))
-        if phase != .finished { onDone?(InstallReceipt(bundleID: bundleID, checkScheme: checkScheme)) }
         finish(.done(seconds: seconds, notes: notes))
     }
 

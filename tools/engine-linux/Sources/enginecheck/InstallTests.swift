@@ -62,20 +62,20 @@ func runInstallTests(_ t: TestRun, work: URL) throws {
     // MARK: InstallWatch.
     do {
         typealias Tick = InstallWatch.Tick
-        var w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        var w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         t.check(w.step(Tick(elapsed: 1, schemeAnswers: true)) == .installed("check scheme answers"), "watch: the check scheme answering is proof")
 
-        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         t.check(w.step(Tick(elapsed: 1, proxyShowsNewBuild: true)) == .waiting, "watch: an unreliable proxy isn't trusted")
-        w = InstallWatch(hasScheme: false, proxyReliable: true, limit: 120)
+        w = InstallWatch(hasScheme: false, proxyReliable: true, limit: 120, workingLimit: 600)
         t.check(w.step(Tick(elapsed: 1, proxyShowsNewBuild: true)) == .installed("new build installed"), "watch: a working proxy is")
 
-        w = InstallWatch(hasScheme: false, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: false, proxyReliable: false, limit: 120, workingLimit: 600)
         t.check(w.step(Tick(elapsed: 3)) == .waiting && w.step(Tick(elapsed: 6)) == .assumed,
                 "watch: nothing to confirm with: assume after 5 s")
 
         // Progress appears, vanishes, the app never answers: refused after the grace.
-        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         _ = w.step(Tick(elapsed: 1, progress: 0.3))
         _ = w.step(Tick(elapsed: 2, progress: 0.66))
         var v = w.step(Tick(elapsed: 3))
@@ -86,33 +86,52 @@ func runInstallTests(_ t: TestRun, work: URL) throws {
         if case .refused = v { t.check(true, "watch: 12 s with no progress and no app: refused") } else { t.check(false, "watch: 12 s with no progress and no app: refused", "\(v)") }
 
         // iOS 27: progress stops at 62-72% and vanishes on success too; the scheme answering wins.
-        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         _ = w.step(Tick(elapsed: 1, progress: 0.62))
         _ = w.step(Tick(elapsed: 2))
         t.check(w.step(Tick(elapsed: 8, schemeAnswers: true)) == .installed("check scheme answers"), "watch: vanished progress then the app lands: installed")
 
         // Progress comes back after a gap (iOS reports in bursts): not refused.
-        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         _ = w.step(Tick(elapsed: 1, progress: 0.2))
         _ = w.step(Tick(elapsed: 2))
         _ = w.step(Tick(elapsed: 10, progress: 0.4))
         t.check(w.step(Tick(elapsed: 20)) == .waiting, "watch: a gap in progress resets the grace")
 
         // The user looked away; no progress API on this iOS: never called refused, only timed out.
-        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         t.check(w.step(Tick(elapsed: 40, sinceActiveAgain: 30)) == .waiting, "watch: no progress API: leaving and coming back isn't a refusal")
         t.check(w.step(Tick(elapsed: 121, sinceActiveAgain: 111)) == .timedOut, "watch: then the time limit")
 
         // iOS's alert made FastSign inactive; back with nothing installing.
-        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         _ = w.step(Tick(elapsed: 1, progress: 0.5))
         v = w.step(Tick(elapsed: 3, sinceActiveAgain: 8))
         if case .refused = v { t.check(true, "watch: back from iOS's alert, nothing installing: refused") } else { t.check(false, "watch: back from iOS's alert, nothing installing: refused", "\(v)") }
-        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120)
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: 120, workingLimit: 600)
         _ = w.step(Tick(elapsed: 1, progress: 0.5))
         t.check(w.step(Tick(elapsed: 3, progress: 0.6, sinceActiveAgain: 9)) == .waiting, "watch: back and still installing: wait")
 
-        t.check(InstallWatch.limit(bytes: 1_000_000_000) == 120 && InstallWatch.limit(bytes: 0) == 60, "watch: limit 60 s + 60 s per GB")
+        t.check(InstallWatch.limit(bytes: 1_000_000_000) == 300 && InstallWatch.limit(bytes: 0) == 120, "watch: limit 2 min + 3 per GB")
+
+        // A 2.04 GB app on an iPhone 15: iOS sat on 62% past three minutes, then it landed.
+        let big: Int64 = 2_040_000_000
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: InstallWatch.limit(bytes: big),
+                         workingLimit: InstallWatch.workingLimit(bytes: big))
+        t.check(w.step(Tick(elapsed: 183, progress: 0.62)) == .waiting && w.step(Tick(elapsed: 900, progress: 0.62)) == .waiting,
+                "watch: never gives up while iOS is still installing")
+        t.check(w.step(Tick(elapsed: 901, schemeAnswers: true)) == .installed("check scheme answers"), "watch: and then it lands")
+        _ = w.step(Tick(elapsed: 902, progress: 0.62))
+        t.check(w.step(Tick(elapsed: 1825, progress: 0.62)) == .timedOut, "watch: a stuck one ends in the end")
+        w = InstallWatch(hasScheme: true, proxyReliable: false, limit: InstallWatch.limit(bytes: big),
+                         workingLimit: InstallWatch.workingLimit(bytes: big))
+        t.check(w.step(Tick(elapsed: 480)) == .waiting && w.step(Tick(elapsed: 490)) == .timedOut, "watch: silent iOS: eight minutes for 2 GB")
+
+        var slow = InstallDiagnosis.Facts(moment: .tooLong, copyMayBeHidden: true, kind: .adHoc, stillInstalling: true, appName: "Notes")
+        t.check(InstallDiagnosis.verdict(slow).cause == .stillInstalling && !InstallDiagnosis.verdict(slow).action.contains("delete"),
+                "diagnosis: still installing never says to delete anything")
+        slow.moment = .refused
+        t.check(InstallDiagnosis.verdict(slow).cause == .unseenCopy, "diagnosis: a refusal is still a refusal")
     }
 
     // MARK: InstallDiagnosis.

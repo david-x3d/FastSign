@@ -140,6 +140,7 @@ for (installed, owner, team, expected): (Bool?, Bool?, Bool, Policy.Status) in [
 check(Policy.status(id: "COM.APP", ownID: "com.app", installed: false, knownOwner: nil, sameTeam: false) == .own, "own ID always blocked")
 
 listingChecks()
+lateChecks()
 
 print("actioncheck: \(checks) checks, \(failures) failed")
 if failures > 0 { exit(1) }

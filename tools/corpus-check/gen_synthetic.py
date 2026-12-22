@@ -456,6 +456,14 @@ def c_old_signature(p):
     write(p, f, symlinks=links)
 
 
+@case("watch_broken", "a Watch app that can't be read, which is left out anyway")
+def c_watch_broken(p):
+    f = base_files()
+    f[APP + "Watch/W.app/Info.plist"] = b"not a plist"
+    f[APP + "Watch/W.app/W"] = mk_macho(MH_EXECUTE)
+    write(p, f)
+
+
 @case("outside_payload", "entries outside Payload/ (__MACOSX, a top-level file, SC_Info) are ignored, not signed into the app")
 def c_out(p):
     f = base_files()

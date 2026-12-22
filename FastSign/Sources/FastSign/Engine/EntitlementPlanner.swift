@@ -123,6 +123,11 @@ enum EntitlementPlanner {
                 }
             }
         }
+        // One whose Info.plist can't be read isn't in `bundles`, and goes just the same.
+        for folder in FlashSigner.watch
+        where (try? FileManager.default.attributesOfItem(atPath: app.appendingPathComponent(folder).path))?[.type] as? FileAttributeType == .typeDirectory {
+            remove.insert(folder)
+        }
         plan.remove = remove.sorted()
 
         // App Groups: one mapping for every bundle, allocated per final bundle ID from the ledger.

@@ -133,6 +133,8 @@ enum InfoPlistEditor {
         // ExtensionKit point definitions (Extensions/*.appexpt) carry the app's ID in EXExtensionPointIdentifier too.
         if idChanged {
             for (point, _) in FileTree.list(app.path) where (point as NSString).pathExtension == "appexpt" {
+                // A broken one in something that is left out is no reason to refuse the app.
+                guard !plan.remove.contains(where: { point.hasPrefix($0 + "/") }) else { continue }
                 let rel = point + "/Info.plist"
                 let url = app.appendingPathComponent(rel)
                 guard FileManager.default.fileExists(atPath: url.path) else { continue }

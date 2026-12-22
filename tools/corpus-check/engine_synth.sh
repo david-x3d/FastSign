@@ -26,6 +26,7 @@ CASES=(
   "fw_no_code|^OK .*|^log: Removed Frameworks/Gone.framework: its executable Gone is missing|^FAIL"
   "old_profile|^OK .*|^log: PlugIns/Old.appex: replaced the provisioning profile|^FAIL"
   "old_signature|^OK .*|^log: Removed Resources/Code.bundle/CodeResources: left over from an old signature|^FAIL"
+  "watch_broken|^OK .*|^OK |^FAIL"
   "plist_link|^OK .*|^OK |^FAIL"
   "duplicates|-|^FAILED: Couldn't open the app: The IPA contains the same file twice|REFUSED"
 )

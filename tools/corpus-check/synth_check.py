@@ -244,6 +244,7 @@ EXPECT = {
     "plist_link": ("signs, the link sealed as a link", _ok),
     "old_signature": ("raw zsign seals them, which verify.py must see (BundleHygiene removes them first)",
                       lambda r: r["sign_rc"] == 0 and "iOS never counts" in r["verify"]),
+    "watch_broken": ("raw zsign refuses it by name (FastSign leaves Watch apps out)", lambda r: _refused(r, "W.app")),
     "outside_payload": ("only Payload/ is extracted and zipped", lambda r: _ok(r) and r["finding"] == "output keeps: "),
     "data_descriptors": ("signs", _ok),
     "method_bzip2": ("refused by method and name", lambda r: _refused(r, "bzip2", "b.txt")),

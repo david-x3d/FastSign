@@ -28,15 +28,17 @@ string ZSign::_DER(const jvalue& data)
 		strOutput.append(1, 1);
 		strOutput.append(1, data.as_bool() ? (char)0xff : (char)0x00);
 	} else if (data.is_int()) {
-		uint64_t uVal = data.as_int64();
+		// FASTSIGN: the length byte is the number of value bytes, and the value is the shortest two's complement form.
+		int64_t nVal = data.as_int64();
+		int nBytes = 8;
+		while (nBytes > 1 && (nVal >> (8 * (nBytes - 1) - 1) == 0 || nVal >> (8 * (nBytes - 1) - 1) == -1)) {
+			nBytes--;
+		}
 		strOutput.append(1, 0x02);
-		_DERLength(strOutput, uVal);
-
-		uint32_t sLength = (64 - ZUtil::builtin_clzll(uVal) + 7) / 8;
-		sLength *= 8;
-		do {
-			strOutput.append(1, (char)(uVal >> (sLength -= 8)));
-		} while (sLength != 0);
+		_DERLength(strOutput, (uint64_t)nBytes);
+		for (int i = nBytes - 1; i >= 0; i--) {
+			strOutput.append(1, (char)(nVal >> (8 * i)));
+		}
 	} else if (data.is_string()) {
 		string strVal = data.as_cstr();
 		strOutput.append(1, 0x0c);
@@ -80,7 +82,11 @@ string ZSign::_DER(const jvalue& data)
 	} else if (data.is_date()) {
 		assert(false);
 	} else if (data.is_data()) {
-		assert(false);
+		// FASTSIGN: an OCTET STRING, as Apple's encoder writes it.
+		string strVal = data.as_data();
+		strOutput.append(1, 0x04);
+		_DERLength(strOutput, strVal.size());
+		strOutput += strVal;
 	} else {
 		assert(false && "Unsupported Entitlements DER Type");
 	}

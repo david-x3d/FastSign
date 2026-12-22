@@ -147,6 +147,7 @@ extension CatalogueStore {
             sources[i].problem = nil
         case .failed(let problem):
             sources[i].problem = problem.message
+        case .cancelled: break
         }
     }
 
@@ -174,7 +175,7 @@ extension CatalogueStore {
         case .fresh(let parsed, let data, let etag):
             guard parsed.appCount > 0 else { return .failure(.noApps) }
             return .success(SourceCandidate(url: url, parsed: parsed, data: data, etag: etag))
-        case .notModified: return .failure(.unreachable)
+        case .notModified, .cancelled: return .failure(.unreachable)
         case .failed(let problem): return .failure(problem)
         }
     }
@@ -246,12 +247,16 @@ extension CatalogueStore {
         case fresh(ParsedSource, Data, String?)
         case notModified
         case failed(SourceProblem)
+        /// The page that asked went away first. Says nothing about the source.
+        case cancelled
     }
 
     /// One fetch and parse, off the main actor. Never logs the file.
     nonisolated static func fetch(_ url: URL, id: String, etag: String?) async -> SourceOutcome {
         let got: SourceFetch.Response
-        do throws(SourceProblem) { got = try await SourceFetch.get(url, etag: etag) } catch { return .failed(error) }
+        do throws(SourceProblem) { got = try await SourceFetch.get(url, etag: etag) } catch {
+            return Task.isCancelled ? .cancelled : .failed(error)
+        }
         guard let data = got.data else { return .notModified }
         let parsed = await Task.detached(priority: .utility) { () -> Result<ParsedSource, SourceProblem> in
             do throws(SourceProblem) {

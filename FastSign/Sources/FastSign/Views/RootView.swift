@@ -128,12 +128,13 @@ struct RootView: View {
             .alert("FastSign \(model.selfUpdate.prompt?.version?.title ?? "") is available",
                    isPresented: Binding(get: { model.selfUpdate.prompt != nil && model.selfUpdate.notice == nil
                                             && model.interruptedNotice == nil },
-                                        set: { if !$0 { model.selfUpdate.prompt = nil } })) {
-                Button("Update") { model.startPromptedSelfUpdate() }
-                Button("Skip This Version") { if let offer = model.selfUpdate.prompt { model.selfUpdate.skip(offer) } }
+                                        set: { if !$0 { model.selfUpdate.prompt = nil } }),
+                   presenting: model.selfUpdate.prompt) { offer in
+                Button("Update") { model.startPromptedSelfUpdate(offer) }
+                Button("Skip This Version") { model.selfUpdate.skip(offer) }
                 Button("Later", role: .cancel) { model.selfUpdate.later() }
-            } message: {
-                Text(model.selfUpdate.prompt?.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
+            } message: { offer in
+                Text(offer.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
             }
             .alert("Certificate ID unavailable", isPresented: Binding(isPresent: $model.certificateIDError)) {
                 Button("OK", role: .cancel) {}

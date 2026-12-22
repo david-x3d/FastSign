@@ -489,6 +489,16 @@ final class AppModel {
         if !certificateImportOpen && !showOnboarding { inbound = .certificate(files: []) }
     }
 
+    /// Certificate files from outside: the open Add Certificate takes them, else it opens with them. On first launch
+    /// the welcome screen does that itself, because a sheet can't open over it.
+    func openCertificateFiles(_ urls: [URL]) {
+        if certificateImportOpen || showOnboarding {
+            incomingCertificateFiles.append(contentsOf: urls)
+        } else {
+            inbound = .certificate(files: urls)
+        }
+    }
+
     /// Done on Add Certificate: the new pass becomes active and sits on top of the stack.
     func land(_ cert: Certificate, from frame: CGRect?) {
         engine.setActive(cert)
@@ -896,7 +906,7 @@ final class AppModel {
             if FileTypes.appExtensions.contains(ext) {
                 Task { await importIPA(url) }
             } else if FileTypes.certificateExtensions.contains(ext) {
-                if certificateImportOpen { incomingCertificateFiles.append(url) } else { inbound = .certificate(files: [url]) }
+                openCertificateFiles([url])
             } else {
                 importError = "FastSign opens .ipa apps and certificate files (.zip, .p12, .mobileprovision)."
             }

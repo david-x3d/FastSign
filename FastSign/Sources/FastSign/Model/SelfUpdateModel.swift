@@ -25,6 +25,7 @@ final class SelfUpdateModel {
     @ObservationIgnored private(set) var lastLog = ""
     /// Bumped by every check, so a slower one that started earlier (or before Beta updates changed) is dropped.
     @ObservationIgnored private var checkID = 0
+    @ObservationIgnored private var launchChecking = false
     /// The launch alert's offer ("FastSign 1.3 is available"): Update, Later or Skip This Version.
     var prompt: SelfUpdate.Offer?
 
@@ -45,17 +46,23 @@ final class SelfUpdateModel {
         Task { await refresh() }
     }
 
-    /// At launch: ask the source quietly and raise the alert when SelfUpdate.shouldPrompt says so.
-    func launchCheck() async {
-        guard SelfUpdateLive.configuredSource != nil else { return }
-        let defaults = UserDefaults.standard
-        let snooze = defaults.data(forKey: Self.snoozeKey).flatMap { try? JSONDecoder().decode(SelfUpdate.Snooze.self, from: $0) }
+    private var savedSnooze: SelfUpdate.Snooze? {
+        UserDefaults.standard.data(forKey: Self.snoozeKey).flatMap { try? JSONDecoder().decode(SelfUpdate.Snooze.self, from: $0) }
+    }
+
+    /// At launch and on each return: ask the source quietly and raise the alert when SelfUpdate.shouldPrompt says so.
+    /// One at a time, and never with the alert already up. `clear` is asked again once the source has answered,
+    /// because the screen can change while it does.
+    func launchCheck(clear: () -> Bool) async {
+        guard SelfUpdateLive.configuredSource != nil, !launchChecking, prompt == nil, clear() else { return }
         // Everything is quiet for now: don't even ask the server.
-        if let snooze, snooze.only == nil, snooze.covers(nil, running: running, at: Date()) { return }
+        if let snooze = savedSnooze, snooze.only == nil, snooze.covers(nil, running: running, at: Date()) { return }
+        launchChecking = true
+        defer { launchChecking = false }
         await refresh()
-        guard case .available(let offer) = state,
-              SelfUpdate.shouldPrompt(offer, running: running, skipped: defaults.string(forKey: Self.skippedKey),
-                                      snooze: snooze, now: Date())
+        guard case .available(let offer) = state, clear(),
+              SelfUpdate.shouldPrompt(offer, running: running, skipped: UserDefaults.standard.string(forKey: Self.skippedKey),
+                                      snooze: savedSnooze, now: Date())
         else { return }
         prompt = offer
     }
@@ -197,13 +204,14 @@ extension AppModel {
     /// The Settings row's tap, checked before the sheet closes: the request for the normal install screen, signed
     /// with the certificate FastSign is signed with when it's one of yours (else the active one), or why not.
     func prepareSelfUpdate() -> SelfUpdatePrep {
-        let offer: SelfUpdate.Offer
-        var returningTo: SelfUpdate.Version?
         switch selfUpdate.state {
-        case .available(let update): offer = update
-        case .returnToStable(let stable): offer = stable; returningTo = stable.version
-        default: return .nothing
+        case .available(let update): prepareSelfUpdate(update)
+        case .returnToStable(let stable): prepareSelfUpdate(stable, returningTo: stable.version)
+        default: .nothing
         }
+    }
+
+    private func prepareSelfUpdate(_ offer: SelfUpdate.Offer, returningTo: SelfUpdate.Version? = nil) -> SelfUpdatePrep {
         guard let updater = engine as? SelfUpdating else { return .nothing }
         let ready = updater.selfUpdateReadiness()
         guard ready.certificate != nil else { return .noCertificate }
@@ -224,23 +232,25 @@ extension AppModel {
     }
 
     func launchSelfUpdateCheck() async {
-        guard !showOnboarding, !earlyAccessDue, !showEarlyAccess, !showInstallSheet, session == nil else { return }
         #if DEBUG
         guard UserDefaults.standard.string(forKey: "FSLens") == nil,
               !UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto") else { return }
         #endif
-        await selfUpdate.launchCheck()
+        await selfUpdate.launchCheck {
+            !showOnboarding && !earlyAccessDue && !showEarlyAccess && !showInstallSheet && session == nil
+        }
     }
 
-    /// The launch alert's Update: the same path as the Settings row.
-    func startPromptedSelfUpdate() {
-        if let offer = selfUpdate.prompt { selfUpdate.accept(offer) }
-        startPreparedSelfUpdate()
+    /// The launch alert's Update: the same path as the Settings row, for the offer the alert showed. Another check may
+    /// be running by now, so the row's state can't be relied on.
+    func startPromptedSelfUpdate(_ offer: SelfUpdate.Offer) {
+        selfUpdate.accept(offer)
+        startSelfUpdate(prepareSelfUpdate(offer))
     }
 
-    /// Starts the self-update `prepareSelfUpdate` readies, or says why it can't. `ifNothing` runs when nothing is on offer.
-    private func startPreparedSelfUpdate(ifNothing: () -> Void = {}) {
-        switch prepareSelfUpdate() {
+    /// Starts a readied self-update, or says why it can't. `ifNothing` runs when nothing is on offer.
+    private func startSelfUpdate(_ prep: SelfUpdatePrep, ifNothing: () -> Void = {}) {
+        switch prep {
         case .ready(let request): start(request)
         case .blocked(let problem): importError = problem.title + ". " + problem.reason
         case .noCertificate: showCertificateSheet = true
@@ -255,7 +265,7 @@ extension AppModel {
         showOnboarding = false
         try? await Task.sleep(for: .seconds(1.5))
         await selfUpdate.refresh()
-        startPreparedSelfUpdate { importError = "No FastSign update: \(selfUpdate.line)" }
+        startSelfUpdate(prepareSelfUpdate()) { importError = "No FastSign update: \(selfUpdate.line)" }
     }
     #endif
 }

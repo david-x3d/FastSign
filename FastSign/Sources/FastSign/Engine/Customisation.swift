@@ -23,6 +23,12 @@ enum CustomiseRules {
 
 /// Install a Copy: a distinct name and a bundle ID nobody else uses.
 enum CopyNaming {
+    /// The name to sign a reinstall with, nil for the app's own. A remembered name wins. Without one, the name the
+    /// installed copy goes by is kept when it differs from `original`, what the app is called uncustomised.
+    static func reinstall(remembered: String?, installed: String, original: String?) -> String? {
+        remembered ?? (installed == original ? nil : installed)
+    }
+
     /// The first free "<id>.N" / "<name> N" pair, N from 2. `taken` holds bundle IDs already in use (any case):
     /// library records, installed apps, FastSign itself.
     static func next(bundleID: String, name: String, taken: Set<String>) -> (bundleID: String, name: String) {

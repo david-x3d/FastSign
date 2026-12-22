@@ -49,8 +49,7 @@ extension AppModel {
         let certs = files.filter { FileTypes.certificateExtensions.contains($0.ext) }
         let apps = files.filter { FileTypes.appExtensions.contains($0.ext) }
         if !certs.isEmpty {
-            let urls = certs.map(\.url)
-            if certificateImportOpen { incomingCertificateFiles.append(contentsOf: urls) } else { inbound = .certificate(files: urls) }
+            openCertificateFiles(certs.map(\.url))
             CertStaging.remove(apps)
         } else if let app = apps.first {
             Task {

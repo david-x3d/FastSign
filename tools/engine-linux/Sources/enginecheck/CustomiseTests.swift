@@ -32,6 +32,14 @@ func customiseTests(_ t: TestRun, work: URL) throws {
     let third = CopyNaming.next(bundleID: "com.google.ios.youtube", name: "YouTube",
                                 taken: ["com.google.ios.youtube", "COM.google.ios.youtube.2"])
     t.check(third.bundleID == "com.google.ios.youtube.3" && third.name == "YouTube 3", "copy: a taken .2 (any case) moves to .3", "\(third)")
+    t.check(CopyNaming.reinstall(remembered: "YouTube 2", installed: "YouTube 2", original: "YouTube") == "YouTube 2",
+            "reinstall: a remembered name is signed again")
+    t.check(CopyNaming.reinstall(remembered: nil, installed: "YouTube 2", original: "YouTube") == "YouTube 2",
+            "reinstall: a name only the Library record has is signed again")
+    t.check(CopyNaming.reinstall(remembered: "New", installed: "Old", original: "YouTube") == "New",
+            "reinstall: a name changed since the install wins")
+    t.check(CopyNaming.reinstall(remembered: nil, installed: "YouTube", original: "YouTube") == nil,
+            "reinstall: an app under its own name is left alone")
 
     // MARK: SignOptions: old JSON decodes, defaults change nothing
     let old = try JSONDecoder().decode(SignOptions.self, from: Data(#"{"bundleID":"a.b","secondCopy":true,"removeExtensions":[]}"#.utf8))

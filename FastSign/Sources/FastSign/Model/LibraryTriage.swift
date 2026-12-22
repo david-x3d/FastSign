@@ -249,12 +249,14 @@ extension AppModel {
         if let group = catalogue.group(for: app.originalBundleID) {
             let sameVersion = group.builds.filter { $0.version == app.version }
             if let build = sameVersion.first(where: { catalogue.variant(of: $0) == app.variant }) ?? sameVersion.first {
-                var request = request(for: build, options: options)
-                request.options.displayName = app.name == request.title ? nil : app.name
-                return request
+                let original = request(for: build, options: SignOptions()).title
+                options.displayName = CopyNaming.reinstall(remembered: options.displayName, installed: app.name, original: original)
+                return request(for: build, options: options)
             }
         }
-        if options.displayName != app.name { options.displayName = sameID && !app.secondCopy ? nil : app.name }
+        // Outside the catalogue only a copy is known to go by another name than the app's own.
+        options.displayName = CopyNaming.reinstall(remembered: options.displayName, installed: app.name,
+                                                   original: sameID && !app.secondCopy ? app.name : nil)
         let source: AppSource
         if let url = app.downloadURL {
             source = .remote(url)
@@ -263,7 +265,7 @@ extension AppModel {
         } else {
             return nil
         }
-        return InstallRequest(source: source, title: app.name, subtitle: app.variant, bundleID: app.originalBundleID,
+        return InstallRequest(source: source, title: options.displayName ?? app.name, subtitle: app.variant, bundleID: app.originalBundleID,
                               version: app.version, sizeBytes: app.sizeBytes, iconURL: app.iconURL, iconPNG: app.iconPNG,
                               sourceName: app.sourceName, downloadURL: app.downloadURL, options: options)
     }

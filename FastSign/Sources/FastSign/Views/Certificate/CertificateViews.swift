@@ -30,9 +30,12 @@ struct WelcomeView: View {
                     ScrollView { page }.scrollBounceBehavior(.basedOnSize)
                 }
                 .frame(maxHeight: .infinity)
-                // A certificate link opened before any certificate: straight to Add Certificate, which runs it.
+                // A certificate link or file opened before any certificate: straight to Add Certificate, which takes it.
                 .onChange(of: model.incomingCertificateLinks, initial: true) { _, links in
                     if !links.isEmpty { withAnimation(Theme.smooth) { importing = true } }
+                }
+                .onChange(of: model.incomingCertificateFiles, initial: true) { _, files in
+                    if !files.isEmpty { withAnimation(Theme.smooth) { importing = true } }
                 }
                 .background(Theme.canvas)
             }

@@ -87,6 +87,7 @@ struct SigningWords: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     // The words sit on the centre line; the chevron hangs off the end so it doesn't pull them left.
                     .overlay(alignment: .trailing) {
                         Image(systemName: "chevron.forward")

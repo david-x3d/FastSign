@@ -96,6 +96,8 @@ private struct SigningView: View {
     /// Signing has taken long enough to say so. Most are over before the words could be read.
     @ViewState private var saysSigning = false
     @ViewState private var wordsHeight: CGFloat = 0
+    @ViewState private var footnoteHeight: CGFloat = 0
+    @ViewState private var opened = CACurrentMediaTime()
 
     var body: some View {
         GeometryReader { geo in
@@ -116,7 +118,8 @@ private struct SigningView: View {
                         .frame(width: metrics.size.width, height: metrics.wordsTop + 40)
                 }
 
-                ScrollView {
+                // The first pass has no width yet, and a line laid out in none would be seen fading away.
+                if geo.size.width > 1 { ScrollView {
                     SigningWords(session: session, saysSigning: saysSigning, line: metrics.line, showsFoot: hasFootRoom(metrics)) { showSteps = true }
                         .padding(.horizontal, Theme.margin)
                         .background { GeometryReader { g in Color.clear.preference(key: WordsHeight.self, value: g.size.height) } }
@@ -127,7 +130,7 @@ private struct SigningView: View {
                 .offset(y: wordsTop)
                 .onPreferenceChange(WordsHeight.self) { height in
                     Task { @MainActor in if abs(height - wordsHeight) > 0.5 { wordsHeight = height } }
-                }
+                } }
 
                 VStack(spacing: metrics.buttonGap) {
                     buttons(phase: phase)
@@ -192,7 +195,8 @@ private struct SigningView: View {
     private func wordsRoom(_ m: SigningMetrics, from top: CGFloat, over: Bool) -> CGFloat {
         if over { return m.buttonsTop - 12 - top }
         if promptHint, stuck { return m.buttonsTop - 4 - top }
-        return m.bottom - 8 - top - (promptHint || stuck || footnote != nil ? InstallButton.height : 0)
+        let under = promptHint || stuck ? InstallButton.height : footnote != nil ? max(InstallButton.height, footnoteHeight + 8) : 0
+        return m.bottom - 8 - top - under
     }
 
     /// With both buttons up while Apple's prompt is, the last line only says what the first button does.
@@ -233,6 +237,8 @@ private struct SigningView: View {
         case .installing, .waitingForIOS, .waitingForClose, .done: true
         default: false
         }
+        s.opens = opened + 0.45
+        s.missed = session.signed.map { $0.at < opened } ?? handedOver
         if session.signed != nil || handedOver { s.wave = .over }
         else if failed || !session.isSigning { s.wave = .resting }
         else if session.isClassic {
@@ -284,7 +290,10 @@ private struct SigningView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                    // It shares what's under Apple's prompt with the sentence, so it can't take all of it.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .frame(maxWidth: 320, minHeight: 44)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footnoteHeight = $0 }
                     .id(footnote)
             }
             switch phase {

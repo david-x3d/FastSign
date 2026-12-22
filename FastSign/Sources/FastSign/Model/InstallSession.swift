@@ -47,7 +47,11 @@ final class InstallSession: Identifiable {
     private(set) var isClassic = false
     /// Every file is signed: how many, and how long that took. Measured on this install.
     private(set) var signed: Signed?
-    struct Signed: Equatable, Sendable { var files: Int, seconds: Double }
+    struct Signed: Equatable, Sendable {
+        var files: Int, seconds: Double
+        /// On the clock frames are timed by.
+        var at = ProcessInfo.processInfo.systemUptime
+    }
     /// The share of the app Burrow has hashed, for the signing screen's picture. On any thread.
     @ObservationIgnored var hashed: @Sendable () -> Double? = { nil }
     #if DEBUG

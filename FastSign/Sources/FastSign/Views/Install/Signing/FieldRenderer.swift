@@ -24,6 +24,11 @@ struct FieldScene: Equatable, Sendable {
     var hurry = false
     var filled = 0.0
     var wave = Wave.resting
+    /// When the wave may set off: once the page has slid into place, or it would be over before anyone could see it. Only
+    /// the picture waits. Signing and Apple's prompt don't.
+    var opens = 0.0
+    /// Signed before the page opened, so there is no wave to show.
+    var missed = false
     /// iOS's own progress; nil before and after.
     var installed: Double?
     var landed = false
@@ -202,7 +207,7 @@ final class FieldRenderer: NSObject, @unchecked Sendable {
         let step = last == 0 || now - last > 0.1 ? 1.0 / 120 : now - last
         last = now
         clock += step
-        let moving = advance(scene, by: step)
+        let moving = advance(scene, by: step, landed: now >= scene.opens)
         draw(scene, art, size: size, scale: scale)
         // The slow fill doesn't need every refresh; the wave does.
         let quick = wave > 0 && wave < 1 || place.moving || drain > 0 && drain < 1
@@ -215,7 +220,7 @@ final class FieldRenderer: NSObject, @unchecked Sendable {
     }
 
     /// Moves everything one step towards the scene. False once it's all there.
-    private func advance(_ scene: FieldScene, by dt: Double) -> Bool {
+    private func advance(_ scene: FieldScene, by dt: Double, landed: Bool) -> Bool {
         let first = !started
         started = true
         let whole = scene.wave == .over
@@ -238,7 +243,7 @@ final class FieldRenderer: NSObject, @unchecked Sendable {
         filled = first ? full : filled + (full - filled) * (1 - exp(-dt / (scene.wave == .resting ? 0.14 : 0.03)))
         if abs(full - filled) < 0.0004 { filled = full }
 
-        if first, whole { wave = 1; solid = 1 }
+        if first, whole, scene.missed { wave = 1; solid = 1 }
         var lapping = 0.0
         if scene.still {
             wave = whole ? 1 : 0
@@ -247,6 +252,7 @@ final class FieldRenderer: NSObject, @unchecked Sendable {
             solid = 1
             let wanted: Double
             switch scene.wave {
+            case _ where !landed && !scene.missed: wanted = 0
             case .resting: wanted = -wave / 0.18
             case .burrow:
                 // Hashing is most of the work; the last of it is known only when it's over.

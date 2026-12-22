@@ -52,6 +52,9 @@ Scripts that take a NAME look in build/corpus/ipa first, then build/synthetic.
 | `vzip_edge_check.sh` | The virtual zip on symlinks, a sparse 4.6 GB file (zip64 sizes and offsets) and an NFD name. |
 | `changeset.py ORIGINAL SIGNED` | Lists what signing changed and whether a zip-native signer's extraction rule covers it. |
 | `device_proof.sh [--big]` | Builds signed IPAs into build/device-proof for cases only a real device can judge. |
+| `flash_compare.sh OPTIONS IPA...` | Every byte the flash signer ships against the classic path's, through the app's own pipeline. OPTIONS are described in FlashCompare.swift; a number picks random install options from that seed. |
+| `flash_desk.sh IPA_A IPA_B` | What the flash signer keeps ready between a page opening and the tap: used only for the same app and options, right with 8 threads at once, stopped when the IPA changes on disk. |
+| `gen_random.py OUTDIR FIRSTSEED COUNT` | Small random apps, many of them odd or broken, to feed flash_compare.sh. |
 | `sanitizers/lsan.sh` | LeakSanitizer on the signing path; zsign-owned leaks must be 0. |
 | `sanitizers/tsan.sh` | ThreadSanitizer on two concurrent signs, with and without zsign_api's global lock. |
 

@@ -4,9 +4,14 @@
 # with the pre-26 look (no Liquid Glass). The code is compiled against the 27.1 SDK, so 27.1 is the truth.
 set -eu
 # --release builds optimised (what users get); the default debug build keeps the -FSLens screens.
-conf=
-[ "${1:-}" = --release ] && conf=" --release"
+conf= strip=
+if [ "${1:-}" = --release ]; then
+  conf=" --release"
+  # Function names tell anyone who opens the app how it works, and are half its size. The copy with names stays here,
+  # in build/FastSign.symbols, to read crash reports with.
+  strip='cp $b ../FastSign.symbols && llvm-objcopy --strip-all $b && '
+fi
 repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
 # ElleKit and the licence texts the app ships must match their pins (scripts/third-party.sh).
 scripts/third-party.sh
-bin/ios "app-build FastSign -o build/FastSign.ipa$conf >/dev/null && rm -rf build/stamp && mkdir -p build/stamp && cd build/stamp && unzip -q ../FastSign.ipa && b=Payload/FastSign.app/FastSign && if llvm-nm -u \$b | grep -q 'SwiftUI9LazyState'; then echo 'error: binary references SwiftUI.LazyState (crashes iOS 18 at launch; use @ViewState instead of @State)' >&2; exit 1; fi && vtool -set-build-version ios 17.0 27.1 -replace -output \$b.new \$b && mv \$b.new \$b && chmod +x \$b && rm ../FastSign.ipa && zip -qry ../FastSign.ipa Payload && cd .. && rm -rf stamp && ipa-info FastSign.ipa | head -3"
+bin/ios "app-build FastSign -o build/FastSign.ipa$conf >/dev/null && rm -rf build/stamp && mkdir -p build/stamp && cd build/stamp && unzip -q ../FastSign.ipa && b=Payload/FastSign.app/FastSign && if llvm-nm -u \$b | grep -q 'SwiftUI9LazyState'; then echo 'error: binary references SwiftUI.LazyState (crashes iOS 18 at launch; use @ViewState instead of @State)' >&2; exit 1; fi && vtool -set-build-version ios 17.0 27.1 -replace -output \$b.new \$b && mv \$b.new \$b && ${strip}chmod +x \$b && rm ../FastSign.ipa && zip -qry ../FastSign.ipa Payload && cd .. && rm -rf stamp && ipa-info FastSign.ipa | head -3"

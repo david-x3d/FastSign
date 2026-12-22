@@ -68,8 +68,8 @@ extension InstallSession {
         return .running
     }
 
-    /// Everything Copy Log puts on the clipboard: the step log, then the failure's own log.
-    var fullLog: String { logText + "\n\n" + (failure?.log ?? "") }
+    /// What Copy Log puts on the clipboard: the engine's report, short enough for one chat message.
+    var fullLog: String { report?() ?? logText }
 }
 
 // MARK: - Metrics (INSTALL-SPEC.md "Fixed landmarks" and "Vertical rhythm")
@@ -143,6 +143,8 @@ private struct RingInstallView: View {
     @Binding var showSteps: Bool
     @ViewState private var promptHint = false
     @ViewState private var copied = false
+    /// Nothing has moved for a while: Copy Log without waiting for a failure.
+    @ViewState private var stuck = false
 
     /// Full colour puts the app's colour behind everything, so lime never appears on it: the ring and Open turn
     /// white. A failure drains the field to graphite, where lime is fine again.
@@ -204,6 +206,14 @@ private struct RingInstallView: View {
             guard !Task.isCancelled else { return }
             withAnimation(Theme.smooth) { promptHint = true }
         }
+        .task(id: session.stage) {
+            if stuck { withAnimation(Theme.smooth) { stuck = false } }
+            copied = false
+            guard session.isRunning else { return }
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled else { return }
+            withAnimation(Theme.smooth) { stuck = true }
+        }
     }
 
     // MARK: Hero
@@ -223,12 +233,19 @@ private struct RingInstallView: View {
                 .contentTransition(.opacity)
                 .padding(.top, 24)
 
-            if !waiting, let sub = subtitle(phase) {
+            if phase == .running, session.stage.isWaitingForClose {
+                Text("Close \(title(phase)) in the app switcher to finish updating")
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                    .transition(.opacity.animation(.easeOut(duration: 0.2)))
+            } else if !waiting, let sub = subtitle(phase) {
                 Text(sub)
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .lineLimit(phase == .done ? 4 : 3)
+                    .lineLimit(phase == .running ? 3 : 6)
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
                     .padding(.top, 4)
@@ -350,15 +367,12 @@ private struct RingInstallView: View {
                     InstallButton(title: "Done", prominent: false) { model.dismissSession() }
                 case .failed:
                     InstallButton(title: "Try Again", prominent: true) { model.retry() }
-                    InstallButton(title: copied ? "Copied" : "Copy Log", prominent: false) {
-                        UIPasteboard.general.string = session.fullLog
-                        copied = true
-                    }
-                    .sensoryFeedback(.success, trigger: copied)
+                    copyLog
                 case .waiting:
                     if promptHint {
                         InstallButton(title: "Show Apple's Prompt Again", prominent: false) { model.engine.reopenPrompt() }
                     }
+                    if stuck { copyLog }
                 case .running:
                     if session.request.isSelfUpdate {
                         footnote(Self.selfUpdateLine)
@@ -366,10 +380,19 @@ private struct RingInstallView: View {
                         // Big jobs survive leaving FastSign, so say so rather than make people wait here.
                         footnote(Self.leaveHint)
                     }
+                    if stuck { copyLog }
                 }
             }
             .transition(.offset(y: 16).combined(with: .opacity))
         }
+    }
+
+    private var copyLog: some View {
+        InstallButton(title: copied ? "Copied" : "Copy Log", prominent: false) {
+            UIPasteboard.general.string = session.fullLog
+            copied = true
+        }
+        .sensoryFeedback(.success, trigger: copied)
     }
 
     /// A quiet centred line where the buttons go while the install runs.

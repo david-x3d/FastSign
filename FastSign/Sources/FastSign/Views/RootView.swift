@@ -59,6 +59,7 @@ struct RootView: View {
             .onChange(of: scenePhase) { _, phase in
                 // Back in the foreground: revalidate the feed (it checks at most every few minutes).
                 if phase == .active {
+                    model.noteLateLandings()
                     model.refreshEngine()   // apps deleted or installed while away, certificates checked
                     Task { await model.catalogue.revalidate() }
                     Task { await model.launchSelfUpdateCheck() }
@@ -112,6 +113,9 @@ struct RootView: View {
                 .padSheet()
             }
             .alert("Install didn't finish", isPresented: Binding(isPresent: $model.interruptedNotice)) {
+                if let attempt = AttemptLog.store.all().first {
+                    Button("Copy Log") { UIPasteboard.general.string = AttemptLog.report(attempt) }
+                }
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(model.interruptedNotice ?? "")
@@ -222,7 +226,7 @@ private struct MinimiseTabBar: ViewModifier {
         if #available(iOS 26.1, *) {
             content
                 .tabBarMinimizeBehavior(fixedTabs ? .never : .onScrollDown)
-                .tabViewBottomAccessory(isEnabled: model.session != nil && !model.showInstallSheet && !inSidebar) {
+                .tabViewBottomAccessory(isEnabled: model.showsInstallBar && !inSidebar) {
                     InstallAccessory()
                 }
         } else if #available(iOS 26, *) {

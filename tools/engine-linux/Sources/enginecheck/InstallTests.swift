@@ -137,7 +137,19 @@ func runInstallTests(_ t: TestRun, work: URL) throws {
         t.check(top(f) == .maybeOtherTeam, "diagnosis: a copy is there, its team unknown (iOS 27): say it may be in the way")
         f.replacing = false
         f.developerModeOn = false
-        t.check(top(f) == .developerMode, "diagnosis: ad hoc without proof of Developer Mode: suggest it")
+        t.check(top(f) == .unexplained && InstallDiagnosis.logLines(InstallDiagnosis.verdict(f)).last == "Also possible: developerMode",
+                "diagnosis: Developer Mode without proof is only in the log")
+        f.copyMayBeHidden = true; f.appName = "Earn to Die 2"
+        let hidden = InstallDiagnosis.verdict(f)
+        t.check(hidden.cause == .unseenCopy && hidden.action == "If you already have Earn to Die 2, delete it first; that clears its data"
+                && hidden.others.contains(.developerMode), "diagnosis: refused where iOS hides other apps: an unseen copy", hidden.action)
+        f.usesCertificateID = true
+        t.check(top(f) == .unexplained, "diagnosis: no unseen copy under the certificate's own ID")
+        f.usesCertificateID = false; f.revoked = true
+        t.check(top(f) == .revoked, "diagnosis: a certain cause beats an unseen copy")
+        f.revoked = false; f.replacing = true
+        t.check(top(f) == .maybeOtherTeam, "diagnosis: a seen copy isn't an unseen one")
+        f.replacing = false; f.copyMayBeHidden = false
         f.kind = .enterprise
         t.check(top(f) == .unexplained, "diagnosis: enterprise never needs Developer Mode")
         f.freeBytes = 100_000_000
@@ -208,7 +220,7 @@ func runInstallTests(_ t: TestRun, work: URL) throws {
         t.check(top(specific) == .entitlement, "certificate ID: entitlement stays specific")
         specific.riskyEntitlements = []
         specific.developerModeOn = false
-        t.check(top(specific) == .developerMode, "certificate ID: Developer Mode stays specific")
+        t.check(top(specific) != .developerMode, "certificate ID: Developer Mode is never the headline")
 
         var notFetchedID = F(moment: .notFetched, installedTeam: "AAAAAAAAAA", replacing: true,
                              iOS: "27.0", usesCertificateID: true)

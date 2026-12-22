@@ -133,6 +133,9 @@ public enum InstallStage: Equatable, Sendable {
     case openingPrompt
     case waitingForApproval              // Apple's "would like to install" alert is up
     case installing(fraction: Double?)   // iOS is pulling the IPA / installing
+    /// iOS has the whole update and isn't moving, as it does while the old copy of the app is open. Goes back to
+    /// `.installing` if iOS moves again.
+    case waitingForClose(fraction: Double?)
     /// `notes`: calm one-liners for the done screen ("Removed the widget: ..."), usually none.
     case done(seconds: Double, notes: [String] = [])
     case failed(InstallFailure)
@@ -183,6 +186,11 @@ public protocol SigningEngine: AnyObject {
 
     /// What the last install that reached `.done` put on the phone, read by the UI when `.done` arrives.
     var lastReceipt: InstallReceipt? { get }
+
+    /// What has been recorded about the newest install, live while it runs (Copy Log).
+    var lastAttempt: InstallAttempt? { get }
+    /// Installs that ended without the app and have landed since, each returned once.
+    func lateLandings() -> [InstallAttempt]
 }
 
 /// The installed app as signed: its real bundle ID (the IPA's own, or the one Customise chose) and the private URL

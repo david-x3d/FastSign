@@ -63,6 +63,9 @@ final class InstallSession: Identifiable {
         }
     }
 
+    /// The engine's report on this install (AppModel). nil for lenses, which copy the step log below.
+    @ObservationIgnored var report: (() -> String?)?
+
     /// Only read when the log is copied, never in a view body.
     @ObservationIgnored private(set) var log: [String] = []
 
@@ -166,7 +169,7 @@ final class InstallSession: Identifiable {
         case .signing: .sign
         case .verifying: .verify
         case .openingPrompt, .waitingForApproval: .approve
-        case .installing: .install
+        case .installing, .waitingForClose: .install
         case .queued, .done, .failed: nil
         }
     }
@@ -224,7 +227,7 @@ final class InstallSession: Identifiable {
         case .downloading(let received, let total):
             if let total, total > 0 { return Fmt.part(received, of: total) }
             return Fmt.size(received)
-        case .signing(let fraction?), .installing(let fraction?): return "\(Int((fraction * 100).rounded()))%"
+        case .signing(let fraction?), .installing(let fraction?), .waitingForClose(let fraction?): return "\(Int((fraction * 100).rounded()))%"
         default: return nil
         }
     }
@@ -244,7 +247,7 @@ final class InstallSession: Identifiable {
         case .verifying: "Checking the signature"
         case .openingPrompt: "Opening Apple's prompt"
         case .waitingForApproval: "Tap Install in Apple's prompt"
-        case .installing: "Installing to Home Screen"
+        case .installing, .waitingForClose: "Installing to Home Screen"
         case .done: "Installed in"
         case .failed: "Stopped after"
         }
@@ -277,7 +280,7 @@ final class InstallSession: Identifiable {
         case .verifying: return signEnd
         case .openingPrompt: return signEnd + 0.025
         case .waitingForApproval: return approval
-        case .installing(let fraction): return approval + (1 - approval) * min(1, fraction ?? 0)
+        case .installing(let fraction), .waitingForClose(let fraction): return approval + (1 - approval) * min(1, fraction ?? 0)
         case .done: return 1
         case .failed: return progressBeforeFailure
         }
@@ -297,7 +300,7 @@ final class InstallSession: Identifiable {
         switch stage {
         case .queued, .downloading, .preparing, .signing, .verifying: current = .sign
         case .openingPrompt, .waitingForApproval: current = .approve
-        case .installing: current = .install
+        case .installing, .waitingForClose: current = .install
         case .done: return .done
         case .failed: return step.rawValue < failedStep.rawValue ? .done : .waiting
         }
@@ -309,7 +312,7 @@ final class InstallSession: Identifiable {
     private func noteFailureStep() {
         switch stage {
         case .openingPrompt, .waitingForApproval: failedStep = .approve
-        case .installing: failedStep = .install
+        case .installing, .waitingForClose: failedStep = .install
         case .failed: break
         default: failedStep = .sign
         }
@@ -326,7 +329,8 @@ final class InstallSession: Identifiable {
             }
         case .approve: return stage == .openingPrompt ? "Opening Apple's prompt" : "Tap Install in Apple's prompt"
         case .install:
-            return isDone ? "Installed to Home Screen" : "Installing to Home Screen"
+            if isDone { return "Installed to Home Screen" }
+            return stage.isWaitingForClose ? "Close the app to finish" : "Installing to Home Screen"
         }
     }
 
@@ -341,6 +345,7 @@ final class InstallSession: Identifiable {
         case .openingPrompt: "opening Apple's prompt"
         case .waitingForApproval: "waiting for approval"
         case .installing(let value): "installing \(fraction(value))"
+        case .waitingForClose(let value): "waiting for the old copy to close \(fraction(value))"
         case .done(let seconds, let notes): "done in \(seconds) s" + notes.map { "\n" + $0 }.joined()
         case .failed(let failure): "failed: \(failure.title). \(failure.reason)\n\(failure.log)"
         }
@@ -357,6 +362,11 @@ extension InstallStage {
         case .done, .failed: true
         default: false
         }
+    }
+
+    var isWaitingForClose: Bool {
+        if case .waitingForClose = self { return true }
+        return false
     }
 
     /// Stages that repeat with a moving figure (throttled); nil for one-off stages.

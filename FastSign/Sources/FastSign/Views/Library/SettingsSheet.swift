@@ -27,8 +27,13 @@ struct SettingsSheet: View {
                 }
                 if model.selfUpdate.state != .unconfigured { updateSection }
                 Section {
-                    NavigationLink("About FastSign") { AboutView() }
                     DiscordLink()
+                    InstallLogMenu()
+                } footer: {
+                    Text("An install log includes the app's name, your iOS version and the install steps. No passwords or certificate files. Nothing is sent.")
+                }
+                Section {
+                    NavigationLink("About FastSign") { AboutView() }
                     NavigationLink("Acknowledgements") { AcknowledgementsView() }
                 }
             }
@@ -157,5 +162,46 @@ struct AboutView: View {
 
     private var version: String {
         SelfUpdateLive.runningVersion.description
+    }
+}
+
+/// The last installs, each copied as text to paste in a chat. Works after FastSign was closed mid-install.
+private struct InstallLogMenu: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @ViewState private var attempts: [InstallAttempt] = []
+    @ViewState private var copied = false
+
+    var body: some View {
+        Menu {
+            ForEach(attempts) { attempt in
+                Button {
+                    UIPasteboard.general.string = AttemptLog.report(attempt)
+                    copied = true
+                } label: {
+                    // A menu shows the second Text as a smaller line under the first.
+                    Text(attempt.name.isEmpty ? "App" : attempt.name)
+                    Text(AttemptReport.when(attempt))
+                }
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Copy install log").foregroundStyle(attempts.isEmpty ? .secondary : .primary)
+                    if attempts.isEmpty || copied {
+                        Text(copied ? "Copied. Paste it in Discord." : "Nothing installed yet")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .disabled(attempts.isEmpty)
+        .sensoryFeedback(.success, trigger: copied) { _, now in now }
+        // Coming back to FastSign can change how an install ended (it landed while away).
+        .task(id: scenePhase) { if scenePhase == .active { attempts = AttemptLog.store.all() } }
     }
 }

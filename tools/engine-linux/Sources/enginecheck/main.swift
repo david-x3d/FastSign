@@ -84,6 +84,11 @@ if args.count == 3, args[1] == "tests" {
     let base = try runTests(work: URL(fileURLWithPath: args[2]))
     exit(extra == 0 && base == 0 ? 0 : 1)
 }
+if args.count >= 3, args[1] == "report" {   // enginecheck report FOLDER: what Copy Log gives for records pulled from a phone
+    let all = AttemptStore(folder: URL(fileURLWithPath: args[2])).all()
+    for attempt in all { print(AttemptReport.text(attempt, recent: all, salt: "tool") + "\n") }
+    exit(0)
+}
 if args.count >= 3, args[1] == "tweakfix" {   // enginecheck tweakfix APPDIR...: tweak fixes on unpacked .app folders (edits them)
     var status: Int32 = 0
     for path in args.dropFirst(2) {

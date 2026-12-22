@@ -25,6 +25,8 @@ final class LiveEngine: SigningEngine {
     @ObservationIgnored private var current: InstallRun?
     /// Set by the run just before it reports `.done` (Contract: lastReceipt).
     @ObservationIgnored private(set) var lastReceipt: InstallReceipt?
+    @ObservationIgnored private var lastRun: InstallRun?
+    var lastAttempt: InstallAttempt? { lastRun?.attempt }
     /// The Imports/<uuid> folder the current Get reads, kept when newer imports clear old ones.
     @ObservationIgnored private var importInUse: String?
     /// Imports Library records point at (ImportedIPA): kept so Reinstall can sign them again. nil until the app says.
@@ -445,6 +447,8 @@ final class LiveEngine: SigningEngine {
         let (stream, continuation) = AsyncStream<InstallStage>.makeStream(bufferingPolicy: .bufferingNewest(16))
         let run = InstallRun(cont: continuation)
         current = run
+        lastRun = run
+        run.describe(title: title, source: source, options: options, cert: cert, selfUpdate: selfUpdate != nil)
         lastReceipt = nil
         run.onDone = { [weak self] receipt in self?.lastReceipt = receipt }
         // perform() returns once Apple's prompt is open; the run lives on (prompt, transfer, installd) until it
@@ -484,6 +488,21 @@ final class LiveEngine: SigningEngine {
     }
 
     func reopenPrompt() { current?.reopenPrompt() }
+
+    /// Installs that ended without the app and have landed since: the ledger learns them, so the copy on the phone
+    /// is known again.
+    func lateLandings() -> [InstallAttempt] {
+        let landed = AttemptLog.store.noteLateLandings { scheme in
+            URL(string: "\(scheme)://").map(UIApplication.shared.canOpenURL) ?? false
+        }
+        for attempt in landed.reversed() {
+            guard let scheme = attempt.checkScheme, let team = attempt.new.teamID, let appID = attempt.new.appID else { continue }
+            InstallLedger.record(bundleID: attempt.bundleID, scheme: scheme, teamID: team, appID: appID,
+                                 version: attempt.new.version, build: attempt.new.build,
+                                 certificateID: attempt.new.certificateID, profileID: attempt.new.profileID)
+        }
+        return landed
+    }
 
     /// The ledger's check scheme first (it answers on every iOS), then LaunchServices.
     func isInstalled(bundleID: String) -> Bool {

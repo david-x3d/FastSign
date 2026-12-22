@@ -45,7 +45,7 @@ enum FlashSigner {
             }
             output.log.forEach(log)
             lines.take().forEach(log)
-            log("Burrow: ready to serve in \(milliseconds(since: started))\(output.reused ? ", signed ahead" : "")")
+            log("Burrow: ready to serve in \(milliseconds(since: started)), \(String(format: "%.1f ms", output.opening * 1000)) of it getting the certificate and the IPA ready\(output.reused ? ", signed ahead" : "")")
             return output.output
         } catch {
             log("Burrow: left to the classic path after \(milliseconds(since: started)): \(error)")
@@ -99,7 +99,7 @@ enum FlashSigner {
         try compareBundles(signed.bundles, app: app)
         let info = try InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))
         signed.startCheck()
-        log("Burrow: stand-in \(treeTime), waited for hashes \(String(format: "%.1f ms", fillTime * 1000)), plan \(String(format: "%.1f ms", planTime * 1000)), signature plan \(milliseconds(since: signClock))")
+        log("Burrow: stand-in \(treeTime), waited for hashes \(String(format: "%.1f ms", fillTime * 1000)), plan \(String(format: "%.1f ms", planTime * 1000)) (\(prepared.steps.summary)), signature plan \(milliseconds(since: signClock)) (\(signed.planNote))")
         return SignPipeline.describe(prepared, info: info, signed: .flash(signed), sizeBytes: source.unpackedBytes,
                                      signSeconds: Date().timeIntervalSince(signClock))
     }
@@ -260,18 +260,20 @@ final class FlashDesk: @unchecked Sendable {
 
     /// The app signed ahead when the options are still the same, else signed now by `make`.
     fileprivate func output(for input: SignPipeline.Input, make: (FlashSource, FlashIdentity) throws -> SignPipeline.Output)
-        throws -> (output: SignPipeline.Output, log: [String], reused: Bool) {
+        throws -> (output: SignPipeline.Output, log: [String], reused: Bool, opening: Double) {
+        let clock = Date()
         let identity = try identity(input)
         let source = try open(input.ipa, identity: identity)
+        let opening = Date().timeIntervalSince(clock)
         if let key = Key(input) {
             lock.lock()
             while making == key { lock.wait() }
             let ready = ready, failed = failedCheck
             lock.unlock()
             if failed { throw FlashUnsupported(reason: "an app signed this way didn't pass its check") }
-            if let ready, ready.key == key, usable(ready) { return (ready.output, ready.log, true) }
+            if let ready, ready.key == key, usable(ready) { return (ready.output, ready.log, true, opening) }
         }
-        return (try make(source, identity), [], false)
+        return (try make(source, identity), [], false, opening)
     }
 
     private func usable(_ ready: Ready) -> Bool {

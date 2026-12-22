@@ -89,6 +89,21 @@ enum SignPipeline {
         var entitlements: [String: Data]             // bundle path relative to the app ("/" = the app) -> plist
         var expected: [String: [String: Any]]        // the same as dictionaries
         var removed: [String]                        // folders BundleHygiene deleted
+        var steps: Steps                             // where the time went, `beforePlan` left out
+    }
+
+    /// How long one step after another took, for the log.
+    struct Steps {
+        private var last = Date()
+        private var taken: [(name: String, seconds: Double)] = []
+        /// The time since the last mark belongs to `name`, or to nothing.
+        mutating func mark(_ name: String?) {
+            let now = Date()
+            if let name { taken.append((name, now.timeIntervalSince(last))) }
+            last = now
+        }
+        /// "clean-up 12, code 8", in ms.
+        var summary: String { taken.map { "\($0.name) \(String(format: "%.0f", $0.seconds * 1000))" }.joined(separator: ", ") }
     }
 
     static func classic(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
@@ -226,6 +241,7 @@ enum SignPipeline {
     /// Cleans, plans and edits the unpacked app in place, ready to sign. `beforePlan` runs once unsignable bundles are
     /// gone and before anything reads a signature.
     static func prepare(_ input: Input, app: URL, log: @escaping Log, beforePlan: () throws -> Void = {}) throws -> Prepared {
+        var steps = Steps()
         // Bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
         var notes: [String] = []
         var removed: [String] = []
@@ -237,6 +253,7 @@ enum SignPipeline {
         } catch let refusal as BundleHygiene.Refusal {
             throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
         }
+        steps.mark("clean-up")
         let facts: AppInspector.SigningFacts
         do { facts = try AppInspector.signingFacts(app: app) } catch {
             let reason = (error as? LocalizedError)?.errorDescription ?? "FastSign couldn't read the app inside this IPA."
@@ -266,7 +283,9 @@ enum SignPipeline {
             log("Still encrypted from the App Store: " + encryptedParts.joined(separator: ", "))
         }
 
+        steps.mark("code")
         try beforePlan()
+        steps.mark(nil)
 
         // 2. Plan, then every Info.plist change in one step.
         func planned() -> SigningPlan {
@@ -292,6 +311,7 @@ enum SignPipeline {
         if let icon = input.icon, !CustomIcon.isComplete(icon) {
             throw fail("Couldn't prepare the app", "The new icon is missing. Choose it again in Customise.", "Customise", icon.path)
         }
+        steps.mark("entitlements")
         do {
             try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon,
                                       selfUpdate: input.selfUpdate).forEach(log)
@@ -302,6 +322,7 @@ enum SignPipeline {
         } catch let refusal as BundleHygiene.Refusal {
             throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
         }
+        steps.mark("plists")
         // Tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
         do {
             let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit)
@@ -319,7 +340,8 @@ enum SignPipeline {
             }
             expected[bundle.relativePath] = bundle.entitlements
         }
-        return Prepared(plan: plan, notes: notes, entitlements: entitlements, expected: expected, removed: removed)
+        steps.mark("tweaks")
+        return Prepared(plan: plan, notes: notes, entitlements: entitlements, expected: expected, removed: removed, steps: steps)
     }
 
     static func describe(_ prepared: Prepared, info: [String: Any], signed: Signed, sizeBytes: Int64, signSeconds: Double) -> Output {

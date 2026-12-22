@@ -209,6 +209,13 @@ final class FlashDesk: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Lets go of an IPA that is about to be deleted, or its space wouldn't be freed.
+    func close(_ ipa: URL) {
+        lock.lock()
+        if source?.stamp.path == ipa.path { source = nil; ready = nil; wanted += 1 }
+        lock.unlock()
+    }
+
     /// Opens the IPA, or gives the one that is open, and starts hashing it.
     @discardableResult
     func open(_ ipa: URL, identity: FlashIdentity? = nil) throws -> FlashSource {

@@ -170,6 +170,9 @@ public protocol SigningEngine: AnyObject {
     /// Plain checks for this app with the active certificate.
     func preflight(_ inspection: AppInspection?, sizeBytes: Int64?, minimumOS: String?, bundleID: String) async -> [PreflightCheck]
 
+    /// Signs a local IPA that is on screen before the tap, with the options the tap would use. Best effort.
+    func signAhead(_ ipa: URL, options: SignOptions) async
+
     /// Download if needed, sign on device, serve on 127.0.0.1, open the itms-services URL, watch to the end.
     /// Returns a stream of stages; the last element is .done or .failed.
     func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage>

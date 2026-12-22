@@ -46,7 +46,8 @@ enum FileTree {
     }
 }
 
-/// What LocalServer sends: a file, or a zip laid out over a folder. Reads happen on the server's serial queue.
+/// What LocalServer sends: a file, a zip laid out over a folder, or an app still being signed. Reads may block, and
+/// come from several threads when iOS asks for several ranges.
 protocol ServedBody: AnyObject, Sendable {
     var size: Int64 { get }
     func read(at offset: Int64, count: Int) throws -> Data

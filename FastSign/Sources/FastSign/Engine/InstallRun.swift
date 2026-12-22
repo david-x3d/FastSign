@@ -26,6 +26,9 @@ final class InstallRun {
     private let started = Date()
 
     private var server: LocalServer?
+    private var flash: FlashApp?
+    /// The download, which the signer keeps open until told to let go.
+    private var downloaded: URL?
     private var downloader: Downloader?
     private var appTitle = ""
     private let keepAlive = KeepAlive()
@@ -138,6 +141,8 @@ final class InstallRun {
         observers.removeAll()
         server?.stop()
         server = nil
+        flash = nil
+        if let downloaded { FlashDesk.shared.close(downloaded) }
         keepAlive.stop()
         if let work { DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: work) } }
         work = nil
@@ -209,6 +214,7 @@ final class InstallRun {
             do {
                 ipa = try await download.run(url)
                 deleteAfterUnzip = true
+                downloaded = ipa
                 note("Downloaded \(ByteCountFormatter.string(fromByteCount: Self.size(ipa), countStyle: .file))")
             } catch {
                 if phase == .finished { return }
@@ -229,6 +235,8 @@ final class InstallRun {
             if UIApplication.shared.applicationState == .background {
                 note("Downloaded in the background")
             }
+            // The signer can hash the app while its download is still being checked.
+            if FlashSigner.enabled { Task.detached(priority: .userInitiated) { _ = try? FlashDesk.shared.open(ipa) } }
             // The feed's hash, when it gave one: never sign a file that isn't the one the catalogue lists.
             if let expected = options.expectedSHA256?.lowercased(), !expected.isEmpty {
                 let actual = await Task.detached(priority: .userInitiated) { Self.sha256Hex(of: ipa) }.value
@@ -269,30 +277,13 @@ final class InstallRun {
 
         // 2. Completion scheme: one from our pool that no installed app answers yet.
         // Never for FastSign itself: it would answer its own check scheme and hold one of the 20 for good.
-        checkScheme = selfUpdate != nil ? nil : SelfUpdate.checkSchemes.first { scheme in
-            !UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!)
-        }
+        checkScheme = selfUpdate != nil ? nil : Self.freeCheckScheme()
 
         // 3. Unzip, plan, sign, verify, zip (off the main actor).
-        var signInput = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: deleteAfterUnzip, work: work, certificate: cert,
-                                       p12: paths.p12, password: password, profileURL: paths.profile, profile: profile,
-                                       options: options, checkScheme: checkScheme)
-        signInput.icon = options.iconID.map(CustomIcon.folder)
-        signInput.groupLedger = AppGroupLedger.load()
-        signInput.selfUpdate = selfUpdate
-        let input = signInput
-        let cont = self.cont
-        let lines = LineBuffer()
-        let result: Result<SignPipeline.Output, InstallFailure> = await Task.detached(priority: .userInitiated) {
-            do {
-                return .success(try SignPipeline.run(input, report: { cont.yield($0) }, log: { lines.append($0) }))
-            } catch let failure as InstallFailure {
-                return .failure(failure)
-            } catch {
-                return .failure(InstallFailure(title: "Signing failed", reason: "Something unexpected went wrong.", action: "Try Again", log: "\(error)"))
-            }
-        }.value
-        lines.drain().forEach(note)
+        var input = Self.signInput(ipa: ipa, deleteAfterUnzip: deleteAfterUnzip, work: work, cert: cert, paths: paths,
+                                   password: password, profile: profile, options: options, checkScheme: checkScheme)
+        input.selfUpdate = selfUpdate
+        let result = await sign(input)
         if phase == .finished { return }
         let out: SignPipeline.Output
         switch result {
@@ -362,6 +353,9 @@ final class InstallRun {
                 // Virtual zip (off by default): CRC pass and layout over the signed folder, no zip on disk.
                 body = try await Task.detached(priority: .userInitiated) { try VirtualZipBody(folder: folder) }.value
                 note("Virtual zip: \(body.size) bytes")
+            case .flash(let app):
+                body = app
+                flash = app
             }
             let localServer = LocalServer(body: body, name: "app.ipa") { [weak self] event in
                 Task { @MainActor in self?.serverEvent(event) }
@@ -404,6 +398,35 @@ final class InstallRun {
         freshItmsURL = { [ipa = server.url, bundleID = out.bundleID, version = out.version, title = appTitle] in
             ManifestEndpoint.itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: Self.newNonce(), base: base)
         }
+        // The flash signer's app is checked while the prompt is prepared. One that has failed by now is signed again the
+        // classic way, and nobody notices; a later failure stops the transfer before iOS has the whole app.
+        if let app = flash, case .failed(let why) = app.checked {
+            note("Signing again the classic way: \(why)")
+            FlashDesk.shared.distrust()
+            flash = nil
+            input.flash = false
+            let again = await sign(input)
+            if phase == .finished { return }
+            switch again {
+            case .failure(let failure):
+                fail(failure.title, failure.reason, failure.action, detail: failure.log)
+                return
+            case .success(let output):
+                do {
+                    let body: ServedBody
+                    switch output.signed {
+                    case .zip(let ipa): body = try FileBody(ipa)
+                    case .folder(let folder): body = try await Task.detached(priority: .userInitiated) { try VirtualZipBody(folder: folder) }.value
+                    case .flash(let app): body = app
+                    }
+                    server.replace(body)
+                    signedBytes = output.sizeBytes
+                } catch {
+                    fail("Install didn't start", "FastSign couldn't start its local server.", detail: "\(error)")
+                    return
+                }
+            }
+        }
         // From here FastSign may be closed by iOS at any moment, so the next launch must know what to check.
         if selfUpdate != nil { savePending(.prompt) }
         setPhase(.opened)
@@ -424,6 +447,38 @@ final class InstallRun {
                 self?.tick()
             }
         }
+    }
+
+    /// What a Get signs with. The sign-ahead for an app on screen builds the same, or it would be for nothing.
+    static func signInput(ipa: URL, deleteAfterUnzip: Bool, work: URL, cert: Certificate, paths: CertificateStore.Paths,
+                          password: String, profile: ProvisioningProfile, options: SignOptions, checkScheme: String?) -> SignPipeline.Input {
+        var input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: deleteAfterUnzip, work: work, certificate: cert,
+                                       p12: paths.p12, password: password, profileURL: paths.profile, profile: profile,
+                                       options: options, checkScheme: checkScheme)
+        input.icon = options.iconID.map(CustomIcon.folder)
+        input.groupLedger = AppGroupLedger.load()
+        return input
+    }
+
+    /// One from our pool that no installed app answers yet.
+    static func freeCheckScheme() -> String? {
+        SelfUpdate.checkSchemes.first { !UIApplication.shared.canOpenURL(URL(string: "\($0)://")!) }
+    }
+
+    private func sign(_ input: SignPipeline.Input) async -> Result<SignPipeline.Output, InstallFailure> {
+        let cont = self.cont
+        let lines = LineBuffer()
+        let result: Result<SignPipeline.Output, InstallFailure> = await Task.detached(priority: .userInitiated) {
+            do {
+                return .success(try SignPipeline.run(input, report: { cont.yield($0) }, log: { lines.append($0) }))
+            } catch let failure as InstallFailure {
+                return .failure(failure)
+            } catch {
+                return .failure(InstallFailure(title: "Signing failed", reason: "Something unexpected went wrong.", action: "Try Again", log: "\(error)"))
+            }
+        }.value
+        lines.drain().forEach(note)
+        return result
     }
 
     // MARK: - Watchdog
@@ -520,12 +575,19 @@ final class InstallRun {
             }
         case .finished:
             note("iOS has the whole app")
+            if let line = flash?.checkNote { note(line) }
             if phase != .installing { setPhase(.installing) }
             if selfUpdate != nil {
                 savePending(.sent)
                 scheduleHandOff("iOS has every byte")
             }
         case .failed(let why):
+            if let app = flash, case .failed(let reason) = app.checked {
+                // Try Again signs it the classic way.
+                FlashDesk.shared.distrust()
+                fail("Signature check failed", "The signed app didn't pass its check, so iOS didn't get it.", detail: reason)
+                return
+            }
             fail("Install failed", "A file in the signed app couldn't be read while iOS was copying it.", detail: why)
         }
     }

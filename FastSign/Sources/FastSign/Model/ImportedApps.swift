@@ -53,6 +53,12 @@ extension AppModel {
         }
     }
 
+    /// Has an imported app signed while its page is open, so Get only has to hand it over.
+    func signAhead(_ build: CatalogueBuild) async {
+        guard build.downloadURL.isFileURL, !isBusy else { return }
+        await engine.signAhead(build.downloadURL, options: importedRequest(build, options: nil).options)
+    }
+
     /// Get from an imported app's page: the kept file, signed in place, with the icon read from inside it.
     func importedRequest(_ build: CatalogueBuild, options: SignOptions?) -> InstallRequest {
         let options = options ?? rememberedOptions(for: build.bundleID)

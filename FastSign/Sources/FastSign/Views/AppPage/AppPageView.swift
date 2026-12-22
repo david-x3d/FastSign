@@ -18,6 +18,12 @@ struct AppPageView: View {
         let targetID: String?
     }
     @ViewState private var checkedKey: CheckInputs?
+    /// What an imported app would be signed with; a change signs it again.
+    private struct SignAheadInputs: Equatable {
+        let build: CatalogueBuild?
+        let options: SignOptions?
+        let certificate: String?
+    }
     /// Customise: the page itself becomes the editor while this is set.
     @ViewState private var draft: CustomiseDraft?
     @ViewState private var moreOpen = false
@@ -90,6 +96,10 @@ struct AppPageView: View {
         }
         .task(id: route.local) {
             if let key = route.local { await model.readImport(key) }
+        }
+        .task(id: SignAheadInputs(build: build, options: build.map { model.rememberedOptions(for: $0.bundleID) },
+                                  certificate: model.activeCertificate?.id)) {
+            if let build { await model.signAhead(build) }
         }
         // A file that couldn't be read: back to where it was opened from, and the alert says why.
         .onChange(of: route.local.flatMap { model.imports[$0] } == .failed) { _, failed in

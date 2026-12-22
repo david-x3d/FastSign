@@ -35,6 +35,9 @@ final class LiveEngine: SigningEngine {
         certificates = store.loadAll().sorted { $0.expires > $1.expires }
         activeID = UserDefaults.standard.string(forKey: Self.activeKey)
         Self.cleanStaleWork()
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
+            FlashDesk.shared.clear()
+        }
     }
 
     // MARK: - Certificates
@@ -231,9 +234,12 @@ final class LiveEngine: SigningEngine {
             try? folder.setResourceValues(values)
             return dest
         }.value
+        // Signing can start with the hashes while the file is being read and its page opens.
+        if FlashSigner.enabled { Task.detached(priority: .userInitiated) { _ = try? FlashDesk.shared.open(local) } }
         do {
             return (local, try await inspect(local))
         } catch {
+            FlashDesk.shared.close(local)
             try? FileManager.default.removeItem(at: dir)
             throw error
         }
@@ -433,6 +439,21 @@ final class LiveEngine: SigningEngine {
     }
 
     // MARK: - Install
+
+    /// Signs an app that is on screen before anyone taps Install, with the options the tap would use. Best effort and
+    /// silent: the tap signs whatever isn't ready, or has changed.
+    func signAhead(_ ipa: URL, options: SignOptions) async {
+        guard FlashSigner.enabled, current == nil, let cert = activeCertificate, options.certificateApp == nil,
+              let profile = storedProfile(cert), let password = Keychain.get(account: cert.id) else { return }
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("install-ahead-\(UUID().uuidString)", isDirectory: true)
+        let input = InstallRun.signInput(ipa: ipa, deleteAfterUnzip: false, work: work, cert: cert, paths: store.paths(cert.id),
+                                         password: password, profile: profile, options: options, checkScheme: InstallRun.freeCheckScheme())
+        await Task.detached(priority: .userInitiated) {
+            defer { try? FileManager.default.removeItem(at: work) }
+            guard (try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)) != nil else { return }
+            FlashDesk.shared.signAhead(input)
+        }.value
+    }
 
     func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage> {
         start(source, title: title, options: options, cert: activeCertificate, selfUpdate: nil)

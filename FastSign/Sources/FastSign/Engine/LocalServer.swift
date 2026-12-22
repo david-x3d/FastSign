@@ -2,7 +2,7 @@ import Foundation
 import Network
 import Security
 
-/// Serves one file, or a zip built on the fly over the signed folder (VirtualZipBody), on
+/// Serves one file, the flash signer's IPA (FlashApp), or a zip built on the fly over the signed folder (VirtualZipBody), on
 /// http://127.0.0.1:<random port>/<token>/<name>. Loopback only, GET/HEAD with Range and
 /// Content-Length, 404 for everything else, counts bytes. Not reachable from the network: the listener is bound to
 /// 127.0.0.1 and refuses non-loopback peers.
@@ -14,12 +14,14 @@ final class LocalServer: @unchecked Sendable {
         case failed(String)                         // the body couldn't be read (a served file changed)
     }
 
-    let body: ServedBody
+    private(set) var body: ServedBody
     var fileSize: Int64 { body.size }
     let token: String
     let name: String
     private(set) var port: UInt16 = 0
     private let queue = DispatchQueue(label: "dev.fastsign.server")
+    /// A read can wait for a part that is still being signed, which mustn't hold up other requests.
+    private let reads = DispatchQueue(label: "dev.fastsign.server.reads", qos: .userInitiated, attributes: .concurrent)
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var sentTotal: Int64 = 0
@@ -76,6 +78,9 @@ final class LocalServer: @unchecked Sendable {
             self.connections.removeAll()
         }
     }
+
+    /// Another body for the same address, before anyone has asked for the first.
+    func replace(_ body: ServedBody) { queue.sync { self.body = body } }
 
     private func accept(_ connection: NWConnection) {
         // Loopback peers only.
@@ -176,14 +181,21 @@ final class LocalServer: @unchecked Sendable {
             connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
             return
         }
-        let chunk: Data
-        do { chunk = try body.read(at: offset, count: length) } catch {
-            // Content-Length is already promised: drop the connection rather than send wrong bytes.
-            if count { onEvent(.failed("\(error)")) }
-            connection.cancel()
-            return
+        let body = body
+        reads.async { [weak self] in
+            let chunk: Data
+            do { chunk = try body.read(at: offset, count: length) } catch {
+                // Content-Length is already promised: drop the connection rather than send wrong bytes.
+                if count { self?.onEvent(.failed("\(error)")) }
+                connection.cancel()
+                return
+            }
+            guard let self, !chunk.isEmpty else { connection.cancel(); return }
+            queue.async { self.send(chunk, connection, offset: offset, end: end, count: count) }
         }
-        guard !chunk.isEmpty else { connection.cancel(); return }
+    }
+
+    private func send(_ chunk: Data, _ connection: NWConnection, offset: Int64, end: Int64, count: Bool) {
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             guard let self else { return }
             if error != nil { connection.cancel(); return }

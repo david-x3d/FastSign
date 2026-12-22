@@ -11,7 +11,7 @@ struct CustomiseDraft: Equatable {
     var bundleID: String
     var version: String
     var iconID: String?
-    /// The switches under More options; its bundleID, displayName, version and iconID are ignored (the fields above win).
+    /// The switches; its bundleID, displayName, version and iconID are ignored (the fields above win).
     var options: SignOptions
     /// The name the copy was given, so turning the copy off puts the original name back only if it wasn't edited.
     var suggestedCopyName: String?
@@ -237,10 +237,12 @@ enum CustomIconWriter {
 }
 
 #if DEBUG
-/// DEBUG lenses: `-FSLens customise` (the editor in place on YouTube's page), `customise-more` (More options
-/// open), `customise-copy` (Install a Copy: two tiles, Get a Copy), `customise-notifs-off` (a copy with More options
-/// open, so Notifications is greyed out). A fake ad hoc certificate with push, in memory only: nothing installs or
-/// saves while a lens runs. `-FSLensApp <bundle ID>` picks another app.
+/// DEBUG lenses: `-FSLens customise` (the editor in place on YouTube's page), `customise-more` (scrolled to the end:
+/// Use certificate ID and the extensions), `customise-copy` (Install a Copy: Duplicate on, Get a Copy),
+/// `customise-notifs-off` (a copy scrolled to its settings, so Notifications is greyed out), `customise-certificate`
+/// (the app already installed with the certificate's ID, so its switch works). A fake ad hoc certificate with push and an
+/// ID of its own, in memory only: nothing installs or saves while a lens runs.
+/// `-FSLensApp <bundle ID>` picks another app.
 extension AppModel {
     func openCustomiseLens(_ name: String) async {
         showOnboarding = false
@@ -248,13 +250,20 @@ extension AppModel {
         for _ in 0..<300 where !catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
         let team = LensFixture.team
         let cert = Certificate(id: "lens-customise", name: "Apple Distribution: Alex Morgan (\(team))", teamID: team,
-                               teamName: "Alex Morgan", kind: .adHoc, applicationIdentifier: "\(team).*",
+                               teamName: "Alex Morgan", kind: .adHoc, applicationIdentifier: "\(team).app.example.profile",
                                expires: Date.now.addingTimeInterval(212 * 86_400), deviceCount: 3, includesThisDevice: true,
                                grantedEntitlements: ["aps-environment", "com.apple.security.application-groups"],
                                appGroups: (1...5).map { "group.lens\($0)" }, revoked: false, checkedAt: .now)
         applyLibraryFixture(certificates: [cert], active: cert, library: [])
         let wanted = await lensAppID(default: "com.google.ios.youtube")
         guard let group = catalogue.group(for: wanted) ?? catalogue.picks.first.flatMap({ catalogue.group(for: $0.bundleID) }) else { return }
+        if name == "customise-certificate" {
+            let build = group.rowBuild
+            let id = "app.example.profile"
+            let app = lensApp(group, build: build, signer: cert, daysAgo: 3, installedID: id, originalID: group.id, secondCopy: true)
+            applyLibraryFixture(certificates: [cert], active: cert, library: [app])
+            installedBundles.insert(id)
+        }
         customiseLens = name
         browsePath.append(AppRoute(groupKey: group.id))
     }

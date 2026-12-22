@@ -279,7 +279,7 @@ private struct ClampedInfoText: View {
 }
 
 /// The tinted-card family of the build card, reused for its sub-cards: base, a wash in the app's colour, and edge.
-private struct InfoSurface<S: InsettableShape>: ViewModifier {
+struct InfoSurface<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color
     let strength: Double
@@ -299,7 +299,7 @@ private struct InfoSurface<S: InsettableShape>: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func infoSurface(_ shape: some InsettableShape, tint: Color, strength: Double) -> some View {
         modifier(InfoSurface(shape: shape, tint: tint, strength: strength))
     }

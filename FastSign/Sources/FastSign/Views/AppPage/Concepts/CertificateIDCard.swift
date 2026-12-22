@@ -1,8 +1,29 @@
 import SwiftUI
 
+/// The app page's card around the switch.
 struct CertificateIDCard: View {
     let choice: CertificateIDChoice
     @Binding var selection: CertificateIDChoice?
+
+    var body: some View {
+        CertificateIDToggle(choice: choice, selection: $selection)
+            // Rich green tint keeps strong white-thumb-on-track contrast independent of the app's lime accent,
+            // while Theme.raised adapts cleanly to light and dark mode alongside the build card above.
+            .tint(Self.onTint)
+            .padding(ConfigurePrint.inset)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: ConfigurePrint.radius, style: .continuous))
+    }
+
+    private static let onTint = Color(red: 40 / 255, green: 167 / 255, blue: 69 / 255)
+}
+
+/// "Use certificate ID" and its live status, on the app page and in Customise. Where it sits (padding, surface, tint)
+/// is up to the page.
+struct CertificateIDToggle: View {
+    let choice: CertificateIDChoice
+    @Binding var selection: CertificateIDChoice?
+    var titleFont: Font = .headline
+    var spacing: CGFloat = 5
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     @ViewState private var status: CertificateIDPolicy.Status?
@@ -12,21 +33,16 @@ struct CertificateIDCard: View {
             refresh()
             selection = enabled && status?.blocked == false ? choice : nil
         })) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Use certificate ID").font(.headline)
+            VStack(alignment: .leading, spacing: spacing) {
+                Text("Use certificate ID").font(titleFont)
                 Text(message).font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // Rich green tint keeps strong white-thumb-on-track contrast independent of the app's lime accent,
-        // while Theme.raised adapts cleanly to light and dark mode alongside the build card above.
-        .tint(Self.onTint)
         .disabled(status?.blocked != false || model.isBusy)
         .accessibilityLabel("Use certificate ID")
         .accessibilityValue(selection == choice ? "On" : "Off")
         .accessibilityHint(accessibilityHint)
-        .padding(ConfigurePrint.inset)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .task(id: choice) { refresh() }
         .onChange(of: phase) { _, new in if new == .active { refresh() } }
         .onChange(of: model.isBusy) { _, busy in if !busy { refresh() } }
@@ -37,8 +53,6 @@ struct CertificateIDCard: View {
         status = result
         if result.blocked { selection = nil }
     }
-
-    private static let onTint = Color(red: 40 / 255, green: 167 / 255, blue: 69 / 255)
 
     private var message: String {
         switch status {

@@ -85,16 +85,7 @@ struct ConfigurePage: View {
         return ConfigureHero(style: style, url: ctx.iconURL, data: ctx.iconPNG, tint: tint,
                              name: ctx.appName, subtitle: subtitle, layers: tweaks.shown.count >= 2 ? 2 : 1)
             .padding(.horizontal, layout.margin)
-            .background(alignment: .top) {
-                // The frame spans the whole radius both ways, so the glow has faded out before any edge: a
-                // shorter frame cut it off in a hard line just under the status bar.
-                let reach: CGFloat = 230
-                RadialGradient(colors: [tint.opacity(0.42), tint.opacity(0.12), .clear], center: .center,
-                               startRadius: 0, endRadius: reach)
-                    .frame(height: reach * 2)
-                    .offset(y: 25 - reach)
-                    .allowsHitTesting(false)
-            }
+            .background(alignment: .top) { ConfigureHeroGlow(tint: tint) }
     }
 
     private var subtitle: Text {
@@ -111,7 +102,7 @@ struct ConfigurePage: View {
     // MARK: Get
 
     private func dock(tint: Color, attention: [PreflightCheck]) -> some View {
-        VStack(spacing: 10) {
+        ConfigureGetBar {
             if let check = attention.first(where: { $0.level == .blocker }) ?? attention.first(where: { $0.level == .warning }) {
                 HStack(spacing: 6) {
                     Image(systemName: check.level == .blocker ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
@@ -125,20 +116,47 @@ struct ConfigurePage: View {
             ConfigureGetButton(build: ctx.build, blocked: ctx.blocked, tint: tint,
                                choice: selectedCertificateID == suggestion ? suggestion : nil)
         }
-        .padding(.horizontal, layout.margin + 4)
-        .padding(.top, 22)
-        .padding(.bottom, 4)
-        .background {
-            LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.32),
-                                   .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
+    }
+}
+
+/// The app's colour pooled behind the icon, on top of the page's own wash.
+struct ConfigureHeroGlow: View {
+    let tint: Color
+
+    var body: some View {
+        // The frame spans the whole radius both ways, so the glow has faded out before any edge: a shorter frame
+        // cut it off in a hard line just under the status bar.
+        let reach: CGFloat = 230
+        RadialGradient(colors: [tint.opacity(0.42), tint.opacity(0.12), .clear], center: .center,
+                       startRadius: 0, endRadius: reach)
+            .frame(height: reach * 2)
+            .offset(y: 25 - reach)
+            .allowsHitTesting(false)
+    }
+}
+
+/// The bar pinned to the bottom of the page: Get, with the content fading out behind it.
+struct ConfigureGetBar<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.pageLayout) private var layout
+
+    var body: some View {
+        VStack(spacing: 10) { content }
+            .padding(.horizontal, layout.margin + 4)
+            .padding(.top, 22)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity)
+            .background {
+                LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.32),
+                                       .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
     }
 }
 
 /// iOS 26+: no scroll-edge effect under the bar; the floating glass buttons need nothing behind them.
-private struct NoTopEdgeEffect: ViewModifier {
+struct NoTopEdgeEffect: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
             content.scrollEdgeEffectHidden(true, for: .top)
@@ -160,9 +178,10 @@ struct ConfigurePrint: View {
     @Environment(\.tintedCard) private var card
     /// The card's text inset; the tweaks below line up with it rather than with the card's outer edge.
     static let inset: CGFloat = 18
+    static let radius: CGFloat = 18
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         let light = card.isLight
         VStack(alignment: .leading, spacing: 0) {
             picker
@@ -454,7 +473,6 @@ struct ConfigureGetButton: View {
     var blocked: Bool
     let tint: Color
     let choice: CertificateIDChoice?
-    @Environment(\.tintedCard) private var card
 
     var body: some View {
         let action = model.pageAction(for: build, choice: choice)
@@ -493,6 +511,19 @@ struct ConfigureGetButton: View {
     }
 
     private func face(_ title: String, symbol: String?, enabled: Bool, action: @escaping () -> Void) -> some View {
+        ConfigureGetFace(title: title, symbol: symbol, enabled: enabled, action: action)
+    }
+}
+
+/// The button itself, wherever it's pinned.
+struct ConfigureGetFace: View {
+    let title: String
+    let symbol: String?
+    let enabled: Bool
+    let action: () -> Void
+    @Environment(\.tintedCard) private var card
+
+    var body: some View {
         let light = card.isLight
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return Button(action: action) {
@@ -506,8 +537,10 @@ struct ConfigureGetButton: View {
                 Text(title).font(.headline)
             }
             .foregroundStyle(Color.primary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            // Only the words dim: a see-through button would show the page scrolling behind it.
+            .opacity(enabled ? 1 : 0.45)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 54)
             .background {
                 shape
                     .fill(light
@@ -519,7 +552,6 @@ struct ConfigureGetButton: View {
         }
         .buttonStyle(ConfigurePress())
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
         .sensoryFeedback(.impact(weight: .light), trigger: title)
     }
 }

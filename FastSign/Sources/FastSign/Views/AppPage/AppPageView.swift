@@ -27,9 +27,9 @@ struct AppPageView: View {
     }
     /// Customise: the page itself becomes the editor while this is set.
     @ViewState private var draft: CustomiseDraft?
-    @ViewState private var moreOpen = false
+    /// The certificate ID selected when Customise opened, for Cancel to put back.
+    @ViewState private var certificateIDBefore: CertificateIDChoice?
     @ViewState private var pageID = UUID()
-    @Namespace private var hero
 
     /// An IPA opened from a file: the page reads it instead of the catalogue.
     private var imported: ImportedApp? { model.importedApp(route.local) }
@@ -55,26 +55,9 @@ struct AppPageView: View {
     }
 
     var body: some View {
-        Group {
-            if let group, let build {
-                if draft != nil {
-                    editorPage(group: group, build: build)
-                } else {
-                    configure(group: group, build: build)
-                }
-            } else if route.local == nil, model.catalogue.groupsComplete {
-                // groupsComplete, not fullyLoaded: builds arrive a moment before they're grouped, and in that gap
-                // the page would say the app isn't in your sources.
-                EmptyState(title: "Not in your sources")
-                    .frame(maxHeight: .infinity)
-            } else {
-                heroSkeleton
-            }
-        }
-        .background {
-            PaletteReader(url: group?.iconURL ?? build?.iconURL, data: iconPNG) { palette in
-                IconGlow(palette: palette)
-            }
+        PaletteReader(url: group?.iconURL ?? build?.iconURL, data: iconPNG) { palette in
+            page(palette)
+                .background { IconGlow(palette: palette) }
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(draft != nil)
@@ -83,6 +66,9 @@ struct AppPageView: View {
             if draft != nil {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { cancelEditing() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("Customise").font(.headline).accessibilityAddTraits(.isHeader)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { finishEditing() }
@@ -113,9 +99,30 @@ struct AppPageView: View {
         .onChange(of: route.local.flatMap { model.imports[$0] } == .failed) { _, failed in
             if failed { dismiss() }
         }
+        .onChange(of: build.flatMap { model.certificateChoice(for: $0) }) { _, _ in
+            selectedCertificateID = nil
+            certificateIDBefore = nil
+        }
         #if DEBUG
         .task(id: build?.id) { await customiseLens() }
         #endif
+    }
+
+    @ViewBuilder private func page(_ palette: IconPalette?) -> some View {
+        if let group, let build {
+            if let draft {
+                editor(draft, group: group, build: build, palette: palette)
+            } else {
+                configure(group: group, build: build, palette: palette)
+            }
+        } else if route.local == nil, model.catalogue.groupsComplete {
+            // groupsComplete, not fullyLoaded: builds arrive a moment before they're grouped, and in that gap
+            // the page would say the app isn't in your sources.
+            EmptyState(title: "Not in your sources")
+                .frame(maxHeight: .infinity)
+        } else {
+            heroSkeleton
+        }
     }
 
     // MARK: More menu and Customise
@@ -151,6 +158,7 @@ struct AppPageView: View {
             started.name = newCopy.name
             started.suggestedCopyName = newCopy.name
         }
+        certificateIDBefore = selectedCertificateID
         withAnimation(Theme.smooth) { draft = started }
     }
 
@@ -161,6 +169,7 @@ struct AppPageView: View {
 
     private func cancelEditing() {
         if let draft { model.discardIcon(draft.iconID) }
+        selectedCertificateID = certificateIDBefore
         closeEditor()
     }
 
@@ -182,42 +191,36 @@ struct AppPageView: View {
     }
 
     private func closeEditor() {
-        withAnimation(Theme.smooth) { draft = nil; moreOpen = false }
+        withAnimation(Theme.smooth) { draft = nil }
     }
 
-    @ViewBuilder private func editor(group: AppGroup, build: CatalogueBuild, margin: CGFloat) -> some View {
+    private func editor(_ current: CustomiseDraft, group: AppGroup, build: CatalogueBuild, palette: IconPalette?) -> some View {
         // Not Binding($draft): that force-unwraps, and the editor still renders while it fades out after Get or Done
         // has cleared the draft. Fall back to the last value so the fading editor reads something real.
-        if let current = draft {
-            let binding = Binding(get: { draft ?? current }, set: { if draft != nil { draft = $0 } })
-            CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL, iconData: iconPNG,
-                            extensions: (imported?.inspection ?? build.inspection)?.extensions ?? [], moreOpen: $moreOpen, hero: hero,
-                            get: { editorGet(build: build) })
-                .padding(.horizontal, margin)
-                .padding(.top, 8)
-                .transition(.opacity)
-        }
+        let binding = Binding(get: { draft ?? current }, set: { if draft != nil { draft = $0 } })
+        return CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL, iconData: iconPNG,
+                               extensions: (imported?.inspection ?? build.inspection)?.extensions ?? [],
+                               tint: Self.tint(palette), suggestion: model.certificateChoice(for: build),
+                               selectedCertificateID: $selectedCertificateID, get: { editorGet(build: build) })
+            .transition(.opacity)
     }
 
     #if DEBUG
-    /// `-FSLens customise`, `customise-more`, `customise-copy`, `customise-notifs-off` (AppModel.openCustomiseLens).
+    /// `-FSLens customise*` (AppModel.openCustomiseLens).
+    /// The editor scrolls itself to what the lens is about.
     private func customiseLens() async {
         guard let lens = model.customiseLens, draft == nil, let group, let build else { return }
         model.customiseLens = nil
         try? await Task.sleep(for: .milliseconds(700))
         let copy = lens == "customise-copy" || lens == "customise-notifs-off"
         startEditing(group: group, build: build, copy: copy)
-        if lens == "customise-more" || lens == "customise-notifs-off" {
-            try? await Task.sleep(for: .milliseconds(500))
-            withAnimation(Theme.smooth) { moreOpen = true }
-        }
     }
     #endif
 
-    // MARK: Configure and Customise
+    // MARK: Configure
 
     /// Configure, the page in both debug and release builds.
-    private func configure(group: AppGroup, build: CatalogueBuild) -> some View {
+    private func configure(group: AppGroup, build: CatalogueBuild, palette: IconPalette?) -> some View {
         let suggestion = model.certificateChoice(for: build)
         let selected = suggestion == selectedCertificateID ? suggestion : nil
         let key = CheckInputs(build: build, localInspection: imported?.inspection,
@@ -226,38 +229,14 @@ struct AppPageView: View {
         // Library changes are synchronous and do not require another network check.
         let latest = current ? model.withLibraryChecks(checks, bundleID: selected?.id ?? build.bundleID) : []
         let attention = latest.filter { $0.level == .warning || $0.level == .blocker }
-        return PaletteReader(url: group.iconURL ?? build.iconURL, data: iconPNG) { palette in
-            let ctx = AppPageContext(
-                group: group, build: build, builds: group.allDistinctBuilds(), iconURL: group.iconURL ?? build.iconURL,
-                iconPNG: iconPNG, palette: palette, about: description(group: group, build: build),
-                facts: facts(build, group: group), attention: attention, checked: current,
-                blocked: !current || latest.worst == .blocker, imported: imported != nil,
-                select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
-            ConfigurePage(ctx: ctx, suggestion: suggestion, selectedCertificateID: $selectedCertificateID)
-                .onChange(of: suggestion) { _, _ in selectedCertificateID = nil }
-        }
-        .task(id: key) { await runChecks(key) }
-    }
-
-    /// Customise takes over the page in one centred column, on iPad too.
-    private func editorPage(group: AppGroup, build: CatalogueBuild) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                editor(group: group, build: build, margin: layout.margin)
-                    .frame(maxWidth: layout.columns ? 560 : .infinity)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 40)
-            }
-            .scrollIndicators(.never)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: moreOpen) { _, open in
-                guard open else { return }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(120))
-                    withAnimation(Theme.smooth) { proxy.scrollTo("more", anchor: .top) }
-                }
-            }
-        }
+        let ctx = AppPageContext(
+            group: group, build: build, builds: group.allDistinctBuilds(), iconURL: group.iconURL ?? build.iconURL,
+            iconPNG: iconPNG, palette: palette, about: description(group: group, build: build),
+            facts: facts(build, group: group), attention: attention, checked: current,
+            blocked: !current || latest.worst == .blocker, imported: imported != nil,
+            select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
+        return ConfigurePage(ctx: ctx, suggestion: suggestion, selectedCertificateID: $selectedCertificateID)
+            .task(id: key) { await runChecks(key) }
     }
 
     private func runChecks(_ key: CheckInputs) async {

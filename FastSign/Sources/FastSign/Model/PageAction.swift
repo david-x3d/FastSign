@@ -1,7 +1,8 @@
 import Foundation
 
-/// What the page's main action means for the build currently shown. Separate from GetState so build identity can
-/// tell Open (the installed copy) from Reinstall (a different build of the same version).
+/// What the main action means for the build currently shown. Build identity tells Open (the installed copy) from
+/// Reinstall (a different build of the same version). No progress figure in here on purpose: rows re-render when the
+/// state changes, and only the live ring follows each tick.
 enum PageAction: Equatable, Sendable {
     case get, update, open, reinstall, progress, blocked
 

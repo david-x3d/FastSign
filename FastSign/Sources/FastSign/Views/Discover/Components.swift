@@ -11,33 +11,6 @@ struct AppRoute: Hashable {
 
 enum ListRoute: Hashable { case trending, latest }
 
-// MARK: - Get state
-
-/// No progress figure in here on purpose: rows re-render when the state changes, and only the live ring
-/// (LiveRing, LiveProgressCapsule) follows each tick.
-enum GetState: Equatable {
-    case get, update, open, progress, blocked
-}
-
-extension AppModel {
-    func getState(bundleID: String, version: String) -> GetState {
-        if let current = session(for: bundleID), current.isRunning { return .progress }
-        if isBusy { return .blocked }
-        if let record = record(for: bundleID), isInstalled(bundleID) {
-            return VersionOrder.newer(version, than: record.version) ? .update : .open
-        }
-        return .get
-    }
-
-    func perform(_ state: GetState, build: CatalogueBuild) {
-        switch state {
-        case .get, .update: get(build)
-        case .open: open(build.bundleID)
-        case .progress, .blocked: showInstallSheet = session != nil
-        }
-    }
-}
-
 /// Live progress ring (the only lime in a row while it runs).
 struct ProgressRing: View {
     var progress: Double

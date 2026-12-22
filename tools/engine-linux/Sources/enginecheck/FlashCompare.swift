@@ -55,17 +55,23 @@ private func randomOptions(_ seed: UInt64, ipa: URL, icons: URL) -> (SignOptions
     return (options, chance(30) ? icons : nil)
 }
 
-func runFlashCompare(_ args: [String]) throws -> Int32 {
-    let p12 = URL(fileURLWithPath: args[0]), password = args[1], profileURL = URL(fileURLWithPath: args[2])
-    let work = URL(fileURLWithPath: args[3]), script = args[4]
-    let words = args[5].split(separator: ",").map(String.init)
-    let fm = FileManager.default
+private func signingInput(p12: URL, password: String, profile profileURL: URL, work: URL) throws -> SignPipeline.Input {
     let profile = try ProvisioningProfile(data: Data(contentsOf: profileURL))
     let id = try ZS.openP12(p12, password: password)
     let cert = Certificate(id: id.sha256, name: id.commonName, teamID: profile.teamID, teamName: profile.teamName,
                            kind: profile.kind(leafCommonName: id.commonName), applicationIdentifier: profile.applicationIdentifier,
                            expires: min(profile.expiration, id.notAfter), deviceCount: profile.devices.count, includesThisDevice: nil,
                            grantedEntitlements: profile.entitlements.keys.sorted(), appGroups: profile.appGroups, revoked: nil, checkedAt: nil)
+    return SignPipeline.Input(ipa: work, deleteIPAAfterUnzip: false, work: work, certificate: cert, p12: p12, password: password,
+                              profileURL: profileURL, profile: profile, options: SignOptions(), checkScheme: "fsck07")
+}
+
+func runFlashCompare(_ args: [String]) throws -> Int32 {
+    let p12 = URL(fileURLWithPath: args[0]), password = args[1], profileURL = URL(fileURLWithPath: args[2])
+    let work = URL(fileURLWithPath: args[3]), script = args[4]
+    let words = args[5].split(separator: ",").map(String.init)
+    let fm = FileManager.default
+    let baseInput = try signingInput(p12: p12, password: password, profile: profileURL, work: work)
     FlashSigner.keepSlack = true
     try? fm.removeItem(at: work)
     let icons = work.appendingPathComponent("icon")
@@ -75,8 +81,8 @@ func runFlashCompare(_ args: [String]) throws -> Int32 {
     var same = 0, refused = 0, left = 0, bad = 0
     for path in args.dropFirst(6) {
         let ipa = URL(fileURLWithPath: path), name = ipa.deletingPathExtension().lastPathComponent
-        var input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: false, work: work, certificate: cert, p12: p12, password: password,
-                                       profileURL: profileURL, profile: profile, options: SignOptions(), checkScheme: "fsck07")
+        var input = baseInput
+        input.ipa = ipa
         for word in words {
             if let seed = UInt64(word) { (input.options, input.icon) = randomOptions(seed, ipa: ipa, icons: icons) }
             if word == "encrypted" { input.encryptedPolicy = .removeEncryptedExtensions }
@@ -152,18 +158,13 @@ func runFlashBench(_ args: [String]) throws -> Int32 {
     let p12 = URL(fileURLWithPath: args[0]), password = args[1], profileURL = URL(fileURLWithPath: args[2])
     let work = URL(fileURLWithPath: args[3])
     let fm = FileManager.default
-    let profile = try ProvisioningProfile(data: Data(contentsOf: profileURL))
-    let id = try ZS.openP12(p12, password: password)
-    let cert = Certificate(id: id.sha256, name: id.commonName, teamID: profile.teamID, teamName: profile.teamName,
-                           kind: profile.kind(leafCommonName: id.commonName), applicationIdentifier: profile.applicationIdentifier,
-                           expires: min(profile.expiration, id.notAfter), deviceCount: profile.devices.count, includesThisDevice: nil,
-                           grantedEntitlements: profile.entitlements.keys.sorted(), appGroups: profile.appGroups, revoked: nil, checkedAt: nil)
+    let baseInput = try signingInput(p12: p12, password: password, profile: profileURL, work: work)
     let classicToo = !args.contains("--no-classic")
     print("app\tcold\tcold+signed\tcold+checked\topen\topen+signed\tahead\tclassic\tdetails")
     for path in args.dropFirst(4) where !path.hasPrefix("--") {
         let ipa = URL(fileURLWithPath: path), name = ipa.deletingPathExtension().lastPathComponent
-        var input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: false, work: work, certificate: cert, p12: p12, password: password,
-                                       profileURL: profileURL, profile: profile, options: SignOptions(), checkScheme: "fsck07")
+        var input = baseInput
+        input.ipa = ipa
         input.encryptedPolicy = .removeEncryptedExtensions
         input.elleKit = args.first { $0.hasPrefix("--ellekit=") }.map { URL(fileURLWithPath: String($0.dropFirst(10))) }
         input.flash = true
@@ -226,7 +227,7 @@ func runFlashSteps(_ args: [String]) throws -> Int32 {
             return value
         }
         let tree = try timed("tree") { try FlashTree(source: source, folder: work.appendingPathComponent("t")) }
-        let app = try timed("find") { AppInspector.findApp(in: tree.folder)! }
+        let app = timed("find") { AppInspector.findApp(in: tree.folder)! }
         _ = try timed("hygiene") { try BundleHygiene.clean(app: app) }
         _ = try timed("facts") { try AppInspector.signingFacts(app: app) }
         var options = SignOptions()
@@ -238,4 +239,142 @@ func runFlashSteps(_ args: [String]) throws -> Int32 {
         print(cells.joined(separator: "  "))
     }
     return 0
+}
+
+// enginecheck flash-desk P12 PASSWORD PROFILE WORKDIR IPA_A IPA_B: what is kept ready between a page opening and the
+// tap, and what must not be: other options, another file at the same path, an app that changed on disk, several
+// callers at once. Needs the frozen clock and fixed hashing, like flash-compare.
+func runFlashDesk(_ args: [String]) throws -> Int32 {
+    let work = URL(fileURLWithPath: args[3]), fm = FileManager.default
+    var base = try signingInput(p12: URL(fileURLWithPath: args[0]), password: args[1], profile: URL(fileURLWithPath: args[2]), work: work)
+    base.flash = true
+    try? fm.removeItem(at: work)
+    try fm.createDirectory(at: work, withIntermediateDirectories: true)
+    let ipa = work.appendingPathComponent("app.ipa")
+    func put(_ index: Int) throws {
+        let side = work.appendingPathComponent("side")
+        try fm.copyItem(at: URL(fileURLWithPath: args[index]), to: side)
+        _ = rename(side.path, ipa.path)
+    }
+    try put(4)
+    base.ipa = ipa
+    var failures = 0
+    func expect(_ ok: Bool, _ what: String) { print("\(ok ? "ok  " : "FAIL") desk: \(what)"); if !ok { failures += 1 } }
+
+    struct Result { var app: FlashApp?, reused: Bool, output: SignPipeline.Output, log: [String] }
+    @Sendable func sign(_ input: SignPipeline.Input) throws -> Result {
+        let lines = LineBox()
+        let output = try SignPipeline.run(input, report: { _ in }, log: { lines.add($0) })
+        guard case .flash(let app) = output.signed else { return Result(app: nil, reused: false, output: output, log: lines.all) }
+        return Result(app: app, reused: lines.all.contains { $0.contains("signed ahead") }, output: output, log: lines.all)
+    }
+    @Sendable func bytes(_ app: FlashApp) throws -> Data {
+        var data = Data()
+        while Int64(data.count) < app.size { data += try app.read(at: Int64(data.count), count: 1 << 20) }
+        return data
+    }
+
+    // Signed ahead, then tapped with the same options.
+    FlashDesk.shared.signAhead(base)
+    let first = try sign(base)
+    expect(first.app != nil && first.reused, "a tap after signing ahead uses what is ready")
+    let reference = try bytes(first.app!)
+    let again = try sign(base)
+    expect(try again.reused && bytes(again.app!) == reference, "a second tap gets the same app")
+    FlashDesk.shared.clear()
+    let fresh = try sign(base)
+    let freshBytes = try bytes(fresh.app!)
+    expect(!fresh.reused && freshBytes == reference, "after clearing it is signed again, byte for byte the same")
+    expect(fresh.log.filter { !$0.hasPrefix("Flash:") } == first.log.filter { !$0.hasPrefix("Flash:") }, "the log says the same either way")
+
+    // Anything that goes into the app makes it another app.
+    let changes: [(String, (inout SignPipeline.Input) -> Void)] = [
+        ("name", { $0.options.displayName = "Other" }), ("bundle ID", { $0.options.bundleID = "com.example.desk" }),
+        ("second copy", { $0.options.secondCopy = true }), ("version", { $0.options.version = "7.7" }),
+        ("file sharing", { $0.options.fileSharing = true }), ("removed extension", { $0.options.removeExtensions = ["Nope"] }),
+        ("check scheme", { $0.checkScheme = "fsck08" }), ("no check scheme", { $0.checkScheme = nil }),
+        ("App Group ledger", { $0.groupLedger.teams = ["T": ["a": ["b": "c"]]] }), ("encrypted policy", { $0.encryptedPolicy = .refuseApp }),
+        ("ElleKit", { $0.elleKit = URL(fileURLWithPath: "/nowhere") }),
+    ]
+    for (name, change) in changes {
+        FlashDesk.shared.signAhead(base)
+        var other = base
+        change(&other)
+        expect(try !sign(other).reused, "a different \(name) is signed anew")
+    }
+
+    // Another file at the same path, then the first one again.
+    FlashDesk.shared.signAhead(base)
+    try put(5)
+    let swapped = try sign(base)
+    expect(try !swapped.reused && swapped.app != nil && bytes(swapped.app!) != reference, "another IPA at the same path is another app")
+    try put(4)
+    expect(try bytes(sign(base).app!) == reference, "and back again")
+    // An app that is still being served outlives the file and the desk.
+    let kept = try sign(base).app!
+    FlashDesk.shared.close(ipa)
+    try fm.removeItem(at: ipa)
+    expect(try bytes(kept) == reference, "an app can still be read after its IPA is deleted")
+    expect((try? sign(base)) == nil, "an IPA that is gone is refused")
+    try put(4)
+
+    // Everyone at once: pages opening, options changing, taps, readers, memory warnings.
+    let group = DispatchGroup(), bad = LineBox()
+    var wanted: [Int: Data] = [:]
+    func variant(_ n: Int) -> SignPipeline.Input { var input = base; if n > 0 { input.options.displayName = "Name \(n)" }; return input }
+    for n in 0..<3 { FlashDesk.shared.clear(); wanted[n] = try bytes(sign(variant(n)).app!) }
+    let results = wanted
+    for thread in 0..<8 {
+        let inputs = (0..<3).map(variant)
+        DispatchQueue.global().async(group: group) {
+            var rng = Seeded(state: UInt64(thread))
+            for _ in 0..<40 {
+                let n = Int.random(in: 0..<3, using: &rng)
+                do {
+                    switch Int.random(in: 0..<10, using: &rng) {
+                    case 0: FlashDesk.shared.clear()
+                    case 1: FlashDesk.shared.close(inputs[0].ipa)
+                    case 2...4: FlashDesk.shared.signAhead(inputs[n])
+                    default:
+                        guard let app = try sign(inputs[n]).app else { bad.add("left to classic"); continue }
+                        let want = results[n]!
+                        if Int.random(in: 0..<3, using: &rng) == 0 { if try bytes(app) != want { bad.add("different bytes") } }
+                        for _ in 0..<20 {
+                            let at = Int.random(in: 0..<want.count, using: &rng), count = min(want.count - at, Int.random(in: 1...300_000, using: &rng))
+                            if try app.read(at: Int64(at), count: count) != want[at..<(at + count)] { bad.add("different range") }
+                        }
+                    }
+                } catch { bad.add("\(error)") }
+            }
+        }
+    }
+    group.wait()
+    expect(bad.all.isEmpty, "8 threads at once: \(bad.all.first ?? "every byte right")")
+
+    // The file is damaged after it was hashed. Nothing past the held part may leave, and the next tap goes the classic way.
+    FlashDesk.shared.clear()
+    let source = try FlashDesk.shared.open(ipa)
+    try source.waitUntilHashed()
+    // The stamp stays the same, or it would simply be another app.
+    var before = stat()
+    stat(ipa.path, &before)
+    let handle = try FileHandle(forUpdating: ipa)
+    let size = try handle.seekToEnd()
+    var offset: UInt64 = 5000
+    while offset + 5000 < size { try handle.seek(toOffset: offset); try handle.write(contentsOf: Data([0xAA, 0x55, 0xAA])); offset += 9973 }
+    try handle.close()
+    let times = [before.st_atim, before.st_mtim]
+    utimensat(AT_FDCWD, ipa.path, times, 0)
+    let broken = try? sign(base)
+    if let app = broken?.app {
+        expect((try? app.waitForCheck()) == nil, "damage after hashing fails the check")
+        expect((try? app.read(at: app.size - 1, count: 1)) == nil, "and the end of the app never leaves")
+        FlashDesk.shared.distrust()
+    } else { expect(true, "damage after hashing is noticed before signing") }
+    FlashDesk.shared.distrust()
+    try put(4)
+    let off = try sign(base)
+    expect(off.app == nil && off.log.contains { $0.contains("off until FastSign restarts") }, "after a failed check the classic way signs")
+    print(failures == 0 ? "all passed" : "\(failures) FAILED")
+    return failures == 0 ? 0 : 1
 }

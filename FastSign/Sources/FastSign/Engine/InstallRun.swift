@@ -738,7 +738,8 @@ final class InstallRun {
         note("Closing FastSign so iOS can finish the update")
         savePending(nil)
         UserDefaults.standard.synchronize()
-        exit(0)
+        // Not exit(): it tears down OpenSSL and C++ statics under threads that may still be hashing or checking an app.
+        _exit(0)
     }
 
     /// A confirmed install proves this iPhone is in the profile. Never called on the assumed path.

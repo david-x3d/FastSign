@@ -27,6 +27,8 @@ struct SigningField: View {
                     .offset(y: place.y - place.side * 0.5)
             }
         }
+        // From the top like the picture, or the plain icon would be centred, under Apple's prompt.
+        .frame(maxHeight: .infinity, alignment: .top)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task {

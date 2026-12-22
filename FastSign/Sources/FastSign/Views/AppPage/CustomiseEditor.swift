@@ -20,13 +20,14 @@ struct CustomiseEditor: View {
     let suggestion: CertificateIDChoice?
     /// The app page's own selection. It waits while the draft is a duplicate, which has a bundle ID of its own.
     @Binding var selectedCertificateID: CertificateIDChoice?
+    /// The page's checks of this app and certificate: a blocker stops Get here too.
+    let attention: [PreflightCheck]
     /// Get / Get a Copy: the page commits the draft and starts the install.
     let get: () -> Void
 
     @ViewState private var showPhotos = false
     @ViewState private var showFiles = false
     @ViewState private var photo: PhotosPickerItem?
-    @ViewState private var savingIcon = false
     @ViewState private var iconError = false
     @ViewState private var block: NotificationBlock?
     @ViewState private var barHeight: CGFloat = 0
@@ -37,6 +38,8 @@ struct CustomiseEditor: View {
     private let inset = ConfigurePrint.inset
     private var idProblem: CustomiseDraft.BundleIDProblem? { model.bundleIDProblem(draft) }
     private var versionInvalid: Bool { !draft.versionOK }
+    /// Not while it's being typed: clearing the box is how a new name starts.
+    private var nameMissing: Bool { draft.name.trimmed.isEmpty && focus != .name }
     /// One readable column on iPad, Get included.
     private var column: CGFloat { layout.regular ? 520 : .infinity }
 
@@ -59,6 +62,9 @@ struct CustomiseEditor: View {
             .padding(.horizontal, layout.margin + 4)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
+        }
+        .onChange(of: focus) { old, _ in
+            if old == .bundleID { model.settle(&draft) }
         }
         .scrollIndicators(.never)
         .scrollDismissesKeyboard(.interactively)
@@ -119,7 +125,7 @@ struct CustomiseEditor: View {
 
     private var icon: some View {
         VStack(spacing: 0) {
-            AppIcon(url: draft.iconID == nil ? iconURL : nil, data: AppModel.iconPreview(draft.iconID) ?? iconData, size: 96)
+            AppIcon(url: draft.iconID == nil ? iconURL : nil, data: AppModel.iconPreview(draft.iconID) ?? iconData, size: 84)
                 .id(draft.iconID ?? "original")
                 .shadow(color: tint.opacity(0.35), radius: 24, x: 0, y: 12)
                 .transition(.opacity)
@@ -129,16 +135,17 @@ struct CustomiseEditor: View {
                 .accessibilityHidden(true)
             iconMenu {
                 HStack(spacing: 8) {
-                    if savingIcon { ProgressView().controlSize(.small) }
+                    if draft.savingIcon { ProgressView().controlSize(.small) }
                     Text("Change Icon")
                 }
                 .font(.subheadline)
-                .foregroundStyle(Color.primary.opacity(0.75))
+                .foregroundStyle(Color.primary.opacity(0.7))
                 .padding(.horizontal, 16)
-                .frame(minHeight: 34)
+                .frame(minHeight: 38)
                 .padding(.top, 6)
                 .contentShape(Rectangle())
             }
+            .accessibilityValue(draft.iconID == nil ? "Original" : "Your own")
             .accessibilityHint("Choose a photo, a file or the original icon")
         }
         .frame(maxWidth: .infinity)
@@ -160,12 +167,17 @@ struct CustomiseEditor: View {
     }
 
     private func useIcon(_ load: @escaping () async throws -> Data?) async {
-        savingIcon = true
-        defer { savingIcon = false }
+        draft.savingIcon = true
+        defer { draft.savingIcon = false }
         do {
             guard let data = try await load() else { throw CustomIconWriter.Failure.unreadable }
             let id = try await CustomIconWriter.save(data)
-            withAnimation(Theme.smooth) { draft.iconID = id }
+            withAnimation(Theme.smooth) {
+                draft.pickedIcons.append(id)
+                draft.iconID = id
+            }
+            // Cancelled meanwhile: the draft is gone and didn't take it.
+            if draft.iconID != id { model.discardIcon(id) }
         } catch {
             iconError = true
         }
@@ -175,7 +187,7 @@ struct CustomiseEditor: View {
 
     private var nameBox: some View {
         labelled("Name") {
-            box(.name, invalid: false) {
+            box(.name, invalid: nameMissing) {
                 TextField("Name", text: $draft.name)
                     .font(.body)
                     .submitLabel(.done)
@@ -194,7 +206,12 @@ struct CustomiseEditor: View {
                     .accessibilityLabel("Clear name")
                 }
             }
+            if nameMissing {
+                errorLine("Give it a name.")
+                    .padding(.horizontal, inset)
+            }
         }
+        .animation(Theme.smooth, value: nameMissing)
     }
 
     private var bundleIDBox: some View {
@@ -210,12 +227,19 @@ struct CustomiseEditor: View {
         .animation(Theme.smooth, value: idProblem)
     }
 
-    /// The ID the app will install as. Typing over the certificate's ID leaves it for one of your own.
+    /// The ID the app will install as. Any edit leaves the certificate's ID for one of your own, and typing the
+    /// certificate's ID back is the same as its switch: as a plain duplicate it would skip that ID's checks.
     private var bundleID: Binding<String> {
         Binding(get: { certificateID?.id ?? draft.bundleID }, set: { typed in
             guard typed != certificateID?.id ?? draft.bundleID else { return }
-            if certificateID != nil { selectedCertificateID = nil }
-            draft.bundleID = typed
+            if let suggestion, typed.trimmed.caseInsensitiveCompare(suggestion.id) == .orderedSame,
+               !model.certificateStatus(id: suggestion.id, app: suggestion.app, team: suggestion.team).blocked {
+                draft.bundleID = draft.originalID
+                selectedCertificateID = suggestion
+            } else {
+                selectedCertificateID = nil
+                draft.bundleID = typed
+            }
         })
     }
 
@@ -223,7 +247,7 @@ struct CustomiseEditor: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(label)
                 .font(.subheadline)
-                .foregroundStyle(Color.primary.opacity(0.75))
+                .foregroundStyle(Color.primary.opacity(0.7))
                 .padding(.horizontal, inset)
                 .accessibilityHidden(true)
             content()
@@ -236,7 +260,7 @@ struct CustomiseEditor: View {
         return HStack(spacing: 8) { content() }
             .padding(.horizontal, inset)
             .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 4)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 68 : 52)
             .background {
                 // The cards' near-black or white base under the fill, so typed text stays readable on any app's colour.
                 ZStack {
@@ -255,19 +279,19 @@ struct CustomiseEditor: View {
     }
 
     private func machineField(_ label: String, text: Binding<String>, field: Field, invalid: Bool,
-                              keyboard: UIKeyboardType) -> some View {
+                              quiet: Bool = false, keyboard: UIKeyboardType) -> some View {
         HStack(spacing: 8) {
             TextField(label, text: text)
                 .font(Mono.font(.body))
-                .foregroundStyle(invalid ? AnyShapeStyle(Theme.failure) : AnyShapeStyle(.primary))
+                .foregroundStyle(invalid ? AnyShapeStyle(Theme.failure) : quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 .keyboardType(keyboard)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
                 .focused($focus, equals: field)
                 .lineLimit(1)
-                // At the largest text sizes a whole bundle ID still shows, smaller, instead of its first half.
-                .minimumScaleFactor(0.5)
+                // A long bundle ID shrinks a little before its end, which tells two copies apart, is cut off.
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.5 : 0.8)
                 .accessibilityLabel(label)
                 .accessibilityValue(invalid ? "\(text.wrappedValue), not valid" : text.wrappedValue)
             if invalid {
@@ -316,16 +340,10 @@ struct CustomiseEditor: View {
     private func setCopy(_ on: Bool) {
         withAnimation(Theme.smooth) {
             if on {
-                let copy = model.newCopy(of: draft.originalID, name: draft.originalName)
-                draft.bundleID = copy.bundleID
-                if draft.name.trimmed == draft.originalName || draft.name.trimmed.isEmpty {
-                    draft.name = copy.name
-                    draft.suggestedCopyName = copy.name
-                }
+                model.duplicate(&draft)
             } else {
                 draft.bundleID = draft.originalID
-                if let suggested = draft.suggestedCopyName, draft.name.trimmed == suggested { draft.name = draft.originalName }
-                draft.suggestedCopyName = nil
+                model.settle(&draft)
             }
         }
     }
@@ -359,7 +377,7 @@ struct CustomiseEditor: View {
 
     private var versionRow: some View {
         let field = machineField("Version", text: $draft.version, field: .version, invalid: versionInvalid,
-                                 keyboard: .numbersAndPunctuation)
+                                 quiet: draft.version.trimmed == draft.originalVersion && focus != .version, keyboard: .numbersAndPunctuation)
         return VStack(alignment: .leading, spacing: 4) {
             if typeSize.isAccessibilitySize {
                 Text("Version").font(.body).accessibilityHidden(true)
@@ -480,20 +498,24 @@ struct CustomiseEditor: View {
 
     private var getBar: some View {
         ConfigureGetBar {
+            ConfigureAttention(checks: attention)
             getButton.frame(maxWidth: column)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
     }
 
     @ViewBuilder private var getButton: some View {
-        if model.isBusy {
+        if model.pageAction(for: build, choice: certificateID) == .progress {
+            // This app's own install: its progress, a tap away from the install screen, as on the app page.
+            ConfigureGetButton(build: build, blocked: true, tint: tint, choice: certificateID)
+        } else if model.isBusy {
             ConfigureGetFace(title: "Another install is running", symbol: nil, enabled: false) {}
         } else {
             let action = model.pageAction(for: build, choice: certificateID)
             // An installed app has nothing to open from here: Get signs it again with these choices.
             let shown: PageAction = draft.isCopy ? .get : action == .open ? .reinstall : action
             ConfigureGetFace(title: draft.isCopy ? "Get a Copy" : shown.title ?? "Get", symbol: shown.symbol,
-                             enabled: model.isValid(draft), action: get)
+                             enabled: model.isValid(draft) && attention.worst != .blocker, action: get)
         }
     }
 }
@@ -517,12 +539,12 @@ private struct SwitchRow: ViewModifier {
     }
 }
 
-/// The page fades out as it passes under Cancel and Done, leaving the app's colour behind them untouched.
+/// The page fades out as it slides behind Cancel and Done, leaving the app's colour behind them untouched.
 private struct FadeUnderBar: View {
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
-                LinearGradient(stops: [.init(color: .clear, location: 0.86), .init(color: .black, location: 1)],
+                LinearGradient(stops: [.init(color: .clear, location: 0.62), .init(color: .black, location: 1)],
                                startPoint: .top, endPoint: .bottom)
                     .frame(height: geo.safeAreaInsets.top)
                 Color.black
@@ -554,6 +576,6 @@ enum ExtensionNames {
 extension AppModel {
     /// A draft that can be committed: a usable bundle ID, a numeric version and a name.
     func isValid(_ draft: CustomiseDraft) -> Bool {
-        bundleIDProblem(draft) == nil && draft.versionOK && !draft.name.trimmed.isEmpty
+        bundleIDProblem(draft) == nil && draft.versionOK && !draft.name.trimmed.isEmpty && !draft.savingIcon
     }
 }

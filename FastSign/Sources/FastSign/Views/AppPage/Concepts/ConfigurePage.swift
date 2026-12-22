@@ -103,16 +103,7 @@ struct ConfigurePage: View {
 
     private func dock(tint: Color, attention: [PreflightCheck]) -> some View {
         ConfigureGetBar {
-            if let check = attention.first(where: { $0.level == .blocker }) ?? attention.first(where: { $0.level == .warning }) {
-                HStack(spacing: 6) {
-                    Image(systemName: check.level == .blocker ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                        .accessibilityHidden(true)
-                    Text(check.detail ?? "\(check.label): \(check.value)").lineLimit(2)
-                }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(check.level == .blocker ? Theme.failure : Theme.caution)
-                .multilineTextAlignment(.center)
-            }
+            ConfigureAttention(checks: attention)
             ConfigureGetButton(build: ctx.build, blocked: ctx.blocked, tint: tint,
                                choice: selectedCertificateID == suggestion ? suggestion : nil)
         }
@@ -135,6 +126,24 @@ struct ConfigureHeroGlow: View {
     }
 }
 
+/// The one line above Get: what stops it, or else what to know first.
+struct ConfigureAttention: View {
+    let checks: [PreflightCheck]
+
+    var body: some View {
+        if let check = checks.first(where: { $0.level == .blocker }) ?? checks.first(where: { $0.level == .warning }) {
+            HStack(spacing: 6) {
+                Image(systemName: check.level == .blocker ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    .accessibilityHidden(true)
+                Text(check.detail ?? "\(check.label): \(check.value)").lineLimit(2)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(check.level == .blocker ? Theme.failure : Theme.caution)
+            .multilineTextAlignment(.center)
+        }
+    }
+}
+
 /// The bar pinned to the bottom of the page: Get, with the content fading out behind it.
 struct ConfigureGetBar<Content: View>: View {
     @ViewBuilder let content: Content
@@ -148,7 +157,7 @@ struct ConfigureGetBar<Content: View>: View {
             .frame(maxWidth: .infinity)
             .background {
                 LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.32),
-                                       .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
+                                       .init(color: Theme.canvas, location: 0.6)], startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
@@ -534,12 +543,13 @@ struct ConfigureGetFace: View {
                         .foregroundStyle(Theme.limeText)
                         .accessibilityHidden(true)
                 }
-                Text(title).font(.headline)
+                Text(title).font(.headline).multilineTextAlignment(.center)
             }
             .foregroundStyle(Color.primary)
             // Only the words dim: a see-through button would show the page scrolling behind it.
             .opacity(enabled ? 1 : 0.45)
             .padding(.horizontal, 12)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 54)
             .background {
                 shape
@@ -589,16 +599,21 @@ private struct ConfigureProgress: View {
 
     var body: some View {
         let light = card.isLight
-        GeometryReader { geo in
-            let filled = max(54, geo.size.width * progress)
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: light ? 0.9 : 0.16))
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: light ? 0.8 : 0.27)).frame(width: filled)
-                content.foregroundStyle(Color.primary)
+        content
+            .foregroundStyle(Color.primary)
+            // Get's own padding and height, so the button doesn't change size when it starts.
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: light ? 0.9 : 0.16))
+                        RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: light ? 0.8 : 0.27))
+                            .frame(width: max(54, geo.size.width * progress))
+                    }
+                    .animation(.linear(duration: 0.25), value: progress)
+                }
             }
-            .animation(.linear(duration: 0.25), value: progress)
-        }
-        .frame(height: 54)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue("\(Int(progress * 100)) percent")

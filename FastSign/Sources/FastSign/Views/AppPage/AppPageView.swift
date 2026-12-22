@@ -110,11 +110,15 @@ struct AppPageView: View {
 
     @ViewBuilder private func page(_ palette: IconPalette?) -> some View {
         if let group, let build {
-            if let draft {
-                editor(draft, group: group, build: build, palette: palette)
-            } else {
-                configure(group: group, build: build, palette: palette)
+            let key = checkInputs(build)
+            Group {
+                if let draft {
+                    editor(draft, group: group, build: build, palette: palette)
+                } else {
+                    configure(group: group, build: build, palette: palette)
+                }
             }
+            .task(id: key) { await runChecks(key) }
         } else if route.local == nil, model.catalogue.groupsComplete {
             // groupsComplete, not fullyLoaded: builds arrive a moment before they're grouped, and in that gap
             // the page would say the app isn't in your sources.
@@ -149,15 +153,10 @@ struct AppPageView: View {
     }
 
     private func startEditing(group: AppGroup, build: CatalogueBuild, copy: Bool) {
-        let newCopy = copy ? model.newCopy(of: build.bundleID, name: group.name) : nil
-        let remembered = newCopy.map { $0.remembered ?? SignOptions() } ?? model.customisation(for: build.bundleID)
-        var started = CustomiseDraft(originalID: build.bundleID, originalName: group.name,
-                                     originalVersion: build.version, remembered: remembered)
-        if let newCopy {
-            started.bundleID = newCopy.bundleID
-            started.name = newCopy.name
-            started.suggestedCopyName = newCopy.name
-        }
+        // A duplicate starts plain, whatever the original was customised with.
+        var started = CustomiseDraft(originalID: build.bundleID, originalName: group.name, originalVersion: build.version,
+                                     remembered: copy ? SignOptions() : model.customisation(for: build.bundleID))
+        if copy { model.duplicate(&started) }
         certificateIDBefore = selectedCertificateID
         withAnimation(Theme.smooth) { draft = started }
     }
@@ -168,7 +167,7 @@ struct AppPageView: View {
     }
 
     private func cancelEditing() {
-        if let draft { model.discardIcon(draft.iconID) }
+        if let draft { model.discardIcons(draft) }
         selectedCertificateID = certificateIDBefore
         closeEditor()
     }
@@ -201,7 +200,8 @@ struct AppPageView: View {
         return CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL, iconData: iconPNG,
                                extensions: (imported?.inspection ?? build.inspection)?.extensions ?? [],
                                tint: Self.tint(palette), suggestion: model.certificateChoice(for: build),
-                               selectedCertificateID: $selectedCertificateID, get: { editorGet(build: build) })
+                               selectedCertificateID: $selectedCertificateID,
+                               attention: editorAttention(current, build: build), get: { editorGet(build: build) })
             .transition(.opacity)
     }
 
@@ -223,9 +223,7 @@ struct AppPageView: View {
     private func configure(group: AppGroup, build: CatalogueBuild, palette: IconPalette?) -> some View {
         let suggestion = model.certificateChoice(for: build)
         let selected = suggestion == selectedCertificateID ? suggestion : nil
-        let key = CheckInputs(build: build, localInspection: imported?.inspection,
-                              certificate: model.activeCertificate, targetID: selected?.id)
-        let current = checkedKey == key
+        let current = checkedKey == checkInputs(build)
         // Library changes are synchronous and do not require another network check.
         let latest = current ? model.withLibraryChecks(checks, bundleID: selected?.id ?? build.bundleID) : []
         let attention = latest.filter { $0.level == .warning || $0.level == .blocker }
@@ -236,7 +234,19 @@ struct AppPageView: View {
             blocked: !current || latest.worst == .blocker, imported: imported != nil,
             select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
         return ConfigurePage(ctx: ctx, suggestion: suggestion, selectedCertificateID: $selectedCertificateID)
-            .task(id: key) { await runChecks(key) }
+    }
+
+    private func checkInputs(_ build: CatalogueBuild) -> CheckInputs {
+        let suggestion = model.certificateChoice(for: build)
+        return CheckInputs(build: build, localInspection: imported?.inspection, certificate: model.activeCertificate,
+                           targetID: suggestion == selectedCertificateID ? suggestion?.id : nil)
+    }
+
+    /// What the editor says above its Get. A warning about the copy already installed isn't about a duplicate.
+    private func editorAttention(_ draft: CustomiseDraft, build: CatalogueBuild) -> [PreflightCheck] {
+        guard let checkedKey, checkedKey.build == build, checkedKey.certificate == model.activeCertificate else { return [] }
+        if draft.isCopy { return checks.filter { $0.level == .blocker } }
+        return model.withLibraryChecks(checks, bundleID: checkInputs(build).targetID ?? build.bundleID)
     }
 
     private func runChecks(_ key: CheckInputs) async {

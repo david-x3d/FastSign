@@ -1,56 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// The Customise editor's working copy. One editor for both intents:
-/// Customise keeps the bundle ID (installs over the same app, Get stays Get); Install a Copy changes it (Get a Copy).
-struct CustomiseDraft: Equatable {
-    var originalID: String
-    var originalName: String
-    var originalVersion: String
-    var name: String
-    var bundleID: String
-    var version: String
-    var iconID: String?
-    /// The switches; its bundleID, displayName, version and iconID are ignored (the fields above win).
-    var options: SignOptions
-    /// The name the copy was given, so turning the copy off puts the original name back only if it wasn't edited.
-    var suggestedCopyName: String?
-
-    var isCopy: Bool { bundleID.trimmed.caseInsensitiveCompare(originalID) != .orderedSame }
-
-    init(originalID: String, originalName: String, originalVersion: String, remembered: SignOptions) {
-        self.originalID = originalID
-        self.originalName = originalName
-        self.originalVersion = originalVersion
-        name = remembered.displayName ?? originalName
-        bundleID = remembered.bundleID ?? originalID
-        version = remembered.version ?? originalVersion
-        iconID = remembered.iconID
-        options = remembered
-    }
-
-    /// What gets remembered and signed. Untouched fields stay nil, so the app's own values pass through.
-    func signOptions() -> SignOptions {
-        var signed = options
-        let newName = name.trimmed, newVersion = version.trimmed
-        signed.displayName = newName.isEmpty || newName == originalName ? nil : newName
-        signed.version = newVersion.isEmpty || newVersion == originalVersion ? nil : newVersion
-        signed.iconID = iconID
-        signed.bundleID = isCopy ? bundleID.trimmed : nil
-        signed.secondCopy = isCopy
-        signed.expectedSHA256 = nil
-        // A copy can't get notifications; only the original keeps its URL schemes.
-        if isCopy { signed.notifications = false } else { signed.keepURLSchemes = true }
-        return signed
-    }
-
-    enum BundleIDProblem: Equatable { case characters, fastSign, taken }
-}
-
-extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-}
-
 /// Why the Notifications row can't be switched on, in priority order.
 enum NotificationBlock: Equatable {
     case changedBundleID, development, noPush
@@ -105,11 +55,10 @@ extension AppModel {
         saveCustomisation(SignOptions(), for: originalID)
     }
 
-    /// Cancel in the editor: an icon picked there and saved nowhere goes.
-    func discardIcon(_ id: String?) {
-        guard let id else { return }
-        deleteIconIfUnused(id)
-    }
+    /// The editor closed: icons picked there and saved nowhere go.
+    func discardIcons(_ draft: CustomiseDraft) { draft.pickedIcons.forEach(discardIcon) }
+
+    func discardIcon(_ id: String) { deleteIconIfUnused(id) }
 
     private func deleteIconIfUnused(_ id: String) {
         guard !prefs.options.values.contains(where: { $0.iconID == id }),
@@ -164,12 +113,34 @@ extension AppModel {
         return nil
     }
 
+    /// The draft as a duplicate, with what that duplicate was last saved with, if anything.
+    func duplicate(_ draft: inout CustomiseDraft) {
+        let copy = newCopy(of: draft.originalID, name: draft.originalName)
+        draft.bundleID = copy.bundleID
+        if let saved = copy.remembered {
+            draft.adopt(saved, name: copy.name)
+        } else if draft.name == draft.originalName || draft.name.trimmed.isEmpty {
+            draft.suggestName(copy.name)
+        }
+    }
+
+    /// A draft under the app's own bundle ID builds on the app's saved settings, however it got there: a duplicate's
+    /// must not replace them.
+    func settle(_ draft: inout CustomiseDraft) {
+        guard !draft.isCopy else { return }
+        let saved = customisation(for: draft.originalID)
+        draft.adopt(saved, name: saved.displayName ?? draft.originalName)
+    }
+
     /// Done or Get in the editor: remember the draft under the bundle ID it installs as. A copy's settings live
     /// under its own ID and leave the original's customisation alone.
     @discardableResult
     func commit(_ draft: CustomiseDraft) -> SignOptions {
+        var draft = draft
+        settle(&draft)
         let options = draft.signOptions()
         saveCustomisation(options, for: draft.isCopy ? draft.bundleID.trimmed : draft.originalID)
+        discardIcons(draft)
         return options
     }
 
@@ -269,12 +240,3 @@ extension AppModel {
     }
 }
 #endif
-
-extension CustomiseDraft {
-    /// Only an edited version has to be numbers and dots. The default is the catalogue's text ("1.1.0-beta.8"),
-    /// which isn't written to the app unless it changes, so it must never block a save.
-    var versionOK: Bool {
-        let edited = version.trimmingCharacters(in: .whitespacesAndNewlines)
-        return edited == originalVersion || CustomiseRules.isValidVersion(edited)
-    }
-}

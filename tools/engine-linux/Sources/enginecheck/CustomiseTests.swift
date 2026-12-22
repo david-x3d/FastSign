@@ -52,6 +52,39 @@ func customiseTests(_ t: TestRun, work: URL) throws {
     let round = try JSONDecoder().decode(SignOptions.self, from: JSONEncoder().encode(named))
     t.check(round == named, "options: round trip")
 
+    // MARK: The editor's draft, between an app and its duplicate
+    var saved = SignOptions()
+    saved.displayName = "Tube"; saved.iconID = "own"; saved.proMotion = true; saved.removeExtensions = ["Widget"]
+    func draft(_ remembered: SignOptions) -> CustomiseDraft {
+        CustomiseDraft(originalID: "com.a.app", originalName: "App", originalVersion: "1.0", remembered: remembered)
+    }
+    // Install a Copy, then Duplicate off (or Use certificate ID on): saved under the original's ID from here.
+    var plainCopy = draft(SignOptions())
+    plainCopy.bundleID = "com.a.app.2"; plainCopy.suggestName("App 2")
+    t.check(plainCopy.isCopy && plainCopy.signOptions().displayName == "App 2", "draft: a duplicate has its own name")
+    var back = plainCopy
+    back.bundleID = "com.a.app"; back.adopt(saved, name: "Tube")
+    t.check(back.signOptions() == saved, "draft: ending a duplicate keeps what the original was saved with", "\(back.signOptions())")
+    var edited = plainCopy
+    edited.options.gameMode = true; edited.iconID = "picked"; edited.name = "Mine"; edited.version = "2.0"
+    edited.bundleID = "com.a.app"; edited.adopt(saved, name: "Tube")
+    t.check(edited.iconID == "picked" && edited.name == "Mine" && edited.version == "2.0" && edited.options.gameMode
+                && edited.options.proMotion && edited.options.removeExtensions == ["Widget"],
+            "draft: edits made as a duplicate stay, the rest is the original's", "\(edited)")
+    var removed = draft(saved)
+    removed.iconID = nil; removed.options.proMotion = false; removed.adopt(saved, name: "Tube"); removed.adopt(saved, name: "Tube")
+    t.check(removed.iconID == nil && !removed.options.proMotion && removed.name == "Tube",
+            "draft: settling twice never undoes an edit")
+    // A duplicate saved with Done but never installed comes back with its own settings, and leaves with them.
+    var pending = SignOptions()
+    pending.bundleID = "com.a.app.2"; pending.secondCopy = true; pending.displayName = "Second"; pending.iconID = "two"
+    pending.notifications = false; pending.keepURLSchemes = false
+    var there = draft(saved)
+    there.bundleID = "com.a.app.2"; there.adopt(pending, name: "Second")
+    t.check(there.signOptions() == pending, "draft: a saved duplicate comes back whole", "\(there.signOptions())")
+    there.bundleID = "com.a.app"; there.adopt(saved, name: "Tube")
+    t.check(there.signOptions() == saved, "draft: and doesn't leak into the original", "\(there.signOptions())")
+
     // MARK: Every option on a synthetic app, binary and XML
     for format in [PropertyListSerialization.PropertyListFormat.binary, .xml] {
         let tag = format == .binary ? "binary" : "xml"

@@ -870,7 +870,7 @@ final class AppModel {
         if name.hasPrefix("cert-") { return await openCertificateLens(name) }
         if name.hasPrefix("customise") { return await openCustomiseLens(name) }
         if name.hasPrefix("sources-") { return await openSourcesLens(name) }
-        if name.hasPrefix("install-fail-") || name == "install-warn-team" || name == "background-progress" {
+        if name.hasPrefix("install-fail-") || name == "install-warn-team" || name == "install-queued" || name == "background-progress" {
             return await openInstallDiagnosisLens(name)
         }
         if name.hasPrefix("search-") { return await openSearchLens(name) }

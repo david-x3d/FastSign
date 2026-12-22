@@ -96,6 +96,7 @@ enum AttemptReport {
         if a.replacing, differ(a.old.teamID, a.new.teamID) == true { return "Old copy is from another team, which iOS won't replace" }
         if a.replacing, differ(a.old.appID, a.new.appID) == true { return "Old copy has a different App ID, which iOS won't replace" + proven }
         if let free = a.freeBytes, let bytes = a.signedBytes, Double(free) < Double(bytes) * 1.1 + 200_000_000 { return "Not enough space" + proven }
+        if a.stage == .copying, a.lastByteAt == nil { return "iOS kept it waiting, most likely for other installs or updates" + proven }
         if a.stage == .copying { return "iOS stopped fetching the app part way" + proven }
         if a.replacing, a.askedToCloseAt != nil { return "Old copy still open, so iOS is holding the update" + proven }
         if hiddenCopy(a), a.stage == .installing { return "Maybe an old copy FastSign can't see, like the App Store's" + proven }

@@ -141,6 +141,13 @@ func runAttemptTests(_ t: TestRun, work: URL) throws {
         t.check(!HoldWatch.possible(replacing: false, installedTeam: nil, signingTeam: team, iOS: "27.0"), "hold: never a first install")
         t.check(!HoldWatch.possible(replacing: true, installedTeam: team, signingTeam: team, iOS: "18.6"), "hold: iOS before 26 closes the app itself")
         t.check(!HoldWatch.possible(replacing: true, installedTeam: "ZZ99ZZ99ZZ", signingTeam: team, iOS: "27.0"), "hold: another team's copy is a refusal, not a hold")
+        t.check(QueueWatch.judge(elapsed: 7) == .starting && QueueWatch.judge(elapsed: 8) == .queued && QueueWatch.judge(elapsed: 600) == .queued
+                && QueueWatch.judge(elapsed: 601) == .gaveUp, "queue: iOS gets ten minutes to start fetching")
+        var waited = InstallAttempt()
+        waited.outcome = .failed; waited.stage = .copying
+        t.check(AttemptReport.fits(waited).contains("kept it waiting"), "report: asked for the size only")
+        waited.lastByteAt = Date()
+        t.check(AttemptReport.fits(waited).contains("part way"), "report: stopped part way")
         var h = HoldWatch(possible: true, bytes: 0)
         t.check(!h.isHeld(elapsed: 7, progress: nil) && h.isHeld(elapsed: 8, progress: nil), "hold: eight still seconds")
         t.check(!h.isHeld(elapsed: 9, progress: 0.4) && !h.isHeld(elapsed: 16, progress: 0.4) && h.isHeld(elapsed: 17, progress: 0.4), "hold: movement starts the wait again")

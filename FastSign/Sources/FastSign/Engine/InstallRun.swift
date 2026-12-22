@@ -7,7 +7,8 @@ import UIKit
 /// Watchdog, after iOS has been asked to open the itms-services link:
 ///   opened      -> no resign-active and no request in 20 s: the prompt never appeared (DNS, VPN, endpoint down)
 ///   prompt      -> back to active with no request within 5 s: the user tapped Cancel; 180 s with no answer: timed out
-///   transfer    -> no bytes for 60 s: stalled
+///   transfer    -> asked for its size only: QueueWatch waits for iOS's turn, up to ten minutes; no bytes for 60 s
+///                  after iOS began: stalled
 ///   installing  -> InstallWatch decides: the check scheme answering is done; progress that vanished or a
 ///                  return from iOS's alert with nothing landing is a refusal, explained by InstallDiagnosis;
 ///                  60 s + 60 s per GB after the last byte: didn't finish. Replacing a copy: HoldWatch asks the
@@ -45,6 +46,9 @@ final class InstallRun {
     private var phaseSince = Date()
     private var requested = false
     private var lastByte = Date()
+    /// iOS has begun to fetch the app, not just asked for its size.
+    private var fetching = false
+    private var queued = false
     private var resignedDuringInstall = false
     private var activeAgainAt: Date?
     private var transferFraction = 0.0
@@ -164,6 +168,7 @@ final class InstallRun {
         case .openingPrompt: reached = .openingPrompt
         case .waitingForApproval: reached = .prompt
         case .installing: reached = phase == .installing ? .installing : .copying
+        case .waitingForIOS: reached = .copying
         case .waitingForClose: reached = .installing
         case .done, .failed: return
         }
@@ -717,6 +722,7 @@ final class InstallRun {
             if !requested { note("iOS asked for the app (\(head ? "HEAD" : "GET")\(range.map { " " + $0 } ?? ""))") }
             requested = true
             lastByte = Date()
+            if !head { fetchBegan() }
             if attempt.firstRequestAt == nil { attempt.firstRequestAt = lastByte; saveAttempt(now: true) }
             if phase == .opened || phase == .prompt { setPhase(.transfer) }
         case .bytes(let sent, let total):
@@ -760,6 +766,15 @@ final class InstallRun {
         }
     }
 
+    private func fetchBegan() {
+        guard !fetching else { return }
+        fetching = true
+        guard queued else { return }
+        queued = false
+        note("iOS started fetching the app")
+        if phase == .transfer { emit(.installing(fraction: 0)) }
+    }
+
     private func tick() {
         guard phase != .finished else { ticker?.cancel(); return }
         if Date().timeIntervalSince(attemptSavedAt) >= 15 { saveAttempt(now: true) }
@@ -791,6 +806,26 @@ final class InstallRun {
             // The end of the app waits for its check, which isn't iOS standing still.
             if let flash, case .running = flash.checked { lastByte = Date() }
             if selfUpdate != nil { selfUpdateTransferTick() }
+            if selfUpdate == nil, !fetching {
+                let facts = InstallDiagnosis.Facts(moment: .refused, freeBytes: LiveEngine.freeSpace(), appBytes: signedBytes)
+                if inPhase > 60, let free = facts.freeBytes, Double(free) < facts.spaceNeeded {
+                    let (title, reason, action) = InstallDiagnosis.copy(.storage, facts)
+                    fail(title, reason, action, detail: "iOS never started, \(SpacePlan.format(free)) free")
+                    break
+                }
+                switch QueueWatch.judge(elapsed: inPhase) {
+                case .starting: break
+                case .queued where !queued:
+                    queued = true
+                    note("iOS only asked for the size: waiting for its turn")
+                    emit(.waitingForIOS)
+                case .queued: break
+                case .gaveUp:
+                    fail("Install didn't start", "iOS was still busy with other apps.", "Wait for their updates to finish, then Try Again",
+                         detail: "Asked for the size, never fetched the app")
+                }
+                break
+            }
             // A self-update may have gone to the Home Screen for iOS to carry on: give it longer.
             if Date().timeIntervalSince(lastByte) > (selfUpdate != nil ? 120 : 60) {
                 let facts = InstallDiagnosis.Facts(moment: .refused, freeBytes: LiveEngine.freeSpace(), appBytes: signedBytes)

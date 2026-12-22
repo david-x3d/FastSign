@@ -133,6 +133,9 @@ public enum InstallStage: Equatable, Sendable {
     case openingPrompt
     case waitingForApproval              // Apple's "would like to install" alert is up
     case installing(fraction: Double?)   // iOS is pulling the IPA / installing
+    /// iOS has asked how big the app is and nothing since, as it does while other apps are installing or updating.
+    /// Goes back to `.installing` once it starts.
+    case waitingForIOS
     /// iOS has the whole update and isn't moving, as it does while the old copy of the app is open. Goes back to
     /// `.installing` if iOS moves again.
     case waitingForClose(fraction: Double?)

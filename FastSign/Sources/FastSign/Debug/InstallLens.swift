@@ -11,6 +11,7 @@ import SwiftUI
 ///   `-FSLens install-fail-hidden`   refused where iOS hides other apps: there may be a copy FastSign cannot see
 ///   `-FSLens install-fail-unknown`  refused with nothing known (lists Apple's agreement)
 ///   `-FSLens install-warn-team`     the app page with the "delete the old copy first" warning before Get
+///   `-FSLens install-queued`        iOS keeping the install waiting for its turn
 ///   `-FSLens background-progress`   the install screen signing, with the "you can leave" line
 extension AppModel {
     /// YouTube's Best Pick (or the first pick), once the catalogue has fully loaded. `-FSLensApp` picks another app.
@@ -121,7 +122,13 @@ extension AppModel {
 
         script += [(7.4, .signing(fraction: 0.6)), (9.7, .verifying), (9.9, .openingPrompt), (10.0, .waitingForApproval),
                    (14.2, .installing(fraction: 0)), (17.4, .installing(fraction: 0.62))]
+        if name == "install-queued" { script.removeLast() }
         for (time, stage) in script { lens.apply(stage, at: start.addingTimeInterval(time)) }
+        if name == "install-queued" {
+            lens.apply(.waitingForIOS, at: start.addingTimeInterval(18))
+            showLensSession(lens)
+            return
+        }
         var facts = InstallDiagnosis.Facts(moment: .refused, signingTeam: "AAAAAAAAAA", kind: .adHoc, developerModeOn: true,
                                            freeBytes: 20_000_000_000, appBytes: total, iOS: UIDevice.current.systemVersion)
         switch name {

@@ -3,6 +3,7 @@ import Foundation
 // Pure decisions for the install path, kept free of UIKit so tools/engine-linux can test them:
 //   InstallTitle      the name in Apple's prompt is never empty
 //   InstallWatch      when an install has landed, been refused or run out of time
+//   QueueWatch        when iOS keeps an install waiting for its turn
 //   HoldWatch         when an update looks held by the app still being open
 //   InstallDiagnosis  the most likely reason iOS refused an install, in plain words
 //   DownloadCopy      HTTP failures without codes on screen
@@ -101,6 +102,22 @@ struct InstallWatch {
             return .refused("back in FastSign and nothing is installing")
         }
         return tick.elapsed > limit ? .timedOut : .waiting
+    }
+}
+
+/// iOS installs a few apps at a time and keeps the rest waiting, App Store updates included. It asks how big an app is
+/// (HEAD) straight away, but only fetches it (GET) when its turn comes. Giving up in between takes the app away just
+/// before iOS wants it, and iOS then won't try again for five minutes.
+enum QueueWatch {
+    /// iOS starts fetching within a second when nothing is ahead.
+    static let quiet: TimeInterval = 8
+    static let limit: TimeInterval = 600
+
+    enum Verdict: Equatable { case starting, queued, gaveUp }
+
+    /// `elapsed`: seconds since iOS asked for the size, with no fetch yet.
+    static func judge(elapsed: TimeInterval) -> Verdict {
+        elapsed > limit ? .gaveUp : elapsed >= quiet ? .queued : .starting
     }
 }
 

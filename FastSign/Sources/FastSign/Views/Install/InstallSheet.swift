@@ -240,6 +240,14 @@ private struct RingInstallView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
                     .transition(.opacity.animation(.easeOut(duration: 0.2)))
+            } else if phase == .running, session.stage == .waitingForIOS {
+                Text("Other apps are updating. This will start when they're done.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                    .transition(.opacity.animation(.easeOut(duration: 0.2)))
             } else if !waiting, let sub = subtitle(phase) {
                 Text(sub)
                     .font(.body)

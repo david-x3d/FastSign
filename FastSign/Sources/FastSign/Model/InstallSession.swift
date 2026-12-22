@@ -169,7 +169,7 @@ final class InstallSession: Identifiable {
         case .signing: .sign
         case .verifying: .verify
         case .openingPrompt, .waitingForApproval: .approve
-        case .installing, .waitingForClose: .install
+        case .installing, .waitingForIOS, .waitingForClose: .install
         case .queued, .done, .failed: nil
         }
     }
@@ -247,6 +247,7 @@ final class InstallSession: Identifiable {
         case .verifying: "Checking the signature"
         case .openingPrompt: "Opening Apple's prompt"
         case .waitingForApproval: "Tap Install in Apple's prompt"
+        case .waitingForIOS: "Waiting for iOS"
         case .installing, .waitingForClose: "Installing to Home Screen"
         case .done: "Installed in"
         case .failed: "Stopped after"
@@ -280,6 +281,7 @@ final class InstallSession: Identifiable {
         case .verifying: return signEnd
         case .openingPrompt: return signEnd + 0.025
         case .waitingForApproval: return approval
+        case .waitingForIOS: return approval
         case .installing(let fraction), .waitingForClose(let fraction): return approval + (1 - approval) * min(1, fraction ?? 0)
         case .done: return 1
         case .failed: return progressBeforeFailure
@@ -300,7 +302,7 @@ final class InstallSession: Identifiable {
         switch stage {
         case .queued, .downloading, .preparing, .signing, .verifying: current = .sign
         case .openingPrompt, .waitingForApproval: current = .approve
-        case .installing, .waitingForClose: current = .install
+        case .installing, .waitingForIOS, .waitingForClose: current = .install
         case .done: return .done
         case .failed: return step.rawValue < failedStep.rawValue ? .done : .waiting
         }
@@ -312,7 +314,7 @@ final class InstallSession: Identifiable {
     private func noteFailureStep() {
         switch stage {
         case .openingPrompt, .waitingForApproval: failedStep = .approve
-        case .installing, .waitingForClose: failedStep = .install
+        case .installing, .waitingForIOS, .waitingForClose: failedStep = .install
         case .failed: break
         default: failedStep = .sign
         }
@@ -330,6 +332,7 @@ final class InstallSession: Identifiable {
         case .approve: return stage == .openingPrompt ? "Opening Apple's prompt" : "Tap Install in Apple's prompt"
         case .install:
             if isDone { return "Installed to Home Screen" }
+            if stage == .waitingForIOS { return "Waiting for iOS" }
             return stage.isWaitingForClose ? "Close the app to finish" : "Installing to Home Screen"
         }
     }
@@ -345,6 +348,7 @@ final class InstallSession: Identifiable {
         case .openingPrompt: "opening Apple's prompt"
         case .waitingForApproval: "waiting for approval"
         case .installing(let value): "installing \(fraction(value))"
+        case .waitingForIOS: "waiting for iOS to start"
         case .waitingForClose(let value): "waiting for the old copy to close \(fraction(value))"
         case .done(let seconds, let notes): "done in \(seconds) s" + notes.map { "\n" + $0 }.joined()
         case .failed(let failure): "failed: \(failure.title). \(failure.reason)\n\(failure.log)"

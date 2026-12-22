@@ -1,0 +1,241 @@
+// Swift wrappers over FastSign's own signer (Sources/ZSign/include/flash_api.h). Unlike ZS these may be used from
+// several threads at once. Opening is quick; everything else can block, so call it off the main actor.
+
+import Foundation
+import ZSign
+
+/// The flash signer leaves this IPA to the classic path. Never shown: the classic path signs it, or refuses it in
+/// its own words.
+struct FlashUnsupported: Error, CustomStringConvertible {
+    var reason: String
+    var file: String = ""
+    var description: String { file.isEmpty ? reason : "\(file) \(reason)" }
+}
+
+private func text<T>(_ tuple: T) -> String {
+    withUnsafeBytes(of: tuple) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
+}
+
+private func check(_ code: Int32, _ error: zs_error) throws {
+    if code == ZS.ok { return }
+    if code == Int32(FL_UNSUPPORTED) { throw FlashUnsupported(reason: text(error.reason), file: text(error.file)) }
+    throw ZSignFailure(code: code, reason: text(error.reason), file: text(error.file))
+}
+
+/// `body` with C copies of `strings` that live as long as it runs.
+private func withCStrings<R>(_ strings: [String], _ body: (UnsafePointer<UnsafePointer<CChar>?>?) throws -> R) rethrows -> R {
+    let copies = strings.map { strdup($0) }
+    defer { copies.forEach { free($0) } }
+    return try copies.map { UnsafePointer($0) }.withUnsafeBufferPointer { try body($0.baseAddress) }
+}
+
+/// A certificate and profile ready to sign with. Its private key is in memory while this lives.
+final class FlashIdentity: @unchecked Sendable {
+    fileprivate let raw: OpaquePointer
+
+    init(p12: URL, password: String, profile: URL) throws {
+        var error = zs_error()
+        var out: OpaquePointer?
+        try check(fl_identity_load(p12.path, password, profile.path, &out, &error), error)
+        guard let out else { throw FlashUnsupported(reason: "no identity") }
+        raw = out
+    }
+
+    deinit { fl_identity_free(raw) }
+}
+
+/// An opened IPA. Hashing starts at once, in the background, and goes on until it's done or this is released.
+final class FlashSource: @unchecked Sendable {
+    fileprivate let raw: OpaquePointer
+
+    init(ipa: URL, identity: FlashIdentity?) throws {
+        var error = zs_error()
+        var out: OpaquePointer?
+        try check(fl_open(ipa.path, identity?.raw, &out, &error), error)
+        guard let out else { throw FlashUnsupported(reason: "no source") }
+        raw = out
+    }
+
+    deinit {
+        // Waits for the jobs that are running, which the main thread shouldn't.
+        nonisolated(unsafe) let raw = raw
+        DispatchQueue.global(qos: .utility).async { fl_close(raw) }
+    }
+
+    /// Bytes the app takes unpacked, in 4 KB blocks.
+    var unpackedBytes: Int64 { Int64(clamping: fl_unpacked(raw)) }
+
+    func waitUntilHashed() throws {
+        var error = zs_error()
+        try check(fl_wait(raw, &error), error)
+    }
+
+    /// Paths with characters outside ASCII.
+    var oddNames: [String] {
+        var length = 0
+        guard let names = fl_odd_names(raw, &length) else { return [] }
+        defer { zs_free(names) }
+        return UnsafeRawBufferPointer(start: names, count: length).split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Two names iOS's file system takes for the same file would end as one file, sealed as two.
+    func refuseLookalikes() throws {
+        var seen: [String: String] = [:]
+        for name in oddNames {
+            // String equality is canonical equivalence already; the ASCII case is a Kelvin sign that means K.
+            let plain = name.precomposedStringWithCanonicalMapping
+            if plain.utf8.allSatisfy({ $0 < 0x80 }) { throw FlashUnsupported(reason: "is an ASCII name in disguise", file: name) }
+            if let other = seen.updateValue(name, forKey: plain) { throw FlashUnsupported(reason: "is the same name as \(other)", file: name) }
+        }
+    }
+}
+
+/// A small stand-in for the unpacked app, to plan on and edit like the real thing. Good for one signing.
+final class FlashTree {
+    fileprivate let raw: OpaquePointer
+    let folder: URL
+
+    init(source: FlashSource, folder: URL) throws {
+        var error = zs_error()
+        var out: OpaquePointer?
+        try check(fl_tree_make(source.raw, folder.path, &out, &error), error)
+        guard let out else { throw FlashUnsupported(reason: "no tree") }
+        raw = out
+        self.folder = folder
+    }
+
+    deinit { fl_tree_free(raw) }
+
+    /// Puts the old signature, so the entitlements, of the Mach-O at `path` (relative to the folder) in place.
+    func fill(_ path: String) throws {
+        var error = zs_error()
+        try check(fl_tree_fill(raw, path, &error), error)
+    }
+}
+
+/// A signed IPA that exists only as its parts. It can be read while it is still being signed: reads wait for the
+/// parts they need, and everything the app can't run without comes last and waits for the check of the whole IPA.
+final class FlashApp: ServedBody, @unchecked Sendable {
+    struct Bundle { var path: String, identifier: String, executable: String }
+    enum Check: Sendable { case running, passed, failed(String) }
+
+    private let raw: OpaquePointer
+    let size: Int64
+    private let held: Int64                    // nothing from here on leaves before the check has passed
+    private let condition = NSCondition()
+    private var result = Check.running
+    private var checkLine: String?
+    let bundles: [Bundle]
+
+    init(tree: FlashTree, identity: FlashIdentity, entitlements: [String: Data], remove: [String], gone: [String],
+         reuseSeconds: Double, keepSlack: Bool = false) throws {
+        let paths = entitlements.keys.sorted()
+        let xml = try paths.map { path -> String in
+            // The C side takes text, so what it signs has to come back as the same bytes.
+            guard let data = entitlements[path], !data.contains(0), let text = String(data: data, encoding: .utf8), Data(text.utf8) == data else {
+                throw FlashUnsupported(reason: "has unusual entitlements", file: path)
+            }
+            return text
+        }
+        var error = zs_error()
+        var out: OpaquePointer?
+        let code = withCStrings(paths) { paths in
+            withCStrings(xml) { xml in
+                withCStrings(remove) { removes in
+                    withCStrings(gone) { gones in
+                        var request = fl_request()
+                        request.entitlement_bundles = paths
+                        request.entitlement_xml = xml
+                        request.entitlement_count = Int32(entitlements.count)
+                        request.remove = removes
+                        request.remove_count = Int32(remove.count)
+                        request.gone = gones
+                        request.gone_count = Int32(gone.count)
+                        request.reuse_seconds = reuseSeconds
+                        request.keep_slack = keepSlack ? 1 : 0
+                        return fl_sign(tree.raw, identity.raw, &request, &out, &error)
+                    }
+                }
+            }
+        }
+        try check(code, error)
+        guard let out else { throw FlashUnsupported(reason: "no signed app") }
+        raw = out
+        size = Int64(fl_size(out))
+        held = Int64(fl_last_part(out))
+        bundles = (0..<fl_bundle_count(out)).map { index in
+            let bundle = fl_bundle_at(out, index)
+            return Bundle(path: String(cString: bundle.path), identifier: String(cString: bundle.identifier),
+                          executable: String(cString: bundle.executable))
+        }
+    }
+
+    deinit {
+        // Waits for whatever is still running, which the main thread shouldn't.
+        nonisolated(unsafe) let raw = raw
+        DispatchQueue.global(qos: .utility).async { fl_signed_free(raw) }
+    }
+
+    /// Checks the whole signed IPA in the background, from its bytes. Call once, or nothing after `held` is ever sent.
+    func startCheck() {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let started = Date()
+            var error = zs_error()
+            var machs: Int32 = 0, sealed: Int32 = 0, bundles: Int32 = 0
+            let outcome: Check, line: String
+            do {
+                try check(fl_check(raw, &machs, &sealed, &bundles, &error), error)
+                outcome = .passed
+                line = "Verified \(machs) Mach-O files and \(sealed) sealed files in \(bundles) bundles in \(String(format: "%.2f", Date().timeIntervalSince(started))) s"
+            } catch {
+                outcome = .failed("\(error)")
+                line = "The signed app didn't pass its check: \(error)"
+            }
+            condition.lock()
+            result = outcome
+            checkLine = line
+            condition.broadcast()
+            condition.unlock()
+        }
+    }
+
+    var checked: Check {
+        condition.lock(); defer { condition.unlock() }
+        return result
+    }
+
+    /// What the check found, for the log. nil while it runs.
+    var checkNote: String? {
+        condition.lock(); defer { condition.unlock() }
+        return checkLine
+    }
+
+    /// Blocks until the check has ended.
+    func waitForCheck() throws {
+        condition.lock(); defer { condition.unlock() }
+        while true {
+            switch result {
+            case .running: condition.wait()
+            case .passed: return
+            case .failed(let why): throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: why, file: "")
+            }
+        }
+    }
+
+    func read(at offset: Int64, count: Int) throws -> Data {
+        guard offset >= 0, offset < size, count > 0 else { return Data() }
+        let length = Int(min(Int64(count), size - offset))
+        if offset + Int64(length) > held { try waitForCheck() }
+        var data = Data(count: length)
+        var error = zs_error()
+        let code = data.withUnsafeMutableBytes { fl_read(raw, UInt64(offset), $0.baseAddress, length, &error) }
+        try check(code, error)
+        return data
+    }
+
+    /// Writes the signed IPA to a file, without waiting for the check.
+    func write(to url: URL) throws {
+        var error = zs_error()
+        try check(fl_write(raw, url.path, &error), error)
+    }
+}

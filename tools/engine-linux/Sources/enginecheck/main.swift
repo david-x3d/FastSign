@@ -84,6 +84,7 @@ if args.count == 3, args[1] == "tests" {
     let base = try runTests(work: URL(fileURLWithPath: args[2]))
     exit(extra == 0 && base == 0 ? 0 : 1)
 }
+if args.count >= 9, args[1] == "flash-compare" { exit(try runFlashCompare(Array(args.dropFirst(2)))) }
 if args.count >= 3, args[1] == "tweakfix" {   // enginecheck tweakfix APPDIR...: tweak fixes on unpacked .app folders (edits them)
     var status: Int32 = 0
     for path in args.dropFirst(2) {
@@ -146,6 +147,7 @@ do {
     if args.contains("--remove-encrypted") { input.encryptedPolicy = .removeEncryptedExtensions }   // the shipped default
     if args.contains("--refuse-encrypted") { input.encryptedPolicy = .refuseApp }   // the stricter policy
     if let i = args.firstIndex(of: "--ellekit") { input.elleKit = URL(fileURLWithPath: args[i + 1]) }   // FastSign's ElleKit copy
+    input.flash = args.contains("--flash")
     let out = try SignPipeline.run(
         input,
         report: { print("stage: \($0)") },
@@ -184,6 +186,11 @@ do {
         try whole.close()
         print(String(format: "vzip: %lld bytes, %d entries, index and CRCs %.2f s, 200 ranges match", body.size, body.entries.count, built))
         try ZS.zip(folder: folder, to: work.appendingPathComponent("zs.ipa"), level: 0)   // the reference, for cmp
+    case .flash(let app):
+        try app.waitForCheck()
+        print("flash: \(app.checkNote ?? "")")
+        signedIPA = work.appendingPathComponent("flash.ipa")
+        try app.write(to: signedIPA)
     }
 
     // Re-open the signed IPA and check what we promised.

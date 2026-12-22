@@ -1,6 +1,7 @@
 import Foundation
 
-/// Unzip -> plan -> sign -> verify -> zip, off the main actor. Throws InstallFailure.
+/// Unzip -> plan -> sign -> verify -> zip, off the main actor. Throws InstallFailure. FlashSigner goes first and does it
+/// without unpacking; the steps here are the classic way, for everything it leaves alone.
 enum SignPipeline {
     struct Input: Sendable {
         var ipa: URL
@@ -23,10 +24,13 @@ enum SignPipeline {
         var selfUpdate: SelfUpdate.Target? = nil
         /// The ElleKit build for tweaks that need Cydia Substrate (FastSign's bundled copy; the harness passes one).
         var elleKit: URL? = TweakFixer.bundledElleKit()
+        /// Try the flash signer first. Whatever it leaves alone is signed the classic way.
+        var flash = FlashSigner.enabled
     }
 
-    /// The signed app: a STORE zip on disk, or the signed folder (holding Payload/) to serve as a virtual zip.
-    enum Signed: Sendable { case zip(URL), folder(URL) }
+    /// The signed app: a STORE zip on disk, the signed folder (holding Payload/) to serve as a virtual zip, or the
+    /// flash signer's IPA, which is served from its parts while they are still being signed and checked.
+    enum Signed: Sendable { case zip(URL), folder(URL), flash(FlashApp) }
 
     struct Output: Sendable {
         var signed: Signed
@@ -60,6 +64,23 @@ enum SignPipeline {
     }
 
     static func run(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
+        if input.flash {
+            report(.preparing)
+            if let output = FlashSigner.sign(input, report: report, log: log) { return output }
+        }
+        return try classic(input, report: report, log: log)
+    }
+
+    /// Everything decided and edited before the signature: the same steps for both signers.
+    struct Prepared {
+        var plan: SigningPlan
+        var notes: [String]
+        var entitlements: [String: Data]             // bundle path relative to the app ("/" = the app) -> plist
+        var expected: [String: [String: Any]]        // the same as dictionaries
+        var removed: [String]                        // folders BundleHygiene deleted
+    }
+
+    static func classic(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
         let fm = FileManager.default
         let root = input.work.appendingPathComponent("root", isDirectory: true)
         let entitlementsDir = input.work.appendingPathComponent("entitlements", isDirectory: true)
@@ -104,96 +125,16 @@ enum SignPipeline {
         guard let app = AppInspector.findApp(in: root) else {
             throw fail("Couldn't open the app", "There's no app inside this IPA.", "Choose another file")
         }
-        // Bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
-        var notes: [String] = []
-        do {
-            let hygiene = try BundleHygiene.clean(app: app)
-            hygiene.log.forEach(log)
-            notes += hygiene.notes
-        } catch let refusal as BundleHygiene.Refusal {
-            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
-        }
-        let inspection: AppInspection
-        do { inspection = try AppInspector.inspect(app: app) } catch {
-            let reason = (error as? LocalizedError)?.errorDescription ?? "FastSign couldn't read the app inside this IPA."
-            throw fail("Couldn't open the app", reason, "Choose another file", "\(error)")
-        }
-
-        var options = input.options
-        // Self-update: only a newer FastSign (or the Stable that Return to Stable named), signed as the running one with nothing customised.
-        if let target = input.selfUpdate {
-            let info = (try? InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))) ?? [:]
-            if let refusal = SelfUpdate.refusal(info: info, target: target) {
-                throw fail(refusal.title, refusal.reason, nil, "self-update: \(inspection.bundleID) \(inspection.version) (\(inspection.build))")
-            }
-            options = SelfUpdate.signOptions(options, target: target)
-            log("Self-update: FastSign \(inspection.version) (\(inspection.build)) over \(target.running) as \(target.bundleID)")
-        }
-        // Encrypted code: EncryptedPolicy decides, here and in preflight.
-        let encryptedParts = inspection.encryptedParts ?? []
-        let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: encryptedParts)
-        var removeEncrypted: [String] = []
-        switch EncryptedPolicy.decide(encryptedParts: encryptedParts, points: points, policy: input.encryptedPolicy) {
-        case .fine: break
-        case let .refuse(title, reason, action, _):
-            throw fail(title, reason, action, "encrypted: " + encryptedParts.joined(separator: ", "))
-        case let .remove(bundles, _, _, _):
-            removeEncrypted = bundles
-            log("Still encrypted from the App Store: " + encryptedParts.joined(separator: ", "))
-        }
-
-        // 2. Plan, then every Info.plist change in one step.
-        var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
-        // Watch apps and App Clips go anyway, so only the encrypted
-        // extensions the plan would have kept are added, planned again and told to the user.
-        let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
-        if !extra.isEmpty {
-            options.removeExtensions += extra
-            plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
-            let note = EncryptedPolicy.removalNote(bundles: extra, points: points)
-            notes.append(note)
-            log(note)
-        }
-        if let kept = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted).first {
-            throw fail("Signing failed", "FastSign couldn't remove an encrypted extension.", "Try Again", "still planned: \(kept)")
-        }
-        if let target = input.selfUpdate { SelfUpdate.pinEntitlements(&plan, target: target, profile: input.profile) }
-        plan.log.forEach(log)
-        if !plan.sharesGroupsWith.isEmpty {
-            notes.append("Shares storage with \(plan.sharesGroupsWith.joined(separator: " and ")): the certificate has no free App Group left.")
-        }
-        if let icon = input.icon, !CustomIcon.isComplete(icon) {
-            throw fail("Couldn't prepare the app", "The new icon is missing. Choose it again in Customise.", "Customise", icon.path)
-        }
-        do {
-            try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon,
-                                      selfUpdate: input.selfUpdate).forEach(log)
-            try BundleHygiene.fillVersions(app: app, remove: plan.remove).forEach(log)
-        } catch let error as InfoPlistEditor.Failure {
-            throw fail("Couldn't prepare the app", "\(error.reason): \(error.file).", "Try Again", error.description)
-        }
-        // Tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
-        do {
-            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit)
-            tweaks.log.forEach(log)
-            notes += tweaks.notes
-        } catch let refusal as TweakFixer.Refusal {
-            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
-        }
+        let prepared = try prepare(input, app: app, log: log)
+        let plan = prepared.plan
         var entitlementFiles: [String: URL] = [:]
-        var expected: [String: [String: Any]] = [:]
         for (index, bundle) in plan.bundles.enumerated() {
             let url = entitlementsDir.appendingPathComponent("\(index).plist")
-            let name = bundle.relativePath == "/" ? "the app" : bundle.relativePath
-            let data: Data
-            do { data = try Entitlements.xml(bundle.entitlements) } catch {
-                throw fail("Signing failed", "FastSign couldn't build the entitlements for \(name).", "Try Again", "\(error)")
-            }
-            do { try data.write(to: url) } catch {
+            do { try prepared.entitlements[bundle.relativePath]?.write(to: url) } catch {
+                let name = bundle.relativePath == "/" ? "the app" : bundle.relativePath
                 throw fail("Signing failed", "Writing the entitlements for \(name) failed. Your storage may be full.", "Free up space", "\(error)")
             }
             entitlementFiles[bundle.relativePath] = url
-            expected[bundle.relativePath] = bundle.entitlements
         }
 
         // 3. Sign.
@@ -233,7 +174,7 @@ enum SignPipeline {
         // 4. Verify.
         report(.verifying)
         let verifyStart = Date()
-        try verify(app: app, expected: expected, profile: input.profile, log: log)
+        try verify(app: app, expected: prepared.expected, profile: input.profile, log: log)
         log("Verified in \(String(format: "%.1f", Date().timeIntervalSince(verifyStart))) s")
 
         // 5. Zip (STORE) and drop the unpacked copy.
@@ -245,21 +186,7 @@ enum SignPipeline {
             throw fail("Signature check failed", "The signed app's Info.plist can't be read.", "Try Again", "\(error)")
         }
         func output(_ signed: Signed, sizeBytes: Int64) -> Output {
-            let rawVersion = (info["CFBundleShortVersionString"] as? String ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let version = rawVersion.isEmpty ? "1.0" : rawVersion
-            return Output(
-                signed: signed,
-                bundleID: info["CFBundleIdentifier"] as? String ?? plan.finalBundleID,
-                version: version,
-                build: info["CFBundleVersion"] as? String ?? "1",
-                name: InstallTitle.fromInfo(info),
-                sizeBytes: sizeBytes,
-                signSeconds: signSeconds,
-                notes: notes,
-                groupLedger: plan.groupLedger,
-                riskyEntitlements: EntitlementPlanner.riskyKept(plan)
-            )
+            describe(prepared, info: info, signed: signed, sizeBytes: sizeBytes, signSeconds: signSeconds)
         }
         if space.virtualZip {
             log("Virtual zip: serving the signed folder, no zip written")
@@ -280,6 +207,119 @@ enum SignPipeline {
             throw fail("Couldn't package the app", "The signed app wasn't written.", "Try Again", "\(error)")
         }
         return output(.zip(out), sizeBytes: size)
+    }
+
+    /// Cleans, plans and edits the unpacked app in place, ready to sign. `beforePlan` runs once unsignable bundles are
+    /// gone and before anything reads a signature.
+    static func prepare(_ input: Input, app: URL, log: @escaping Log, beforePlan: () throws -> Void = {}) throws -> Prepared {
+        // Bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
+        var notes: [String] = []
+        var removed: [String] = []
+        do {
+            let hygiene = try BundleHygiene.clean(app: app)
+            removed = hygiene.removed
+            hygiene.log.forEach(log)
+            notes += hygiene.notes
+        } catch let refusal as BundleHygiene.Refusal {
+            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
+        }
+        let inspection: AppInspection
+        do { inspection = try AppInspector.inspect(app: app) } catch {
+            let reason = (error as? LocalizedError)?.errorDescription ?? "FastSign couldn't read the app inside this IPA."
+            throw fail("Couldn't open the app", reason, "Choose another file", "\(error)")
+        }
+
+        var options = input.options
+        // Self-update: only a newer FastSign (or the Stable that Return to Stable named), signed as the running one with nothing customised.
+        if let target = input.selfUpdate {
+            let info = (try? InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))) ?? [:]
+            if let refusal = SelfUpdate.refusal(info: info, target: target) {
+                throw fail(refusal.title, refusal.reason, nil, "self-update: \(inspection.bundleID) \(inspection.version) (\(inspection.build))")
+            }
+            options = SelfUpdate.signOptions(options, target: target)
+            log("Self-update: FastSign \(inspection.version) (\(inspection.build)) over \(target.running) as \(target.bundleID)")
+        }
+        // Encrypted code: EncryptedPolicy decides, here and in preflight.
+        let encryptedParts = inspection.encryptedParts ?? []
+        let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: encryptedParts)
+        var removeEncrypted: [String] = []
+        switch EncryptedPolicy.decide(encryptedParts: encryptedParts, points: points, policy: input.encryptedPolicy) {
+        case .fine: break
+        case let .refuse(title, reason, action, _):
+            throw fail(title, reason, action, "encrypted: " + encryptedParts.joined(separator: ", "))
+        case let .remove(bundles, _, _, _):
+            removeEncrypted = bundles
+            log("Still encrypted from the App Store: " + encryptedParts.joined(separator: ", "))
+        }
+
+        try beforePlan()
+
+        // 2. Plan, then every Info.plist change in one step.
+        var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
+        // Watch apps and App Clips go anyway, so only the encrypted
+        // extensions the plan would have kept are added, planned again and told to the user.
+        let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
+        if !extra.isEmpty {
+            options.removeExtensions += extra
+            plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
+            let note = EncryptedPolicy.removalNote(bundles: extra, points: points)
+            notes.append(note)
+            log(note)
+        }
+        if let kept = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted).first {
+            throw fail("Signing failed", "FastSign couldn't remove an encrypted extension.", "Try Again", "still planned: \(kept)")
+        }
+        if let target = input.selfUpdate { SelfUpdate.pinEntitlements(&plan, target: target, profile: input.profile) }
+        plan.log.forEach(log)
+        if !plan.sharesGroupsWith.isEmpty {
+            notes.append("Shares storage with \(plan.sharesGroupsWith.joined(separator: " and ")): the certificate has no free App Group left.")
+        }
+        if let icon = input.icon, !CustomIcon.isComplete(icon) {
+            throw fail("Couldn't prepare the app", "The new icon is missing. Choose it again in Customise.", "Customise", icon.path)
+        }
+        do {
+            try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon,
+                                      selfUpdate: input.selfUpdate).forEach(log)
+            try BundleHygiene.fillVersions(app: app, remove: plan.remove).forEach(log)
+        } catch let error as InfoPlistEditor.Failure {
+            throw fail("Couldn't prepare the app", "\(error.reason): \(error.file).", "Try Again", error.description)
+        }
+        // Tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
+        do {
+            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit)
+            tweaks.log.forEach(log)
+            notes += tweaks.notes
+        } catch let refusal as TweakFixer.Refusal {
+            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
+        }
+        var entitlements: [String: Data] = [:]
+        var expected: [String: [String: Any]] = [:]
+        for bundle in plan.bundles {
+            do { entitlements[bundle.relativePath] = try Entitlements.xml(bundle.entitlements) } catch {
+                let name = bundle.relativePath == "/" ? "the app" : bundle.relativePath
+                throw fail("Signing failed", "FastSign couldn't build the entitlements for \(name).", "Try Again", "\(error)")
+            }
+            expected[bundle.relativePath] = bundle.entitlements
+        }
+        return Prepared(plan: plan, notes: notes, entitlements: entitlements, expected: expected, removed: removed)
+    }
+
+    static func describe(_ prepared: Prepared, info: [String: Any], signed: Signed, sizeBytes: Int64, signSeconds: Double) -> Output {
+        let rawVersion = (info["CFBundleShortVersionString"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let version = rawVersion.isEmpty ? "1.0" : rawVersion
+        return Output(
+            signed: signed,
+            bundleID: info["CFBundleIdentifier"] as? String ?? prepared.plan.finalBundleID,
+            version: version,
+            build: info["CFBundleVersion"] as? String ?? "1",
+            name: InstallTitle.fromInfo(info),
+            sizeBytes: sizeBytes,
+            signSeconds: signSeconds,
+            notes: prepared.notes,
+            groupLedger: prepared.plan.groupLedger,
+            riskyEntitlements: EntitlementPlanner.riskyKept(prepared.plan)
+        )
     }
 
     static func freeSpace(_ url: URL) -> Int64? {

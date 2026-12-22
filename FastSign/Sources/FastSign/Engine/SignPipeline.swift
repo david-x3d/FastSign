@@ -159,9 +159,6 @@ enum SignPipeline {
         }
         if let target = input.selfUpdate { SelfUpdate.pinEntitlements(&plan, target: target, profile: input.profile) }
         plan.log.forEach(log)
-        if !plan.sharesGroupsWith.isEmpty {
-            notes.append("Shares storage with \(plan.sharesGroupsWith.joined(separator: " and ")): the certificate has no free App Group left.")
-        }
         if let icon = input.icon, !CustomIcon.isComplete(icon) {
             throw fail("Couldn't prepare the app", "The new icon is missing. Choose it again in Customise.", "Customise", icon.path)
         }

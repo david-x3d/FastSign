@@ -19,8 +19,6 @@ struct SigningPlan {
     var teamID = ""
     /// The ledger with this app's groups recorded, for the caller to save.
     var groupLedger = AppGroupLedger()
-    /// Bundle IDs this app shares an App Group container with because the profile ran out.
-    var sharesGroupsWith: [String] = []
 }
 
 enum EntitlementPlanner {
@@ -146,7 +144,6 @@ enum EntitlementPlanner {
             let allocation = plan.groupLedger.allocate(appGroups: appGroups, profileGroups: profile.appGroups.filter { $0 != "*" },
                                                        team: team, finalID: finalMain, originalID: originalMain)
             plan.groupMap = allocation.map
-            plan.sharesGroupsWith = allocation.sharesWith
             plan.log += allocation.log
         }
 

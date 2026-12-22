@@ -215,24 +215,55 @@ final class FlashApp: ServedBody, @unchecked Sendable {
 
     private static func checkAll(_ raw: OpaquePointer) throws -> (machs: Int32, sealed: Int32, bundles: Int32) {
         var error = zs_error()
-        var machs: Int32 = 0, sealed: Int32 = 0, bundles: Int32 = 0
-        try check(fl_check(raw, &machs, &sealed, &bundles, &error), error)
-        // That read the seals with the signer's own plist reader. iOS reads them with this one.
-        var listed = 0
-        for index in 0..<fl_bundle_count(raw) {
-            var length = 0
-            guard let bytes = fl_seal(raw, index, &length) else { throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "No seal.", file: "") }
-            let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: length, deallocator: .none)
-            guard let seal = try? PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary,
-                  seal["files"] is NSDictionary, let files = seal["files2"] as? NSDictionary, seal["rules2"] is NSDictionary else {
-                throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "CodeResources can't be read.", file: String(cString: fl_bundle_at(raw, index).path))
-            }
-            listed += files.count
+        try check(fl_finish(raw, &error), error)
+        // The checker reads the seals with the signer's own plist reader. iOS reads them with Apple's, so that has a
+        // go too, at the same time.
+        let count = Int(fl_bundle_count(raw))
+        let found = Found()
+        nonisolated(unsafe) let raw = raw
+        DispatchQueue.concurrentPerform(iterations: count + 1) { part in
+            do {
+                if part > 0 { return try found.seal(sealedFiles(raw, Int32(part - 1))) }
+                var error = zs_error()
+                var machs: Int32 = 0, sealed: Int32 = 0, bundles: Int32 = 0
+                try check(fl_check(raw, &machs, &sealed, &bundles, &error), error)
+                found.checked((machs, sealed, bundles))
+            } catch { found.failed(error) }
         }
+        let (listed, (machs, sealed, bundles)) = try found.outcome()
         guard listed == Int(sealed) else {
             throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "CodeResources lists \(listed) files, not \(sealed).", file: "")
         }
         return (machs, sealed, bundles)
+    }
+
+    /// What the two halves of the check came to.
+    private final class Found: @unchecked Sendable {
+        private let lock = NSLock()
+        private var listed = 0, counts: (machs: Int32, sealed: Int32, bundles: Int32)?, error: Error?
+
+        func seal(_ files: Int) { lock.withLock { listed += files } }
+        func checked(_ result: (machs: Int32, sealed: Int32, bundles: Int32)) { lock.withLock { counts = result } }
+        func failed(_ problem: Error) { lock.withLock { if error == nil { error = problem } } }
+        func outcome() throws -> (Int, (machs: Int32, sealed: Int32, bundles: Int32)) {
+            try lock.withLock {
+                if let error { throw error }
+                guard let counts else { throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "No result.", file: "") }
+                return (listed, counts)
+            }
+        }
+    }
+
+    /// How many files a bundle's seal lists, as Foundation reads it.
+    private static func sealedFiles(_ raw: OpaquePointer, _ index: Int32) throws -> Int {
+        var length = 0
+        guard let bytes = fl_seal(raw, index, &length) else { throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "No seal.", file: "") }
+        let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: length, deallocator: .none)
+        guard let seal = try? PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary,
+              seal["files"] is NSDictionary, let files = seal["files2"] as? NSDictionary, seal["rules2"] is NSDictionary else {
+            throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: "CodeResources can't be read.", file: String(cString: fl_bundle_at(raw, index).path))
+        }
+        return files.count
     }
 
     var checked: Check { state.checked }

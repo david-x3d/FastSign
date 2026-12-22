@@ -160,7 +160,7 @@ func runFlashBench(_ args: [String]) throws -> Int32 {
     let fm = FileManager.default
     let baseInput = try signingInput(p12: p12, password: password, profile: profileURL, work: work)
     let classicToo = !args.contains("--no-classic")
-    print("app\tcold\tcold+signed\tcold+checked\topen\topen+signed\tahead\tclassic\tdetails")
+    print("app\tcold\tcold+signed\tcold+checked\topen\topen+signed\topen+checked\tahead\tclassic\tdetails")
     for path in args.dropFirst(4) where !path.hasPrefix("--") {
         let ipa = URL(fileURLWithPath: path), name = ipa.deletingPathExtension().lastPathComponent
         var input = baseInput
@@ -185,17 +185,16 @@ func runFlashBench(_ args: [String]) throws -> Int32 {
         // The last byte leaves only after the check, so finishing is timed on its own.
         cells.append(try cells[0] + timed { try app!.waitUntilSigned() })
         cells.append(try cells[1] + timed { try app!.waitForCheck() })
-        var opens: [(Double, Double)] = []
+        var opens: [(Double, Double, Double)] = []
         for round in 0..<5 {
             input.options.displayName = "Round \(round)"
             var ready = 0.0
             ready = try timed { app = try run(input) }
             let signed = try ready + timed { try app!.waitUntilSigned() }
-            opens.append((ready, signed))
-            try app!.waitForCheck()
+            opens.append((ready, signed, try signed + timed { try app!.waitForCheck() }))
         }
-        let best = opens.sorted { $0.1 < $1.1 }[2]
-        cells.append(best.0); cells.append(best.1)
+        let best = opens.sorted { $0.2 < $1.2 }[2]
+        cells += [best.0, best.1, best.2]
         let detail = lines.all.last { $0.hasPrefix("Flash: stand-in") } ?? ""
         FlashDesk.shared.signAhead(input)
         cells.append(try timed { app = try run(input) })

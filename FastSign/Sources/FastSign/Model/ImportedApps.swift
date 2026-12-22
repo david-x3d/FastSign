@@ -53,10 +53,15 @@ extension AppModel {
         }
     }
 
-    /// Has an imported app signed while its page is open, so Get only has to hand it over.
-    func signAhead(_ build: CatalogueBuild) async {
+    /// Has an imported app signed while its page is open, so Get only has to hand it over. `draft`: the choices in
+    /// the editor, once there's a pause in changing them.
+    func signAhead(_ build: CatalogueBuild, draft: SignOptions?) async {
         guard build.downloadURL.isFileURL, !isBusy else { return }
-        await engine.signAhead(build.downloadURL, options: importedRequest(build, options: nil).options)
+        if draft != nil {
+            try? await Task.sleep(for: .milliseconds(350))
+            if Task.isCancelled || isBusy { return }
+        }
+        await engine.signAhead(build.downloadURL, options: importedRequest(build, options: draft).options)
     }
 
     /// Get from an imported app's page: the kept file, signed in place, with the icon read from inside it.

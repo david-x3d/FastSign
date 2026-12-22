@@ -25,6 +25,7 @@ struct SettingsSheet: View {
                     AccentPicker(selection: model.prefs.accent) { accent in model.updatePrefs { $0.accent = accent } }
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                 }
+                Section("Signing") { FasterSigningToggle().padding(.vertical, 4) }
                 if model.selfUpdate.state != .unconfigured { updateSection }
                 Section {
                     NavigationLink("About FastSign") { AboutView() }
@@ -56,6 +57,25 @@ struct SettingsSheet: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.selfUpdate.blocked?.reason ?? "")
+        }
+    }
+
+    private struct FasterSigningToggle: View {
+        @AppStorage(FlashSigner.defaultsKey) private var on = false
+
+        var body: some View {
+            Toggle(isOn: $on) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Faster signing")
+                    Text("New and still being tested. Apps it can't handle are signed the usual way.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // The app's tint would make an on switch a white pill with a white knob.
+            .tint(.green)
+            .onChange(of: on) { _, on in if !on { FlashDesk.shared.clear() } }
         }
     }
 

@@ -12,8 +12,9 @@ import Darwin
 /// It never says no: anything unusual, and any refusal, is left to the classic path, which signs the app or words
 /// the refusal. An app whose finished bytes fail their check never reaches iOS whole (FlashApp).
 enum FlashSigner {
-    static let defaultsKey = "dev.fastsign.flashOff"
-    static var enabled: Bool { !UserDefaults.standard.bool(forKey: defaultsKey) }
+    /// Settings, Faster signing. Off until someone turns it on.
+    static let defaultsKey = "dev.fastsign.fasterSigning"
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
 
     /// How long a signature may be used after it was made. Installs don't look at the time; people reading it might.
     static let reuse: TimeInterval = 600
@@ -286,6 +287,8 @@ final class FlashDesk: @unchecked Sendable {
         // Every Mach-O's hashes first: planning waits for some of them anyway, and a tap in the meantime shouldn't.
         guard (try? source.waitUntilHashed()) != nil else { return }
         lock.lock()
+        // An older one that is being signed ends first, or this one would be dropped for it.
+        while making != nil, turn == wanted { lock.wait() }
         guard turn == wanted, making == nil, self.source?.source === source, ready?.key != key || !(ready.map(usable) ?? false) else { lock.unlock(); return }
         making = key
         lock.unlock()

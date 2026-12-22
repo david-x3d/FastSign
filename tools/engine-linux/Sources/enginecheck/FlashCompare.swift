@@ -302,6 +302,27 @@ func runFlashDesk(_ args: [String]) throws -> Int32 {
         expect(try !sign(other).reused, "a different \(name) is signed anew")
     }
 
+    // Options changed while the ones before are still being signed: the last ones are what is ready.
+    var late = 0, wrong = 0
+    for round in 0..<20 {
+        var last = base
+        last.options.displayName = "Typed \(round)"
+        let group = DispatchGroup()
+        for (delay, name) in [(0, "T"), (8_000, "Ty")] {
+            var typing = base
+            typing.options.displayName = "\(name) \(round)"
+            let input = typing
+            DispatchQueue.global().async(group: group) { usleep(UInt32(delay)); FlashDesk.shared.signAhead(input) }
+        }
+        usleep(UInt32(12_000 + round * 2_000))
+        FlashDesk.shared.signAhead(last)
+        group.wait()
+        let tapped = try sign(last)
+        if !tapped.reused { late += 1 }
+        if tapped.output.name != "Typed \(round)" { wrong += 1 }
+    }
+    expect(late == 0 && wrong == 0, "the last of several quick changes is signed ahead (\(late) of 20 weren't, \(wrong) wrong)")
+
     // Another file at the same path, then the first one again.
     FlashDesk.shared.signAhead(base)
     try put(5)

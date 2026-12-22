@@ -28,6 +28,7 @@ struct AppPageView: View {
     /// Customise: the page itself becomes the editor while this is set.
     @ViewState private var draft: CustomiseDraft?
     @ViewState private var moreOpen = false
+    @ViewState private var pageID = UUID()
     @Namespace private var hero
 
     /// An IPA opened from a file: the page reads it instead of the catalogue.
@@ -94,6 +95,12 @@ struct AppPageView: View {
                     moreMenu(group: group, build: build)
                 }
             }
+        }
+        .onAppear { model.openAppPages.insert(pageID) }
+        .onDisappear {
+            // Its button already said Open: no bar afterwards to say it again.
+            if let build, model.session(for: build.bundleID)?.isDone == true, !model.showInstallSheet { model.endedSessionClosed() }
+            model.openAppPages.remove(pageID)
         }
         .task(id: route.local) {
             if let key = route.local { await model.readImport(key) }

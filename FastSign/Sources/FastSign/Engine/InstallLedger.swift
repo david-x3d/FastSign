@@ -12,6 +12,11 @@ enum InstallLedger {
         var teamID: String
         var appID: String          // the profile's application-identifier, "TEAM.*" or "TEAM.app.x"
         var at: Date
+        /// Entries written before these were kept don't have them.
+        var version: String?
+        var build: String?
+        var certificateID: String?
+        var profileID: String?
     }
 
     private static let key = "engine.installLedger"
@@ -26,13 +31,15 @@ enum InstallLedger {
         if let data = try? JSONEncoder().encode(map) { UserDefaults.standard.set(data, forKey: key) }
     }
 
-    fileprivate static func entry(_ bundleID: String) -> Entry? { all()[bundleID.lowercased()] }
+    static func entry(_ bundleID: String) -> Entry? { all()[bundleID.lowercased()] }
 
     /// A confirmed install. The scheme now belongs to this build only: any other bundle ID that had it is
     /// forgotten (that app was deleted, or the scheme wouldn't have been free).
-    static func record(bundleID: String, scheme: String, teamID: String, appID: String) {
+    static func record(bundleID: String, scheme: String, teamID: String, appID: String, version: String? = nil, build: String? = nil,
+                       certificateID: String? = nil, profileID: String? = nil) {
         var map = all().filter { $0.value.scheme != scheme }
-        map[bundleID.lowercased()] = Entry(scheme: scheme, teamID: teamID, appID: appID, at: Date())
+        map[bundleID.lowercased()] = Entry(scheme: scheme, teamID: teamID, appID: appID, at: Date(), version: version, build: build,
+                                           certificateID: certificateID, profileID: profileID)
         if map.count > 64 {
             for oldest in map.sorted(by: { $0.value.at < $1.value.at }).prefix(map.count - 64).map(\.key) {
                 map[oldest] = nil

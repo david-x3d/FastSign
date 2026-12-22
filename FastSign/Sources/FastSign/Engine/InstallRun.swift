@@ -10,7 +10,8 @@ import UIKit
 ///   transfer    -> no bytes for 60 s: stalled
 ///   installing  -> InstallWatch decides: the check scheme answering is done; progress that vanished or a
 ///                  return from iOS's alert with nothing landing is a refusal, explained by InstallDiagnosis;
-///                  60 s + 60 s per GB after the last byte: didn't finish
+///                  60 s + 60 s per GB after the last byte: didn't finish. Replacing a copy: HoldWatch asks the
+///                  user to close the old one, and there are five more minutes to do it
 ///
 /// Self-update: no check scheme and no InstallWatch, since success is the new build running after FastSign
 /// closes. A pending record is written before Apple's prompt; once iOS has every byte FastSign hands off
@@ -23,6 +24,10 @@ final class InstallRun {
     var task: Task<Void, Never>?
     private var phase: Phase = .preparing
     private var log: [String] = []
+    /// The same story as named fields, kept on disk as it goes (Copy Log, also after FastSign was closed).
+    private(set) var attempt = InstallAttempt()
+    private var attemptSavedAt = Date.distantPast
+    private var scrubber = AttemptLog.scrubber()
     private let started = Date()
 
     private var server: LocalServer?
@@ -45,6 +50,8 @@ final class InstallRun {
     private var transferFraction = 0.0
     private var installFraction: Double?
     private var watch = InstallWatch(hasScheme: false, proxyReliable: false, limit: 60)
+    private var hold = HoldWatch(possible: false, bytes: 0)
+    private var held = false
     private var diagnosing = false
     private var enteredBackgroundFromPrompt = false
     private var itmsURL: URL?
@@ -99,11 +106,90 @@ final class InstallRun {
     private func emit(_ stage: InstallStage) {
         guard phase != .finished else { return }
         cont.yield(stage)
+        reach(stage)
+    }
+
+    // MARK: - The attempt on disk
+
+    /// Before anything can fail: what is being installed and with what.
+    func describe(title: String, source: AppSource, options: SignOptions, cert: Certificate?, selfUpdate: Bool) {
+        attempt.name = options.displayName ?? title
+        attempt.bundleID = options.bundleID ?? ""
+        switch source {
+        case .local: attempt.source = "imported"
+        case .remote(let url): attempt.source = url.host ?? "link"
+        }
+        attempt.customised = options.isCustomised
+        attempt.model = AttemptLog.model
+        attempt.iOS = UIDevice.current.systemVersion
+        attempt.fastSign = "\(SelfUpdateLive.runningVersion)"
+        attempt.freeBytes = LiveEngine.freeSpace()
+        // FastSign's own update has its own record for the next launch, and always ends by closing FastSign.
+        keepsAttempt = !selfUpdate
+        if let cert {
+            scrubber.ids = [cert.teamID, cert.applicationIdentifier, cert.id, cert.profileUUID ?? ""]
+            scrubber.names = AttemptLog.names(cert)
+            attempt.new.teamID = cert.teamID
+            attempt.new.certificateID = cert.id
+            attempt.new.profileID = cert.profileUUID
+            attempt.new.kind = cert.kind.rawValue
+            attempt.new.expires = cert.expires
+            attempt.new.revoked = cert.revoked
+            attempt.new.deviceIncluded = cert.includesThisDevice
+        }
+        saveAttempt(now: true)
+        if keepsAttempt { AttemptLog.store.prune() }
+    }
+    private var keepsAttempt = true
+
+    /// `now` for the moments a report turns on; anything else at most once a second.
+    private func saveAttempt(now: Bool = false) {
+        guard keepsAttempt else { return }
+        let date = Date()
+        guard now || date.timeIntervalSince(attemptSavedAt) >= 1 else { return }
+        attemptSavedAt = date
+        attempt.lastAliveAt = date
+        AttemptLog.store.save(attempt)
+    }
+
+    /// Stages only go forward: the report says how far it got.
+    private func reach(_ stage: InstallStage) {
+        let reached: InstallAttempt.Stage
+        switch stage {
+        case .queued: reached = .starting
+        case .downloading: reached = .downloading
+        case .preparing: reached = .preparing
+        case .signing: reached = .signing
+        case .verifying: reached = .checking
+        case .openingPrompt: reached = .openingPrompt
+        case .waitingForApproval: reached = .prompt
+        case .installing: reached = phase == .installing ? .installing : .copying
+        case .waitingForClose: reached = .installing
+        case .done, .failed: return
+        }
+        guard attempt.outcome == .running, reached > attempt.stage else { return }
+        attempt.stage = reached
+        saveAttempt(now: true)
+    }
+
+    private func endAttempt(_ stage: InstallStage) {
+        switch stage {
+        case .done:
+            attempt.outcome = .installed
+            attempt.landedAt = Date()
+        case .failed(let failure):
+            attempt.outcome = failure.isCancellation ? .cancelled : .failed
+            attempt.message = [failure.title + ".", failure.reason, failure.action].compactMap { $0 }.joined(separator: " ")
+        default: return
+        }
+        attempt.endedAt = Date()
+        saveAttempt(now: true)
     }
 
     func finish(_ stage: InstallStage) {
         guard phase != .finished else { return }
         cont.yield(stage)
+        endAttempt(stage)
         phase = .finished
         cont.finish()
         // A self-update that failed or was cancelled leaves nothing for the next launch to report.
@@ -119,7 +205,10 @@ final class InstallRun {
 
     private func note(_ line: String) {
         let elapsed = String(format: "%6.1f", Date().timeIntervalSince(started))
-        log.append("[\(elapsed)] \(line)")
+        let line = "[\(elapsed)] \(scrubber.scrub(line))"
+        log.append(line)
+        attempt.add(line)
+        saveAttempt()
     }
 
     private func fail(_ title: String, _ reason: String, _ action: String? = "Try Again", detail: String = "",
@@ -180,6 +269,7 @@ final class InstallRun {
         note("Certificate: \(cert.kind.rawValue), team \(cert.teamID), \(cert.applicationIdentifier)")
         if let target = selfUpdate {
             handOff = SelfUpdateLive.handOff()
+            scrubber.ids += [target.teamID ?? "", target.applicationIdentifier ?? ""]
             note("Self-update over FastSign \(target.running) (\(target.bundleID), team \(target.teamID ?? "?")); hand-off \(handOff.action.rawValue), settle \(handOff.settle) s, exit after \(handOff.exitDelay) s")
         }
 
@@ -190,6 +280,8 @@ final class InstallRun {
             return
         }
         signedProfile = profile
+        // An explicit profile names another app of the certificate's owner.
+        if let id = profile.explicitBundleID, id != options.bundleID { scrubber.ids.append(id) }
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("install-\(UUID().uuidString)", isDirectory: true)
         self.work = work
@@ -280,7 +372,9 @@ final class InstallRun {
 
         // 2. Completion scheme: one from our pool that no installed app answers yet.
         // Never for FastSign itself: it would answer its own check scheme and hold one of the 20 for good.
+        // Nor one an unfinished install could still land with.
         checkScheme = selfUpdate != nil ? nil : Self.freeCheckScheme()
+        attempt.checkScheme = checkScheme
 
         // 3. Unzip, plan, sign, verify, zip (off the main actor).
         var input = Self.signInput(ipa: ipa, deleteAfterUnzip: deleteAfterUnzip, work: work, cert: cert, paths: paths,
@@ -320,9 +414,17 @@ final class InstallRun {
         let copy = Workspace.copy(out.bundleID)
         replacing = copy.installed == true || (before != nil && before?.isPlaceholder == false)
         installedTeam = copy.teamID ?? before?.teamID
+        scrubber.ids.append(installedTeam ?? "")
         note("Before: \(replacing ? "a copy is installed" : "no copy seen")\(installedTeam.map { ", team \($0)" } ?? ""); proxy \(Workspace.proxyReliable ? "works" : "unreliable on this iOS")")
         watch = InstallWatch(hasScheme: checkScheme != nil, proxyReliable: Workspace.proxyReliable && Workspace.available,
                              limit: InstallWatch.limit(bytes: out.sizeBytes))
+        if selfUpdate == nil,
+           HoldWatch.possible(replacing: replacing, installedTeam: installedTeam, signingTeam: profile.teamID,
+                              iOS: UIDevice.current.systemVersion) {
+            hold = HoldWatch(possible: true, bytes: out.sizeBytes)
+            watch.limit = InstallWatch.updateLimit(bytes: out.sizeBytes)
+        }
+        recordCopies(out, profile: profile, copy: copy)
 
         // Signed. Apple's prompt only opens with FastSign in the foreground, so if the user is away, stop keeping
         // FastSign awake, ask them back with a notification, and wait (suspended) until they open FastSign.
@@ -439,6 +541,8 @@ final class InstallRun {
         }
         // From here FastSign may be closed by iOS at any moment, so the next launch must know what to check.
         if selfUpdate != nil { savePending(.prompt) }
+        attempt.linkOpenedAt = Date()
+        saveAttempt(now: true)
         setPhase(.opened)
         let opened = await UIApplication.shared.open(itms)
         if !opened {
@@ -470,17 +574,21 @@ final class InstallRun {
         return input
     }
 
-    /// One from our pool that no installed app answers yet.
+    /// One from our pool that no installed app answers yet, nor an unfinished install could still land with.
     static func freeCheckScheme() -> String? {
-        SelfUpdate.checkSchemes.first { !UIApplication.shared.canOpenURL(URL(string: "\($0)://")!) }
+        AttemptStore.freeScheme(SelfUpdate.checkSchemes, reserved: AttemptLog.store.reservedSchemes(),
+                                answers: { UIApplication.shared.canOpenURL(URL(string: "\($0)://")!) })
     }
 
     private func sign(_ input: SignPipeline.Input) async -> Result<SignPipeline.Output, InstallFailure> {
-        let cont = self.cont
+        let report: @Sendable (InstallStage) -> Void = { [cont = self.cont, weak self] stage in
+            cont.yield(stage)
+            Task { @MainActor in self?.reach(stage) }
+        }
         let lines = LineBuffer()
         let result: Result<SignPipeline.Output, InstallFailure> = await Task.detached(priority: .userInitiated) {
             do {
-                return .success(try SignPipeline.run(input, report: { cont.yield($0) }, log: { lines.append($0) }))
+                return .success(try SignPipeline.run(input, report: report, log: { lines.append($0) }))
             } catch let failure as InstallFailure {
                 return .failure(failure)
             } catch {
@@ -489,6 +597,39 @@ final class InstallRun {
         }.value
         lines.drain().forEach(note)
         return result
+    }
+
+    /// What was on the phone and what is about to replace it.
+    private func recordCopies(_ out: SignPipeline.Output, profile: ProvisioningProfile,
+                              copy: (installed: Bool?, teamID: String?, version: String?)) {
+        attempt.bundleID = out.bundleID
+        attempt.signedBytes = out.sizeBytes
+        attempt.freeBytes = LiveEngine.freeSpace()
+        attempt.proxyWorks = Workspace.proxyReliable
+        attempt.developerModeOn = ProvisioningProfile.own?.needsDeveloperMode == true ? true : nil
+        attempt.replacing = replacing
+        attempt.new.version = out.version
+        attempt.new.build = out.build
+        attempt.new.teamID = profile.teamID
+        attempt.new.appID = InstallAttempt.appID(profile: profile.applicationIdentifier, team: profile.teamID, bundleID: out.bundleID)
+        attempt.new.profileID = profile.uuid
+        attempt.new.deviceIncluded = profile.includesThisDevice()
+        attempt.old.present = replacing ? true : copy.installed
+        if replacing {
+            attempt.old.teamID = installedTeam
+            attempt.old.version = copy.version ?? before?.shortVersion
+            attempt.old.build = before?.version
+            // The ledger only speaks for the copy FastSign installed, which is there while its scheme answers.
+            if InstallLedger.answers(out.bundleID) == true, let entry = InstallLedger.entry(out.bundleID) {
+                attempt.old.appID = InstallAttempt.appID(profile: entry.appID, team: entry.teamID, bundleID: out.bundleID)
+                attempt.old.version = attempt.old.version ?? entry.version
+                attempt.old.build = attempt.old.build ?? entry.build
+                attempt.old.certificateID = entry.certificateID
+                attempt.old.profileID = entry.profileID
+                attempt.old.installedAt = entry.at
+            }
+        }
+        saveAttempt(now: true)
     }
 
     // MARK: - Watchdog
@@ -556,12 +697,16 @@ final class InstallRun {
     /// Before iOS 27, tapping Install can send FastSign to the Home Screen before the first request arrives
     /// (as the ForgeSign README notes). That's Install, not Cancel, so the cancel rule below must not fire.
     private func enteredBackground() {
+        attempt.timesAway += 1
+        if selfUpdate == nil { note("Left FastSign") }
+        saveAttempt(now: true)
         if selfUpdate != nil, phase == .transfer || phase == .installing { note("FastSign is in the background") }
         if phase == .prompt && promptResigned { enteredBackgroundFromPrompt = true; note("Left for the Home Screen from the prompt") }
     }
 
     private func becameActive() {
         activeAgainAt = Date()
+        saveAttempt(now: true)
         if phase == .prompt { note(requested ? "Back from the prompt (Install)" : "Back from the prompt") }
     }
 
@@ -572,10 +717,13 @@ final class InstallRun {
             if !requested { note("iOS asked for the app (\(head ? "HEAD" : "GET")\(range.map { " " + $0 } ?? ""))") }
             requested = true
             lastByte = Date()
+            if attempt.firstRequestAt == nil { attempt.firstRequestAt = lastByte; saveAttempt(now: true) }
             if phase == .opened || phase == .prompt { setPhase(.transfer) }
         case .bytes(let sent, let total):
             lastByte = Date()
             if phase == .opened || phase == .prompt { setPhase(.transfer) }
+            if total > 0 { attempt.sentPercent = max(attempt.sentPercent, Int(100 * Double(sent) / Double(total))) }
+            attempt.lastByteAt = lastByte
             if phase == .transfer, total > 0 {
                 let fraction = 0.5 * Double(sent) / Double(total)
                 if fraction - transferFraction >= 0.005 || fraction >= 0.5 {
@@ -586,6 +734,9 @@ final class InstallRun {
         case .finished:
             note("iOS has the whole app")
             if let line = flash?.checkNote { note(line) }
+            attempt.sentPercent = 100
+            attempt.lastByteAt = Date()
+            saveAttempt(now: true)
             if phase != .installing { setPhase(.installing) }
             // The groups this app was given stay its own on the next sign (update, reinstall).
             groupLedger?.save()
@@ -611,6 +762,7 @@ final class InstallRun {
 
     private func tick() {
         guard phase != .finished else { ticker?.cancel(); return }
+        if Date().timeIntervalSince(attemptSavedAt) >= 15 { saveAttempt(now: true) }
         guard !diagnosing else { return }
         let inPhase = Date().timeIntervalSince(phaseSince)
         switch phase {
@@ -675,6 +827,9 @@ final class InstallRun {
     private func noteInstalldProgress() {
         guard let progress = Workspace.installProgress(bundleID) else { return }
         if installdSeenAt == nil { installdSeenAt = Date() }
+        if attempt.progressFirst == nil { attempt.progressFirst = progress }
+        attempt.progressLast = progress
+        attempt.progressGoneAt = nil
         let last = installdProgress ?? 0
         if installdProgress == nil || abs(progress - last) >= 0.1 || (progress >= 1 && last < 1) {
             note("iOS install progress \(Int((progress * 100).rounded()))%")
@@ -767,16 +922,36 @@ final class InstallRun {
         DeviceContext.recordInstall(with: profile)
         // Remember this build's check scheme, so "is it installed, and whose" works where the proxy doesn't.
         if let scheme = checkScheme {
-            InstallLedger.record(bundleID: bundleID, scheme: scheme, teamID: profile.teamID, appID: profile.applicationIdentifier)
+            InstallLedger.record(bundleID: bundleID, scheme: scheme, teamID: profile.teamID, appID: profile.applicationIdentifier,
+                                 version: attempt.new.version, build: attempt.new.build,
+                                 certificateID: certificate?.id, profileID: profile.uuid)
         }
     }
 
     private func checkInstalled(elapsed: TimeInterval) {
         let schemeAnswers = checkScheme.map { UIApplication.shared.canOpenURL(URL(string: "\($0)://")!) } ?? false
         let progress = Workspace.installProgress(bundleID)
+        noteInstalldProgress()
+        if progress == nil, attempt.progressLast != nil, attempt.progressGoneAt == nil {
+            attempt.progressGoneAt = Date()
+            note("iOS install progress gone")
+        }
+        let nowHeld = hold.isHeld(elapsed: elapsed, progress: progress)
         if let progress {
             let fraction = 0.5 + 0.5 * min(max(progress, 0), 1)
-            if fraction > (installFraction ?? 0) + 0.005 { installFraction = fraction; emit(.installing(fraction: fraction)) }
+            if fraction > (installFraction ?? 0) + 0.005 { installFraction = fraction; if !nowHeld { emit(.installing(fraction: fraction)) } }
+        }
+        if nowHeld != held {
+            held = nowHeld
+            if held {
+                if attempt.askedToCloseAt == nil { attempt.askedToCloseAt = Date() }
+                note("No movement for \(Int(hold.quiet)) s: asked to close the old copy")
+                emit(.waitingForClose(fraction: installFraction ?? 0.5))
+            } else {
+                note("iOS is moving again")
+                emit(.installing(fraction: installFraction ?? 0.5))
+            }
+            saveAttempt(now: true)
         }
         var proxyNew = false
         if watch.proxyReliable, let now = Workspace.installed(bundleID), !now.isPlaceholder {
@@ -813,7 +988,7 @@ final class InstallRun {
             var revoked = certificate?.revoked
             if let paths = certPaths, let leaf = try? Data(contentsOf: paths.leaf) {
                 let result = await RevocationCheck.check(leaf: leaf, issuer: try? Data(contentsOf: paths.issuer), timeout: 5)
-                if let answer = result.revoked { revoked = answer; note("Revocation re-checked: \(answer ? "revoked" : "valid")") }
+                if let answer = result.revoked { attempt.new.revoked = answer; revoked = answer; note("Revocation re-checked: \(answer ? "revoked" : "valid")") }
             }
             if phase == .finished { return }
             // Late landing while we asked Apple: still a success.
@@ -830,6 +1005,7 @@ final class InstallRun {
                 signingTeam: signedProfile?.teamID ?? certificate?.teamID ?? "",
                 installedTeam: installedTeam,
                 replacing: replacing,
+                copyMayBeHidden: !replacing && !Workspace.proxyReliable,
                 kind: certificate?.kind ?? .unknown,
                 developerModeOn: ProvisioningProfile.own?.needsDeveloperMode ?? false,
                 freeBytes: LiveEngine.freeSpace(),
@@ -837,7 +1013,11 @@ final class InstallRun {
                 riskyEntitlements: riskyEntitlements,
                 iOS: UIDevice.current.systemVersion,
                 usesCertificateID: usesCertificateID,
-                replacingCertificateApp: replacingCertificateApp)
+                replacingCertificateApp: replacingCertificateApp,
+                installedAppID: attempt.old.appID,
+                signingAppID: attempt.new.appID,
+                held: attempt.askedToCloseAt != nil,
+                appName: attempt.name)
             let verdict = InstallDiagnosis.verdict(facts)
             diagnosing = false
             fail(verdict.title, verdict.reason, verdict.action, detail: InstallDiagnosis.logLines(verdict).joined(separator: "\n"))

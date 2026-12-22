@@ -375,13 +375,22 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
             "Frameworks/Script.framework/Info.plist": info("Script"), "Frameworks/Script.framework/Script": Array("#!/bin/sh\n".utf8),
             "Frameworks/Res.framework/Assets.car": [1, 2, 3],
             "Frameworks/Ok.framework/Info.plist": info("Ok"), "Frameworks/Ok.framework/Ok": dylib,
+            "_CodeSignature/CodeResources": [1], "_CodeSignature/ResourceRules": [1], "_MASReceipt/receipt": [1],
+            "Frameworks/Ok.framework/CodeResources": [1], "Data/CodeResources": [1],
+            "Code.bundle/Info.plist": info("Code"), "Code.bundle/Code": dylib, "Code.bundle/CodeResources": [1],
+            "Plain.bundle/Info.plist": info(nil), "Plain.bundle/CodeResources": [1],
+            "Frameworks/Ok.framework/_CodeSignature/CodeResources": [1], "Frameworks/Ok.framework/_CodeSignature/CodeDirectory": [1],
         ])
+        try fm.createSymbolicLink(atPath: a.appendingPathComponent("CodeResources").path, withDestinationPath: "nowhere")
         let r = try BundleHygiene.clean(app: a)
         let gone = ["PlugIns/Empty.appex", "PlugIns/NoPlist.appex", "Syn.app.dSYM",
-                    "Frameworks/Script.framework", "Frameworks/Zero.framework"]
+                    "Frameworks/Script.framework", "Frameworks/Zero.framework",
+                    "_CodeSignature/ResourceRules", "Frameworks/Ok.framework/_CodeSignature/CodeDirectory",
+                    "CodeResources", "_MASReceipt", "Frameworks/Ok.framework/CodeResources", "Code.bundle/CodeResources"]
         t.check(r.removed.sorted() == gone.sorted(), "hygiene: dSYM, plist-less and empty bundles removed", "\(r.removed)")
         t.check(gone.allSatisfy { !fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "hygiene: removed from disk")
-        t.check(["PlugIns/Good.appex/Good", "Frameworks/Ok.framework/Ok", "Frameworks/Res.framework/Assets.car"].allSatisfy {
+        t.check(["PlugIns/Good.appex/Good", "Frameworks/Ok.framework/Ok", "Frameworks/Res.framework/Assets.car",
+                 "Data/CodeResources", "Plain.bundle/CodeResources", "_CodeSignature/CodeResources", "Frameworks/Ok.framework/_CodeSignature/CodeResources"].allSatisfy {
             fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "hygiene: good and resource-only bundles kept")
         t.check(r.notes.count == 4 && r.notes.allSatisfy { $0.hasPrefix("Removed ") && !$0.contains("\u{2014}") },
                 "hygiene: every removal the user should know about is listed", "\(r.notes)")

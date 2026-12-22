@@ -458,8 +458,12 @@ struct ConfigureGetButton: View {
 
     var body: some View {
         let action = model.pageAction(for: build, choice: choice)
+        let failed = model.session(for: build.bundleID)?.failure != nil && !model.showInstallSheet
         ZStack {
             switch action {
+            case _ where failed:
+                // It failed while its screen was hidden: this is the way to the reason and Try Again.
+                face("Didn't install. See why", symbol: "exclamationmark.circle", enabled: true) { model.showInstallSheet = true }
             case .progress:
                 Group {
                     if let session = model.session(for: build.bundleID) {

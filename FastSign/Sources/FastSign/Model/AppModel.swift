@@ -170,6 +170,9 @@ final class AppModel {
     /// The Get in flight (one at a time: the engine has a single cancel()).
     private(set) var session: InstallSession?
     var showInstallSheet = false
+    /// App pages on screen. Their own button shows the install, so the bar for a hidden install stays away.
+    var openAppPages: Set<UUID> = []
+    var showsInstallBar: Bool { session != nil && !showInstallSheet && openAppPages.isEmpty }
     var inbound: Inbound?
     var showCertificateSheet = false
     var librarySheet: LibrarySheet?
@@ -256,11 +259,17 @@ final class AppModel {
         #else
         let lens = false
         #endif
+        AttemptLog.store.closeInterrupted()
+        // iOS can finish an update after FastSign has gone: Library already has it right, so say nothing.
+        let newest = AttemptLog.store.all().first?.id
+        let landed = noteLateLandings().contains { attempt in
+            attempt.id == newest && library.contains { $0.checkScheme == attempt.checkScheme }
+        }
         // A self-update ends with FastSign closing; this launch says how it went (instead of the notice below).
         let selfUpdated = selfUpdate.readPendingAtLaunch()
         if let title = defaults.string(forKey: Self.inFlightKey) {
             defaults.removeObject(forKey: Self.inFlightKey)
-            if !lens, !selfUpdated {
+            if !lens, !selfUpdated, !landed {
                 interruptedNotice = "FastSign closed before \(title.isEmpty ? "the app" : title) finished installing. Tap Get to start again."
             }
         }
@@ -422,6 +431,25 @@ final class AppModel {
         activeCertificate = engine.activeCertificate
         adoptLegacyScheme()
         installedBundles = Set(library.filter(probeInstalled).map(\.installedBundleID))
+    }
+
+    /// Installs that landed after FastSign stopped watching. Library's record of an updated app follows the copy that
+    /// is on the phone now; without its new check scheme the app would look deleted.
+    @discardableResult
+    func noteLateLandings() -> [InstallAttempt] {
+        guard !isBusy else { return [] }
+        let landed = engine.lateLandings()
+        for attempt in landed.reversed() {
+            guard let i = library.firstIndex(where: { $0.installedBundleID.caseInsensitiveCompare(attempt.bundleID) == .orderedSame }),
+                  let scheme = attempt.checkScheme else { continue }
+            library[i].checkScheme = scheme
+            if let version = attempt.new.version { library[i].version = version }
+            library[i].teamID = attempt.new.teamID ?? library[i].teamID
+            library[i].installedAt = attempt.landedAt ?? .now
+            Disk.save(library, "library.json")
+            installedBundles.insert(library[i].installedBundleID)
+        }
+        return landed
     }
 
     /// Whether this copy is on the phone right now. Its check scheme answering is public API and proof; records
@@ -735,6 +763,7 @@ final class AppModel {
             stream = engine.install(request.source, title: request.title, options: request.options)
             UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
         }
+        current.report = { [engine] in engine.lastAttempt.map(AttemptLog.report) }
         installTask = Task { [weak self] in
             defer { UserDefaults.standard.removeObject(forKey: AppModel.inFlightKey) }
             for await stage in stream {

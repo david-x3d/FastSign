@@ -3,6 +3,7 @@ import Foundation
 // Pure decisions for the install path, kept free of UIKit so tools/engine-linux can test them:
 //   InstallTitle      the name in Apple's prompt is never empty
 //   InstallWatch      when an install has landed, been refused or run out of time
+//   HoldWatch         when an update looks held by the app still being open
 //   InstallDiagnosis  the most likely reason iOS refused an install, in plain words
 //   DownloadCopy      HTTP failures without codes on screen
 
@@ -75,6 +76,9 @@ struct InstallWatch {
     /// How long iOS may take to install an app of `bytes`: 60 s plus 60 s per GB (RyukSign's figure).
     static func limit(bytes: Int64) -> TimeInterval { 60 + 60 * Double(max(0, bytes)) / 1_000_000_000 }
 
+    /// An update iOS holds until the old copy closes: the user needs time to read the screen and close it.
+    static func updateLimit(bytes: Int64) -> TimeInterval { 300 + limit(bytes: bytes) }
+
     mutating func step(_ tick: Tick) -> Verdict {
         if tick.schemeAnswers { return .installed("check scheme answers") }
         if proxyReliable && tick.proxyShowsNewBuild { return .installed("new build installed") }
@@ -100,6 +104,38 @@ struct InstallWatch {
     }
 }
 
+/// iOS 26 and later keep an update to an open app waiting until that app closes, and say nothing. FastSign can't see
+/// whether the app is open, so this only spots the symptom: an update iOS has in full that has stopped moving.
+struct HoldWatch {
+    /// Replacing a copy iOS would accept an update to, on an iOS that holds updates.
+    var possible: Bool
+    /// Seconds without movement: 8, and more for big apps, which iOS checks for a while without reporting anything.
+    var quiet: TimeInterval
+
+    private var lastProgress: Double?
+    private var movedAt: TimeInterval = 0
+
+    init(possible: Bool, bytes: Int64) {
+        self.possible = possible
+        quiet = 8 + 10 * Double(max(0, bytes)) / 1_000_000_000
+    }
+
+    static func possible(replacing: Bool, installedTeam: String?, signingTeam: String, iOS: String) -> Bool {
+        guard replacing, InstallDiagnosis.atLeast(iOS, 26, 0) else { return false }
+        guard let installedTeam, !installedTeam.isEmpty, !signingTeam.isEmpty else { return true }
+        return installedTeam == signingTeam
+    }
+
+    /// `elapsed`: seconds since iOS had the whole app.
+    mutating func isHeld(elapsed: TimeInterval, progress: Double?) -> Bool {
+        if let progress, abs(progress - (lastProgress ?? -1)) >= 0.005 {
+            lastProgress = progress
+            movedAt = elapsed
+        }
+        return possible && elapsed - movedAt >= quiet
+    }
+}
+
 // MARK: - Why iOS refused
 
 enum InstallDiagnosis {
@@ -111,8 +147,8 @@ enum InstallDiagnosis {
     }
 
     enum Cause: String, CaseIterable, Sendable {
-        case revoked, expired, deviceNotInProfile, otherTeam, storage, entitlement, developerMode, maybeOtherTeam,
-             certificateIDInUse, iOS270, iOS272, unexplained
+        case revoked, expired, deviceNotInProfile, otherTeam, otherAppID, storage, updateHeld, entitlement, maybeOtherTeam,
+             certificateIDInUse, unseenCopy, iOS270, iOS272, unexplained, developerMode
     }
 
     struct Facts: Sendable {
@@ -123,6 +159,8 @@ enum InstallDiagnosis {
         var signingTeam = ""
         var installedTeam: String?           // the copy on this iPhone before we started, when known
         var replacing = false                // a copy with this bundle ID was there before we started
+        /// No copy was seen, on an iOS that hides other apps from FastSign, so there may still be one.
+        var copyMayBeHidden = false
         var kind: Certificate.Kind = .unknown
         /// FastSign itself runs from a device-listed profile, which needs Developer Mode, so it is on.
         var developerModeOn = false
@@ -134,6 +172,12 @@ enum InstallDiagnosis {
         var usesCertificateID = false
         /// The certificate ID was authorised to replace the user's own same-team copy, not an unknown one.
         var replacingCertificateApp = false
+        /// The whole App IDs of the copy that was there and of this build, when known.
+        var installedAppID: String?
+        var signingAppID: String?
+        /// The update sat still with the old copy possibly open (HoldWatch).
+        var held = false
+        var appName = ""
 
         /// Free space installd wants: the app plus 10% and 200 MB.
         var spaceNeeded: Double { Double(appBytes) * 1.1 + 200_000_000 }
@@ -148,7 +192,7 @@ enum InstallDiagnosis {
     }
 
     /// Every cause that fits, most likely first. Certain facts (revoked, expired, not in the profile, another
-    /// team's copy) beat likely ones; "unexplained" closes the list so there is always one answer.
+    /// team's copy) beat likely ones; "unexplained" always fits, so there is always one answer.
     static func rank(_ facts: Facts) -> [Cause] {
         var causes: [Cause] = []
         if facts.moment != .notFetched {
@@ -158,10 +202,13 @@ enum InstallDiagnosis {
             if let installed = facts.installedTeam, !installed.isEmpty, !facts.signingTeam.isEmpty,
                installed != facts.signingTeam {
                 causes.append(.otherTeam)
+            } else if facts.replacing, let old = facts.installedAppID, let new = facts.signingAppID,
+                      !old.isEmpty, !new.isEmpty, old != new {
+                causes.append(.otherAppID)
             }
             if let free = facts.freeBytes, facts.appBytes > 0, Double(free) < facts.spaceNeeded { causes.append(.storage) }
+            if facts.held { causes.append(.updateHeld) }
             if !facts.riskyEntitlements.isEmpty { causes.append(.entitlement) }
-            if (facts.kind == .development || facts.kind == .adHoc) && !facts.developerModeOn { causes.append(.developerMode) }
             if facts.replacing && (facts.installedTeam ?? "").isEmpty && !facts.replacingCertificateApp {
                 causes.append(.maybeOtherTeam)
             }
@@ -169,11 +216,18 @@ enum InstallDiagnosis {
             if certificateIDConflict(facts), !causes.contains(.otherTeam), !causes.contains(.maybeOtherTeam) {
                 causes.append(.certificateIDInUse)
             }
+            // The certificate's own ID is never an App Store app's, so an unseen copy says nothing there.
+            if facts.copyMayBeHidden, !facts.replacing, !facts.usesCertificateID { causes.append(.unseenCopy) }
         } else {
             if version(facts.iOS, is: 27, 0) { causes.append(.iOS270) }
             if atLeast(facts.iOS, 27, 2) { causes.append(.iOS272) }
         }
         causes.append(.unexplained)
+        // After "unexplained", so it's only ever in the log: FastSign can't tell that Developer Mode is off, only
+        // that it can't prove it's on.
+        if facts.moment != .notFetched, facts.kind == .development || facts.kind == .adHoc, !facts.developerModeOn {
+            causes.append(.developerMode)
+        }
         return causes
     }
 
@@ -201,6 +255,12 @@ enum InstallDiagnosis {
                     certificateIDConflict(facts)
                         ? "Turn off Use certificate ID to install alongside it, or delete the old copy first; that clears its data"
                         : "Delete the old copy first; that clears its data")
+        case .otherAppID:
+            return ("This certificate can't update the app", "The copy on this iPhone was signed under a different App ID, and iOS won't replace it.",
+                    "Use the certificate and profile it was installed with, or delete the old copy first; that clears its data")
+        case .updateHeld:
+            return ("The update didn't finish", "iOS has the update but didn't finish it, which usually means the app is still open.",
+                    "Close \(name(facts)) in the app switcher, then Try Again")
         case .storage:
             return ("Not enough space", "iOS ran out of space while installing the app.",
                     "Free up \(SpacePlan.format(max(0, Int64(facts.spaceNeeded) - (facts.freeBytes ?? 0)))) and Try Again")
@@ -219,17 +279,25 @@ enum InstallDiagnosis {
         case .certificateIDInUse:
             return ("Certificate ID in use", "A copy is already installed with this ID, and iOS didn't replace it.",
                     "Turn off Use certificate ID to install alongside it")
+        case .unseenCopy:
+            return ("iOS didn't install the app", "iOS refused it without saying why.",
+                    "If you already have \(facts.appName.isEmpty ? "this app" : facts.appName), delete it first; that clears its data")
         case .iOS270:
             return ("iOS didn't fetch the app", "iOS 27.0 sometimes blocks the hand-off from Apple's prompt.",
                     "Restart this iPhone and Try Again, or update iOS")
         case .iOS272:
             return ("iOS didn't fetch the app", "iOS 27.2 sometimes asks to try again without fetching anything.",
                     "Try Again; if it happens twice, restart this iPhone")
+        case .unexplained where facts.replacing:
+            return ("iOS didn't update the app", "iOS refused the update without saying why.",
+                    "Close \(name(facts)) in the app switcher, then Try Again")
         case .unexplained:
             return ("iOS didn't install the app", "iOS refused it without saying why.",
                     "Ask the certificate's owner to accept Apple's latest agreement at developer.apple.com, then Try Again")
         }
     }
+
+    private static func name(_ facts: Facts) -> String { facts.appName.isEmpty ? "the app" : facts.appName }
 
     /// One line per cause for the copyable log.
     static func logLines(_ verdict: Verdict) -> [String] {

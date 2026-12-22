@@ -9,6 +9,9 @@ import Foundation
 ///   framework holding code without an Info.plist is refused in plain English.
 /// - Nested .app and .appex bundles missing CFBundleVersion, CFBundleShortVersionString or a name get the main app's
 ///   values, because installd rejects the whole app otherwise.
+/// - Leftovers of old signatures are removed: anything but CodeResources in a _CodeSignature folder, and a CodeResources
+///   or _MASReceipt at the top of a code bundle. zsign would seal them, but iOS never counts them, so it reads the seal
+///   as a deleted file and refuses the app.
 enum BundleHygiene {
     struct Refusal: Error, CustomStringConvertible {
         var title: String
@@ -70,11 +73,29 @@ enum BundleHygiene {
                           action: "Choose another file", detail: "main executable \(exe) is empty or not Mach-O")
         }
 
+        // attributesOfItem doesn't follow links, so a dangling CodeResources link is found too.
+        let codeBundles = [""] + dirs.filter { ["app", "appex", "framework", "xpc"].contains(($0 as NSString).pathExtension.lowercased()) }.map { $0 + "/" }
+        for prefix in codeBundles {
+            for file in ["CodeResources", "_MASReceipt"]
+            where (try? fm.attributesOfItem(atPath: app.appendingPathComponent(prefix + file).path)) != nil {
+                try remove(prefix + file)
+                report.log.append("Removed \(prefix)\(file): left over from an old signature.")
+            }
+        }
+
         for rel in dirs.sorted() where !isGone(rel) {
             // Watch apps never go along, so nothing about them is worth a word.
             if let top = rel.split(separator: "/").first, FlashSigner.watch.contains(String(top)) { continue }
             let url = app.appendingPathComponent(rel)
             let bundleName = name(rel)
+            if bundleName == "_CodeSignature" {
+                let left = ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).filter { $0 != "CodeResources" }.sorted()
+                for file in left {
+                    try remove(rel + "/" + file)
+                    report.log.append("Removed \(rel)/\(file): left over from an old signature.")
+                }
+                continue
+            }
             let ext = (bundleName as NSString).pathExtension.lowercased()
             if ext == "dsym" {
                 try remove(rel)

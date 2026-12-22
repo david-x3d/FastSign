@@ -92,6 +92,11 @@ if args.count >= 8, args[1] == "flash-desk" {
 }
 if args.count >= 7, args[1] == "flash-bench" { exit(try runFlashBench(Array(args.dropFirst(2)))) }
 if args.count >= 5, args[1] == "flash-steps" { exit(try runFlashSteps(Array(args.dropFirst(2)))) }
+if args.count >= 3, args[1] == "report" {   // enginecheck report FOLDER: what Copy Log gives for records pulled from a phone
+    let all = AttemptStore(folder: URL(fileURLWithPath: args[2])).all()
+    for attempt in all { print(AttemptReport.text(attempt, recent: all, salt: "tool") + "\n") }
+    exit(0)
+}
 if args.count >= 3, args[1] == "tweakfix" {   // enginecheck tweakfix APPDIR...: tweak fixes on unpacked .app folders (edits them)
     var status: Int32 = 0
     for path in args.dropFirst(2) {

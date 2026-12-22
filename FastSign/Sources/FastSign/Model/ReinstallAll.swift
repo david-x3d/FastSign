@@ -148,7 +148,7 @@ extension AppModel {
     /// Why an app can't simply be signed again with `target`, in words; nil when it can.
     func reinstallBlocker(_ app: InstalledApp, target: Certificate) -> String? {
         guard canReinstall(app) else {
-            return app.downloadURL == nil && catalogue.group(for: app.originalBundleID) == nil
+            return app.downloadURL == nil && catalogue.group(for: app) == nil
                 ? "Imported from a file FastSign no longer has." : "This version is no longer in your sources."
         }
         if app.options?.certificateApp != nil,

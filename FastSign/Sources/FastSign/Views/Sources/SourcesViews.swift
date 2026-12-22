@@ -119,7 +119,7 @@ struct SourceShelf: View {
     private func cell(_ upload: CatalogueBuild) -> some View {
         let catalogue = model.catalogue
         let build = catalogue.current(upload)
-        let name = catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName))
+        let name = catalogue.displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName))
         let action = model.pageAction(for: build)
         return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
             VStack(spacing: 6) {
@@ -543,7 +543,7 @@ struct AddSourceSheet: View {
                 VStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, build in
                         // Clean names as rows show them ("Stremio-2.0.7" -> Stremio), the tweak or version under it.
-                        let title = model.catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName))
+                        let title = model.catalogue.displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName))
                         AppRow(iconURL: build.iconURL, title: title,
                                subtitle: NameCleaner.variant(build, groupName: title) ?? build.version,
                                showsSeparator: i < shown.count - 1 || more > 0) { EmptyView() }

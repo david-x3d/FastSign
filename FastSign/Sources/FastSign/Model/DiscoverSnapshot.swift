@@ -5,7 +5,7 @@ import Foundation
 /// real shelves straight away while the cached catalogue decodes and groups (about a second on a recent iPhone).
 /// A cache only: it never outlives the next complete grouping, and a bad or old file is ignored.
 struct DiscoverSnapshot: Codable, Sendable {
-    static let schema = 1
+    static let schema = 2
     private static let file = "discover-snapshot.json"
 
     var schema = Self.schema

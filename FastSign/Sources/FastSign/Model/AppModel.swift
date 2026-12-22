@@ -3,43 +3,6 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// An app FastSign installed. Our own record, keyed by the installed bundle ID.
-struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
-    var id: String { installedBundleID }
-    var installedBundleID: String
-    var originalBundleID: String
-    /// Canonical app identity (CatalogueBuild.groupKey) when it differs from the listed bundle ID.
-    /// Optional, so records written before this field decode unchanged; ownership also checks the catalogue group.
-    var canonicalBundleID: String? = nil
-    var name: String
-    var variant: String?
-    var version: String
-    var sizeBytes: Int64?
-    var iconURL: URL?
-    var iconPNG: Data?
-    var sourceName: String?
-    var downloadURL: URL?
-    var teamID: String?
-    var secondCopy: Bool
-    var installedAt: Date
-    /// The signing certificate (leaf SHA-256), its holder and its end, saved at install.
-    /// Optional, so records written before these fields decode unchanged; those fall back to the team
-    /// (AppModel.signer(for:)). The holder and end are cached so an app still groups and dates correctly after
-    /// its certificate is removed from FastSign.
-    var certificateID: String? = nil
-    var signerName: String? = nil
-    var signerExpires: Date? = nil
-    /// What it was signed with, so the page can tell when a Customise hasn't been applied yet. nil before.
-    var options: SignOptions? = nil
-    var iconID: String? { options?.iconID }
-    /// The private URL scheme the engine added (fsck00 to fsck19, InstallReceipt). While it answers canOpenURL,
-    /// this copy is on the phone. nil for records from before it was saved.
-    var checkScheme: String? = nil
-    /// An app installed from a file: the kept IPA under Library/Imports ("<folder>/<name>.ipa"), so Reinstall can
-    /// sign it again. nil for catalogue apps and when the file wasn't kept.
-    var importedIPA: String? = nil
-}
-
 struct Preferences: Codable, Sendable {
     var hasInstalledOnce = false             // explain "fastsign.dev" in Apple's prompt the first time
     var skippedCertificate = false
@@ -598,12 +561,7 @@ final class AppModel {
     // MARK: Library
 
     private func indexLibrary() {
-        var index: [String: InstalledApp] = [:]
-        for app in library where !app.secondCopy {
-            let key = app.originalBundleID.lowercased()
-            if index[key] == nil { index[key] = app }
-        }
-        recordByBundleID = index
+        recordByBundleID = InstalledApp.index(library)
     }
 
     /// Spotlight follows the saved library only: a lens's fake apps never reach it.
@@ -629,7 +587,7 @@ final class AppModel {
     /// A newer build of an installed app from any source (by bundle ID), on the same build line
     /// (AppGroup.update(from:variant:)). Every Get resolves with the same rule (AppGroup.freshest(like:)).
     func update(for app: InstalledApp) -> CatalogueBuild? {
-        catalogue.group(for: app.originalBundleID)?.update(from: app.version, variant: app.variant)
+        catalogue.group(for: app)?.update(from: app.version, variant: app.variant)
     }
 
     /// "Keeps your data" only when it truly does: same team as the copy on the phone.
@@ -692,14 +650,14 @@ final class AppModel {
         var options = options ?? rememberedOptions(for: build.bundleID)
         // The feed's IPA hash, when known: the engine checks the download against it before signing.
         options.expectedSHA256 = build.facts?.sha256.flatMap(Self.sha256Hex)
-        let name = catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName))
+        let name = catalogue.displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName))
         return InstallRequest(source: .remote(build.downloadURL),
                               title: options.displayName ?? name,
                               subtitle: catalogue.variant(of: build),
                               bundleID: build.bundleID, version: build.version, sizeBytes: build.size,
                               iconURL: catalogue.iconURL(for: build), iconPNG: nil, sourceName: build.sourceName,
                               downloadURL: build.downloadURL,
-                              options: options)
+                              options: options, app: build.groupKey)
     }
 
     /// 64 hex characters, lower-cased; anything else is ignored rather than failing every install.
@@ -891,21 +849,20 @@ final class AppModel {
         let receipt = engine.lastReceipt
         let installedID = receipt?.bundleID ?? request.options.bundleID ?? request.bundleID
         let signer = done.signer ?? activeCertificate
-        // A copy is any install under another bundle ID: Library shows it as its own app.
-        let isCopy = installedID.caseInsensitiveCompare(request.bundleID) != .orderedSame
+        let whose = InstalledApp.identity(bundleID: request.bundleID, app: request.app, options: request.options,
+                                          installedID: installedID, groupFor: { catalogue.group(for: $0) })
         var signed = request.options
         signed.replacingCertificateApp = false
         signed.expectedSHA256 = nil
-        let canonicalID = catalogue.group(for: request.bundleID)?.id ?? request.options.certificateApp ?? request.bundleID
-        var record = InstalledApp(installedBundleID: installedID, originalBundleID: request.bundleID,
-                                  canonicalBundleID: canonicalID.lowercased(),
+        var record = InstalledApp(installedBundleID: installedID, originalBundleID: whose.original,
+                                  canonicalBundleID: whose.canonical,
                                   name: request.options.displayName ?? request.title,
                                   variant: request.subtitle, version: request.version,
                                   sizeBytes: request.sizeBytes ?? done.downloadTotal,
                                   iconURL: request.options.iconID == nil ? request.iconURL : nil,
                                   iconPNG: Self.iconPreview(request.options.iconID) ?? request.iconPNG,
                                   sourceName: request.sourceName, downloadURL: request.downloadURL,
-                                  teamID: signer?.teamID, secondCopy: isCopy, installedAt: .now,
+                                  teamID: signer?.teamID, secondCopy: whose.isCopy, installedAt: .now,
                                   certificateID: signer?.id, signerName: signer.map(Pass.holder),
                                   signerExpires: signer?.expires, options: signed)
         record.checkScheme = receipt?.checkScheme
@@ -986,7 +943,7 @@ final class AppModel {
         }
     }
 
-    /// A Library record's kept IPA (AppRoute(record:)), read again when its page opens.
+    /// A Library record's kept IPA (AppRoute(record:in:)), read again when its page opens.
     func readImport(_ key: String) async {
         guard imports[key] == nil else { return }
         guard let file = ImportedIPA.file(key) else {

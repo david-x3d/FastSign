@@ -14,16 +14,28 @@ extension AppModel {
             app = target
             reapply = needsReapply(target, choice: choice, build: build)
         } else {
-            guard let original = record(for: build.bundleID), isInstalled(build.bundleID) else { return .get }
+            guard let original = record(for: build), isInstalled(record: original) else { return .get }
             app = original
             reapply = needsReapply(build.bundleID)
         }
         let selected = PageBuildIdentity(variant: catalogue.variant(of: build),
                                          downloadURL: build.downloadURL, feedID: build.feedID)
-        let installed = installedIdentity(for: app, in: catalogue.group(for: build.bundleID))
+        let installed = installedIdentity(for: app, in: catalogue.group(for: build.groupKey))
         return PageAction.resolve(versionOrder: VersionOrder.compare(build.version, app.version),
                                   selected: selected, installed: installed,
                                   needsReapply: reapply)
+    }
+
+    /// The Library's record of the app this build installs. An ID that may be another app's only counts when the record
+    /// is of the app the build is filed under.
+    func record(for build: CatalogueBuild) -> InstalledApp? {
+        guard let app = record(for: build.bundleID) else { return nil }
+        if build.bundleIDInDoubt {
+            // The catalogue may still be loading, so a missing group counts as its own key.
+            let installed = app.group { catalogue.group(for: $0) }?.id ?? app.originalBundleID.lowercased()
+            guard installed == catalogue.group(for: build.groupKey)?.id ?? build.groupKey else { return nil }
+        }
+        return app
     }
 
     /// Whether the active certificate-ID copy was signed with different choices than the ones remembered now.

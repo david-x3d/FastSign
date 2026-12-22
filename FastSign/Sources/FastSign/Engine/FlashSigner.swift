@@ -5,6 +5,8 @@ import Glibc
 import Darwin
 #endif
 
+/// Burrow, FastSign's own signing engine, which the code calls flash.
+///
 /// Signs an IPA without unpacking it: opening one starts hashing it, before anyone taps Install, and at the tap the
 /// same steps as the classic path (SignPipeline.prepare) run on a small stand-in for the app. What is left is the
 /// signatures and the seal. Resources go out as the compressed bytes they came as.
@@ -32,7 +34,7 @@ enum FlashSigner {
                      log: @escaping SignPipeline.Log) -> SignPipeline.Output? {
         let started = Date()
         if FlashDesk.shared.distrusted {
-            log("Flash signing is off until FastSign restarts: an app it signed didn't pass its check")
+            log("Burrow is off until FastSign restarts: an app it signed didn't pass its check")
             return nil
         }
         // Its own lines only count when it signs the app, or the classic path would say them all twice.
@@ -43,10 +45,10 @@ enum FlashSigner {
             }
             output.log.forEach(log)
             lines.take().forEach(log)
-            log("Flash: ready to serve in \(milliseconds(since: started))\(output.reused ? ", signed ahead" : "")")
+            log("Burrow: ready to serve in \(milliseconds(since: started))\(output.reused ? ", signed ahead" : "")")
             return output.output
         } catch {
-            log("Flash: left to the classic path after \(milliseconds(since: started)): \(error)")
+            log("Burrow: left to the classic path after \(milliseconds(since: started)): \(error)")
             return nil
         }
     }
@@ -96,7 +98,7 @@ enum FlashSigner {
         try compareBundles(signed.bundles, app: app)
         let info = try InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))
         signed.startCheck()
-        log("Flash: stand-in \(treeTime), waited for hashes \(String(format: "%.1f ms", fillTime * 1000)), plan \(String(format: "%.1f ms", planTime * 1000)), signature plan \(milliseconds(since: signClock))")
+        log("Burrow: stand-in \(treeTime), waited for hashes \(String(format: "%.1f ms", fillTime * 1000)), plan \(String(format: "%.1f ms", planTime * 1000)), signature plan \(milliseconds(since: signClock))")
         return SignPipeline.describe(prepared, info: info, signed: .flash(signed), sizeBytes: source.unpackedBytes,
                                      signSeconds: Date().timeIntervalSince(signClock))
     }

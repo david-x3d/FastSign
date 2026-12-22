@@ -103,7 +103,7 @@ func runFlashCompare(_ args: [String]) throws -> Int32 {
         let (classic, classicLog, classicWork) = attempt(false)
         defer { try? fm.removeItem(at: flashWork); try? fm.removeItem(at: classicWork) }
         func complain(_ what: String) { bad += 1; print("DIFFERENT \(name): \(what)\n    options: \(input.options)\n    " + flashLog.joined(separator: "\n    ")) }
-        let ourLines = flashLog.filter { !$0.hasPrefix("Flash:") }
+        let ourLines = flashLog.filter { !$0.hasPrefix("Burrow:") }
         switch (flash, classic) {
         case let (.failure(a), .failure(b)):
             if a.title == b.title, a.reason == b.reason { refused += 1; print("refused   \(name): \(b.reason)") } else { complain("refusals \(a.reason) / \(b.reason)") }
@@ -195,7 +195,7 @@ func runFlashBench(_ args: [String]) throws -> Int32 {
         }
         let best = opens.sorted { $0.2 < $1.2 }[2]
         cells += [best.0, best.1, best.2]
-        let detail = lines.all.last { $0.hasPrefix("Flash: stand-in") } ?? ""
+        let detail = lines.all.last { $0.hasPrefix("Burrow: stand-in") } ?? ""
         FlashDesk.shared.signAhead(input)
         cells.append(try timed { app = try run(input) })
         app = nil
@@ -284,7 +284,7 @@ func runFlashDesk(_ args: [String]) throws -> Int32 {
     let fresh = try sign(base)
     let freshBytes = try bytes(fresh.app!)
     expect(!fresh.reused && freshBytes == reference, "after clearing it is signed again, byte for byte the same")
-    expect(fresh.log.filter { !$0.hasPrefix("Flash:") } == first.log.filter { !$0.hasPrefix("Flash:") }, "the log says the same either way")
+    expect(fresh.log.filter { !$0.hasPrefix("Burrow:") } == first.log.filter { !$0.hasPrefix("Burrow:") }, "the log says the same either way")
 
     // Anything that goes into the app makes it another app.
     let changes: [(String, (inout SignPipeline.Input) -> Void)] = [

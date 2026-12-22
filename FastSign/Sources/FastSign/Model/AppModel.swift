@@ -414,7 +414,8 @@ final class AppModel {
         guard let id = Bundle.main.bundleIdentifier, var saved = defaults.persistentDomain(forName: id) else { return }
         let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle", "FSSelfUpdate",
                      "FSSelfUpdateBeta", "FSSelfUpdateAuto", "FSSelfUpdateAllowSame", "FSSelfUpdateSHA256", "FSSelfUpdateHandOff",
-                     "FSSelfUpdateSettle", "FSSelfUpdateExitDelay", "FSSelfUpdateByBrowser", "FSDescFixture"].filter { saved[$0] != nil }
+                     "FSSelfUpdateSettle", "FSSelfUpdateExitDelay", "FSSelfUpdateByBrowser", "FSDescFixture",
+                     "FSSigning", "FSWave", "FSFrames", "FSNotFirst", "FSSize", "FSPrompt", "FSNoPicture"].filter { saved[$0] != nil }
         guard !stale.isEmpty else { return }
         for key in stale { saved[key] = nil }
         defaults.setPersistentDomain(saved, forName: id)
@@ -744,6 +745,8 @@ final class AppModel {
         current.signer = activeCertificate     // a switch mid-install mustn't change whose app it is
         session = current
         showInstallSheet = true
+        engine.onSigning = { [weak current] in current?.hear($0) }
+        current.hashed = engine.hashed
         let stream: AsyncStream<InstallStage>
         if request.isSelfUpdate, let updater = engine as? SelfUpdating {
             // Signed as the running FastSign; it closes at the end, so no in-flight notice and no record.

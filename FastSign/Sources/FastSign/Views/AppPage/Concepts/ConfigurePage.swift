@@ -393,8 +393,8 @@ struct IconStack: View {
         .accessibilityHidden(true)
     }
 
-    /// The same plane as the Configure mock-up: tipped back and turned a little.
-    private static let plane = CGAffineTransform(a: 1.08, b: -0.28, c: 0.49, d: 0.67, tx: 0, ty: 0)
+    /// Tipped back and turned a little. The signing screen lays its picture on the same one.
+    nonisolated static let plane = CGAffineTransform(a: 1.08, b: -0.28, c: 0.49, d: 0.67, tx: 0, ty: 0)
 
     // MARK: Groundhog
 

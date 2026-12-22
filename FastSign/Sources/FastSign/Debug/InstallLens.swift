@@ -13,6 +13,14 @@ import SwiftUI
 ///   `-FSLens install-warn-team`     the app page with the "delete the old copy first" warning before Get
 ///   `-FSLens install-queued`        iOS keeping the install waiting for its turn
 ///   `-FSLens background-progress`   the install screen signing, with the "you can leave" line
+/// On the signing screen (`-FSSigning YES`, or `NO` for the older one; otherwise as Settings has it) also:
+///   `-FSLens install-classic`       handed over to the classic signer
+///   `-FSLens install-close`         waiting for the old copy to be closed
+///   `-FSLens install-notes`         done, with something left out of the app
+///   `-FSLens install-fail-stalled`  iOS stopped part way
+///   `-FSLens install-play-classic`, `install-play-ahead`   the same in real time, slowly or with nothing left to sign
+///   `-FSSize 375,667,20,0` lays it out for another screen, `-FSPrompt YES` draws a stand-in for Apple's prompt,
+///   `-FSWave 0.3` holds the wave there, `-FSFrames YES` prints how the last one ran
 extension AppModel {
     /// YouTube's Best Pick (or the first pick), once the catalogue has fully loaded. `-FSLensApp` picks another app.
     private func lensBuild() async -> CatalogueBuild? {
@@ -28,6 +36,86 @@ extension AppModel {
         [(0, .queued)]
             + (0...10).map { (4.6 * Double($0) / 10, .downloading(received: total * Int64($0) / 10, total: total)) }
             + [(4.6, .preparing), (5.9, .signing(fraction: 0))]
+    }
+
+    static var lensSigningScreen: Bool {
+        UserDefaults.standard.object(forKey: "FSSigning") == nil ? FlashSigner.enabled : UserDefaults.standard.bool(forKey: "FSSigning")
+    }
+
+    /// The signing screen's states. Its figures are what Burrow took over the same app on an iPhone 17 Pro Max.
+    private func openSigningLens(_ name: String, _ request: InstallRequest, total: Int64) async {
+        let defaults = UserDefaults.standard
+        let first = !defaults.bool(forKey: "FSNotFirst")
+        let done = InstallSession.Signed(files: 2914, seconds: 0.41)
+        let play = name.hasPrefix("install-play")
+        let session = InstallSession(request: request, isFirstInstall: first, startedAt: Date().addingTimeInterval(play ? 0 : -12), usesSigningScreen: true)
+        func download(_ share: Double) { session.apply(.downloading(received: Int64(Double(total) * share), total: total)) }
+        func sign() { session.hear(.began); session.apply(.preparing); session.apply(.signing(fraction: 0)) }
+        func signed() { sign(); session.hear(.signed(files: done.files, seconds: done.seconds)); session.apply(.openingPrompt) }
+        func fail(_ title: String, _ reason: String, _ action: String?) {
+            session.apply(.failed(InstallFailure(title: title, reason: reason, action: action, log: "lens")))
+        }
+        if play { return await playSigning(name, session, total: total, done: done) }
+        session.frozenWave = 1
+        switch name {
+        case "install-start": session.frozenWave = 0
+        case "install-download": download(0.6); session.frozenWave = 0
+        case "install-fail": download(0.6); session.frozenWave = 0
+            fail("Download failed", "The download stopped before it finished.", "Try Again")
+        case "install-sign": download(1); sign(); session.frozenWave = defaults.object(forKey: "FSWave") == nil ? 0.55 : defaults.double(forKey: "FSWave")
+            session.hear(.signed(files: done.files, seconds: done.seconds))
+        case "install-classic": download(1); sign(); session.hear(.classic); session.frozenWave = nil
+        case "install-wait": download(1); signed(); session.apply(.waitingForApproval)
+        case "install-installing": download(1); signed(); session.apply(.waitingForApproval); session.apply(.installing(fraction: 0.62))
+        case "install-waiting": download(1); signed(); session.apply(.waitingForApproval); session.apply(.waitingForIOS)
+        case "install-close": download(1); signed(); session.apply(.waitingForApproval); session.apply(.waitingForClose(fraction: 0.8))
+        case "install-fail-stalled": download(1); signed(); session.apply(.waitingForApproval); session.apply(.installing(fraction: 0.62))
+            fail("Install stalled", "iOS stopped copying the app part way.", "Try Again")
+        case "install-notes": download(1); signed(); session.apply(.waitingForApproval)
+            session.apply(.done(seconds: 19, notes: ["Removed the share extension: it's still encrypted from the App Store."]))
+        default: download(1); signed(); session.apply(.waitingForApproval); session.apply(.done(seconds: 19))
+        }
+        showLensSession(session)
+    }
+
+    private func playSigning(_ name: String, _ live: InstallSession, total: Int64, done: InstallSession.Signed) async {
+        func wait(_ seconds: Double) async -> Bool { try? await Task.sleep(for: .seconds(seconds)); return session === live }
+        showLensSession(live)
+        let ahead = name == "install-play-ahead"
+        if !ahead {
+            for i in 0...60 {
+                live.receive(.downloading(received: total * Int64(i) / 60, total: total))
+                guard await wait(3.2 / 60) else { return }
+            }
+        } else { guard await wait(0.05) else { return } }
+        let began = Date()
+        live.hashed = { min(1, Date().timeIntervalSince(began) / (ahead ? 0.001 : 0.3)) }
+        live.hear(.began)
+        live.receive(.preparing)
+        if name == "install-play-classic" {
+            guard await wait(0.2) else { return }
+            live.hear(.classic)
+            guard await wait(3) else { return }
+            live.receive(.signing(fraction: 0))
+            guard await wait(3) else { return }
+            live.receive(.verifying)
+            guard await wait(4) else { return }
+            live.hear(.signed(files: done.files, seconds: Date().timeIntervalSince(began)))
+        } else {
+            guard await wait(ahead ? 0.005 : 0.25) else { return }
+            live.receive(.signing(fraction: 0))
+            guard await wait(ahead ? 0.005 : done.seconds - 0.25) else { return }
+            live.hear(.signed(files: done.files, seconds: done.seconds))
+        }
+        live.receive(.openingPrompt)
+        guard await wait(0.6) else { return }
+        live.receive(.waitingForApproval)
+        guard await wait(4) else { return }
+        for i in 0...30 {
+            live.receive(.installing(fraction: Double(i) / 30))
+            guard await wait(0.12) else { return }
+        }
+        live.receive(.done(seconds: 12))
     }
 
     func openInstallLens(_ name: String) async {
@@ -46,6 +134,7 @@ extension AppModel {
         guard let build else { return }
         let request = request(for: build)
         let total = request.sizeBytes ?? 146_182_910
+        if Self.lensSigningScreen { return await openSigningLens(name, request, total: total) }
         // Then sign 3.8 s, verify 0.3 s, Apple's prompt 4.2 s, install 5.2 s.
         let script = Self.lensScriptToSigning(total: total)
             + [(7.4, .signing(fraction: 0.4)), (9.7, .verifying), (10.0, .waitingForApproval),
@@ -62,7 +151,7 @@ extension AppModel {
         default: stopAt = 19.4
         }
         let start = Date().addingTimeInterval(-stopAt)
-        let frozen = InstallSession(request: request, isFirstInstall: true, startedAt: start)
+        let frozen = InstallSession(request: request, isFirstInstall: true, startedAt: start, usesSigningScreen: false)
         for (time, stage) in script where time < stopAt || (time == stopAt && last == nil) {
             frozen.apply(stage, at: start.addingTimeInterval(time))
         }
@@ -74,7 +163,7 @@ extension AppModel {
         }
         showLensSession(frozen)
         guard name == "install-play" else { return }
-        let live = InstallSession(request: request, isFirstInstall: true)
+        let live = InstallSession(request: request, isFirstInstall: true, usesSigningScreen: false)
         showLensSession(live)
         var clock = 0.0
         for (time, stage) in script {
@@ -102,11 +191,18 @@ extension AppModel {
         }
 
         let total = request.sizeBytes ?? 146_182_910
+        let signing = Self.lensSigningScreen
+        if signing, name == "install-fail-stalled" || name == "install-queued" {
+            return await openSigningLens(name == "install-queued" ? "install-waiting" : name, request, total: total)
+        }
         let start = Date().addingTimeInterval(-20)
-        let lens = InstallSession(request: request, isFirstInstall: false, startedAt: start)
+        let lens = InstallSession(request: request, isFirstInstall: false, startedAt: start, usesSigningScreen: signing)
+        if signing, name != "background-progress" { lens.frozenWave = 1 }
         var script = Self.lensScriptToSigning(total: total)
 
+        lens.hear(.began)
         if name == "background-progress" {
+            lens.hear(.classic)
             for (time, stage) in script { lens.apply(stage, at: start.addingTimeInterval(time)) }
             lens.forceLeaveHint = true
             showLensSession(lens)
@@ -123,6 +219,7 @@ extension AppModel {
         script += [(7.4, .signing(fraction: 0.6)), (9.7, .verifying), (9.9, .openingPrompt), (10.0, .waitingForApproval),
                    (14.2, .installing(fraction: 0)), (17.4, .installing(fraction: 0.62))]
         if name == "install-queued" { script.removeLast() }
+        lens.hear(.signed(files: 2914, seconds: 0.41))
         for (time, stage) in script { lens.apply(stage, at: start.addingTimeInterval(time)) }
         if name == "install-queued" {
             lens.apply(.waitingForIOS, at: start.addingTimeInterval(18))

@@ -37,6 +37,11 @@ final class IconStore {
         return image
     }
 
+    func cachedPalette(url: URL?, data: Data?) -> IconPalette? {
+        if let data { return dataPalettes[Self.key(data)] }
+        return url.flatMap { palettes[$0] }
+    }
+
     func palette(data: Data) async -> IconPalette? {
         let key = Self.key(data)
         if let hit = dataPalettes[key] { return hit }
@@ -70,10 +75,17 @@ final class IconStore {
         return palette
     }
 
+    /// The icon as large as it comes, up to 1024 pixels, for the signing screen. Not kept.
+    func large(url: URL?, data: Data?) async -> UIImage? {
+        if let data { return await Task.detached(priority: .userInitiated) { IconStore.decode(data, maxSide: 1024) }.value }
+        guard let url else { return nil }
+        guard let (data, response) = try? await session.data(from: url), (response as? HTTPURLResponse)?.statusCode ?? 200 < 400 else { return nil }
+        return await Task.detached(priority: .userInitiated) { IconStore.decode(data, maxSide: 1024) }.value
+    }
+
     /// Decode and downscale off the main thread (icons can be 2000px PNGs from random hosts).
-    nonisolated static func decode(_ data: Data) -> UIImage? {
+    nonisolated static func decode(_ data: Data, maxSide: CGFloat = 360) -> UIImage? {
         guard let image = UIImage(data: data) else { return nil }
-        let maxSide: CGFloat = 360
         let side = max(image.size.width, image.size.height)
         guard side > maxSide else { return image.preparingForDisplay() ?? image }
         return image.preparingThumbnail(of: CGSize(width: image.size.width * maxSide / side,

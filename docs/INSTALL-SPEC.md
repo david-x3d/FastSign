@@ -1,5 +1,99 @@
 # Install screen spec
 
+There are two install screens. An install that starts with Settings > Faster signing on gets **the signing screen**
+(below, `Views/Install/Signing/`); with it off it gets **the ring** (the rest of this file, `InstallSheet.swift`). It's
+decided once, when the session starts (`InstallSession.usesSigningScreen`), so the switch never swaps a screen that is up.
+What both use (buttons, wording, the Steps sheet) is in `InstallParts.swift`.
+
+# The signing screen
+
+The app is a field of points on the app page's own glass plate. It fills as the app downloads, one wave lifts it into the
+solid icon at the speed it is really being signed, the icon rises clear of Apple's prompt, then settles to install.
+
+## The picture
+
+One Metal view (`FieldRenderer`), drawn on its own thread, so nothing SwiftUI or the signer does makes it stutter. The
+shader is compiled on the phone when it's first needed, because the Linux toolchain has no Metal compiler. It draws at up
+to 120 fps while the wave or the icon moves, up to 60 while the download fills, and stops when nothing moves.
+
+- Plane, plate, thickness and light are the app page's `IconStack`: the same object on both screens.
+- 72 points along a side, whatever the app. It is a picture, not a count, and no text says otherwise.
+- The download fills it in reading order. Without a total size it stays a grid of pinpricks.
+- The wave stands where Burrow's hashing is (`SigningEngine.hashed`, most of its work, up to 92 %), and finishes when every
+  file is signed. It crosses in 0.36 s at the fastest. Apple's prompt never waits for it: the icon rises when 72 % of the
+  wave is through, or at once when the prompt opens. If Burrow is still at work by then, the wave goes on following it.
+- Handed to the classic signer, the wave ebbs and comes in again by step: unpacking to 30 %, signing to 70 %, checking and
+  packaging to 98 %. The signer doesn't say how far through a step it is, so inside one the wave slows towards the end of
+  the band and laps at the points in front of it. It never claims a percentage.
+- iOS's own progress runs along the front edge of the glass, white on a faint track.
+- Failed: 0.4 s to grey. A download stays as far as it got; a wave falls back.
+- Reduce Motion: no wave and no travel. The points cross-fade into the icon in 0.22 s, already clear of the prompt.
+
+## The words
+
+One sentence, one size, three lines, always in the same place:
+
+    YouTube                     YouTube                     YouTube is ready
+    88 of 147 MB                2,914 files signed          2,914 files signed
+    downloaded                  in 0.4 seconds              in 0.4 seconds
+    YTKACE 1.3.1 >              Tap Install in Apple's prompt >
+
+SF Bold with fixed-width digits, 34 on a 40 line (32 on 38 under 900 pt tall, 29 on 34 under 780). The mono face stays out
+of it: digits in a second face inside a sentence break it up. Light moves instead of text: the name is bright while it
+downloads, the proof once it's signed (the name steps back), the name again when it's ready. The figures count up over
+0.45 s inside their final width, so nothing beside them shifts.
+
+The fourth line (17 pt, secondary, chevron) is the build until Apple's prompt, then what iOS is doing. A tap anywhere on
+the words opens the Steps sheet.
+
+| When | Lines 2 and 3 | Line 4 |
+|---|---|---|
+| before the first byte | Getting ready | build |
+| downloading | 88 of 147 MB / downloaded | build |
+| signing for over 0.6 s, or classic | Signing / on this iPhone | build |
+| classic, checking | Checking / the signature | build |
+| signed | 2,914 files signed / in 0.4 seconds | build |
+| Apple's prompt | the same | Tap Install in Apple's prompt |
+| installing | the same | Installing to Home Screen 62% |
+| waiting for iOS | Other apps are updating... | Waiting for iOS |
+| old copy open | Close YouTube in the app switcher to finish updating (bright) | Installing to Home Screen |
+| ready | the same proof, stepped back | none |
+| ready, something left out | the note | the proof, small |
+| failed | the reason and the fix | none |
+
+### The figures
+
+Both are measured on that install, or left out.
+
+- **Files**: how many the app's own seal lists (`fl_sealed`), so each file in the app counts once, however many nested
+  seals repeat it. The check note in the log adds those repeats up and can be higher.
+- **Seconds**: from the download being ready, or the tap for an imported app, to the last file being signed. For an app
+  signed ahead of the tap: what that took when it was done, hashing included. Under 0.1 s it has two decimals.
+
+## Where things go
+
+`SigningMetrics` works it all out from the screen. On 440 x 956:
+
+| Name | Rule | 440 x 956 |
+|---|---|---|
+| Apple's prompt | centred in the window's safe area, kept clear 96 either side (84 on screens under 700 tall) | 396 to 588 |
+| Buttons | 16 apart (8 under 700 tall), ending 8 above the safe area | |
+| Words | 12 under that; higher when it's over and two buttons need the room | 600 |
+| Picture, downloading and signing | side 284, at most 64.5 % of the width | centre 392 |
+| Picture, at Apple's prompt | side at most 208, all of it above the prompt | bottom 386 |
+| Picture, installing to ready | side 236 | centre 392 |
+| Notes and hints | where the buttons go | |
+
+When both Show Apple's Prompt Again and Copy Log are up and there is no room for line 4 above them, line 4 goes: the first
+button says the same thing. Words that don't fit (large text, long reasons) scroll, and the picture gets out of their way down to a side of 72.
+
+## Lenses (DEBUG)
+
+`-FSSigning YES` picks this screen whatever Settings says. See `Debug/InstallLens.swift` for every state; `install-play`,
+`install-play-ahead` and `install-play-classic` run in real time. `-FSFrames YES` prints how the last wave really ran.
+
+# The ring
+
 Two styles: "Ring" is the default, "Full colour" the alternative, chosen under Library > Appearance > Install screen.
 
 Numbers are points on iPhone 17 Pro Max (440 x 956, safe area 62 to 922, toolbar row ending at 116) unless a formula

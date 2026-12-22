@@ -39,6 +39,30 @@ final class InstallSession: Identifiable {
     private(set) var stage: InstallStage = .queued
     /// Stage-weighted progress (see `computeProgress`), stored so it's worked out once per tick.
     private(set) var progress: Double = 0
+    /// The new signing screen, for installs Burrow gets to sign. Decided once, so nothing swaps under an install that is
+    /// already on screen.
+    let usesSigningScreen: Bool
+    /// The app is here and signing has begun, by Burrow unless `isClassic`.
+    private(set) var isSigning = false
+    private(set) var isClassic = false
+    /// Every file is signed: how many, and how long that took. Measured on this install.
+    private(set) var signed: Signed?
+    struct Signed: Equatable, Sendable { var files: Int, seconds: Double }
+    /// The share of the app Burrow has hashed, for the signing screen's picture. On any thread.
+    @ObservationIgnored var hashed: @Sendable () -> Double? = { nil }
+    #if DEBUG
+    /// A lens holds the signing screen's wave here.
+    @ObservationIgnored var frozenWave: Double?
+    #endif
+
+    func hear(_ news: SigningNews) {
+        switch news {
+        case .began: isSigning = true
+        case .classic: isClassic = true; signed = nil
+        case .signed(let files, let seconds): signed = Signed(files: files, seconds: seconds)
+        }
+    }
+
     /// Coarse outcome: written only when it actually changes, so rows aren't invalidated per tick.
     private(set) var isRunning = true
     private(set) var isDone = false
@@ -86,7 +110,8 @@ final class InstallSession: Identifiable {
     /// When the session ended (done or failed).
     private(set) var endedAt: Date?
 
-    init(request: InstallRequest, isFirstInstall: Bool, startedAt: Date = Date()) {
+    init(request: InstallRequest, isFirstInstall: Bool, startedAt: Date = Date(), usesSigningScreen: Bool = FlashSigner.enabled) {
+        self.usesSigningScreen = usesSigningScreen
         self.request = request
         self.isFirstInstall = isFirstInstall
         self.startedAt = startedAt

@@ -107,16 +107,15 @@ struct AppGroupLedger: Codable, Equatable, Sendable {
     struct Allocation: Equatable {
         var map: [String: String] = [:]          // app's group -> profile group
         var log: [String] = []
-        /// Bundle IDs this app now shares a container with (the profile ran out of groups).
-        var sharesWith: [String] = []
         var dropped: [String] = []
     }
 
-    /// Gives `appGroups` (the app's own IDs, any order) profile groups for `finalID`, and records them.
+    /// Gives `appGroups` (the app's own IDs, its main group first) profile groups for `finalID`, and records them.
     /// - groups the profile grants as they are (its own team's app) keep their ID;
-    /// - groups this bundle ID was given before keep that profile group;
-    /// - the rest take the first group nobody owns, in the profile's order;
-    /// - when none is free, the least shared group not owned by the copy's original, with a note; else dropped.
+    /// - groups this bundle ID was given before keep that profile group, so an update still finds its data;
+    /// - the rest all go to one group of its own: a profile has a handful, and one app can ask for four. It is the
+    ///   app's first one from before, else the first nobody owns, in the profile's order;
+    /// - when there is none, the least shared group, though never the one a copy's original has; else dropped.
     mutating func allocate(appGroups: [String], profileGroups: [String], team: String, finalID: String,
                            originalID: String) -> Allocation {
         var result = Allocation()
@@ -124,41 +123,40 @@ struct AppGroupLedger: Codable, Equatable, Sendable {
         let explicit = profileGroups.filter { !$0.contains("*") }
         let patterns = profileGroups.filter { $0.contains("*") }
         var mine = (teams[team]?[app] ?? [:]).filter { explicit.contains($0.value) }
-        var owners = owners(team: team)
-        for (group, owner) in owners where owner == app && !mine.values.contains(group) { owners[group] = nil }
-        var used = Set<String>()
-        for group in Set(appGroups).sorted() {
+        var rest: [String] = []
+        for group in appGroups where result.map[group] == nil && !rest.contains(group) {
             if explicit.contains(group) || patterns.contains(where: { Entitlements.matches(pattern: $0, value: group) }) {
                 result.map[group] = group
-                continue
-            }
-            if let had = mine[group], !used.contains(had) {
+                if explicit.contains(group) { mine[group] = group }
+            } else if let had = mine[group] {
                 result.map[group] = had
-                used.insert(had)
                 result.log.append("App Group \(group) -> \(had) (kept).")
-                continue
-            }
-            if let free = explicit.first(where: { owners[$0] == nil && !used.contains($0) }) {
-                result.map[group] = free
-                mine[group] = free
-                owners[free] = app
-                used.insert(free)
-                result.log.append("App Group \(group) -> \(free).")
-                continue
-            }
-            // Out of groups: share the least shared one, never the copy's original's.
-            let counts = Dictionary(grouping: (teams[team] ?? [:]).flatMap { $0.value.values }, by: { $0 }).mapValues(\.count)
-            let candidates = explicit.filter { !used.contains($0) && owners[$0] != original && owners[$0] != app }
-            let rank = { (group: String) in (counts[group] ?? 0, explicit.firstIndex(of: group)!) }
-            if let pick = candidates.min(by: { rank($0) < rank($1) }) {
-                result.map[group] = pick
-                mine[group] = pick
-                used.insert(pick)
-                if let other = owners[pick], !result.sharesWith.contains(other) { result.sharesWith.append(other) }
-                result.log.append("App Group \(group) -> \(pick), shared with \(owners[pick] ?? "another app"): the profile has no free group.")
             } else {
-                result.dropped.append(group)
-                result.log.append("Dropped App Group \(group): the profile has no group left for it.")
+                rest.append(group)
+            }
+        }
+        if !rest.isEmpty {
+            // Who else has each group: other apps' entries only, whatever this one was given.
+            let others = (teams[team] ?? [:]).filter { $0.key != app }
+            func holders(_ group: String) -> [String] { others.filter { $0.value.values.contains(group) }.map(\.key).sorted() }
+            let own = appGroups.compactMap { result.map[$0] }.first ?? mine.values.sorted().first
+            var pick = own
+            var how = ""
+            if pick == nil { pick = explicit.first { holders($0).isEmpty } }
+            if pick == nil {
+                pick = explicit.filter { !holders($0).contains(original) }
+                    .min { (holders($0).count, explicit.firstIndex(of: $0)!) < (holders($1).count, explicit.firstIndex(of: $1)!) }
+                if let pick { how = ", shared with \(holders(pick).joined(separator: " and ")): the profile has no free group" }
+            }
+            for group in rest {
+                if let pick {
+                    result.map[group] = pick
+                    mine[group] = pick
+                    result.log.append("App Group \(group) -> \(pick)\(how).")
+                } else {
+                    result.dropped.append(group)
+                    result.log.append("Dropped App Group \(group): the profile has no group left for it.")
+                }
             }
         }
         if !mine.isEmpty { teams[team, default: [:]][app] = mine }

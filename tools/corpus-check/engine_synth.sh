@@ -21,6 +21,11 @@ CASES=(
   "unicode_app|^OK .*|^OK |^FAIL"
   "readonly_dirs|^OK .*|^OK |^FAIL"
   "zipslip_dotdot|-|^FAILED: This IPA isn't safe to open: It contains a file that would be written outside the app|REFUSED"
+  "loose_object|^OK .*|^OK |^FAIL"
+  "dup_same|^OK .*|^OK |^FAIL"
+  "fw_no_code|^OK .*|^log: Removed Frameworks/Gone.framework: its executable Gone is missing|^FAIL"
+  "old_profile|^OK .*|^log: PlugIns/Old.appex: replaced the provisioning profile|^FAIL"
+  "plist_link|^OK .*|^OK |^FAIL"
   "duplicates|-|^FAILED: Couldn't open the app: The IPA contains the same file twice|REFUSED"
 )
 bad=0

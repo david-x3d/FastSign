@@ -39,7 +39,7 @@ enum SignPipeline {
         var version: String          // CFBundleShortVersionString
         var build: String            // CFBundleVersion
         var name: String
-        var sizeBytes: Int64         // the zip on disk; virtual zip: SpacePlan's Z (within 2% on the corpus)
+        var sizeBytes: Int64         // about what iOS writes: the zip on disk; flash signer: the app unpacked; virtual zip: SpacePlan's Z (within 2% on the corpus)
         var signSeconds: Double
         /// One-line notes for the user, such as encrypted extensions removed. Calm news, not errors.
         var notes: [String] = []
@@ -72,6 +72,8 @@ enum SignPipeline {
             if there, !FileManager.default.fileExists(atPath: input.work.path) {
                 throw fail("Signing failed", "Something unexpected went wrong.", "Try Again", "the work folder is gone")
             }
+            // The space plan counts on what deleting the IPA gives back, and it gives nothing while it is open.
+            if input.deleteIPAAfterUnzip { FlashDesk.shared.close(input.ipa) }
         }
         return try classic(input, report: report, log: log)
     }
@@ -260,13 +262,17 @@ enum SignPipeline {
         try beforePlan()
 
         // 2. Plan, then every Info.plist change in one step.
-        var plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
+        func planned() -> SigningPlan {
+            EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger,
+                                    fillMissing: input.selfUpdate == nil)
+        }
+        var plan = planned()
         // Watch apps and App Clips go anyway, so only the encrypted
         // extensions the plan would have kept are added, planned again and told to the user.
         let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
         if !extra.isEmpty {
             options.removeExtensions += extra
-            plan = EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger)
+            plan = planned()
             let note = EncryptedPolicy.removalNote(bundles: extra, points: points)
             notes.append(note)
             log(note)
@@ -276,9 +282,6 @@ enum SignPipeline {
         }
         if let target = input.selfUpdate { SelfUpdate.pinEntitlements(&plan, target: target, profile: input.profile) }
         plan.log.forEach(log)
-        if !plan.sharesGroupsWith.isEmpty {
-            notes.append("Shares storage with \(plan.sharesGroupsWith.joined(separator: " and ")): the certificate has no free App Group left.")
-        }
         if let icon = input.icon, !CustomIcon.isComplete(icon) {
             throw fail("Couldn't prepare the app", "The new icon is missing. Choose it again in Customise.", "Customise", icon.path)
         }
@@ -286,8 +289,11 @@ enum SignPipeline {
             try InfoPlistEditor.apply(app: app, options: options, plan: plan, checkScheme: input.checkScheme, icon: input.icon,
                                       selfUpdate: input.selfUpdate).forEach(log)
             try BundleHygiene.fillVersions(app: app, remove: plan.remove).forEach(log)
+            try BundleHygiene.replaceProfiles(app: app, remove: plan.remove, profile: input.profile.raw).forEach(log)
         } catch let error as InfoPlistEditor.Failure {
             throw fail("Couldn't prepare the app", "\(error.reason): \(error.file).", "Try Again", error.description)
+        } catch let refusal as BundleHygiene.Refusal {
+            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
         }
         // Tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
         do {

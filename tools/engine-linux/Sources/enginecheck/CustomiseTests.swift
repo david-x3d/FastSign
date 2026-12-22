@@ -283,6 +283,37 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         t.check(off["aps-environment"] == nil && log.contains { $0.contains("notifications off") }, "notifications: notifications off strips it, logged")
     }
 
+    // MARK: Wildcards in the profile, and apps whose code states nothing
+    do {
+        let ents: [String: Any] = [
+            "application-identifier": "TEAM123456.*", "keychain-access-groups": ["TEAM123456.*"], "aps-environment": "production",
+            "com.apple.developer.icloud-services": "*", "com.apple.developer.associated-domains": "*",
+            "com.apple.developer.ubiquity-kvstore-identifier": "TEAM123456.*", "com.apple.developer.siri": true, "inter-app-audio": false,
+            "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"], "com.apple.developer.in-app-payments": [String](),
+            "com.apple.developer.default-data-protection": "NSFileProtectionComplete",
+            "com.apple.security.application-groups": ["group.p.1", "group.p.2"],
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: ["Name": "t", "UUID": "u", "TeamIdentifier": ["TEAM123456"], "Entitlements": ents] as [String: Any],
+                                                      format: .xml, options: 0)
+        let wild = try ProvisioningProfile(data: data)
+        var log: [String] = []
+        let got = EntitlementPlanner.entitlements(for: "com.new", original: [
+            "com.apple.developer.icloud-services": ["CloudKit", "CloudDocuments"], "com.apple.developer.associated-domains": ["applinks:a.com", "webcredentials:*.a.com"],
+            "com.apple.developer.ubiquity-kvstore-identifier": "OLDTEAM123.com.old",
+        ], profile: wild, groupMap: [:], log: &log, label: "/", renamed: ("com.old", "com.new"))
+        t.check(got["com.apple.developer.icloud-services"] as? [String] == ["CloudKit", "CloudDocuments"], "wildcards: the app's own list is signed, not a star", "\(got)")
+        t.check(got["com.apple.developer.associated-domains"] as? [String] == ["applinks:a.com", "webcredentials:*.a.com"], "wildcards: every domain the app names is kept", "\(got)")
+        t.check(got["com.apple.developer.ubiquity-kvstore-identifier"] as? String == "TEAM123456.com.new", "wildcards: the iCloud store is the app's own, on the new team", "\(got)")
+
+        let assumed = EntitlementPlanner.unstated(profile: wild, bundleID: "com.old")
+        t.check(assumed["aps-environment"] as? String == "production" && assumed["com.apple.developer.siri"] as? Bool == true
+                && assumed["com.apple.developer.networking.networkextension"] as? [String] == ["packet-tunnel-provider"], "no entitlements: gets what the profile grants", "\(assumed)")
+        t.check(assumed["com.apple.developer.icloud-services"] == nil && assumed["com.apple.developer.associated-domains"] == nil && assumed["inter-app-audio"] == nil
+                && assumed["com.apple.developer.in-app-payments"] == nil && assumed["com.apple.developer.default-data-protection"] == nil
+                && assumed["application-identifier"] == nil, "no entitlements: nothing without a usable value, nothing that changes behaviour", "\(assumed)")
+        t.check(assumed["com.apple.developer.ubiquity-kvstore-identifier"] as? String == "TEAM123456.com.old", "no entitlements: an iCloud store of its own")
+    }
+
     // MARK: App Group allocation
     do {
         let pg = (1...5).map { "group.abc123.\($0)" }
@@ -291,31 +322,40 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         let wa = ledger.allocate(appGroups: ["group.net.whatsapp.WhatsApp.shared", "group.net.whatsapp.family"], profileGroups: pg, team: "T",
                                  finalID: "net.whatsapp.WhatsApp", originalID: "net.whatsapp.WhatsApp")
         t.check(yt.map == ["group.com.google.ios.youtube": "group.abc123.1"], "app groups: first app takes the first group", "\(yt.map)")
-        t.check(Set(wa.map.values) == ["group.abc123.2", "group.abc123.3"], "app groups: second app gets its own groups, not .1", "\(wa.map)")
+        t.check(Array(wa.map.values) == ["group.abc123.2", "group.abc123.2"], "app groups: an app with several groups gets one of its own for all of them", "\(wa.map)")
         let copy = ledger.allocate(appGroups: ["group.com.google.ios.youtube"], profileGroups: pg, team: "T",
                                    finalID: "com.google.ios.youtube.2", originalID: "com.google.ios.youtube")
-        t.check(copy.map["group.com.google.ios.youtube"] == "group.abc123.4", "app groups: the copy gets a different group from its original", "\(copy.map)")
+        t.check(copy.map["group.com.google.ios.youtube"] == "group.abc123.3", "app groups: the copy gets a different group from its original", "\(copy.map)")
         let again = ledger.allocate(appGroups: ["group.com.google.ios.youtube"], profileGroups: pg, team: "T",
                                     finalID: "COM.google.ios.youtube", originalID: "com.google.ios.youtube")
         t.check(again.map == yt.map, "app groups: an update keeps its group (bundle ID any case)")
-        let wa2 = ledger.allocate(appGroups: ["group.net.whatsapp.family", "group.net.whatsapp.WhatsApp.shared"], profileGroups: pg, team: "T",
+        let wa2 = ledger.allocate(appGroups: ["group.net.whatsapp.family", "group.net.whatsapp.WhatsApp.shared", "group.net.whatsapp.new"], profileGroups: pg, team: "T",
                                   finalID: "net.whatsapp.WhatsApp", originalID: "net.whatsapp.WhatsApp")
-        t.check(wa2.map == wa.map, "app groups: group order in the app doesn't move groups")
+        t.check(wa2.map.filter { $0.key != "group.net.whatsapp.new" } == wa.map && wa2.map["group.net.whatsapp.new"] == "group.abc123.2",
+                "app groups: group order in the app doesn't move groups, and a new one joins them", "\(wa2.map)")
+        // Handed out one each by an older FastSign: both stay where the data is.
+        var older = AppGroupLedger()
+        older.teams = ["T": ["com.old": ["group.a": "group.abc123.4", "group.b": "group.abc123.2"]]]
+        let kept = older.allocate(appGroups: ["group.a", "group.b"], profileGroups: pg, team: "T", finalID: "com.old", originalID: "com.old")
+        t.check(kept.map == ["group.a": "group.abc123.4", "group.b": "group.abc123.2"], "app groups: an app keeps several it already had", "\(kept.map)")
         let saved = try JSONDecoder().decode(AppGroupLedger.self, from: JSONEncoder().encode(ledger))
         t.check(saved == ledger, "app groups: ledger round-trips through JSON")
         let other = ledger.allocate(appGroups: ["group.x"], profileGroups: pg, team: "OTHER", finalID: "com.x", originalID: "com.x")
         t.check(other.map["group.x"] == "group.abc123.1", "app groups: teams are separate ledgers")
-        // .5 is the last free group, then the profile runs out.
-        _ = ledger.allocate(appGroups: ["group.tg"], profileGroups: pg, team: "T", finalID: "ph.telegra.Telegraph", originalID: "ph.telegra.Telegraph")
-        let full = ledger.allocate(appGroups: ["group.spotify"], profileGroups: pg, team: "T", finalID: "com.spotify.client", originalID: "com.spotify.client")
-        t.check(full.map["group.spotify"] != nil && full.sharesWith.count == 1 && full.log.contains { $0.contains("shared with") },
-                "app groups: out of groups, shares one and says with whom", "\(full)")
+        for (id, group) in [("ph.telegra.Telegraph", "group.tg"), ("com.atebits.Tweetie2", "group.tw")] {
+            _ = ledger.allocate(appGroups: [group], profileGroups: pg, team: "T", finalID: id, originalID: id)
+        }
+        // Every group has an owner now. One is shared, quietly.
+        var full = ledger
+        let shared = full.allocate(appGroups: ["group.spotify"], profileGroups: pg, team: "T", finalID: "com.spotify.client", originalID: "com.spotify.client")
+        t.check(shared.map["group.spotify"] != nil && shared.log.contains { $0.contains("shared with") }, "app groups: out of groups, shares one and logs with whom", "\(shared)")
         // A second copy of YouTube with every group taken: never its original's .1.
         let copy3 = ledger.allocate(appGroups: ["group.com.google.ios.youtube"], profileGroups: pg, team: "T",
                                     finalID: "com.google.ios.youtube.3", originalID: "com.google.ios.youtube")
         t.check(copy3.map["group.com.google.ios.youtube"] != "group.abc123.1", "app groups: out of groups, a copy never shares its original's", "\(copy3.map)")
         let ownGroup = ledger.allocate(appGroups: ["group.abc123.2"], profileGroups: pg, team: "T", finalID: "com.mine", originalID: "com.mine")
         t.check(ownGroup.map == ["group.abc123.2": "group.abc123.2"], "app groups: a group the profile grants as it is keeps its ID")
+        t.check(ledger.teams["T"]?["com.mine"] == ["group.abc123.2": "group.abc123.2"], "app groups: one kept under its own ID has an owner too")
         let none = AppGroupLedger().owners(team: "T")
         t.check(none.isEmpty, "app groups: an empty ledger owns nothing")
     }

@@ -2,7 +2,7 @@ import Foundation
 
 /// Bundle clean-up on the unpacked app, in Swift so zsign only ever sees bundles it can sign.
 /// - .dSYM folders are debug symbols, never code to sign: removed.
-/// - A framework whose code file is empty or isn't a Mach-O could never load: removed and listed. An extension whose
+/// - A framework whose code file is missing, empty or isn't a Mach-O could never load: removed and listed. An extension whose
 ///   code file is missing, empty or isn't a Mach-O is removed; a .bundle is kept as resources; in the app itself
 ///   damaged code is refused.
 /// - An extension, nested app or XPC service without an Info.plist can't be installed: removed and listed. A
@@ -25,7 +25,7 @@ enum BundleHygiene {
     }
 
     private static func isCode(_ url: URL) -> Bool {
-        MachOEdit.fileSize(url) > 0 && MachOEdit.looksLikeMachO(url)
+        MachOEdit.fileSize(url) > 0 && ZS.isMachO(url)
     }
 
     private static func plist(_ url: URL) -> [String: Any]? {
@@ -71,6 +71,8 @@ enum BundleHygiene {
         }
 
         for rel in dirs.sorted() where !isGone(rel) {
+            // Watch apps never go along, so nothing about them is worth a word.
+            if let top = rel.split(separator: "/").first, FlashSigner.watch.contains(String(top)) { continue }
             let url = app.appendingPathComponent(rel)
             let bundleName = name(rel)
             let ext = (bundleName as NSString).pathExtension.lowercased()
@@ -110,10 +112,32 @@ enum BundleHygiene {
                     try remove(rel)
                     report.log.append("Removed \(rel): its executable \(exe) is empty or not Mach-O.")
                     report.notes.append("Removed \(bundleName) from the app: its code file is empty or isn't code, so it could never load.")
+                } else if ext == "framework", let exe = declaredExecutable(url), !fm.fileExists(atPath: url.appendingPathComponent(exe).path) {
+                    try remove(rel)
+                    report.log.append("Removed \(rel): its executable \(exe) is missing.")
+                    report.notes.append("Removed \(bundleName) from the app: its code file is missing, so it could never load.")
                 }
             }
         }
         return report
+    }
+
+    /// An extension that came with a provisioning profile gets the one it is signed with now: the old one names another
+    /// team. One without a profile stays without, as the app's own covers it.
+    static func replaceProfiles(app: URL, remove: [String], profile: Data) throws -> [String] {
+        var log: [String] = []
+        let removed = { (rel: String) in remove.contains { rel == $0 || rel.hasPrefix($0 + "/") } }
+        for (rel, kind) in FileTree.list(app.path).sorted(by: { $0.rel < $1.rel }) where kind == .dir && !removed(rel) {
+            guard ["appex", "app", "xpc"].contains((rel as NSString).pathExtension.lowercased()) else { continue }
+            let url = app.appendingPathComponent(rel).appendingPathComponent("embedded.mobileprovision")
+            guard FileManager.default.fileExists(atPath: url.path), (try? Data(contentsOf: url)) != profile else { continue }
+            do { try profile.write(to: url) } catch {
+                throw Refusal(title: "Couldn't prepare the app", reason: "FastSign couldn't replace the old profile in \(name(rel)).",
+                              action: "Try Again", detail: "\(rel): \(error)")
+            }
+            log.append("\(rel): replaced the provisioning profile it came with.")
+        }
+        return log
     }
 
     /// After the plan: version keys and a name for every kept nested .app and .appex.

@@ -1,4 +1,5 @@
 #include "archive.h"
+#include <array>
 #include <deque>
 
 #if defined(ZSIGN_SYSTEM_MINIZIP_NG)
@@ -485,7 +486,7 @@ static const char* MethodName(uint16_t m)
 bool Zip::_Extract(const char* zip_file, const char* output_folder, bool bPayloadOnly)
 {
 	string strRoot = output_folder;
-	set<string> setSeen;
+	map<string, std::array<uint64_t, 3>> mapSeen;
 	map<string, string> mapLinks;
 	vector<string> arrLinks;
 	bool bOK = _EnumZipItems(zip_file, [&](unzFile uFile, bool bFolder, const string& strPath, const void* pfi) {
@@ -500,7 +501,15 @@ bool Zip::_Extract(const char* zip_file, const char* output_folder, bool bPayloa
 			return true;
 		}
 		// FASTSIGN (B33): the same name twice is refused in strict mode (upstream let the last one win silently).
-		if (!setSeen.insert(strPath).second && !bFolder) {
+		// The same file again, byte for byte as far as its checksum can tell, is skipped.
+		std::array<uint64_t, 3> arrFacts = { (uint64_t)fi.crc, (uint64_t)fi.uncompressed_size,
+			(uint64_t)((3 == (fi.version >> 8) && S_IFLNK == ((fi.external_fa >> 16) & S_IFMT)) ? 1 : 0) };
+		auto seen = mapSeen.emplace(strPath, arrFacts);
+		if (!seen.second && !bFolder) {
+			if (seen.first->second == arrFacts) {
+				ZLog::PrintV(">>> Zip: left out a second copy of the same file: %s\n", strPath.c_str());
+				return true;
+			}
 			ZLog::ErrorV(">>> Zip: the archive has this file twice: %s/%s\n", output_folder, strPath.c_str());
 		}
 		// FASTSIGN (B32): only STORE and deflate. Upstream wrote bzip2 data raw as the file and called deflate64

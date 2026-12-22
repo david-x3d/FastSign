@@ -49,6 +49,15 @@ bool ZMachO::NewArchO(uint8_t* pBase, uint32_t uLength)
 
 static uint32_t RdBE32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3]; }
 static uint32_t RdLE32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+// FASTSIGN: object files and code for another processor (a GPU's) wear a Mach-O header too, but no process on an
+// iPhone loads them, so they are resources. `p` holds at least 16 bytes of a thin Mach-O.
+static bool IsLoadable(const uint8_t* p)
+{
+	bool bSwapped = (MH_CIGAM == RdLE32(p) || MH_CIGAM_64 == RdLE32(p));
+	uint32_t uCPU = bSwapped ? RdBE32(p + 4) : RdLE32(p + 4), uType = bSwapped ? RdBE32(p + 12) : RdLE32(p + 12);
+	uint32_t uFamily = uCPU & 0x00ffffff; // without the 64-bit flags
+	return 1 != uType && (7 == uFamily || 12 == uFamily);
+}
 static bool IsThinMagic(uint32_t m) { return MH_MAGIC == m || MH_CIGAM == m || MH_MAGIC_64 == m || MH_CIGAM_64 == m; }
 
 ZMachO::Kind ZMachO::Classify(const uint8_t* p, size_t size)
@@ -58,7 +67,7 @@ ZMachO::Kind ZMachO::Classify(const uint8_t* p, size_t size)
 	}
 	uint32_t le = RdLE32(p);
 	if (IsThinMagic(le)) {
-		return KIND_MACHO;
+		return size < sizeof(mach_header) || IsLoadable(p) ? KIND_MACHO : KIND_NONE;
 	}
 	uint32_t be = RdBE32(p);
 	if (0xcafebabf == be || 0xcafebabf == le) {
@@ -81,14 +90,16 @@ ZMachO::Kind ZMachO::Classify(const uint8_t* p, size_t size)
 	if (uHeader > size) {
 		return KIND_NONE;
 	}
+	bool bLoadable = false;
 	for (uint32_t i = 0; i < n; i++) {
 		const uint8_t* a = p + sizeof(fat_header) + sizeof(fat_arch) * i;
 		uint64_t off = rd(a + 8), len = rd(a + 12);
 		if (off < uHeader || len < sizeof(mach_header) || off + len > size || !IsThinMagic(RdLE32(p + off))) {
 			return KIND_NONE;
 		}
+		bLoadable |= IsLoadable(p + off);
 	}
-	return KIND_MACHO;
+	return bLoadable ? KIND_MACHO : KIND_NONE;
 }
 
 ZMachO::Kind ZMachO::ProbeFile(const char* szPath)
@@ -97,13 +108,13 @@ ZMachO::Kind ZMachO::ProbeFile(const char* szPath)
 	if (NULL == fp) {
 		return KIND_NONE;
 	}
-	uint8_t head[4] = { 0 };
+	uint8_t head[sizeof(mach_header)] = { 0 };
 	size_t got = fread(head, 1, sizeof(head), fp);
 	fclose(fp);
 	if (got < 4) {
 		return KIND_NONE;
 	}
-	Kind k = Classify(head, 4);
+	Kind k = Classify(head, IsThinMagic(RdLE32(head)) ? got : 4);
 	uint32_t be = RdBE32(head), le = RdLE32(head);
 	if (KIND_NONE == k && (0xcafebabe == be || 0xcafebabe == le)) {
 		size_t sSize = 0;

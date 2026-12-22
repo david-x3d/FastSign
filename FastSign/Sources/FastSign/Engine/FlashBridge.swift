@@ -9,6 +9,8 @@ import ZSign
 struct FlashUnsupported: Error, CustomStringConvertible {
     var reason: String
     var file: String = ""
+    /// The IPA is broken, so the classic path will say so too.
+    var damaged = false
     var description: String { file.isEmpty ? reason : "\(file) \(reason)" }
 }
 
@@ -18,7 +20,9 @@ private func text<T>(_ tuple: T) -> String {
 
 private func check(_ code: Int32, _ error: zs_error) throws {
     if code == ZS.ok { return }
-    if code == Int32(FL_UNSUPPORTED) { throw FlashUnsupported(reason: text(error.reason), file: text(error.file)) }
+    if code == Int32(FL_UNSUPPORTED) || code == Int32(FL_DAMAGED) {
+        throw FlashUnsupported(reason: text(error.reason), file: text(error.file), damaged: code == Int32(FL_DAMAGED))
+    }
     throw ZSignFailure(code: code, reason: text(error.reason), file: text(error.file))
 }
 
@@ -117,7 +121,8 @@ final class FlashTree {
 /// parts they need, and everything the app can't run without comes last and waits for the check of the whole IPA.
 final class FlashApp: ServedBody, @unchecked Sendable {
     struct Bundle { var path: String, identifier: String, executable: String }
-    enum Check: Sendable { case running, passed, failed(String) }
+    /// damaged: the IPA it was made from is broken, which only shows once every file has been read.
+    enum Check: Sendable { case running, passed, failed(String), damaged(String) }
 
     private let raw: OpaquePointer
     let size: Int64
@@ -206,6 +211,8 @@ final class FlashApp: ServedBody, @unchecked Sendable {
             do {
                 let (machs, sealed, bundles) = try Self.checkAll(raw)
                 _ = state.end(.passed, "Verified \(machs) Mach-O files and \(sealed) sealed files in \(bundles) bundles in \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
+            } catch let error as FlashUnsupported where error.damaged {
+                _ = state.end(.damaged("\(error)"), "The IPA is damaged: \(error)")
             } catch {
                 // It failed, unless it was told to stop. Whatever the reason, no other app is signed this way.
                 if state.end(.failed("\(error)"), "The signed app didn't pass its check: \(error)") { FlashDesk.shared.distrust() }
@@ -273,7 +280,11 @@ final class FlashApp: ServedBody, @unchecked Sendable {
 
     /// Blocks until the check has ended.
     func waitForCheck() throws {
-        if case .failed(let why) = state.waitForResult() { throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: why, file: "") }
+        switch state.waitForResult() {
+        case .failed(let why): throw ZSignFailure(code: Int32(FL_CHECK_FAILED), reason: why, file: "")
+        case .damaged(let why): throw FlashUnsupported(reason: why, damaged: true)
+        case .running, .passed: break
+        }
     }
 
     func read(at offset: Int64, count: Int) throws -> Data {
@@ -283,6 +294,8 @@ final class FlashApp: ServedBody, @unchecked Sendable {
         var data = Data(count: length)
         var error = zs_error()
         let code = data.withUnsafeMutableBytes { fl_read(raw, UInt64(offset), $0.baseAddress, length, &error) }
+        // What went wrong is the check's to say, and it is about to.
+        if code != ZS.ok { state.waitUntilIdle() }
         try check(code, error)
         return data
     }

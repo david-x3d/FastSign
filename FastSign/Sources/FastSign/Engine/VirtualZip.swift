@@ -63,6 +63,12 @@ protocol ServedBody: AnyObject, Sendable {
     func read(at offset: Int64, count: Int) throws -> Data
 }
 
+/// Nothing to serve, while one body makes room for the next.
+final class NoBody: ServedBody {
+    let size: Int64 = 0
+    func read(at offset: Int64, count: Int) throws -> Data { Data() }
+}
+
 final class FileBody: ServedBody, @unchecked Sendable {
     let size: Int64
     private let handle: FileHandle

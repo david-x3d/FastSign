@@ -377,14 +377,15 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
             "Frameworks/Ok.framework/Info.plist": info("Ok"), "Frameworks/Ok.framework/Ok": dylib,
         ])
         let r = try BundleHygiene.clean(app: a)
-        let gone = ["PlugIns/Empty.appex", "PlugIns/NoPlist.appex", "Syn.app.dSYM", "Watch/W.app",
+        let gone = ["PlugIns/Empty.appex", "PlugIns/NoPlist.appex", "Syn.app.dSYM",
                     "Frameworks/Script.framework", "Frameworks/Zero.framework"]
         t.check(r.removed.sorted() == gone.sorted(), "hygiene: dSYM, plist-less and empty bundles removed", "\(r.removed)")
         t.check(gone.allSatisfy { !fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "hygiene: removed from disk")
         t.check(["PlugIns/Good.appex/Good", "Frameworks/Ok.framework/Ok", "Frameworks/Res.framework/Assets.car"].allSatisfy {
             fm.fileExists(atPath: a.appendingPathComponent($0).path) }, "hygiene: good and resource-only bundles kept")
-        t.check(r.notes.count == 5 && r.notes.allSatisfy { $0.hasPrefix("Removed ") && !$0.contains("\u{2014}") },
+        t.check(r.notes.count == 4 && r.notes.allSatisfy { $0.hasPrefix("Removed ") && !$0.contains("\u{2014}") },
                 "hygiene: every removal the user should know about is listed", "\(r.notes)")
+        t.check(fm.fileExists(atPath: a.appendingPathComponent("Watch/W.app/W").path), "hygiene: Watch apps left for the signer to drop")
         t.check(r.notes.contains { $0.contains("NoPlist.appex") && $0.contains("no Info.plist") }, "hygiene: plist-less extension named")
 
         let b = try app("hygiene-main", ["Syn": []])

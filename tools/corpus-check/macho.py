@@ -61,6 +61,25 @@ def zsign_thinks_macho(head: bytes):
     return m in (0xFEEDFACE, 0xCEFAEDFE, 0xFEEDFACF, 0xCFFAEDFE, 0xCAFEBABE, 0xBEBAFECA)
 
 
+def loadable(data: bytes):
+    """False for object files and code for another processor (a GPU's): Mach-Os that no process on an iPhone loads."""
+    if data[:4] == b"\xca\xfe\xba\xbe":
+        try:
+            parts = slices(data)
+        except MachOError:
+            return True
+    else:
+        parts = [(0, len(data))]
+    for at, _ in parts:
+        h = data[at:at + 16]
+        if len(h) < 16 or h[:4] not in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
+            return True
+        cpu, _, kind = struct.unpack("<III", h[4:])
+        if kind != 1 and cpu & 0xFFFFFF in (7, 12):
+            return True
+    return False
+
+
 def slices(data: bytes):
     """[(offset, length)] of thin Mach-O slices. Raises MachOError on a damaged header."""
     kind = magic_kind(data[:4])

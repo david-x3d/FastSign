@@ -368,6 +368,66 @@ def c_dup(p):
         write(p, base_files(), extra_entries=[raw_entry(APP + "dup.txt", b"first"), raw_entry(APP + "dup.txt", b"second")])
 
 
+def object_file(cpu=CPU_ARM64):
+    """A Mach-O header no process on an iPhone loads: MH_OBJECT, no __LINKEDIT."""
+    seg = seg64("", 0, 0x40, 104, 0x40)
+    return struct.pack("<IiIIIIII", 0xFEEDFACF, cpu, 0, 1, 1, len(seg), 0, 0) + seg + PATTERN[:0x40]
+
+
+@case("loose_object", "a leftover .o file, a fat one, and a Mach-O for a GPU are resources, not code to sign")
+def c_object(p):
+    f = base_files()
+    f[APP + "left.o"] = object_file()
+    f[APP + "Resources/both.o"] = mk_fat([object_file(), object_file()])
+    gpu = bytearray(mk_macho(MH_EXECUTE))
+    gpu[4:8] = struct.pack("<I", 0x01000013)
+    f[APP + "Resources/shader"] = bytes(gpu)
+    write(p, f)
+
+
+@case("dup_same", "the same file twice, byte for byte: harmless, kept once")
+def c_dup_same(p):
+    f = base_files()
+    f[APP + "dup.txt"] = b"same " * 50
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        write(p, f, extra_entries=[raw_entry(APP + "dup.txt", b"same " * 50)])
+
+
+@case("fw_no_code", "frameworks that can't load: a fat static library, a thin one, one whose executable is missing")
+def c_fw_no_code(p):
+    f = base_files()
+    ar = b"!<arch>\n" + b"x" * 4000
+    for name, exe in (("FatLib", struct.pack(">II5I5I", 0xCAFEBABE, 2, CPU_ARM64, 0, 0x4000, len(ar), 14, 7 | 0x1000000, 3, 0x8000, len(ar), 14)),
+                      ("ThinLib", ar), ("Gone", None)):
+        d = APP + "Frameworks/%s.framework/" % name
+        f[d + "Info.plist"] = plistlib.dumps(info("com.x." + name, name, CFBundlePackageType="FMWK"))
+        f[d + "note.txt"] = b"resource"
+        if exe:
+            f[d + name] = exe if exe is ar else exe.ljust(0x4000, b"\0") + ar.ljust(0x4000, b"\0") + ar
+    write(p, f)
+
+
+@case("old_profile", "an extension that brought the provisioning profile of whoever signed it last")
+def c_old_profile(p):
+    f = base_files()
+    for name in ("Old", "None"):
+        d = APP + "PlugIns/%s.appex/" % name
+        f[d + "Info.plist"] = plistlib.dumps(info(BID + "." + name, name, CFBundlePackageType="XPC!"))
+        f[d + name] = mk_macho(MH_EXECUTE)
+    f[APP + "PlugIns/Old.appex/embedded.mobileprovision"] = b"someone else's profile"
+    write(p, f)
+
+
+@case("plist_link", "an extension whose Info.plist is a link to a file with another name")
+def c_plist_link(p):
+    f = base_files()
+    d = APP + "PlugIns/E.appex/"
+    f[d + "E-Info.plist"] = plistlib.dumps(info(BID + ".E", "E", CFBundlePackageType="XPC!"))
+    f[d + "E"] = mk_macho(MH_EXECUTE)
+    write(p, f, symlinks={d + "Info.plist": "E-Info.plist"})
+
+
 @case("outside_payload", "entries outside Payload/ (__MACOSX, a top-level file, SC_Info) are ignored, not signed into the app")
 def c_out(p):
     f = base_files()

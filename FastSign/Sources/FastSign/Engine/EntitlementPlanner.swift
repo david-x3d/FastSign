@@ -19,8 +19,6 @@ struct SigningPlan {
     var teamID = ""
     /// The ledger with this app's groups recorded, for the caller to save.
     var groupLedger = AppGroupLedger()
-    /// Bundle IDs this app shares an App Group container with because the profile ran out.
-    var sharesGroupsWith: [String] = []
 }
 
 enum EntitlementPlanner {
@@ -77,8 +75,10 @@ enum EntitlementPlanner {
         return found
     }
 
-    static func plan(app: URL, profile: ProvisioningProfile, options: SignOptions,
-                     ledger: AppGroupLedger = AppGroupLedger()) -> SigningPlan {
+    /// - fillMissing: an app whose code carries no entitlements gets what the profile grants (`unstated`). FastSign's own
+    ///   update keeps exactly what the running copy has instead.
+    static func plan(app: URL, profile: ProvisioningProfile, options: SignOptions, ledger: AppGroupLedger = AppGroupLedger(),
+                     fillMissing: Bool = true) -> SigningPlan {
         let team = profile.teamID
         let bundles = nestedBundles(app: app)
         let mainInfo = bundles.first?.info ?? [:]
@@ -129,7 +129,7 @@ enum EntitlementPlanner {
         let kept = bundles.filter { bundle in
             !remove.contains { bundle.relativePath == $0 || bundle.relativePath.hasPrefix($0 + "/") }
         }
-        let originals: [String: [String: Any]] = Dictionary(uniqueKeysWithValues: bundles.map { bundle in
+        var originals: [String: [String: Any]] = Dictionary(uniqueKeysWithValues: bundles.map { bundle in
             (bundle.relativePath, bundle.executable.map { Entitlements.parse(ZS.inspectMachO($0).entitlements) } ?? [:])
         })
         var appGroups: [String] = []
@@ -144,8 +144,20 @@ enum EntitlementPlanner {
             let allocation = plan.groupLedger.allocate(appGroups: appGroups, profileGroups: profile.appGroups.filter { $0 != "*" },
                                                        team: team, finalID: finalMain, originalID: originalMain)
             plan.groupMap = allocation.map
-            plan.sharesGroupsWith = allocation.sharesWith
             plan.log += allocation.log
+        }
+        // Tools that patch an app often strip its signature, and what it was allowed with it. An App Store app always
+        // states something, so nothing at all means unknown.
+        if fillMissing {
+            for bundle in kept where originals[bundle.relativePath]?.isEmpty != false && bundle.executable != nil {
+                let main = bundle.relativePath == "/"
+                var assumed = main ? unstated(profile: profile, bundleID: originalMain) : [:]
+                if !appGroups.isEmpty { assumed["com.apple.security.application-groups"] = appGroups }
+                guard !assumed.isEmpty else { continue }
+                originals[bundle.relativePath] = assumed
+                plan.log.append("\(bundle.relativePath): its code doesn't say what it's allowed to do, so it gets "
+                    + (main ? "what the profile grants" : "the app's App Groups") + ": \(assumed.keys.sorted().joined(separator: ", ")).")
+            }
         }
 
         for bundle in kept {
@@ -158,17 +170,61 @@ enum EntitlementPlanner {
             }
             let granted = entitlements(for: final, original: originals[bundle.relativePath] ?? [:], profile: profile,
                                        groupMap: plan.groupMap, log: &plan.log, label: bundle.relativePath,
-                                       notifications: options.notifications)
+                                       notifications: options.notifications, renamed: (originalMain, finalMain))
             plan.bundles.append(.init(relativePath: bundle.relativePath, originalID: original, finalID: final,
                                       entitlements: granted))
         }
         return plan
     }
 
+    /// Grants that change how an app behaves, or that need a value only the app knows.
+    static let neverAssumed: Set<String> = [
+        "com.apple.developer.default-data-protection",
+        "com.apple.developer.devicecheck.appattest-environment",
+        "com.apple.developer.ClassKit-environment",
+        "com.apple.developer.icloud-container-environment",
+        "com.apple.developer.icloud-container-development-container-identifiers",
+        "com.apple.developer.system-extension.install",
+    ]
+
+    /// What to ask for on behalf of an app that doesn't say: everything the profile grants with a value that stands on
+    /// its own. A wildcard doesn't: it says any value is allowed, not which one the app uses.
+    static func unstated(profile: ProvisioningProfile, bundleID: String) -> [String: Any] {
+        var assumed: [String: Any] = [:]
+        for (key, value) in profile.entitlements where !managed.contains(key) && !neverAssumed.contains(key) {
+            switch value {
+            case let text as String where !text.contains("*"): assumed[key] = text
+            case let list as [String] where !list.isEmpty && !list.contains { $0.contains("*") }: assumed[key] = list
+            case let flag as Bool where flag: assumed[key] = true
+            default: break
+            }
+        }
+        let store = "com.apple.developer.ubiquity-kvstore-identifier"
+        if (profile.entitlements[store] as? String)?.hasSuffix("*") == true, !bundleID.isEmpty {
+            assumed[store] = "\(profile.teamID).\(bundleID)"
+        }
+        return assumed
+    }
+
+    /// A string the app asked for, against a wildcard the profile grants: the app's value on the signing team, renamed
+    /// with the app. nil when the profile doesn't cover it.
+    private static func fitted(_ value: String, to pattern: String, team: String, renamed: (from: String, to: String)) -> String? {
+        if pattern == "*" { return value }
+        var value = value
+        if let dot = value.firstIndex(of: "."), value[..<dot].count == 10, pattern.hasPrefix(team + ".") {
+            var rest = String(value[value.index(after: dot)...])
+            if !renamed.from.isEmpty, rest == renamed.from || rest.hasPrefix(renamed.from + ".") {
+                rest = renamed.to + rest.dropFirst(renamed.from.count)
+            }
+            value = team + "." + rest
+        }
+        return !value.contains("*") && Entitlements.matches(pattern: pattern, value: value) ? value : nil
+    }
+
     /// The entitlements one bundle is signed with: FastSign's own keys, then the app's, filtered by the profile.
     static func entitlements(for bundleID: String, original: [String: Any], profile: ProvisioningProfile,
                              groupMap: [String: String], log: inout [String], label: String,
-                             notifications: Bool = true) -> [String: Any] {
+                             notifications: Bool = true, renamed: (from: String, to: String) = ("", "")) -> [String: Any] {
         let team = profile.teamID
         let profileGrants = profile.entitlements
         var result: [String: Any] = [:]
@@ -211,6 +267,14 @@ enum EntitlementPlanner {
                 continue
             }
             switch (value, granted) {
+            // A wildcard says which values are allowed. Signed as it stands it means nothing to the app, or is one
+            // iCloud store for every app on the certificate.
+            case (let wanted as String, let pattern as String) where pattern.contains("*"):
+                if let fit = fitted(wanted, to: pattern, team: team, renamed: renamed) { result[key] = fit }
+                else { log.append("\(label): dropped \(key) (\(wanted) isn't covered by the profile's \(pattern)).") }
+            case (let wanted as [String], let pattern as String) where pattern.contains("*"):
+                let kept = wanted.compactMap { fitted($0, to: pattern, team: team, renamed: renamed) }
+                if kept.isEmpty { log.append("\(label): dropped \(key) (values not in the profile).") } else { result[key] = kept }
             case (_, let grantedValue as String):
                 result[key] = grantedValue                       // e.g. aps-environment: the profile decides
             case (let wanted as [String], let grantedValues as [String]):

@@ -63,6 +63,9 @@ final class InstallRun {
     /// A copy was on the iPhone before this install, from the ledger and the proxy.
     private var replacing = false
     private var installedTeam: String?
+    /// The App Groups handed out with this app's, when it was given any. Saved once iOS has the app, so installs that
+    /// never happen don't use them up.
+    private var groupLedger: AppGroupLedger?
     private var notes: [String] = []      // SignPipeline.Output.notes, said on the done screen
     private var signedBytes: Int64 = 0
     private var riskyEntitlements: [String] = []
@@ -292,8 +295,7 @@ final class InstallRun {
             fail(failure.title, failure.reason, failure.action, detail: failure.log)
             return
         }
-        // The groups this app was given stay its own on the next sign (update, reinstall).
-        if out.groupLedger != input.groupLedger, selfUpdate == nil { out.groupLedger.save() }
+        if out.groupLedger != input.groupLedger, selfUpdate == nil { groupLedger = out.groupLedger }
         note("Signed \(out.name) \(out.version) (\(out.build)) as \(out.bundleID), \(ByteCountFormatter.string(fromByteCount: out.sizeBytes, countStyle: .file))")
         if let target = selfUpdate {
             guard out.bundleID == target.bundleID else {
@@ -400,14 +402,22 @@ final class InstallRun {
         }
         // The flash signer's app is checked while the prompt is prepared. One that has failed by now is signed again the
         // classic way, and nobody notices; a later failure stops the transfer before iOS has the whole app.
-        if let app = flash, case .failed(let why) = app.checked {
-            note("Signing again the classic way: \(why)")
-            FlashDesk.shared.distrust()
+        var again: String?
+        switch flash?.checked {
+        case .failed(let why): again = why; FlashDesk.shared.distrust()
+        case .damaged(let why): again = why       // which the classic path words
+        case .running, .passed, nil: break
+        }
+        if let again {
+            note("Signing again the classic way: \(again)")
+            // Nothing may hold on to the IPA, or deleting it once it's unpacked frees no space.
             flash = nil
+            server.replace(NoBody())
+            FlashDesk.shared.close(input.ipa)
             input.flash = false
-            let again = await sign(input)
+            let result = await sign(input)
             if phase == .finished { return }
-            switch again {
+            switch result {
             case .failure(let failure):
                 fail(failure.title, failure.reason, failure.action, detail: failure.log)
                 return
@@ -577,16 +587,23 @@ final class InstallRun {
             note("iOS has the whole app")
             if let line = flash?.checkNote { note(line) }
             if phase != .installing { setPhase(.installing) }
+            // The groups this app was given stay its own on the next sign (update, reinstall).
+            groupLedger?.save()
             if selfUpdate != nil {
                 savePending(.sent)
                 scheduleHandOff("iOS has every byte")
             }
         case .failed(let why):
-            if let app = flash, case .failed(let reason) = app.checked {
+            switch flash?.checked {
+            case .failed(let reason):
                 // Try Again signs it the classic way.
                 FlashDesk.shared.distrust()
                 fail("Signature check failed", "The signed app didn't pass its check, so iOS didn't get it.", detail: reason)
                 return
+            case .damaged(let reason):
+                fail("Couldn't open the app", "The IPA is damaged or incomplete.", "Download it again", detail: reason)
+                return
+            case .running, .passed, nil: break
             }
             fail("Install failed", "A file in the signed app couldn't be read while iOS was copying it.", detail: why)
         }

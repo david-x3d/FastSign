@@ -379,6 +379,10 @@ def run(target, json_out=None, keep=None):
                     head = f.read(4)
                 if not macho.magic_kind(head):
                     continue
+                if rel not in exes:
+                    with open(p, "rb") as f:
+                        if not macho.loadable(f.read()):
+                            continue
                 try:
                     data, sls = macho.parse_file(p)
                 except macho.MachOError as e:

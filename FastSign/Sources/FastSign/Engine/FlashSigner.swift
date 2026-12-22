@@ -97,7 +97,7 @@ enum FlashSigner {
         let info = try InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))
         signed.startCheck()
         log("Flash: stand-in \(treeTime), waited for hashes \(String(format: "%.1f ms", fillTime * 1000)), plan \(String(format: "%.1f ms", planTime * 1000)), signature plan \(milliseconds(since: signClock))")
-        return SignPipeline.describe(prepared, info: info, signed: .flash(signed), sizeBytes: signed.size,
+        return SignPipeline.describe(prepared, info: info, signed: .flash(signed), sizeBytes: source.unpackedBytes,
                                      signSeconds: Date().timeIntervalSince(signClock))
     }
 
@@ -271,8 +271,10 @@ final class FlashDesk: @unchecked Sendable {
     private func usable(_ ready: Ready) -> Bool {
         let age = Date().timeIntervalSince(ready.made)
         guard age >= 0, age < FlashSigner.reuse, case .flash(let app) = ready.output.signed else { return false }
-        if case .failed = app.checked { return false }
-        return true
+        switch app.checked {
+        case .failed, .damaged: return false
+        case .running, .passed: return true
+        }
     }
 
     /// Opens the IPA and signs it with these options, so a tap with the same ones has nothing left to do. Blocks.

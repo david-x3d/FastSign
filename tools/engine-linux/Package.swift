@@ -15,13 +15,13 @@ let package = Package(
             cSettings: [
                 .headerSearchPath("upstream"),
                 .headerSearchPath("upstream/common"),
-                .unsafeFlags(["-I", ossl + "/include", "-w"]),
+                .unsafeFlags(["-I", ossl + "/include", "-w", "-O2"]),   // as the app does
             ],
             cxxSettings: [
                 .headerSearchPath("upstream"),
                 .headerSearchPath("upstream/common"),
                 .define("ZSIGN_VERSION", to: "1.1.3-fastsign"),
-                .unsafeFlags(["-I", ossl + "/include", "-w"]),
+                .unsafeFlags(["-I", ossl + "/include", "-w", "-O2"]),   // as the app does
             ],
             linkerSettings: [
                 .unsafeFlags([ossl + "/lib/libcrypto.a"]),

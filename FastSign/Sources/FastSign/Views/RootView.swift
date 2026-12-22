@@ -79,7 +79,7 @@ struct RootView: View {
                              onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
                     // Reinstall all hands the screen from one app to the next: a fresh view per session.
-                    InstallSheet(session: session).id(session.id)
+                    InstallScreen(session: session).id(session.id)
                 }
             }
             .modifier(PadInstallSheet(isPresented: Binding(get: { model.showInstallSheet && installAsSheet },
@@ -408,7 +408,7 @@ private struct PadInstallSheet: ViewModifier {
         if Device.isPad {
             content.sheet(isPresented: $isPresented, onDismiss: { model.endedSessionClosed() }) {
                 if let session = model.session {
-                    InstallSheet(session: session).id(session.id).padSheet()
+                    InstallScreen(session: session).id(session.id).padSheet()
                 }
             }
         } else {

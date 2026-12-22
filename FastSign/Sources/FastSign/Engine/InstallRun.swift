@@ -30,6 +30,8 @@ final class InstallRun {
     private var attemptSavedAt = Date.distantPast
     private var scrubber = AttemptLog.scrubber()
     private let started = Date()
+    /// When signing had everything it needs: the download, or the tap for an imported app.
+    private var ready = Date()
 
     private var server: LocalServer?
     private var flash: FlashApp?
@@ -100,6 +102,8 @@ final class InstallRun {
 
     /// Told what landed (bundle ID and check scheme) just before `.done` goes out.
     var onDone: ((InstallReceipt) -> Void)?
+    /// Told how the signing goes (SigningNews).
+    var onSigning: ((SigningNews) -> Void)?
     /// Called once the run has ended, however it ended.
     var onFinished: (() -> Void)?
 
@@ -301,6 +305,8 @@ final class InstallRun {
         switch source {
         case .local(let url):
             ipa = url
+            ready = started
+            onSigning?(.began)
         case .remote(let url):
             emit(.downloading(received: 0, total: nil))
             let cont = self.cont
@@ -315,6 +321,8 @@ final class InstallRun {
                 ipa = try await download.run(url)
                 deleteAfterUnzip = true
                 downloaded = ipa
+                ready = Date()
+                onSigning?(.began)
                 note("Downloaded \(ByteCountFormatter.string(fromByteCount: Self.size(ipa), countStyle: .file))")
             } catch {
                 if phase == .finished { return }
@@ -586,6 +594,8 @@ final class InstallRun {
     }
 
     private func sign(_ input: SignPipeline.Input) async -> Result<SignPipeline.Output, InstallFailure> {
+        var input = input
+        input.onClassic = { [weak self] in Task { @MainActor in self?.onSigning?(.classic) } }
         let report: @Sendable (InstallStage) -> Void = { [cont = self.cont, weak self] stage in
             cont.yield(stage)
             Task { @MainActor in self?.reach(stage) }
@@ -601,7 +611,19 @@ final class InstallRun {
             }
         }.value
         lines.drain().forEach(note)
+        if case .success(let output) = result {
+            if case .flash(let app) = output.signed {
+                app.whenSigned(since: ready) { [weak self, files = app.files] seconds in
+                    Task { @MainActor in self?.signed(files, in: seconds) }
+                }
+            } else { signed(output.files, in: Date().timeIntervalSince(ready)) }
+        }
         return result
+    }
+
+    private func signed(_ files: Int, in seconds: Double) {
+        note("\(files) files signed in \(String(format: "%.3f", seconds)) s")
+        onSigning?(.signed(files: files, seconds: seconds))
     }
 
     /// What was on the phone and what is about to replace it.

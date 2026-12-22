@@ -471,6 +471,7 @@ final class LiveEngine: SigningEngine {
         lastRun = run
         run.describe(title: title, source: source, options: options, cert: cert, selfUpdate: selfUpdate != nil)
         lastReceipt = nil
+        run.onSigning = { [weak self, weak run] news in if let run, self?.current === run { self?.onSigning?(news) } }
         run.onDone = { [weak self] receipt in self?.lastReceipt = receipt }
         // perform() returns once Apple's prompt is open; the run lives on (prompt, transfer, installd) until it
         // finishes, and Show Apple's Prompt Again and Cancel need it until then.
@@ -507,6 +508,9 @@ final class LiveEngine: SigningEngine {
         current?.cancel()
         current = nil
     }
+
+    @ObservationIgnored var onSigning: ((SigningNews) -> Void)?
+    var hashed: @Sendable () -> Double? { { FlashDesk.shared.hashed } }
 
     func reopenPrompt() { current?.reopenPrompt() }
 

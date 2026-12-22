@@ -52,26 +52,6 @@ struct InstallSheet: View {
     }
 }
 
-// MARK: - Phase
-
-enum InstallPhase: Equatable {
-    case running, waiting, done, failed
-    /// Still going: Hide instead of Close.
-    var isLive: Bool { self == .running || self == .waiting }
-}
-
-extension InstallSession {
-    var phase: InstallPhase {
-        if isDone { return .done }
-        if failure != nil { return .failed }
-        if stage == .waitingForApproval { return .waiting }
-        return .running
-    }
-
-    /// What Copy Log puts on the clipboard: the engine's report, short enough for one chat message.
-    var fullLog: String { report?() ?? logText }
-}
-
 // MARK: - Metrics (INSTALL-SPEC.md "Fixed landmarks" and "Vertical rhythm")
 
 struct InstallMetrics {
@@ -85,7 +65,7 @@ struct InstallMetrics {
     static let ring: CGFloat = 224
     static let icon: CGFloat = 152
     static let stroke: CGFloat = 6
-    static let button: CGFloat = 52
+    static let button = InstallButton.height
     static let buttonGap: CGFloat = 16
     static let margin = Theme.margin
     static let textInset: CGFloat = 32
@@ -122,15 +102,6 @@ struct InstallMetrics {
     var textWidth: CGFloat { size.width - 2 * Self.textInset }
 
     private func round8(_ v: CGFloat) -> CGFloat { (v / 8).rounded() * 8 }
-}
-
-@MainActor
-private enum WindowInsets {
-    static var top: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
-        return window?.safeAreaInsets.top ?? 0
-    }
 }
 
 // MARK: - Install view
@@ -176,7 +147,7 @@ private struct RingInstallView: View {
                     .offset(y: centre - InstallMetrics.ring * scale / 2)
 
                 if waiting, session.isFirstInstall || session.request.isSelfUpdate {
-                    Text(session.request.isSelfUpdate ? Self.selfUpdateLine : "\u{201C}fastsign.dev\u{201D} is FastSign handing the app to iOS.")
+                    Text(session.request.isSelfUpdate ? InstallCopy.selfUpdate : InstallCopy.firstInstall)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -234,14 +205,14 @@ private struct RingInstallView: View {
                 .padding(.top, 24)
 
             if phase == .running, session.stage.isWaitingForClose {
-                Text("Close \(title(phase)) in the app switcher to finish updating")
+                Text(InstallCopy.close(title(phase)))
                     .font(.title3.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
                     .transition(.opacity.animation(.easeOut(duration: 0.2)))
             } else if phase == .running, session.stage == .waitingForIOS {
-                Text("Other apps are updating. This will start when they're done.")
+                Text(InstallCopy.queued)
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -297,7 +268,7 @@ private struct RingInstallView: View {
     }
 
     private func title(_ phase: InstallPhase) -> String {
-        let name = session.request.options.displayName ?? session.request.title
+        let name = session.appName
         switch phase {
         case .done: return "\(name) is ready"
         case .failed: return session.failure?.title ?? "Something went wrong"
@@ -306,14 +277,7 @@ private struct RingInstallView: View {
     }
 
     private func subtitle(_ phase: InstallPhase) -> String? {
-        if phase == .failed, let failure = session.failure {
-            // One sentence, plus the fix when it isn't just "Try Again" (that's the button).
-            guard let action = failure.action, action.caseInsensitiveCompare("Try Again") != .orderedSame else {
-                return failure.reason
-            }
-            let fix = action.prefix(1).uppercased() + action.dropFirst()
-            return failure.reason + " " + fix + (fix.hasSuffix(".") ? "" : ".")
-        }
+        if phase == .failed, let text = session.failureText { return text }
         // What FastSign left out (encrypted extensions) replaces the build line once the app is in.
         if phase == .done, !session.notes.isEmpty { return session.notes.joined(separator: " ") }
         return session.request.subtitle ?? session.request.version
@@ -358,11 +322,6 @@ private struct RingInstallView: View {
 
     // MARK: Buttons (same width, same height)
 
-    /// Said while FastSign updates itself, because it really does close at the end.
-    static let selfUpdateLine = "FastSign will close to finish the update."
-
-    static let leaveHint = "You can leave FastSign. It keeps going and tells you when it's ready."
-
     @ViewBuilder private func buttons(phase: InstallPhase) -> some View {
         VStack(spacing: InstallMetrics.buttonGap) {
             Group {
@@ -383,10 +342,10 @@ private struct RingInstallView: View {
                     if stuck { copyLog }
                 case .running:
                     if session.request.isSelfUpdate {
-                        footnote(Self.selfUpdateLine)
+                        footnote(InstallCopy.selfUpdate)
                     } else if session.mayLeaveHint {
                         // Big jobs survive leaving FastSign, so say so rather than make people wait here.
-                        footnote(Self.leaveHint)
+                        footnote(InstallCopy.leave)
                     }
                     if stuck { copyLog }
                 }
@@ -411,100 +370,6 @@ private struct RingInstallView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 16)
-    }
-}
-
-/// The install screen's buttons: one height and one width for every button in the stack.
-struct InstallButton: View {
-    let title: String
-    let prominent: Bool
-    var fill: Color = Theme.lime
-    let action: () -> Void
-
-    var body: some View {
-        let label = Text(title)
-            .font(.headline)
-            .lineLimit(1)
-            .contentTransition(.opacity)
-        if #available(iOS 26, *) {
-            if prominent {
-                Button(action: action) {
-                    label.foregroundStyle(Color.black).frame(maxWidth: .infinity, minHeight: InstallButton.labelHeight)
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .tint(fill)
-            } else {
-                Button(action: action) {
-                    label.frame(maxWidth: .infinity, minHeight: InstallButton.labelHeight)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-            }
-        } else {
-            Button(action: action) {
-                label.frame(maxWidth: .infinity, minHeight: InstallMetrics.button).contentShape(Capsule())
-            }
-            .buttonStyle(FlatCapsuleStyle(prominent: prominent, fill: fill))
-        }
-    }
-
-    /// Label height inside the system glass button so the whole capsule measures 52 on device.
-    static let labelHeight: CGFloat = 22
-}
-
-/// Plex Mono for the digits only; words and units stay SF ("88 of 146 MB", "3.8 s"), so a unit never floats
-/// a mono space away from its number.
-struct NumberText: View {
-    let string: String
-    let style: Font.TextStyle
-
-    init(_ string: String, style: Font.TextStyle = .body) {
-        self.string = string
-        self.style = style
-    }
-
-    var body: some View {
-        var text = AttributedString()
-        for run in Self.runs(string) {
-            var piece = AttributedString(run.text)
-            piece.font = run.number ? Mono.font(style) : .system(style)
-            text += piece
-        }
-        return Text(text)
-    }
-
-    /// Splits "88 of 146 MB" into number and word runs. A dot or comma counts as part of a number only between
-    /// digits; a trailing % stays with its number.
-    static func runs(_ string: String) -> [(text: String, number: Bool)] {
-        var runs: [(text: String, number: Bool)] = []
-        let chars = Array(string)
-        for (i, char) in chars.enumerated() {
-            let prevDigit = i > 0 && chars[i - 1].isNumber
-            let nextDigit = i + 1 < chars.count && chars[i + 1].isNumber
-            let isNumber = char.isNumber || ((char == "." || char == ",") && prevDigit && nextDigit)
-                || (char == "%" && prevDigit)
-            if let last = runs.last, last.number == isNumber {
-                runs[runs.count - 1].text.append(char)
-            } else {
-                runs.append((String(char), isNumber))
-            }
-        }
-        return runs
-    }
-}
-
-private struct FlatCapsuleStyle: ButtonStyle {
-    let prominent: Bool
-    let fill: Color
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(prominent ? Color.black : Color.primary)
-            .background(Capsule().fill(prominent ? fill : Theme.raised))
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(Theme.snappy, value: configuration.isPressed)
     }
 }
 
@@ -568,98 +433,5 @@ private struct HeroGlow: View {
             .frame(width: size.width, height: size.height)
             .animation(Theme.smooth, value: palette)
             .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Steps sheet
-
-struct InstallStepsSheet: View {
-    let session: InstallSession
-    @Environment(\.dismiss) private var dismiss
-    @ViewState private var copied = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(session.detailSteps, id: \.self) { step in
-                        StepRow(mark: mark(for: step),
-                                label: session.detailLabel(step),
-                                value: session.detailValue(step),
-                                dimmed: session.detailState(step) == .waiting)
-                    }
-                }
-                if session.endedAt != nil {
-                    Section {
-                        StepRow(mark: nil, label: "Total", value: Fmt.seconds(session.elapsed), dimmed: false)
-                    }
-                }
-            }
-            .environment(\.defaultMinListRowHeight, 52)
-            .scrollContentBackground(.hidden)
-            .background(Theme.canvas)
-            .navigationTitle("Steps")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { CloseButton { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(copied ? "Copied" : "Copy Log") {
-                        UIPasteboard.general.string = session.fullLog
-                        copied = true
-                    }
-                    .sensoryFeedback(.success, trigger: copied)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func mark(for step: InstallSession.DetailStep) -> StepRow.Mark? {
-        switch session.detailState(step) {
-        case .done: .done
-        case .active: .active
-        case .failed: .failed
-        case .waiting: nil
-        }
-    }
-}
-
-private struct StepRow: View {
-    enum Mark { case done, active, failed }
-    let mark: Mark?
-    let label: String
-    let value: String
-    let dimmed: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                switch mark {
-                case .done:
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.limeText)
-                case .active:
-                    ProgressView().controlSize(.small)
-                case .failed:
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.failure)
-                case nil:
-                    EmptyView()
-                }
-            }
-            .frame(width: 22)
-            Text(label)
-                .font(.body)
-                .foregroundStyle(dimmed ? .tertiary : .primary)
-                .lineLimit(1)
-            Spacer(minLength: 12)
-            NumberText(value)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .contentTransition(.numericText())
-        }
-        .accessibilityElement(children: .combine)
     }
 }

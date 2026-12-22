@@ -54,8 +54,10 @@ struct EarlyAccessSheet: View {
 private struct EarlyAccessRows: View {
     var body: some View {
         VStack(spacing: 0) {
-            BetaToggle().padding(.horizontal, 16).padding(.vertical, 12)
-            RowSeparator(leadingInset: 16)
+            if SelfUpdateLive.updatesItself {
+                BetaToggle().padding(.horizontal, 16).padding(.vertical, 12)
+                RowSeparator(leadingInset: 16)
+            }
             DiscordLink().padding(.horizontal, 16).frame(minHeight: 52)
         }
     }

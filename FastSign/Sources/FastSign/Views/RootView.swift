@@ -134,11 +134,15 @@ struct RootView: View {
                                             && model.interruptedNotice == nil },
                                         set: { if !$0 { model.selfUpdate.prompt = nil } }),
                    presenting: model.selfUpdate.prompt) { offer in
-                Button("Update") { model.startPromptedSelfUpdate(offer) }
+                Button(SelfUpdateLive.updatesItself ? "Update" : "Open Website") { model.startPromptedSelfUpdate(offer) }
                 Button("Skip This Version") { model.selfUpdate.skip(offer) }
                 Button("Later", role: .cancel) { model.selfUpdate.later() }
             } message: { offer in
-                Text(offer.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
+                if SelfUpdateLive.updatesItself {
+                    Text(offer.notes ?? "A newer version of FastSign is ready. Your certificates and apps stay.")
+                } else {
+                    Text(SelfUpdate.browserSteps(iOSMajor: SelfUpdateLive.iOSMajor))
+                }
             }
             .alert("Certificate ID unavailable", isPresented: Binding(isPresent: $model.certificateIDError)) {
                 Button("OK", role: .cancel) {}

@@ -62,6 +62,13 @@ struct SettingsSheet: View {
         } message: {
             Text(model.selfUpdate.blocked?.reason ?? "")
         }
+        .alert("Update from the website", isPresented: Binding(get: { model.selfUpdate.byBrowser },
+                                                               set: { model.selfUpdate.byBrowser = $0 })) {
+            Button("Open Website") { UIApplication.shared.open(SelfUpdateLive.websiteURL) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(SelfUpdate.browserSteps(iOSMajor: SelfUpdateLive.iOSMajor))
+        }
     }
 
     /// A titled segmented control bound to one preference.
@@ -90,6 +97,7 @@ struct SettingsSheet: View {
                 case .ready(let request): afterDismissing { model.start(request) }
                 case .blocked(let problem): update.blocked = problem
                 case .noCertificate: afterDismissing { model.showCertificateSheet = true }
+                case .byBrowser: update.byBrowser = true
                 case .nothing: break
                 }
             } label: {
@@ -109,10 +117,13 @@ struct SettingsSheet: View {
                 .contentShape(Rectangle())
             }
             .disabled(!available)
-            .accessibilityHint(available ? "Signs the update with your certificate. FastSign closes to finish it." : "")
-            BetaToggle().padding(.vertical, 4)
+            .accessibilityHint(!available ? "" : SelfUpdateLive.updatesItself
+                ? "Signs the update with your certificate. FastSign closes to finish it." : "Shows how to update from the website.")
+            if SelfUpdateLive.updatesItself { BetaToggle().padding(.vertical, 4) }
         } footer: {
-            Text("FastSign signs the update on this \(Device.name) with your certificate, then closes to finish it. Your certificates and apps stay.")
+            Text(SelfUpdateLive.updatesItself
+                ? "FastSign signs the update on this \(Device.name) with your certificate, then closes to finish it. Your certificates and apps stay."
+                : "On this version of iOS, FastSign is updated from its website. Your certificates and apps stay.")
         }
     }
 

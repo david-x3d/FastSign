@@ -36,7 +36,7 @@ private struct NeedRow: View {
     }
 
     var body: some View {
-        NavigationLink(value: AppRoute(record: app, buildID: buildID)) {
+        NavigationLink(value: AppRoute(record: app, in: model.catalogue, buildID: buildID)) {
             HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
                 AppIcon(url: app.iconURL, data: app.iconPNG, size: 48)
                     .opacity(dead ? 0.45 : 1)
@@ -121,7 +121,7 @@ struct LibraryAppMenu: View {
             Button("Reinstall", systemImage: "arrow.clockwise") { model.reinstall(app) }
                 .disabled(model.isBusy)
         }
-        if model.catalogue.group(for: app.originalBundleID) != nil {
+        if model.catalogue.group(for: app) != nil {
             Button("Show in Discover", systemImage: "square.grid.2x2") { model.showInBrowse(app) }
         }
         Divider()

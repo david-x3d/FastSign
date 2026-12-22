@@ -1,0 +1,88 @@
+import Foundation
+
+// The parts of AppModel and CatalogueStore the page action reads, without SwiftUI. Everything that decides (grouping,
+// the Library index, whose app an install is, PageAction+App, CertificateIDChoice) is the app's own source.
+
+enum Workspace {
+    static func copy(_ bundleID: String) -> (installed: Bool?, teamID: String?, version: String?) { (nil, nil, nil) }
+}
+
+struct InstallRequest {
+    var bundleID: String
+    var options: SignOptions
+    var app: String?
+    var build: CatalogueBuild
+}
+
+struct InstallSession {
+    var request: InstallRequest
+    var isRunning = true
+}
+
+final class CatalogueStore {
+    let groups: [String: AppGroup]
+    let aliases: [String: String]
+    init(_ builds: [CatalogueBuild]) {
+        groups = Grouping.groups(builds)
+        aliases = Grouping.aliases(builds, groups: groups)
+    }
+    func group(for bundleID: String) -> AppGroup? {
+        let key = bundleID.lowercased()
+        return groups[key] ?? aliases[key].flatMap { groups[$0] }
+    }
+    func variant(of build: CatalogueBuild) -> String? { group(for: build.groupKey)?.variant(of: build) }
+}
+
+final class AppModel {
+    let catalogue: CatalogueStore
+    var library: [InstalledApp] = []
+    var installedBundles = Set<String>()
+    var saved: [String: SignOptions] = [:]
+    var activeCertificate: Certificate?
+    var session: InstallSession?
+    var showInstallSheet = false
+    var certificateIDError: String?
+    var opened: String?
+
+    init(_ builds: [CatalogueBuild]) { catalogue = CatalogueStore(builds) }
+
+    var isBusy: Bool { session?.isRunning == true }
+    func session(for bundleID: String) -> InstallSession? {
+        guard let session, session.request.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame else { return nil }
+        return session
+    }
+    func record(for bundleID: String) -> InstalledApp? { InstalledApp.index(library)[bundleID.lowercased()] }
+    func isInstalled(_ id: String) -> Bool { record(for: id).map(isInstalled(record:)) ?? false }
+    func needsReapply(_ id: String) -> Bool {
+        guard let app = record(for: id) else { return false }
+        return customisation(for: id) != (app.options ?? SignOptions())
+    }
+    func isInstalled(record app: InstalledApp) -> Bool { installedBundles.contains(app.installedBundleID) }
+    func customisation(for id: String) -> SignOptions { saved[id.lowercased()] ?? SignOptions() }
+    func request(for build: CatalogueBuild, options: SignOptions? = nil) -> InstallRequest {
+        InstallRequest(bundleID: build.bundleID, options: options ?? customisation(for: build.bundleID), app: build.groupKey, build: build)
+    }
+    func get(_ build: CatalogueBuild) { start(request(for: build)) }
+    func start(_ request: InstallRequest) { session = InstallSession(request: request) }
+    func open(_ bundleID: String) { opened = record(for: bundleID)?.installedBundleID ?? bundleID }
+
+    /// iOS installed what the IPA says it is, or the ID it was signed with instead (AppModel.finished).
+    func land(ipaID: String) {
+        guard let request = session?.request else { return }
+        session = nil
+        let installedID = request.options.bundleID ?? ipaID
+        let whose = InstalledApp.identity(bundleID: request.bundleID, app: request.app, options: request.options,
+                                          installedID: installedID, groupFor: catalogue.group(for:))
+        library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
+        library.insert(InstalledApp(installedBundleID: installedID, originalBundleID: whose.original,
+                                    canonicalBundleID: whose.canonical, name: request.build.rawName,
+                                    variant: catalogue.variant(of: request.build), version: request.build.version,
+                                    downloadURL: request.build.downloadURL, secondCopy: whose.isCopy, installedAt: Date(),
+                                    options: request.options), at: 0)
+        installedBundles.insert(installedID)
+    }
+
+    func update(for app: InstalledApp) -> CatalogueBuild? {
+        app.group(catalogue.group(for:))?.update(from: app.version, variant: app.variant)
+    }
+}

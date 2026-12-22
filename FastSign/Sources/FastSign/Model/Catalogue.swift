@@ -5,6 +5,8 @@ struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
     /// The feed's stable build id when known, else the download URL (hosted feed links rotate daily).
     var id: String { feedID ?? downloadURL.absoluteString }
     var rawName: String
+    /// The ID inside the IPA when the feed knows it, else the listing's. It's what the build installs as, so what is
+    /// installed, customised or copied goes by this one.
     var bundleID: String
     var developer: String
     var version: String
@@ -25,6 +27,8 @@ struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
     var sourceID: String? = nil
     /// Canonical app bundle ID from catalogue identity, when it differs from the listed bundleID.
     var canonicalAppID: String? = nil
+    /// The listing's bundle ID when the IPA has another. Repos list some builds under a different app's ID.
+    var listedBundleID: String? = nil
     /// What this build adds, in its uploader's words (cleaned): the feed's `desc`, a source version's notes.
     var note: String? = nil
     /// Optional unified FastSign overview for this build (replaces About + This build when set by the feed).
@@ -33,7 +37,15 @@ struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
     /// FastSign's own catalogue keeps this per app instead (the app list, AppAbout).
     var about: String? = nil
 
-    var groupKey: String { (canonicalAppID ?? bundleID).lowercased() }
+    var groupKey: String { (canonicalAppID ?? listedID).lowercased() }
+    var listedID: String { listedBundleID ?? bundleID }
+
+    /// The feed files this build under another app than its listing names, and hasn't seen the IPA's own ID yet:
+    /// `bundleID` can be a different app's, or a fork's own.
+    var bundleIDInDoubt: Bool {
+        guard let canonicalAppID, facts?.ipaBundleID == nil, facts?.inspected != true else { return false }
+        return canonicalAppID.caseInsensitiveCompare(bundleID) != .orderedSame
+    }
 
     /// Pre-flight input from feed facts, so checks run before the download. nil until the server has looked
     /// inside the IPA. The engine inspects the real file again after download.
@@ -577,7 +589,8 @@ enum FeedParse {
         if let ipa = row.ipa { link = ipa }
         else if let hosted = row.hosted, let base = hostedBase { link = base + hosted }
         else { return nil }
-        guard let downloadURL = URL(string: link), let bundleID = row.bundleID, !bundleID.isEmpty else { return nil }
+        guard let downloadURL = URL(string: link), let listed = row.bundleID, !listed.isEmpty else { return nil }
+        let own = row.ipaBundleID.flatMap { $0.isEmpty ? nil : $0 }
         let inspected = row.slices != nil
         let known = { (list: [String]?) in list ?? (inspected ? [] : nil) }
         let facts = BuildFacts(
@@ -591,8 +604,8 @@ enum FeedParse {
         let name = (row.pickName ?? row.displayName).flatMap { $0.isEmpty ? nil : $0 }
         let developer = row.dev ?? ""
         return CatalogueBuild(
-            rawName: row.tweak ?? name ?? bundleID,
-            bundleID: bundleID,
+            rawName: row.tweak ?? name ?? listed,
+            bundleID: own ?? listed,
             developer: developer,
             version: row.version ?? "",
             date: String((row.date ?? "").prefix(10)),
@@ -608,6 +621,7 @@ enum FeedParse {
             displayName: name,
             facts: facts,
             canonicalAppID: row.app.flatMap { $0.isEmpty ? nil : $0 },
+            listedBundleID: own == nil ? nil : listed,
             note: row.desc.flatMap { $0.isEmpty ? nil : $0 },
             overview: row.overview.flatMap { $0.isEmpty ? nil : $0 })
     }
@@ -923,6 +937,18 @@ enum Grouping {
             }
             let name = NameCleaner.groupName(sorted)
             out[key] = AppGroup(id: key, name: name, builds: withoutAppleIDCuts(sorted, key: key, name: name))
+        }
+        return out
+    }
+
+    /// Listed bundle IDs that lead to another app's group, for the builds the feed files under that app. An ID that has
+    /// a group of its own keeps it.
+    static func aliases(_ builds: [CatalogueBuild], groups: [String: AppGroup]) -> [String: String] {
+        var out: [String: String] = [:]
+        for build in builds where build.canonicalAppID != nil {
+            let listed = build.listedID.lowercased()
+            let target = build.groupKey
+            if listed != target, groups[listed] == nil, out[listed] == nil { out[listed] = target }
         }
         return out
     }

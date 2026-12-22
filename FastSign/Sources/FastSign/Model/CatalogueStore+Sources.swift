@@ -39,7 +39,7 @@ extension CatalogueStore {
         _ = sourceRowsVersion   // observed: redraw when the rows land
         var seen = Set<String>()
         let rows = (sourceRows[id] ?? []).filter { seen.insert(current($0).id).inserted }
-        let named = rows.map { (build: $0, name: displayName(for: $0.bundleID, fallback: $0.rawName)) }
+        let named = rows.map { (build: $0, name: displayName(for: $0.groupKey, fallback: $0.rawName)) }
         return named.sorted { a, b in
             let order = a.name.localizedStandardCompare(b.name)
             if order != .orderedSame { return order == .orderedAscending }

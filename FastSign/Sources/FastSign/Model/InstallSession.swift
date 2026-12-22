@@ -15,6 +15,8 @@ struct InstallRequest: Hashable, Sendable {
     var sourceName: String?
     var downloadURL: URL?           // for updates later
     var options: SignOptions
+    /// The catalogue's app this build is filed under (CatalogueBuild.groupKey). nil for a file.
+    var app: String? = nil
     /// A newer FastSign over the running one (SelfUpdateModel). Never in the Library.
     var isSelfUpdate = false
     /// Return to Stable: the older version this self-update may install.

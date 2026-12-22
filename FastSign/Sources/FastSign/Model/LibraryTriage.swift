@@ -246,9 +246,13 @@ extension AppModel {
         options.secondCopy = app.secondCopy
         let sameID = app.installedBundleID.caseInsensitiveCompare(app.originalBundleID) == .orderedSame
         options.bundleID = sameID ? nil : app.installedBundleID
-        if let group = catalogue.group(for: app.originalBundleID) {
+        if let group = catalogue.group(for: app) {
             let sameVersion = group.builds.filter { $0.version == app.version }
             if let build = sameVersion.first(where: { catalogue.variant(of: $0) == app.variant }) ?? sameVersion.first {
+                // Its own ID after all, so no copy to keep apart: its own name and settings.
+                if app.mislisted, build.bundleID.caseInsensitiveCompare(app.installedBundleID) == .orderedSame {
+                    return request(for: build)
+                }
                 let original = request(for: build, options: SignOptions()).title
                 options.displayName = CopyNaming.reinstall(remembered: options.displayName, installed: app.name, original: original)
                 return request(for: build, options: options)
@@ -267,12 +271,13 @@ extension AppModel {
         }
         return InstallRequest(source: source, title: options.displayName ?? app.name, subtitle: app.variant, bundleID: app.originalBundleID,
                               version: app.version, sizeBytes: app.sizeBytes, iconURL: app.iconURL, iconPNG: app.iconPNG,
-                              sourceName: app.sourceName, downloadURL: app.downloadURL, options: options)
+                              sourceName: app.sourceName, downloadURL: app.downloadURL, options: options, app: app.canonicalBundleID)
     }
 
     /// Update from Library: the newer build into the same slot, so a copy updates the copy, not the original.
     func update(_ app: InstalledApp, to build: CatalogueBuild) {
-        guard app.secondCopy else { return get(build) }
+        let ownID = app.mislisted && build.bundleID.caseInsensitiveCompare(app.installedBundleID) == .orderedSame
+        guard app.secondCopy, !ownID else { return get(build) }
         var options = customisation(for: app.installedBundleID)
         options.bundleID = app.installedBundleID
         options.certificateApp = app.options?.certificateApp
@@ -284,7 +289,7 @@ extension AppModel {
 
     func canReinstall(_ app: InstalledApp) -> Bool {
         app.downloadURL != nil || ImportedIPA.file(app.importedIPA) != nil
-            || catalogue.group(for: app.originalBundleID)?.builds.contains { $0.version == app.version } == true
+            || catalogue.group(for: app)?.builds.contains { $0.version == app.version } == true
     }
 
     func reinstall(_ app: InstalledApp) {
@@ -295,6 +300,6 @@ extension AppModel {
     /// The app's page in Discover (catalogue apps only).
     func showInBrowse(_ app: InstalledApp) {
         tab = .browse
-        pendingAppBundleID = app.originalBundleID
+        pendingAppBundleID = catalogue.group(for: app)?.id ?? app.originalBundleID
     }
 }

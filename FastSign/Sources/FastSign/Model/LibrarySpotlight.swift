@@ -37,8 +37,8 @@ extension AppModel {
               let app = library.first(where: { $0.installedBundleID == id }) else { return }
         tab = .library
         libraryPath = NavigationPath()
-        let route = AppRoute(record: app)
-        if route.local != nil || catalogue.group(for: app.originalBundleID) != nil {
+        let route = AppRoute(record: app, in: catalogue)
+        if route.local != nil || catalogue.group(for: app) != nil {
             libraryPath.append(route)
         } else {
             libraryPath.append(LibraryRoute.manage)

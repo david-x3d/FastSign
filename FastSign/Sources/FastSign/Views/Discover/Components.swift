@@ -146,7 +146,7 @@ struct BuildRow<Trailing: View>: View {
         let catalogue = model.catalogue
         NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id, exactEdition: true)) {
             AppRow(iconURL: catalogue.iconURL(for: build),
-                   title: catalogue.displayName(for: build.bundleID, fallback: NameCleaner.base(build.rawName)),
+                   title: catalogue.displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName)),
                    subtitle: subtitle ?? catalogue.variant(of: build) ?? build.version,
                    rank: rank, showsSeparator: showsSeparator, trailing: trailing)
         }

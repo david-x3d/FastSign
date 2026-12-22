@@ -318,7 +318,7 @@ struct PickTile: View {
     let build: CatalogueBuild
 
     var body: some View {
-        let name = model.catalogue.displayName(for: build.bundleID, fallback: build.rawName)
+        let name = model.catalogue.displayName(for: build.groupKey, fallback: build.rawName)
         let variant = model.catalogue.variant(of: build)
         let icon = model.catalogue.iconURL(for: build)
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)

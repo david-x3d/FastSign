@@ -106,6 +106,9 @@ final class CatalogueStore {
         return groups[key] ?? aliasGroupKey[key].flatMap { groups[$0] }
     }
 
+    /// The app a Library record's updates come from (InstalledApp.group).
+    func group(for app: InstalledApp) -> AppGroup? { app.group { group(for: $0) } }
+
     /// The fallback is only worked out when the app has no group yet.
     func displayName(for bundleID: String, fallback: @autoclosure () -> String) -> String {
         group(for: bundleID)?.name ?? fallback()
@@ -457,14 +460,7 @@ final class CatalogueStore {
         if let snapshot = input.snapshot { all += snapshot.builds }
         LaunchTiming.mark("compute begin \(all.count)")
         let groups = Grouping.groups(all)
-        var aliasGroupKey: [String: String] = [:]
-        for build in all where build.canonicalAppID != nil {
-            let listed = build.bundleID.lowercased()
-            let target = build.groupKey
-            if listed != target, groups[listed] == nil, aliasGroupKey[listed] == nil {
-                aliasGroupKey[listed] = target
-            }
-        }
+        let aliasGroupKey = Grouping.aliases(all, groups: groups)
         LaunchTiming.mark("compute grouped \(groups.count)")
         let count = groups.values.reduce(0) { $0 + $1.builds.count }
         let index = SearchIndex.build(groups)

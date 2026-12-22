@@ -26,12 +26,9 @@ extension AppModel {
     /// records saved before canonicalBundleID existed.
     func recordMatchesApp(_ record: InstalledApp, app: String) -> Bool {
         let wanted = catalogue.group(for: app)?.id.lowercased() ?? app.lowercased()
-        let identities = [record.options?.certificateApp, record.canonicalBundleID, record.originalBundleID]
-            .compactMap { $0 }
-        return identities.contains { id in
-            let lower = id.lowercased()
-            return lower == wanted || (catalogue.group(for: id)?.id.lowercased() ?? lower) == wanted
-        }
+        // The most certain one only: the others can be the listing's, which can name a different app.
+        let id = (record.options?.certificateApp ?? record.canonicalBundleID ?? record.originalBundleID).lowercased()
+        return id == wanted || (catalogue.group(for: id)?.id.lowercased() ?? id) == wanted
     }
 
     func certificateStatus(id: String, app: String, team: String) -> CertificateIDPolicy.Status {

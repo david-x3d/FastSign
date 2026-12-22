@@ -1,0 +1,1 @@
+../../../../FastSign/Sources/FastSign/Feed/FeedModel.swift

@@ -31,9 +31,10 @@ enum ImportState: Hashable {
 extension AppRoute {
     /// A Library record's page: an imported app opens from its kept IPA, so it never lands on "Not in your
     /// sources". An update named by `buildID` comes from a source, so that one stays a catalogue page.
-    init(record app: InstalledApp, buildID: String? = nil) {
+    @MainActor init(record app: InstalledApp, in catalogue: CatalogueStore, buildID: String? = nil) {
         let kept = buildID == nil && ImportedIPA.file(app.importedIPA) != nil ? app.importedIPA : nil
-        self.init(groupKey: app.originalBundleID.lowercased(), buildID: buildID, local: kept)
+        let key = catalogue.group(for: app)?.id ?? (app.canonicalBundleID ?? app.originalBundleID).lowercased()
+        self.init(groupKey: key, buildID: buildID, local: kept)
     }
 }
 

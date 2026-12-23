@@ -884,7 +884,7 @@ private struct SourceFindRow: View {
     let last: Bool
 
     var body: some View {
-        Button { find.chosen.toggle() } label: {
+        Button { if find.candidate != nil { find.chosen.toggle() } } label: {
             HStack(spacing: 12) {
                 SourceIcon(url: find.candidate?.parsed.iconURL,
                            apps: find.candidate?.parsed.rows.prefix(4).compactMap(\.iconURL) ?? [], size: 44)
@@ -918,9 +918,11 @@ private struct SourceFindRow: View {
             .overlay(alignment: .bottom) { if !last { RowSeparator(leadingInset: 56) } }
         }
         .buttonStyle(.plain)
-        .disabled(find.candidate == nil)
+        // Not disabled(): that dims the row, and why a link didn't work should read clearly.
+        .allowsHitTesting(find.candidate != nil)
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(find.chosen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityRemoveTraits(find.candidate == nil ? .isButton : [])
+        .accessibilityAddTraits(find.chosen ? .isSelected : [])
     }
 
     @ViewBuilder private var detail: some View {

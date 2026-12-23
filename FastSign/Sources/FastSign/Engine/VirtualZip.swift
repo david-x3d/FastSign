@@ -23,14 +23,21 @@ enum FileTree {
         var items: [(String, Kind)] = []
         func walk(_ dir: String, _ rel: String) {
             guard let handle = opendir(dir) else { return }
-            var names: [String] = []
+            var names: [(name: String, type: Int32)] = []
             while let entry = readdir(handle) {
                 let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
-                if name != "." && name != ".." { names.append(name) }
+                if name != "." && name != ".." { names.append((name, Int32(entry.pointee.d_type))) }
             }
             closedir(handle)
-            for name in names {
+            for (name, type) in names {
                 let path = dir + "/" + name, itemRel = rel.isEmpty ? name : rel + "/" + name
+                // The folder says what most items are, which saves asking about each one. Planning lists the app seven times.
+                switch type {
+                case Int32(DT_DIR): items.append((itemRel, .dir)); walk(path, itemRel); continue
+                case Int32(DT_REG): items.append((itemRel, .file)); continue
+                case Int32(DT_LNK): items.append((itemRel, .link)); continue
+                default: break
+                }
                 var st = stat()
                 guard lstat(path, &st) == 0 else { items.append((itemRel, .other)); continue }
                 switch UInt32(st.st_mode) & UInt32(S_IFMT) {

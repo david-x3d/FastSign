@@ -5,6 +5,10 @@ import PackageDescription
 // Static OpenSSL libcrypto for iOS arm64, built by scripts/build-openssl.sh.
 let openssl = Context.packageDirectory + "/Vendor/openssl"
 
+// The signer spends its time in a few tight loops. Debug builds leave them unoptimised, several times slower than what
+// people get, and release builds go for size, which keeps the page hasher's state in memory instead of registers.
+let optimise = "-O2"
+
 let package = Package(
     name: "FastSign",
     platforms: [
@@ -33,13 +37,13 @@ let package = Package(
             cSettings: [
                 .headerSearchPath("upstream"),
                 .headerSearchPath("upstream/common"),
-                .unsafeFlags(["-I", openssl + "/include", "-w"]),
+                .unsafeFlags(["-I", openssl + "/include", "-w", optimise]),
             ],
             cxxSettings: [
                 .headerSearchPath("upstream"),
                 .headerSearchPath("upstream/common"),
                 .define("ZSIGN_VERSION", to: "1.1.3-fastsign"),
-                .unsafeFlags(["-I", openssl + "/include", "-w"]),
+                .unsafeFlags(["-I", openssl + "/include", "-w", optimise]),
             ],
             linkerSettings: [
                 .unsafeFlags(["-L", openssl + "/lib"]),

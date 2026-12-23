@@ -77,6 +77,16 @@ final class FlashSource: @unchecked Sendable {
     /// When hashing began and when it got to the last file, once it has.
     fileprivate var hashing: SignTime.Span { .init(from: opened, to: opened + fl_hash_seconds(raw)) }
 
+    /// How hashing went, for the log, once it is over.
+    fileprivate var hashNote: String {
+        var done: UInt64 = 0, total: UInt64 = 0, size: UInt64 = 0
+        fl_progress(raw, &done, &total)
+        let longest = fl_longest_file(raw, &size), again = fl_read_again(raw)
+        func megabytes(_ bytes: UInt64) -> String { String(format: "%.0f MB", Double(bytes) / 1e6) }
+        return "hashed \(megabytes(total)) in \(String(format: "%.2f", fl_hash_seconds(raw))) s, one file of \(megabytes(size)) taking \(String(format: "%.2f", longest)) s"
+            + (again > 0 ? ", read \(megabytes(again)) twice" : "")
+    }
+
     /// Bytes the app takes unpacked, in 4 KB blocks.
     var unpackedBytes: Int64 { Int64(clamping: fl_unpacked(raw)) }
 
@@ -156,6 +166,8 @@ final class FlashApp: ServedBody, @unchecked Sendable {
     let bundles: [Bundle]
     /// How many files the app's own seal lists.
     let files: Int
+    /// Where planning the signatures took its time, for the log.
+    let planNote: String
     private let source: FlashSource
     private let began: Date
 
@@ -224,6 +236,9 @@ final class FlashApp: ServedBody, @unchecked Sendable {
         size = Int64(fl_size(out))
         held = Int64(fl_last_part(out))
         files = Int(fl_sealed(out))
+        var changes = 0.0, layout = 0.0, start = 0.0
+        fl_plan_times(out, &changes, &layout, &start)
+        planNote = String(format: "changes %.0f, layout %.0f, start %.0f", changes, layout, start)
         source = tree.source
         self.began = began
         bundles = (0..<fl_bundle_count(out)).map { index in
@@ -248,11 +263,11 @@ final class FlashApp: ServedBody, @unchecked Sendable {
     func startCheck() {
         nonisolated(unsafe) let raw = raw
         state.begin()
-        DispatchQueue.global(qos: .userInitiated).async { [state] in
+        DispatchQueue.global(qos: .userInitiated).async { [state, source] in
             let started = Date()
             do {
                 let (machs, sealed, bundles) = try Self.checkAll(raw, signed: { state.signed() })
-                _ = state.end(.passed, "Verified \(machs) Mach-O files and \(sealed) sealed files in \(bundles) bundles in \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
+                _ = state.end(.passed, "Verified \(machs) Mach-O files and \(sealed) sealed files in \(bundles) bundles in \(String(format: "%.2f", Date().timeIntervalSince(started))) s; \(source.hashNote)")
             } catch let error as FlashUnsupported where error.damaged {
                 _ = state.end(.damaged("\(error)"), "The IPA is damaged: \(error)")
             } catch {

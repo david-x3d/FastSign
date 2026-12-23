@@ -162,7 +162,7 @@ func runFlashBench(_ args: [String]) throws -> Int32 {
     let fm = FileManager.default
     let baseInput = try signingInput(p12: p12, password: password, profile: profileURL, work: work)
     let classicToo = !args.contains("--no-classic")
-    print("app\tcold\tcold+signed\tcold+checked\topen\topen+signed\topen+checked\tahead\tclassic\tdetails")
+    print("app\tcold\tcold+signed\tcold+checked\topen\topen+signed\topen+checked\tahead\tclassic\tdetails open\tdetails cold\tcheck cold")
     for path in args.dropFirst(4) where !path.hasPrefix("--") {
         let ipa = URL(fileURLWithPath: path), name = ipa.deletingPathExtension().lastPathComponent
         var input = baseInput
@@ -187,6 +187,7 @@ func runFlashBench(_ args: [String]) throws -> Int32 {
         // The last byte leaves only after the check, so finishing is timed on its own.
         cells.append(try cells[0] + timed { try app!.waitUntilSigned() })
         cells.append(try cells[1] + timed { try app!.waitForCheck() })
+        let cold = lines.all.filter { $0.hasPrefix("Burrow: ") }.joined(separator: " | ") + "\t" + (app!.checkNote ?? "")
         var opens: [(Double, Double, Double)] = []
         for round in 0..<5 {
             input.options.displayName = "Round \(round)"
@@ -205,7 +206,7 @@ func runFlashBench(_ args: [String]) throws -> Int32 {
             input.flash = false
             cells.append(try timed { _ = try SignPipeline.run(input, report: { _ in }, log: { _ in }) })
         }
-        print(name + "\t" + cells.map { String(format: "%.1f", $0) }.joined(separator: "\t") + "\t" + detail)
+        print(name + "\t" + cells.map { String(format: "%.1f", $0) }.joined(separator: "\t") + "\t" + detail + "\t" + cold)
     }
     let status = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
     print(status.split(separator: "\n").filter { $0.hasPrefix("VmHWM") || $0.hasPrefix("RssAnon") }.joined(separator: "  "))

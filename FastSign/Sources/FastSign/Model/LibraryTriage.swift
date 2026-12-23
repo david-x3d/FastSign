@@ -170,9 +170,11 @@ extension AppModel {
                 default: break
                 }
                 if let newer {
+                    let ready = newer.isUnchecked
+                        ? "Update in \(newer.sourceName). FastSign can't see if it's the same tweak" : "Update ready"
                     return .init(app: app, kind: keeps ? .updateKeepsData : .updateClearsData,
-                                 reason: keeps ? "Update ready, keeps your data"
-                                               : "Update ready. Delete it first; that clears its data",
+                                 reason: keeps ? ready + (newer.isUnchecked ? "" : ", keeps your data")
+                                               : ready + ". Delete it first; that clears its data",
                                  action: .update(newer, keepsData: keeps), signer: signer, keepsData: keeps)
                 }
                 if case .ending(let end) = state {

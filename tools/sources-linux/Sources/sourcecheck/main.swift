@@ -27,6 +27,10 @@ let srcURL = URL(string: "https://nightfall.example/repo.json")!
 func parse(_ data: Data, _ url: URL = srcURL, id: String = "src") -> Result<ParsedSource, SourceProblem> {
     do { return .success(try SourceParse.parse(data, sourceURL: url, sourceID: id)) } catch { return .failure(error) }
 }
+/// As they are once FastSign has looked inside the files: nothing injected.
+func seen(_ builds: [CatalogueBuild]) -> [CatalogueBuild] {
+    builds.map { var build = $0; build.peeked = PeekedFiles(names: []); return build }
+}
 func problem(_ result: Result<ParsedSource, SourceProblem>) -> SourceProblem? {
     if case .failure(let found) = result { return found }
     return nil
@@ -96,7 +100,7 @@ if case .success(let s) = parse(fixture("standard.json")) {
           "standard: the plain app and each tweak are rows of their own")
 
     // The catalogue rule: newest on the same line, tweaks are separate lines, updates never switch line.
-    let g = Grouping.groups(s.builds)["com.example.streamer"]
+    let g = Grouping.groups(seen(s.builds))["com.example.streamer"]
     check(g?.lineNames.count == 3, "standard: three build lines (\(g?.lineNames.map(\.name) ?? []))")
     check(g?.update(from: "21.30.0", variant: "Velvet 2.0.0")?.rawName == "Streamer (Velvet 2.1.0)",
           "standard: Velvet 2.0.0 updates to Velvet 2.1.0, not the higher plain build")
@@ -211,7 +215,7 @@ do {
     var fastSign = a.builds[0]
     fastSign.sourceID = nil
     fastSign.sourceName = "FastSign uploader"
-    let groups = Grouping.groups([fastSign] + a.builds + b.builds)
+    let groups = Grouping.groups([fastSign] + seen(a.builds + b.builds))
     let g = groups["com.example.shared"]
     check(g != nil, "dupe: grouped by lower-cased bundle ID")
     check(g?.builds.count == 3, "dupe: one build per source and line, same download once (\(g?.builds.map(\.sourceName) ?? []))")
@@ -371,6 +375,7 @@ if args.count >= 3 {
 
 bundledChecks()
 descriptionChecks()
+matchChecks()
 
 print("\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

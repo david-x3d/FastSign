@@ -54,8 +54,8 @@ extension AppModel {
     /// group's usual row build (its Best Pick's line, or the newest).
     func rowBuild(for group: AppGroup, line: String? = nil) -> CatalogueBuild {
         if let installed = record(for: group.id), isInstalled(group.id) {
-            if let update = group.update(from: installed.version, variant: installed.variant) { return update }
-            if let same = group.newest(onLine: group.line(ofVariant: installed.variant)) { return same }
+            if let update = group.update(from: installed.version, variant: installed.variant, tweak: installed.tweak) { return update }
+            if let same = group.counterpart(of: installed.version, variant: installed.variant, tweak: installed.tweak) { return same }
         }
         if let line, let named = group.newest(onLine: line) { return named }
         return group.rowBuild

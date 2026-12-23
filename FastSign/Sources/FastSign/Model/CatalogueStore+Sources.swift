@@ -158,6 +158,51 @@ extension CatalogueStore {
         sourceRowsVersion &+= 1
     }
 
+    // MARK: Looking inside
+
+    /// Looks inside the builds in the user's sources that could be an update for something installed, so an update is
+    /// offered for what is in a file and not for what its title says. Only those: a source can list thousands. What was
+    /// found is kept, so each file is asked about once.
+    func lookInside() {
+        guard !lookingInside, !sourcesFixture, groupsComplete, !sources.isEmpty else { return }
+        var due: [(key: String, url: URL)] = []
+        for app in installedApps() {
+            guard let group = group(for: app) else { continue }
+            for build in group.worthLookingInside(from: app.version).prefix(4) {
+                let key = Self.peekKey(build)
+                if peeked[key] == nil, !peekLater.contains(key), !due.contains(where: { $0.key == key }) { due.append((key, build.downloadURL)) }
+            }
+        }
+        guard !due.isEmpty else { return }
+        lookingInside = true
+        Task {
+            var found: [String: PeekedFiles] = [:]
+            await withTaskGroup(of: (String, PeekedFiles?).self) { group in
+                var next = 0
+                func start(_ item: (key: String, url: URL)) -> @Sendable () async -> (String, PeekedFiles?) {
+                    { (item.key, await SourcePeek.look(at: item.url, fetch: SourcePeek.live)) }
+                }
+                while next < min(3, due.count) { group.addTask(operation: start(due[next])); next += 1 }
+                while let (key, files) = await group.next() {
+                    if let files { found[key] = files } else { peekLater.insert(key) }
+                    if next < due.count { group.addTask(operation: start(due[next])); next += 1 }
+                }
+            }
+            lookingInside = false
+            guard !found.isEmpty else { return }
+            // Files no source lists any more are forgotten here.
+            let listed = Set(sourceBuilds.values.joined().map(Self.peekKey))
+            peeked = peeked.merging(found) { $1 }.filter { listed.contains($0.key) }
+            Disk.save(peeked, "peeked.json", in: .caches)
+            regroup()
+        }
+    }
+
+    /// One file: a source can put a new one at the same address.
+    nonisolated static func peekKey(_ build: CatalogueBuild) -> String {
+        "\(build.downloadURL.absoluteString)|\(build.version)|\(build.size ?? 0)"
+    }
+
     // MARK: Adding and removing
 
     /// Reads a pasted address or link, fetches and parses it: the confirmation shows the result before anything

@@ -83,6 +83,13 @@ final class CatalogueStore {
     /// apps read this to redraw when a source's last good copy finishes loading after they first drew.
     var sourceRowsVersion = 0
     @ObservationIgnored var sourcesRestored = false
+    /// What was found inside files the user's sources list, by peekKey (lookInside).
+    @ObservationIgnored var peeked: [String: PeekedFiles] = Disk.load([String: PeekedFiles].self, "peeked.json", in: .caches) ?? [:]
+    /// Files that couldn't be reached: asked about again the next time FastSign opens.
+    @ObservationIgnored var peekLater: Set<String> = []
+    @ObservationIgnored var lookingInside = false
+    /// Library's apps, from AppModel.
+    @ObservationIgnored var installedApps: () -> [InstalledApp] = { [] }
     /// A DEBUG lens's fake sources are showing: nothing is fetched or written to disk.
     @ObservationIgnored var sourcesFixture = false
     @ObservationIgnored private let feed = FeedClient()
@@ -399,7 +406,7 @@ final class CatalogueStore {
                 regroupAgain = false
                 // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
                 let input = RegroupInput(complete: fullyLoaded, picks: picks, latest: latest, fastSign: fastSignBuilds,
-                                         sources: Array(sourceBuilds.values),
+                                         sources: Array(sourceBuilds.values), peeked: peeked,
                                          snapshot: fullyLoaded ? nil : snapshot,
                                          saveSnapshot: fullyLoaded && usingFeed && !sourcesFixture,
                                          trends: home?.trending ?? [], presetTrending: feedTrending,
@@ -410,6 +417,7 @@ final class CatalogueStore {
                 LaunchTiming.mark("regroup published complete=\(result.complete)")
             } while regroupAgain
             regrouping = false
+            lookInside()
         }
     }
 
@@ -433,6 +441,7 @@ final class CatalogueStore {
         var latest: [CatalogueBuild]
         var fastSign: [CatalogueBuild]
         var sources: [[CatalogueBuild]]
+        var peeked: [String: PeekedFiles]
         var snapshot: DiscoverSnapshot?
         var saveSnapshot: Bool
         var trends: [HomeFeed.Trend]
@@ -455,7 +464,13 @@ final class CatalogueStore {
     nonisolated private static func compute(_ input: RegroupInput) -> Computed {
         // Home builds first so picks keep their pick note when deduplicated by download URL.
         var all = input.picks + input.latest + input.fastSign
-        for list in input.sources { all += list }
+        for list in input.sources {
+            all += input.peeked.isEmpty ? list : list.map { build in
+                var build = build
+                build.peeked = input.peeked[Self.peekKey(build)]
+                return build
+            }
+        }
         // Last launch's builds for the first screen; grouping drops the ones the index also has.
         if let snapshot = input.snapshot { all += snapshot.builds }
         LaunchTiming.mark("compute begin \(all.count)")

@@ -20,10 +20,12 @@ extension AppModel {
         }
         let selected = PageBuildIdentity(variant: catalogue.variant(of: build),
                                          downloadURL: build.downloadURL, feedID: build.feedID)
-        let installed = installedIdentity(for: app, in: catalogue.group(for: build.groupKey))
+        let group = catalogue.group(for: build.groupKey)
+        let installed = installedIdentity(for: app, in: group)
         return PageAction.resolve(versionOrder: VersionOrder.compare(build.version, app.version),
                                   selected: selected, installed: installed,
-                                  needsReapply: reapply)
+                                  needsReapply: reapply,
+                                  isSomethingElse: group?.isSomethingElse(build, than: app.version, variant: app.variant, tweak: app.tweak) == true)
     }
 
     /// The Library's record of the app this build installs. An ID that may be another app's only counts when the record

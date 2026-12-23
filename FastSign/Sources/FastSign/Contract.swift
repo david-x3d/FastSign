@@ -223,10 +223,13 @@ public struct InstallReceipt: Equatable, Sendable {
     public var checkScheme: String?
     /// The done screen's notes.
     public var notes: [String]
-    public init(bundleID: String, checkScheme: String?, notes: [String] = []) {
+    /// The libraries that came with the app (TweakLine.names).
+    public var inside: [String]?
+    public init(bundleID: String, checkScheme: String?, notes: [String] = [], inside: [String]? = nil) {
         self.bundleID = bundleID
         self.checkScheme = checkScheme
         self.notes = notes
+        self.inside = inside
     }
 }
 

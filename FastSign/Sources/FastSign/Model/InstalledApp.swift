@@ -35,6 +35,14 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
     /// An app installed from a file: the kept IPA under Library/Imports ("<folder>/<name>.ipa"), so Reinstall can
     /// sign it again. nil for catalogue apps and when the file wasn't kept.
     var importedIPA: String? = nil
+    /// The libraries the app came with (TweakLine.names), so its updates are the same tweak whatever they're called.
+    /// nil for records from before it was saved.
+    var inside: [String]? = nil
+    /// Which fork a shared file name is, where the catalogue knew (BuildFacts.tweakIds).
+    var insideIDs: [String: String]? = nil
+
+    /// What it is, by what was inside (TweakLine).
+    var tweak: String? { inside.map { TweakLine.of(injected: $0, tweakIds: insideIDs, title: variant) } }
 }
 
 extension InstalledApp {
@@ -102,8 +110,10 @@ enum LateRecords {
     static func landed(_ attempt: InstallAttempt, waiting: [InstalledApp], library: [InstalledApp]) -> [InstalledApp]? {
         guard let scheme = attempt.checkScheme else { return nil }
         let old = library.firstIndex { same($0.installedBundleID, attempt.bundleID) }
-        guard var record = waiting.first(where: { $0.checkScheme == scheme && same($0.installedBundleID, attempt.bundleID) })
-                ?? old.map({ library[$0] }) else { return nil }
+        let own = waiting.first { $0.checkScheme == scheme && same($0.installedBundleID, attempt.bundleID) }
+        guard var record = own ?? old.map({ library[$0] }) else { return nil }
+        // The old copy's record, brought up to date: what was inside that copy says nothing about this one.
+        if own == nil { record.inside = nil; record.insideIDs = nil }
         record.checkScheme = scheme
         if let version = attempt.new.version { record.version = version }
         record.teamID = attempt.new.teamID ?? record.teamID

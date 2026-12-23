@@ -439,7 +439,7 @@ final class InstallRun {
             watch.limit = InstallWatch.updateLimit(bytes: out.sizeBytes)
         }
         recordCopies(out, profile: profile, copy: copy)
-        onSigned?(InstallReceipt(bundleID: bundleID, checkScheme: checkScheme, notes: notes))
+        onSigned?(InstallReceipt(bundleID: bundleID, checkScheme: checkScheme, notes: notes, inside: out.inside))
 
         // Signed. Apple's prompt only opens with FastSign in the foreground, so if the user is away, stop keeping
         // FastSign awake, ask them back with a notification, and wait (suspended) until they open FastSign.

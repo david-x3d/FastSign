@@ -39,11 +39,13 @@ enum PageAction: Equatable, Sendable {
     ///
     /// - `versionOrder`: VersionOrder.compare(selected.version, installed.version): positive when selected is newer.
     /// - `needsReapply`: the installed copy was signed with different customisation than is remembered now.
+    /// - `isSomethingElse`: the shown build isn't another version of the installed copy (AppGroup.isSomethingElse).
     ///
-    /// A newer build is always Update. An older build keeps the existing Open fallback. For the same version,
-    /// only a positively different build becomes Reinstall; an identity we cannot establish stays Open.
+    /// A build that is something else is a Get, as if the app weren't there. Otherwise a newer build is always Update.
+    /// An older build keeps the existing Open fallback. For the same version, only a positively different build becomes Reinstall; an identity we cannot establish stays Open.
     static func resolve(versionOrder: Int, selected: PageBuildIdentity, installed: PageBuildIdentity,
-                        needsReapply: Bool) -> PageAction {
+                        needsReapply: Bool, isSomethingElse: Bool = false) -> PageAction {
+        if isSomethingElse { return .get }
         if versionOrder > 0 { return .update }
         if versionOrder == 0, PageBuildIdentity.match(selected, installed) == .different { return .reinstall }
         return needsReapply ? .reinstall : .open

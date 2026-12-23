@@ -113,6 +113,11 @@ private let fork = row("sp2", "EeveeSpotify", "Spotify", listed: forkID, app: "c
     sourcedNewer.version = "2.0"; sourcedNewer.downloadURL = URL(string: "https://repo.example/thing2.ipa")!
     model = AppModel([sourced])
     install(sourced, as: "com.thing.real", in: model)
+    // Nobody has looked inside the new file yet, so nothing is offered.
+    let unseen = AppModel([sourced, sourcedNewer])
+    unseen.library = model.library
+    check(unseen.update(for: unseen.library[0]) == nil, "a source's file isn't an update before it was looked at")
+    sourcedNewer.peeked = PeekedFiles(names: [])
     let refreshed = AppModel([sourced, sourcedNewer])
     check(refreshed.catalogue.group(for: "com.thing.listed")?.builds.count == 2, "both listings are there")
     refreshed.library = model.library

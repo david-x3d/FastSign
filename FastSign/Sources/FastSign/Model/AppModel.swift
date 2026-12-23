@@ -596,6 +596,8 @@ final class AppModel {
 
     private func indexLibrary() {
         recordByBundleID = InstalledApp.index(library)
+        catalogue.installedApps = { [weak self] in self?.library ?? [] }
+        catalogue.lookInside()
     }
 
     /// Spotlight follows the saved library only: a lens's fake apps never reach it.
@@ -619,9 +621,9 @@ final class AppModel {
     func isInstalled(record app: InstalledApp) -> Bool { installedBundles.contains(app.installedBundleID) }
 
     /// A newer build of an installed app from any source (by bundle ID), on the same build line
-    /// (AppGroup.update(from:variant:)). Every Get resolves with the same rule (AppGroup.freshest(like:)).
+    /// (AppGroup.update(from:variant:tweak:)). Every Get resolves with the same rule (AppGroup.freshest(like:)).
     func update(for app: InstalledApp) -> CatalogueBuild? {
-        catalogue.group(for: app)?.update(from: app.version, variant: app.variant)
+        catalogue.group(for: app)?.update(from: app.version, variant: app.variant, tweak: app.tweak)
     }
 
     /// "Keeps your data" only when it truly does: same team as the copy on the phone.
@@ -924,6 +926,11 @@ final class AppModel {
                                   certificateID: signer?.id, signerName: signer.map(Pass.holder),
                                   signerExpires: signer?.expires, options: signed)
         record.checkScheme = receipt?.checkScheme
+        // The catalogue's word first: later builds are compared with what it says of them.
+        let facts = catalogue.group(for: whose.canonical)?.builds
+            .first { $0.downloadURL == request.downloadURL && $0.facts != nil }?.facts
+        record.inside = facts?.inside ?? receipt?.inside
+        record.insideIDs = facts?.tweakIds
         if case .local(let url) = request.source { record.importedIPA = ImportedIPA.relativePath(url) }
         return record
     }

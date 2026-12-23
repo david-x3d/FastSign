@@ -32,6 +32,12 @@ func lateChecks() {
           "late: an update replaces its record in place")
     let unsaved = LateRecords.landed(attempt, waiting: [], library: library)
     check(unsaved?[1].checkScheme == "fsck03" && unsaved?[1].version == "60.1", "late: with nothing waiting, the old record is corrected")
+    var carried = waiting[0], older = library[1]
+    carried.inside = ["Taurus.dylib"]
+    carried.version = "60"
+    older.inside = ["Vitrine.dylib"]
+    check(LateRecords.landed(attempt, waiting: [carried], library: [older])?[0].inside == ["Taurus.dylib"], "late: what was inside it is kept")
+    check(LateRecords.landed(attempt, waiting: [], library: [older])?[0].inside == nil, "late: the old copy's contents aren't")
     check(LateRecords.landed(attempt, waiting: [], library: []) == nil, "late: nothing known, nothing invented")
     check(LateRecords.landed(attempt, waiting: [app("com.big.game.2", scheme: "fsck07")], library: []) == nil,
           "late: another attempt's record isn't used")

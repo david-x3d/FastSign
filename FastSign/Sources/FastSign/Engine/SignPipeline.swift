@@ -47,6 +47,8 @@ enum SignPipeline {
         var files = 0
         /// One-line notes for the user, such as encrypted extensions removed. Calm news, not errors.
         var notes: [String] = []
+        /// The libraries the app came with (TweakLine.names).
+        var inside: [String] = []
         /// The ledger with this app's App Groups recorded, for the caller to save.
         var groupLedger = AppGroupLedger()
         /// Blocklisted entitlements kept because the profile grants them (a refusal may point at them).
@@ -86,6 +88,7 @@ enum SignPipeline {
     struct Prepared {
         var plan: SigningPlan
         var notes: [String]
+        var inside: [String]
         var entitlements: [String: Data]             // bundle path relative to the app ("/" = the app) -> plist
         var expected: [String: [String: Any]]        // the same as dictionaries
         var removed: [String]                        // folders BundleHygiene deleted
@@ -341,7 +344,7 @@ enum SignPipeline {
             expected[bundle.relativePath] = bundle.entitlements
         }
         steps.mark("tweaks")
-        return Prepared(plan: plan, notes: notes, entitlements: entitlements, expected: expected, removed: removed, steps: steps)
+        return Prepared(plan: plan, notes: notes, inside: facts.inside, entitlements: entitlements, expected: expected, removed: removed, steps: steps)
     }
 
     static func describe(_ prepared: Prepared, info: [String: Any], signed: Signed, sizeBytes: Int64, signSeconds: Double) -> Output {
@@ -357,6 +360,7 @@ enum SignPipeline {
             sizeBytes: sizeBytes,
             signSeconds: signSeconds,
             notes: prepared.notes,
+            inside: prepared.inside,
             groupLedger: prepared.plan.groupLedger,
             riskyEntitlements: EntitlementPlanner.riskyKept(prepared.plan)
         )

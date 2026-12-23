@@ -113,7 +113,11 @@ enum AppInspector {
 
     /// What signing needs to know of an unpacked app: the same answers as `inspect(app:)`, without the icon, the size
     /// and the rest that is only for showing.
-    struct SigningFacts { var bundleID: String, version: String, build: String, encryptedParts: [String] }
+    struct SigningFacts {
+        var bundleID: String, version: String, build: String, encryptedParts: [String]
+        /// TweakLine.names, before FastSign changes anything.
+        var inside: [String]
+    }
 
     static func signingFacts(app: URL) throws -> SigningFacts {
         guard let infoData = try? Data(contentsOf: app.appendingPathComponent("Info.plist")) else {
@@ -124,14 +128,16 @@ enum AppInspector {
             throw InspectError.notAnApp("The app's Info.plist has no bundle ID or executable.")
         }
         var encrypted: Set<String> = []
+        let files = FileTree.list(app.path).filter { $0.kind == .file }.map(\.rel)
         // The executable by its own name too, which may be a link.
-        for path in [exe] + FileTree.list(app.path).filter({ $0.kind == .file }).map(\.rel)
+        for path in [exe] + files
         where isMachOMagic(FileTree.head(app.path + "/" + path, 4)) {
             let macho = ZS.inspectMachO(app.appendingPathComponent(path))
             if macho.isMachO && macho.encrypted { encrypted.insert(path) }
         }
         return SigningFacts(bundleID: bundleID, version: info["CFBundleShortVersionString"] as? String ?? "",
-                            build: info["CFBundleVersion"] as? String ?? "", encryptedParts: encrypted.sorted())
+                            build: info["CFBundleVersion"] as? String ?? "", encryptedParts: encrypted.sorted(),
+                            inside: TweakLine.names(in: files))
     }
 
     /// Thin and fat Mach-O magics in either byte order; other files are skipped before anything else is read.

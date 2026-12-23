@@ -45,6 +45,11 @@ check(action(-1, plainA, tweakB, reapply: true) == .reinstall, "older version wi
 check(action(0, plainA, plainA) != .get, "installed app never shows Get")
 check(action(1, plainA, plainA) != .get, "update never shows Get")
 
+for order in [-1, 0, 1] {
+    check(PageAction.resolve(versionOrder: order, selected: tweakB, installed: tweakA, needsReapply: true, isSomethingElse: true) == .get,
+          "something else is Get, whichever version is higher")
+}
+
 // MARK: Labels and actions agree
 
 check(PageAction.get.title == "Get" && PageAction.get.startsInstall, "Get starts an install")

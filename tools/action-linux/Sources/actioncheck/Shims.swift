@@ -83,6 +83,6 @@ final class AppModel {
     }
 
     func update(for app: InstalledApp) -> CatalogueBuild? {
-        app.group(catalogue.group(for:))?.update(from: app.version, variant: app.variant)
+        app.group(catalogue.group(for:))?.update(from: app.version, variant: app.variant, tweak: app.tweak)
     }
 }

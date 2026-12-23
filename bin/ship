@@ -28,5 +28,7 @@ zsign -q -k "$test_cert/cert.p12" -p "$(cat "$test_cert/password.txt")" -m "$tes
 # iOS 26+ stages an update to a running app until it exits, so quit it first (or the install hangs).
 DEV_TIMEOUT=40 bin/dev developer dvt pkill FastSign >/dev/null 2>&1 || true
 DEV_TIMEOUT=120 bin/dev apps install build/FastSign-signed.ipa >/dev/null
-[ $launch = 0 ] || bin/dev developer dvt launch "$bid" >/dev/null
+# Launched like this, the app's log goes to a connection nobody reads: once that is full, the next line written hangs
+# the app. Keeping the log out of it avoids that. Opened from the Home Screen it never happens.
+[ $launch = 0 ] || bin/dev developer dvt launch --env CFLOG_FORCE_DISABLE_STDERR=1 "$bid" >/dev/null
 echo "shipped $bid $(git rev-parse --short HEAD)"

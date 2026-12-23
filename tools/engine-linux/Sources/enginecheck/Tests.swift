@@ -260,6 +260,15 @@ func runTests(work: URL) throws -> Int32 {
         let widget = ex.bundles.first { $0.relativePath == "PlugIns/Widget.appex" }
         t.check(widget?.entitlements["application-identifier"] as? String == explicit.applicationIdentifier,
                 "explicit: the widget is signed with the profile's application-identifier, like the app")
+        for (pattern, covers) in [("com.*", true), ("app.*", false), ("*", true)] {
+            let some = try profile(pattern)
+            let plan = EntitlementPlanner.plan(app: app, profile: some, options: SignOptions())
+            let ids = plan.bundles.compactMap { $0.entitlements["application-identifier"] as? String }
+            t.check(ids.count == plan.bundles.count && ids.allSatisfy { Entitlements.matches(pattern: some.applicationIdentifier, value: $0) },
+                    "wildcard \(pattern): every bundle is signed as an ID the profile covers", "\(ids)")
+            t.check((ids.first == "TEAM123456.com.fastsign.syn") == covers && plan.finalBundleID == "com.fastsign.syn",
+                    "wildcard \(pattern): the app's own ID when it's covered, and always its own bundle ID", "\(ids)")
+        }
     }
 
     // MARK: SpacePlan: stage arithmetic.

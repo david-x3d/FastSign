@@ -132,6 +132,9 @@ func runAttemptTests(_ t: TestRun, work: URL) throws {
                 && scrubber.tag(team) != LogScrubber(salt: "other").tag(team), "private: tags match on one phone only")
         t.check(InstallAttempt.appID(profile: "T.*", team: "T", bundleID: "a.b") == "T.a.b" && InstallAttempt.appID(profile: "T.x", team: "T", bundleID: "a.b") == "T.x",
                 "App ID: a wildcard takes the bundle ID, an explicit one keeps its own")
+        t.check(InstallAttempt.appID(profile: "T.com.*", team: "T", bundleID: "com.a.b") == "T.com.a.b"
+                && InstallAttempt.appID(profile: "T.com.*", team: "T", bundleID: "app.a.b") == "T.com.app.a.b",
+                "App ID: a wildcard for some IDs is never signed outside")
     }
 
     // MARK: Held updates

@@ -136,8 +136,7 @@ enum SelfUpdate {
         if let team = target.teamID, !team.isEmpty, !profileTeam.isEmpty, team != profileTeam {
             problems.append(.otherTeam(running: team, signing: profileTeam))
         }
-        // Wildcard: TEAM.<bundle ID>. Explicit (as EntitlementPlanner does): the profile's App ID, whatever the bundle.
-        let new = profileAppID.hasSuffix("*") ? "\(profileTeam).\(target.bundleID)" : profileAppID
+        let new = InstallAttempt.appID(profile: profileAppID, team: profileTeam, bundleID: target.bundleID)
         if problems.isEmpty, let running = target.applicationIdentifier, !running.isEmpty, running != new {
             problems.append(.appID(running: running, new: new))
         }

@@ -25,7 +25,7 @@ enum SelfUpdateLive {
         let own = ProvisioningProfile.own
         let bundleID = Bundle.main.bundleIdentifier ?? ""
         var appID = entitlements["application-identifier"] as? String
-        if appID == nil, let own { appID = own.isWildcard ? "\(own.teamID).\(bundleID)" : own.applicationIdentifier }
+        if appID == nil, let own { appID = InstallAttempt.appID(profile: own.applicationIdentifier, team: own.teamID, bundleID: bundleID) }
         var target = SelfUpdate.Target(
             bundleID: bundleID,
             running: runningVersion,

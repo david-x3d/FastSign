@@ -92,6 +92,8 @@ enum EntitlementPlanner {
         plan.teamID = team
         if let explicit = profile.explicitBundleID {
             plan.log.append("Explicit profile (\(explicit)): keeping the bundle ID \(finalMain), application-identifier from the profile.")
+        } else if !Entitlements.matches(pattern: profile.applicationIdentifier, value: "\(team).\(finalMain)") {
+            plan.log.append("The profile covers only some IDs: keeping the bundle ID \(finalMain), signed with an application-identifier it covers.")
         }
 
         // Removals, named by path, folder name ("Share.appex"), the feed's name ("Share") or bundle ID.
@@ -233,7 +235,8 @@ enum EntitlementPlanner {
         let team = profile.teamID
         let profileGrants = profile.entitlements
         var result: [String: Any] = [:]
-        result["application-identifier"] = profile.isWildcard ? "\(team).\(bundleID)" : profile.applicationIdentifier
+        let appID = InstallAttempt.appID(profile: profile.applicationIdentifier, team: team, bundleID: bundleID)
+        result["application-identifier"] = appID
         result["com.apple.developer.team-identifier"] = team
         if let getTaskAllow = profileGrants["get-task-allow"] as? Bool { result["get-task-allow"] = getTaskAllow }
 
@@ -249,8 +252,8 @@ enum EntitlementPlanner {
         var keychainAllowed = keychain.filter { group in
             allowedKeychain.contains { Entitlements.matches(pattern: $0, value: group) }
         }
-        // Explicit profile without TEAM.*: the app's own keychain group is the pinned application-identifier.
-        if keychainAllowed.isEmpty, !profile.isWildcard { keychainAllowed = [profile.applicationIdentifier] }
+        // A profile without TEAM.*: the app's own keychain group is the application-identifier it's signed with.
+        if keychainAllowed.isEmpty { keychainAllowed = [appID] }
         result["keychain-access-groups"] = keychainAllowed
 
         let groups = (original["com.apple.security.application-groups"] as? [String] ?? []).compactMap { groupMap[$0] }

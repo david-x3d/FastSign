@@ -130,8 +130,12 @@ public struct InstallAttempt: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// The App ID an app is signed as: a wildcard profile gives TEAM.<bundle ID>, an explicit one its own ID.
+    /// A wildcard can cover only some IDs ("TEAM.com.*"), and iOS refuses an app signed as one outside it. Such an app
+    /// gets an ID inside it ("TEAM.com.app.x.y"); as with an explicit profile, its bundle ID stays its own.
     static func appID(profile: String, team: String, bundleID: String) -> String {
-        profile.hasSuffix("*") ? "\(team).\(bundleID)" : profile
+        guard profile.hasSuffix("*") else { return profile }
+        let own = "\(team).\(bundleID)", covered = String(profile.dropLast())
+        return own.hasPrefix(covered) || !covered.hasPrefix(team + ".") ? own : covered + bundleID
     }
 }
 

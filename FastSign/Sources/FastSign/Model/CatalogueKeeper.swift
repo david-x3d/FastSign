@@ -1,6 +1,7 @@
 import BackgroundTasks
 import Foundation
 import Network
+import UIKit
 
 /// Keeps the catalogue and the user's sources current for as long as FastSign is on screen: a check on arriving, one
 /// every few minutes after it, sooner after one that failed, and at once when the connection comes back.
@@ -94,7 +95,12 @@ enum BackgroundRefresh {
     nonisolated private static func handle(_ task: BGTask) {
         schedule()
         let ending = Ending(task)
-        let work = Task { @MainActor in await run?() ?? false }
+        let work = Task { @MainActor in
+            // iOS keeps FastSign awake for its own launches; this does the same when it was only just left.
+            let awake = UIApplication.shared.beginBackgroundTask(withName: "FastSign refresh")
+            defer { UIApplication.shared.endBackgroundTask(awake) }
+            return await run?() ?? false
+        }
         task.expirationHandler = {
             work.cancel()
             ending.end(false)

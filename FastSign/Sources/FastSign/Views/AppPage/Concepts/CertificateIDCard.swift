@@ -63,8 +63,14 @@ struct CertificateIDToggle: View {
             } else {
                 "Another app uses this ID. Leave this off to install alongside it."
             }
+        case .left:
+            if let owner = model.certificateRecord(choice.id) {
+                "\(owner.name) used this ID. Only turn this on if you’ve deleted it."
+            } else {
+                "Another app used this ID. Only turn this on if you’ve deleted it."
+            }
         case .uncertain: "May help Live Activities and Dynamic Island. iOS can’t confirm it’s free; only one app can use it."
-        case .existing: "Turn this on to use the copy already installed."
+        case .existing: selection == choice ? "Uses the copy already installed." : "Turn this on to use the copy already installed."
         case .available: "May help Live Activities and Dynamic Island. Only one app can use this ID."
         case nil: "Checking whether this ID is free…"
         }

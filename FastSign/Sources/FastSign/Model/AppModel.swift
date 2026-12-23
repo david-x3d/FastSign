@@ -741,7 +741,9 @@ final class AppModel {
                 certificateIDError = "This bundle ID is already in use. Turn off Use certificate ID to install alongside the other app."
                 return
             }
+            // Library has it on record even if it can't be seen: should it turn out to be there, it's the one to replace.
             request.options.replacingCertificateApp = status == .existing
+                || certificateRecord(id).map { recordMatchesApp($0, app: app) } == true
         }
         getTaps += 1
         landingWatch?.cancel()

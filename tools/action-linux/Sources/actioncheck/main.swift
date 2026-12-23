@@ -142,6 +142,12 @@ for (installed, owner, team, expected): (Bool?, Bool?, Bool, Policy.Status) in [
 ] {
     check(Policy.status(id: "com.app", ownID: "com.fastsign", installed: installed, knownOwner: owner, sameTeam: team) == expected, "occupancy \(expected)")
 }
+check(Policy.status(id: "com.app", ownID: "com.fastsign", installed: nil, knownOwner: true, sameTeam: true, seen: false) == .uncertain,
+      "occupancy: on record but not seen isn't already installed")
+check(Policy.status(id: "com.app", ownID: "com.fastsign", installed: true, knownOwner: true, sameTeam: true, seen: false) == .existing,
+      "occupancy: iOS says it's there")
+check(Policy.status(id: "com.app", ownID: "com.fastsign", installed: true, knownOwner: false, sameTeam: true, seen: false) == .occupied,
+      "occupancy: another app iOS can see keeps it")
 check(Policy.status(id: "COM.APP", ownID: "com.app", installed: false, knownOwner: nil, sameTeam: false) == .own, "own ID always blocked")
 
 listingChecks()

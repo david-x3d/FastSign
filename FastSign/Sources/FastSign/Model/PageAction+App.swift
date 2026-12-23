@@ -60,10 +60,12 @@ extension AppModel {
         return differs(remembered, from: signed, on: app)
     }
 
-    func perform(_ action: PageAction, build: CatalogueBuild) {
+    /// `choice`: the certificate ID the action was worked out for (installedChoice), if any.
+    func perform(_ action: PageAction, build: CatalogueBuild, choice: CertificateIDChoice? = nil) {
         switch action {
-        case .get, .update, .reinstall: get(build)
-        case .open: open(build.bundleID)
+        case .get, .update, .reinstall: get(build, using: choice)
+        case .open:
+            if let choice, let app = certificateRecord(choice.id) { open(app) } else { open(build.bundleID) }
         case .progress, .blocked: showInstallSheet = session != nil
         }
     }

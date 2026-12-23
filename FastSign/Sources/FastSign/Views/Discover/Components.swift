@@ -53,7 +53,8 @@ struct RowGetButton: View {
     var onTint = false
 
     var body: some View {
-        let action = model.pageAction(for: build)
+        let choice = model.installedChoice(for: build)
+        let action = model.pageAction(for: build, choice: choice)
         Group {
             switch action {
             case .progress:
@@ -70,7 +71,7 @@ struct RowGetButton: View {
                 .buttonStyle(.plain)
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             default:
-                Button(action.title ?? "Get") { model.perform(action, build: build) }
+                Button(action.title ?? "Get") { model.perform(action, build: build, choice: choice) }
                     .buttonStyle(RowButtonStyle(onTint: onTint))
                     .disabled(action == .blocked)
                     .opacity(action == .blocked ? 0.5 : 1)

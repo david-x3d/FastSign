@@ -99,9 +99,10 @@ struct AppPageView: View {
         .onChange(of: route.local.flatMap { model.imports[$0] } == .failed) { _, failed in
             if failed { dismiss() }
         }
-        .onChange(of: build.flatMap(suggestion)) { _, _ in
-            selectedCertificateID = nil
-            certificateIDBefore = nil
+        // On from the start when that's the copy on the iPhone.
+        .onChange(of: build.flatMap(suggestion), initial: true) { _, _ in
+            selectedCertificateID = build.flatMap { model.installedChoice(for: $0, options: draft?.options) }
+            certificateIDBefore = selectedCertificateID
         }
         #if DEBUG
         .task(id: build?.id) { await customiseLens() }

@@ -166,6 +166,35 @@ private let fork = row("sp2", "EeveeSpotify", "Spotify", listed: forkID, app: "c
           "YouTube Music under the certificate's ID doesn't make YouTube Open")
     check(model.pageAction(for: ytmace, choice: model.certificateChoice(for: ytmace)) == .open, "and YouTube Music is Open")
 
+    // The switch starts on, and rows follow, when the certificate's ID holds this app's only copy.
+    model = AppModel([ytkace, ytmace, ytmaceOld])
+    model.activeCertificate = cert
+    func status(_ app: String) -> CertificateIDPolicy.Status { model.certificateStatus(id: certID, app: app, team: team) }
+    check(status(youtube) == .uncertain, "no record and iOS can't say: not taken by anyone: \(status(youtube))")
+    check(model.installedChoice(for: ytkace) == nil, "nothing installed: the switch starts off")
+    model.get(ytkace, using: model.certificateChoice(for: ytkace))
+    model.land(ipaID: youtube)
+    model.library[0].teamID = team
+    check(status(youtube) == .existing && status(music) == .occupied, "installed: this app's to replace, another app's to leave alone")
+    let held = model.installedChoice(for: ytkace)
+    check(held?.id == certID, "installed under the certificate's ID: the switch starts on")
+    check(model.installedChoice(for: ytmace) == nil, "but not on another app's page")
+    check(model.pageAction(for: ytkace, choice: held) == .open, "its row says Open")
+    model.perform(.open, build: ytkace, choice: held)
+    check(model.opened == certID, "and opens that copy: \(model.opened ?? "nothing")")
+    model.perform(.update, build: ytkace, choice: held)
+    check(model.session?.request.options.bundleID == certID, "an update goes over that copy")
+    model.session = nil
+    var ownCopy = model.library[0]
+    ownCopy.installedBundleID = youtube; ownCopy.options = nil; ownCopy.secondCopy = false
+    model.library.append(ownCopy); model.installedBundles.insert(youtube)
+    check(model.installedChoice(for: ytkace) == nil, "with the app's own copy there too, the page is about that one")
+    model.library.removeLast(); model.installedBundles = []
+    check(model.installedChoice(for: ytkace) == nil && status(youtube) == .uncertain, "deleted: off, and not called installed")
+    check(status(music) == .left && !status(music).blocked, "an old record that can't be checked asks, and doesn't block")
+    model.library[0].checkScheme = "fsck01"
+    check(status(music) == .uncertain, "a check scheme that stopped answering frees the ID for another app")
+
     // An imported file goes by the ID inside it.
     var imported = ytkace
     imported.feedID = nil; imported.facts = nil; imported.downloadURL = URL(fileURLWithPath: "/imports/a/YouTube.ipa")

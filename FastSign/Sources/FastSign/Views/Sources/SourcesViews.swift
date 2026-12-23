@@ -247,7 +247,8 @@ struct SourceShelf: View {
         let catalogue = model.catalogue
         let build = catalogue.current(upload)
         let name = catalogue.displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName))
-        let action = model.pageAction(for: build)
+        let choice = model.installedChoice(for: build)
+        let action = model.pageAction(for: build, choice: choice)
         return NavigationLink(value: AppRoute(groupKey: build.groupKey, buildID: build.id)) {
             VStack(spacing: 6) {
                 AppIcon(url: catalogue.iconURL(for: build), size: 60)
@@ -260,7 +261,7 @@ struct SourceShelf: View {
         .accessibilityLabel(name)
         .contextMenu {
             Button(action.title ?? "Get", systemImage: "arrow.down.circle") {
-                model.perform(action, build: build)
+                model.perform(action, build: build, choice: choice)
             }
             .disabled(action == .blocked || action == .progress)
         }

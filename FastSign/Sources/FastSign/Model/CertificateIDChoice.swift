@@ -19,6 +19,16 @@ extension AppModel {
                                    app: build.groupKey, certificate: cert.id)
     }
 
+    /// The certificate ID this app is installed under, when that's its only copy on the iPhone: Get, Update and Open are
+    /// about that copy then, without the switch being found and turned on each time.
+    func installedChoice(for build: CatalogueBuild, options: SignOptions? = nil) -> CertificateIDChoice? {
+        guard let choice = certificateChoice(for: build, options: options), let copy = certificateRecord(choice.id),
+              isInstalled(record: copy), recordMatchesApp(copy, app: choice.app),
+              copy.teamID == nil || copy.teamID == choice.team else { return nil }
+        if let own = record(for: build), own.installedBundleID != copy.installedBundleID, isInstalled(record: own) { return nil }
+        return choice
+    }
+
     func certificateRecord(_ id: String) -> InstalledApp? {
         library.first { $0.installedBundleID.caseInsensitiveCompare(id) == .orderedSame }
     }
@@ -35,10 +45,14 @@ extension AppModel {
     func certificateStatus(id: String, app: String, team: String) -> CertificateIDPolicy.Status {
         let record = certificateRecord(id)
         let copy = Workspace.copy(id)
-        let same = record.map { recordMatchesApp($0, app: app) } ?? false
+        let seen = record.map(isInstalled(record:)) ?? false
+        // An app with a check scheme that no longer answers has been deleted, and its ID is free again.
+        let gone = record?.checkScheme != nil && !seen
+        // nil without a record: nobody is known to have it, which isn't the same as someone else having it.
+        let owner = gone ? nil : record.map { recordMatchesApp($0, app: app) }
         return CertificateIDPolicy.status(id: id, ownID: Bundle.main.bundleIdentifier,
-            installed: copy.installed, knownOwner: same,
-            sameTeam: record?.teamID == team && (copy.teamID == nil || copy.teamID == team))
+            installed: copy.installed, knownOwner: owner,
+            sameTeam: record?.teamID == team && (copy.teamID == nil || copy.teamID == team), seen: seen)
     }
 
     func get(_ build: CatalogueBuild, using choice: CertificateIDChoice?) {

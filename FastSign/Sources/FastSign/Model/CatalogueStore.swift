@@ -292,7 +292,7 @@ final class CatalogueStore {
             await sources
         }
         let silent = sources.filter { $0.problem != nil }.count
-        FSLog.engine.notice("catalogue checked: feed \(self.feedAnswered ? "answered" : "didn't answer"), \(self.sources.count - silent) of \(self.sources.count) sources did")
+        FSLog.engine.notice("catalogue checked: feed \(self.feedAnswered ? "answered" : "silent", privacy: .public), \(self.sources.count - silent) of \(self.sources.count) sources did")
         return phase == .ready && feedAnswered && silent == 0
     }
 

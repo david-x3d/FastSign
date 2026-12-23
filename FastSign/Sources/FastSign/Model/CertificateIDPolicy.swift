@@ -18,15 +18,20 @@ enum CertificateIDPolicy {
 
     enum Status: Equatable {
         case available, uncertain, occupied, own, existing
+        /// Another app had it, and nothing says that app is still here. Whoever deleted it knows.
+        case left
         var blocked: Bool { self == .occupied || self == .own }
     }
 
+    /// `seen`: Library's own check finds the copy it has on record. iOS often can't say (`installed` nil), and a record
+    /// alone doesn't mean the app is still there.
     static func status(id: String, ownID: String?, installed: Bool?, knownOwner: Bool?,
-                       sameTeam: Bool) -> Status {
+                       sameTeam: Bool, seen: Bool = true) -> Status {
         if id.lowercased() == ownID?.lowercased() { return .own }
         if installed == false { return .available }
-        if knownOwner == true && sameTeam { return .existing }
-        if installed == true || knownOwner != nil { return .occupied }
+        if knownOwner == true && sameTeam { return installed == true || seen ? .existing : .uncertain }
+        if installed == true || (knownOwner != nil && seen) { return .occupied }
+        if knownOwner != nil { return .left }
         return .uncertain
     }
 }

@@ -81,6 +81,7 @@ final class AppModel {
     }
     func get(_ build: CatalogueBuild) { start(request(for: build)) }
     func start(_ request: InstallRequest) { session = InstallSession(request: request) }
+    func open(_ app: InstalledApp) { opened = app.installedBundleID }
     func open(_ bundleID: String) { opened = record(for: bundleID)?.installedBundleID ?? bundleID }
 
     /// iOS installed what the IPA says it is, or the ID it was signed with instead (AppModel.finished).

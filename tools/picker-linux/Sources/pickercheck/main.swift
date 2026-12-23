@@ -440,18 +440,19 @@ let ryuk = [
     tweaked("r15", "RyukGram (iOS 15)", minOS: "15.0", tweaks: ["RyukGram", "FLEXing"], source: "Ryuk", size: 360_900_000),
     tweaked("r16", "RyukGram (iOS 16)", minOS: "16.0", tweaks: ["RyukGram", "FLEXing"], source: "Ryuk", size: 366_800_000),
     tweaked("rfull", "RyukGram", minOS: "16.3", tweaks: ["RyukGram", "FLEXing"], source: "Ryuk", size: 411_200_000),
-    tweaked("vault", "App (RyukGram 2.1.0)", minOS: nil, tweaks: ["RyukGram"], source: "ipavault", size: 399_500_000),
+    tweaked("vault", "App (RyukGram 2.1.0)", minOS: "15.0", tweaks: ["RyukGram"], source: "ipavault", size: 399_500_000),
+    tweaked("again", "App (RyukGram 2.1.0)", minOS: "15.0", tweaks: ["RyukGram"], source: "ipavault", size: 287_000_000, version: "410.1.0"),
     tweaked("old", "RyukGram", minOS: "16.3", tweaks: ["RyukGram"], source: "Ryuk", size: 409_000_000, version: "458.0.0", date: "2026-12-10"),
 ]
 let ryukChoices = choices(ryuk, selected: ryuk[0])
 let ryukGroups = ryukChoices.currentFlavour.map(ryukChoices.versionGroups) ?? []
-check(ryukGroups.map(\.id) == ["459.1.0", "458.0.0"], "one row per version, newest first: \(ryukGroups.map(\.id))")
-check(ryukGroups.first?.lead.edition.id == "rfull", "the copy for the newest iOS leads: \(ryukGroups.first?.lead.edition.id ?? "-")")
+check(ryukGroups.map(\.id) == ["459.1.0", "458.0.0", "410.1.0"], "one row per version, newest first: \(ryukGroups.map(\.id))")
+check(ryukGroups.first?.lead.edition.id == "rfull", "a copy made for an older iOS doesn't lead: \(ryukGroups.first?.lead.edition.id ?? "-")")
 let ryukTitles = Dictionary(uniqueKeysWithValues: (ryukGroups.first?.copies ?? []).map { ($0.id, $0.title) })
 check(ryukTitles == ["r15": "For iOS 15", "r16": "For iOS 16", "vault": "RyukGram 2.1.0, without FLEXing"], "copies say how they differ: \(ryukTitles)")
 check(ryukGroups.first?.copiesLabel == "3 other copies" && ryukGroups.first?.holdsCurrent == true, "the count, and the one in use is among them")
 check(ryukGroups.last?.copies.isEmpty == true, "a version with one copy has nothing to fold")
-check(ryukChoices.currentFlavour?.versionCountLabel == "2 versions", "the button counts versions")
+check(ryukChoices.currentFlavour?.versionCountLabel == "3 versions", "the button counts versions")
 check(ryukChoices.currentFlavour?.best.id == ryukGroups.first?.lead.edition.id, "the card and the list lead with the same copy")
 
 let plainCopies = [tweaked("p1", "App", minOS: "15.0", tweaks: nil, source: "One", size: 100_000_000, version: "1.0"),
@@ -479,6 +480,10 @@ func onlyCopy(_ lead: String, _ other: String) -> String {
     return ConfigureChoices.differences(.init(build: same, label: "", detail: "", nameLabel: edition("other").nameLabel, builds: [same]),
                                         from: edition("lead"), tweak: "Foo").joined(separator: ", ")
 }
+let lower = [tweaked("a", "App", minOS: "17.0", tweaks: nil, source: "One", size: 1, version: "3.0"),
+             tweaked("b", "App", minOS: "15.0", tweaks: nil, source: "Two", size: 2, version: "3.0")]
+let lowerGroup = choices(lower, selected: lower[0]).currentFlavour.map(choices(lower, selected: lower[0]).versionGroups)?.first
+check(Set(["Works from iOS 15", "Works from iOS 17"]).contains(lowerGroup?.copies.first?.title ?? ""), "only the lowest iOS differs: \(lowerGroup?.copies.first?.title ?? "-")")
 check(onlyCopy("Foo (1.0) - Patched", "Foo (1.0)") == "Not marked as patched", "the lead says patched, this doesn't: \(onlyCopy("Foo (1.0) - Patched", "Foo (1.0)"))")
 check(onlyCopy("X (Foo 1.0)", "Twitter (Foo 1.0)") == "Named Twitter", "old and new app names: \(onlyCopy("X (Foo 1.0)", "Twitter (Foo 1.0)"))")
 check(onlyCopy("App (Foo 1.0)", "Foo (1.0)") == "", "a title that is the tweak's name says nothing new")

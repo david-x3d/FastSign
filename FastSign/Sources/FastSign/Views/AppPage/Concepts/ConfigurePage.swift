@@ -681,9 +681,7 @@ struct ConfigureChoices {
         /// The newest edition this iPhone can run, else the newest by catalogue version order.
         var preferred: Edition { newest(editions.filter { AppGroup.runsHere($0.build) }) ?? newest(editions) ?? editions[0] }
 
-        private static func system(_ build: CatalogueBuild) -> Double {
-            Double((build.minOS ?? "").split(separator: ".").prefix(2).joined(separator: ".")) ?? 0
-        }
+        private static func system(_ build: CatalogueBuild) -> Int { namedSystem(build).flatMap { Int($0) } ?? .max }
 
         private func newest(_ list: [Edition]) -> Edition? {
             var result: Edition?
@@ -691,7 +689,7 @@ struct ConfigureChoices {
                 if let best = result {
                     let ahead = AppGroup.fresher(edition.build, edition.nameLabel, than: best.build, best.nameLabel)
                     let behind = AppGroup.fresher(best.build, best.nameLabel, than: edition.build, edition.nameLabel)
-                    // The same version made for several iOS versions: the one for the newest leaves the least out.
+                    // The same version, with one made for an older iOS: the ordinary one leaves nothing out.
                     if ahead || !behind && Self.system(edition.build) > Self.system(best.build) { result = edition }
                 } else {
                     result = edition
@@ -1075,7 +1073,7 @@ struct ConfigureChoices {
         var copiesLabel: String { copies.count == 1 ? "1 other copy" : "\(copies.count) other copies" }
     }
 
-    /// The versions in the list's order, each led by the copy the picker would choose of it.
+    /// The versions, newest app version first, each led by the copy the picker would choose of it.
     func versionGroups(for flavour: Flavour) -> [VersionGroup] {
         var order: [String] = []
         var byVersion: [String: [VersionRow]] = [:]
@@ -1083,6 +1081,11 @@ struct ConfigureChoices {
             if byVersion[row.appVersion] == nil { order.append(row.appVersion) }
             byVersion[row.appVersion, default: []].append(row)
         }
+        // Not by upload: an old version posted again yesterday isn't the newest.
+        order = order.enumerated().sorted { a, b in
+            let compared = VersionOrder.compare(a.element, b.element)
+            return compared != 0 ? compared > 0 : a.offset < b.offset
+        }.map(\.element)
         return order.map { version in
             let rows = byVersion[version] ?? []
             var same = flavour
@@ -1130,7 +1133,8 @@ struct ConfigureChoices {
         if let version = edition.nameLabel?.version, !version.isEmpty, version != lead.nameLabel?.version {
             parts.append("\(tweak) \(version)")
         }
-        if let system = madeFor(build, against: other) { parts.append("for iOS \(system)") }
+        let system = namedSystem(build)
+        if let system, system != namedSystem(other) { parts.append("for iOS \(system)") }
         if isCutDown(build), !isCutDown(other) { parts.append("no extensions") }
         if let mine = build.facts?.tweaks, let theirs = other.facts?.tweaks {
             func missing(_ a: [String], from b: [String]) -> [String] {
@@ -1149,6 +1153,10 @@ struct ConfigureChoices {
             if mark == "Bonus Tweaks", build.facts?.tweaks != nil, other.facts?.tweaks != nil { continue }
             parts.append(mark == "Patched" || mark == "Not patched" || mark == "Bonus Tweaks" ? mark.lowercased() : mark)
         }
+        // Its lowest iOS, when that's all there is to go on: a lower one doesn't mean it was made for it.
+        if parts.count < 2, system == nil, let mine = minimum(build), let theirs = minimum(other), mine != theirs {
+            parts.append("works from iOS \(mine)")
+        }
         if parts.isEmpty, theirMarks.contains("Patched"), !marks(build.rawName).contains("Not patched") { parts.append("not marked as patched") }
         // Uploaders post some apps twice, under the old name and the new one ("Twitter", "X").
         if parts.isEmpty {
@@ -1161,20 +1169,15 @@ struct ConfigureChoices {
         return parts
     }
 
-    /// The iOS a copy was made for, when that isn't what `other` was made for: from its name, else its minimum.
-    private static func madeFor(_ build: CatalogueBuild, against other: CatalogueBuild) -> String? {
-        func named(_ build: CatalogueBuild) -> String? {
-            let text = build.rawName
-            guard let range = text.range(of: #"(?i)(?<![a-z])ios ?\d{2}(?![\d.])"#, options: .regularExpression) else { return nil }
-            return String(text[range].filter(\.isNumber))
-        }
-        func minimum(_ build: CatalogueBuild) -> String? {
-            build.minOS?.split(separator: ".").first.map(String.init)
-        }
-        if let mine = named(build), mine != named(other),
-           build.minOS == nil || build.minOS != other.minOS || mine != minimum(other) { return mine }
-        if let mine = minimum(build), let theirs = minimum(other), mine != theirs { return mine }
-        return nil
+    /// The iOS an uploader says a copy is for: "RyukGram (iOS 15)".
+    static func namedSystem(_ build: CatalogueBuild) -> String? {
+        let text = build.rawName
+        guard let range = text.range(of: #"(?i)(?<![a-z])ios ?\d{2}(?![\d.])"#, options: .regularExpression) else { return nil }
+        return String(text[range].filter(\.isNumber))
+    }
+
+    private static func minimum(_ build: CatalogueBuild) -> String? {
+        build.minOS?.split(separator: ".").first.map(String.init)
     }
 
     private static func isCutDown(_ build: CatalogueBuild) -> Bool {

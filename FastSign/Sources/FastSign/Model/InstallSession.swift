@@ -73,8 +73,9 @@ final class InstallSession: Identifiable {
     private(set) var isRunning = true
     private(set) var isDone = false
     private(set) var failure: InstallFailure?
-    /// Before Apple's prompt (the install screen's Cancel).
-    private(set) var beforeApproval = true
+    /// Until iOS starts on the app (the install screen's Cancel). iOS doesn't say when Apple's prompt was turned down,
+    /// and every other app waits for this one, so Cancel is the way out.
+    private(set) var canCancel = true
     private(set) var downloaded = false        // a download stage was seen (remote source)
     private(set) var downloadTotal: Int64?
     /// The engine's notes for the done screen (for example, encrypted extensions removed).
@@ -181,10 +182,10 @@ final class InstallSession: Identifiable {
         if isDone != done { isDone = done }
         let early: Bool
         switch next {
-        case .queued, .downloading, .preparing, .signing, .verifying, .openingPrompt: early = true
+        case .queued, .downloading, .preparing, .signing, .verifying, .openingPrompt, .waitingForApproval: early = true
         default: early = false
         }
-        if beforeApproval != early { beforeApproval = early }
+        if canCancel != early { canCancel = early }
     }
 
     // MARK: Steps sheet timings

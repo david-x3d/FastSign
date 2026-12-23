@@ -32,7 +32,7 @@ struct InstallSheet: View {
                             CloseButton { model.dismissSession() }
                         }
                     }
-                    if phase.isLive, session.beforeApproval {
+                    if phase.isLive, session.canCancel {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("Cancel") { model.cancel() }
                         }

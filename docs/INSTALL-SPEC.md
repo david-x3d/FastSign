@@ -189,7 +189,7 @@ Same height (52), same width (408), same capsule, both measured on device:
 - Done: Open (lime, black text) over Done (glass).
 - Failed: Try Again (lime) over Copy Log (glass, becomes "Copied").
 - Waiting, after 8 s: Show Apple's Prompt Again (glass) alone in the bottom slot.
-- Running: none. Hide (chevron) top left, Cancel top right until Apple's prompt.
+- Running: none. Hide (chevron) top left, Cancel top right until iOS starts on the app (Apple's prompt can be turned down without iOS saying so).
 
 ## Status line copy (one live line, real numbers)
 

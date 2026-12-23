@@ -352,7 +352,7 @@ final class AppModel {
         for var repo in pending {
             switch await catalogue.checkSource(repo.link) {
             case .success(let candidate):
-                catalogue.addSource(candidate)
+                catalogue.addSources([candidate])
                 FSLog.engine.notice("pre-loaded repo added: \(candidate.parsed.appCount) apps")
             case .failure(let problem):
                 let retry: Bool
@@ -628,20 +628,20 @@ final class AppModel {
 
     /// "Keeps your data" only when it truly does: same team and App ID as the copy on the phone.
     func updateKeepsData(_ app: InstalledApp, ledger: [String: InstallLedger.Entry]? = nil) -> Bool {
-        guard let team = app.teamID, let active = activeCertificate, team == active.teamID else { return false }
-        return !InstallLedger.changesAppID(app.installedBundleID, to: active, known: ledger)
+        guard let team = app.teamID, let signer = certificate(for: app), team == signer.teamID else { return false }
+        return !InstallLedger.changesAppID(app.installedBundleID, to: signer, known: ledger)
     }
 
     /// What Library knows when the engine can't see the installed copy (iOS 27's proxy, apps installed before
     /// the engine's ledger): FastSign put another team's copy of this app on the iPhone. Said before Install,
     /// because iOS won't replace it and only deleting it (and its data) clears the way.
-    func withLibraryChecks(_ checks: [PreflightCheck], bundleID: String) -> [PreflightCheck] {
+    func withLibraryChecks(_ checks: [PreflightCheck], bundleID: String, certificate: Certificate?) -> [PreflightCheck] {
         #if DEBUG
         if let lens = installWarnLens { return lens }
         #endif
         guard !checks.contains(where: { $0.id == "app.installed" }),
               let app = record(for: bundleID), let team = app.teamID, !team.isEmpty,
-              let active = activeCertificate?.teamID, team != active else { return checks }
+              let signing = certificate?.teamID, team != signing else { return checks }
         var out = checks
         out.append(PreflightCheck(id: "app.installed", label: "Installed", value: app.version, level: .warning,
                                   detail: "FastSign installed this app with another developer's certificate, and iOS won't replace that copy. If it's still here, delete the old copy first; that clears its data."))
@@ -719,8 +719,9 @@ final class AppModel {
             return
         }
         var request = request
+        let signer = certificate(for: request.options)
         if let app = request.options.certificateApp {
-            guard let cert = activeCertificate, let id = request.options.bundleID,
+            guard let cert = signer, let id = request.options.bundleID,
                   id == CertificateIDPolicy.target(cert.applicationIdentifier, team: cert.teamID),
                   (catalogue.group(for: request.bundleID)?.id ?? request.bundleID).lowercased() == app.lowercased()
             else {
@@ -737,7 +738,7 @@ final class AppModel {
         getTaps += 1
         landingWatch?.cancel()
         let current = InstallSession(request: request, isFirstInstall: !prefs.hasInstalledOnce)
-        current.signer = activeCertificate     // a switch mid-install mustn't change whose app it is
+        current.signer = signer     // a switch mid-install mustn't change whose app it is
         session = current
         showInstallSheet = true
         engine.onSigning = { [weak current] in current?.hear($0) }
@@ -758,7 +759,7 @@ final class AppModel {
                 // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
                 saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
             }
-            stream = engine.install(request.source, title: request.title, options: request.options)
+            stream = engine.install(request.source, title: request.title, options: request.options, certificateID: signer?.id)
             UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
         }
         current.report = { [engine] in engine.lastAttempt.map(AttemptLog.report) }

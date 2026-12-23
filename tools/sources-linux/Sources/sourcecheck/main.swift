@@ -280,6 +280,51 @@ check(SourceLink.key(URL(string: "https://example.com/repo/")!) == SourceLink.ke
 check(SourceLink.key(URL(string: "https://example.com/a?x=1")!) != SourceLink.key(URL(string: "https://example.com/a?x=2")!),
       "link key keeps the query")
 
+// MARK: Several links at once
+
+func links(_ text: String) -> [String] {
+    SourceLink.all(in: text).map { pasted in
+        switch pasted.result {
+        case .success(let url): url.absoluteString
+        case .failure(let problem): "\(problem)"
+        }
+    }
+}
+let two = ["https://a.example/repo.json", "https://b.example/apps.json"]
+for text in ["https://a.example/repo.json\nhttps://b.example/apps.json",
+             "https://a.example/repo.json https://b.example/apps.json",
+             "https://a.example/repo.json,https://b.example/apps.json",
+             "[\"https://a.example/repo.json\",\"https://b.example/apps.json\"]",
+             "[\n  \"https://a.example/repo.json\",\n  \"https://b.example/apps.json\"\n]",
+             "My sources:\n1. https://a.example/repo.json (emulators)\n2. <https://b.example/apps.json>.",
+             "a.example/repo.json\nb.example/apps.json",
+             "altstore://source?url=https://a.example/repo.json\nfeather://source/https://b.example/apps.json",
+             "https://a.example/repo.json\nhttps://A.example/repo.json/\nhttps://b.example/apps.json"] {
+    check(links(text) == two, "several links in \(text): \(links(text))")
+}
+check(links("https://a.example/repo.json?tags=x,y") == ["https://a.example/repo.json?tags=x,y"], "a comma inside one link stays")
+check(links("http://a.example/x\nhttps://b.example/apps.json") == ["notHTTPS", "https://b.example/apps.json"], "a bad link keeps its place")
+check(links("hello there\nnothing here").isEmpty && links("").isEmpty, "words are not links")
+check(links((1...80).map { "https://a.example/\($0).json" }.joined(separator: "\n")).count == SourceLink.mostAtOnce, "at most \(SourceLink.mostAtOnce)")
+
+// MARK: Search inside your sources
+
+func searchRow(_ name: String, _ others: [String] = []) -> SourceSearch.Row {
+    let build = CatalogueBuild(rawName: name, bundleID: "x." + name, developer: "", version: "1", date: "", size: nil, minOS: nil,
+                               downloadURL: URL(string: "https://e.example/\(name.count)-\(name.hashValue).ipa")!, sourceName: "", sourceURL: nil,
+                               appURL: nil, pickNote: nil, feedID: nil, displayName: nil, facts: nil)
+    return SourceSearch.Row(build: build, name: name, others: others)
+}
+let searchRows = [searchRow("YouTube Music", ["YTMusicUltimate"]), searchRow("Pokémon GO", ["Niantic"]), searchRow("YouTube", ["YTLite"]),
+                  searchRow("My Tube", []), searchRow("Delta", ["com.rileytestut.Delta"])]
+func searched(_ query: String) -> [String] { SourceSearch.find(query, in: searchRows).map(\.build.rawName) }
+check(searched("youtube") == ["YouTube Music", "YouTube"], "a name's start: \(searched("youtube"))")
+check(searched("tube") == ["My Tube", "YouTube Music", "YouTube"], "a word's start before the middle: \(searched("tube"))")
+check(searched("music youtube") == ["YouTube Music"], "words in any order")
+check(searched("pokemon") == ["Pokémon GO"], "accents don't matter")
+check(searched("ytlite") == ["YouTube"] && searched("riley") == ["Delta"], "tweaks and bundle IDs count")
+check(searched("  ").isEmpty && searched("zzz").isEmpty, "nothing for nothing")
+
 // MARK: Copy
 
 for p in [SourceProblem.notALink, .notHTTPS, .builtIn, .duplicate, .offline, .unreachable, .timedOut, .status(404), .status(500),

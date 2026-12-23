@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Notices a web link on the clipboard without reading it: pattern detection never shows the paste prompt, and the
-/// system PasteButton reads the link only when tapped. The card is offered once per clipboard change, and not for
+/// system PasteButton reads the link only when tapped. The card is offered once per copy, for one visit, and not for
 /// a copy that was dismissed, pasted, or that a source was just added or copied from.
 @MainActor
 @Observable
@@ -10,8 +10,8 @@ final class SourceClipboard {
     static let shared = SourceClipboard()
 
     private(set) var offersLink = false
-    /// The clipboard change last dismissed or used. iOS counts changes per boot, so after a restart a new copy can
-    /// rarely share the number and go unoffered; nothing is lost, the + still adds it.
+    /// The clipboard change last dismissed or used. Only a higher number is a new copy: iOS starts counting again now
+    /// and then, without a restart and with the same copy still there, so a lower one says nothing new.
     /// The first launch settles whatever is already there: it predates FastSign (often the link FastSign itself was
     /// installed from), and pattern detection can't tell an old copy from a new one.
     @ObservationIgnored private var settled: Int = {
@@ -32,7 +32,8 @@ final class SourceClipboard {
         #endif
         let board = UIPasteboard.general
         let count = board.changeCount
-        guard count != settled, board.hasURLs || board.hasStrings else { return show(false) }
+        if count < settled { settle() }
+        guard count > settled, board.hasURLs || board.hasStrings else { return show(false) }
         let found = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             // @Sendable: UIKit answers on its own queue, so the closure mustn't inherit the main actor.
             board.detectPatterns(for: [\UIPasteboard.DetectedValues.probableWebURL]) { @Sendable result in
@@ -49,6 +50,14 @@ final class SourceClipboard {
         settled = UIPasteboard.general.changeCount
         UserDefaults.standard.set(settled, forKey: "clipboard.settled")
         show(false)
+    }
+
+    /// FastSign went to the background: a card nobody used isn't offered again for the same copy.
+    func leave() {
+        #if DEBUG
+        if pinned { return }
+        #endif
+        if offersLink { settle() }
     }
 
     #if DEBUG

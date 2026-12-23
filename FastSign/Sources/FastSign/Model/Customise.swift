@@ -107,7 +107,7 @@ extension AppModel {
 
     func notificationBlock(_ draft: CustomiseDraft) -> NotificationBlock? {
         if draft.isCopy { return .changedBundleID }
-        guard let certificate = activeCertificate else { return nil }
+        guard let certificate = certificate(for: draft.options) else { return nil }
         if certificate.kind == .development { return .development }
         if !certificate.grantedEntitlements.contains("aps-environment") { return .noPush }
         return nil
@@ -154,7 +154,7 @@ extension AppModel {
         guard let app = record(for: originalID) else { return false }
         var signed = app.options ?? SignOptions()
         signed.expectedSHA256 = nil
-        return customisation(for: originalID) != signed   // remembered options never carry a hash
+        return differs(customisation(for: originalID), from: signed, on: app)   // remembered options never carry a hash
     }
 
     /// A 180 px preview of a saved icon, for the editor, the page and Library.
@@ -225,14 +225,21 @@ extension AppModel {
                                expires: Date.now.addingTimeInterval(212 * 86_400), deviceCount: 3, includesThisDevice: true,
                                grantedEntitlements: ["aps-environment", "com.apple.security.application-groups"],
                                appGroups: (1...5).map { "group.lens\($0)" }, revoked: false, checkedAt: .now)
-        applyLibraryFixture(certificates: [cert], active: cert, library: [])
+        // A second one, so the Certificate row has something to pick.
+        var second = cert
+        second.id = "lens-second"
+        second.teamName = "Sam Rivers"
+        second.teamID = "SECOND0001"
+        second.name = "Apple Distribution: Sam Rivers (SECOND0001)"
+        second.applicationIdentifier = "SECOND0001.*"
+        applyLibraryFixture(certificates: [cert, second], active: cert, library: [])
         let wanted = await lensAppID(default: "com.google.ios.youtube")
         guard let group = catalogue.group(for: wanted) ?? catalogue.picks.first.flatMap({ catalogue.group(for: $0.bundleID) }) else { return }
         if name == "customise-certificate" {
             let build = group.rowBuild
             let id = "app.example.profile"
             let app = lensApp(group, build: build, signer: cert, daysAgo: 3, installedID: id, originalID: group.id, secondCopy: true)
-            applyLibraryFixture(certificates: [cert], active: cert, library: [app])
+            applyLibraryFixture(certificates: [cert, second], active: cert, library: [app])
             installedBundles.insert(id)
         }
         customiseLens = name

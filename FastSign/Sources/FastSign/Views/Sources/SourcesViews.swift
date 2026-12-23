@@ -20,6 +20,7 @@ struct SourceLinkRequest: Identifiable {
 struct SourcesHome: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
+    @ViewState private var query = ""
 
     var body: some View {
         let catalogue = model.catalogue
@@ -31,10 +32,17 @@ struct SourcesHome: View {
                 ClipboardCard(emptyState: true)
                     .padding(.horizontal, layout.margin)
             } else {
-                ForEach(sources) { source in
-                    // A lone source gets two rows so the half isn't thin.
-                    SourceShelf(source: source, apps: catalogue.newestApps(in: source.id, limit: sources.count == 1 ? 8 : 4))
-                        .padding(.bottom, Theme.groupGap)
+                SourceSearchField(text: $query, prompt: "Search your sources")
+                    .padding(.horizontal, layout.margin)
+                    .padding(.bottom, Theme.groupGap)
+                if query.trimmed.isEmpty {
+                    ForEach(sources) { source in
+                        // A lone source gets two rows so the half isn't thin.
+                        SourceShelf(source: source, apps: catalogue.newestApps(in: source.id, limit: sources.count == 1 ? 8 : 4))
+                            .padding(.bottom, Theme.groupGap)
+                    }
+                } else {
+                    SourceSearchResults(query: query.trimmed)
                 }
             }
         }
@@ -42,6 +50,125 @@ struct SourcesHome: View {
         .padding(.bottom, 24)
         .animation(Theme.smooth, value: sources)
         .task { await catalogue.refreshSources() }
+    }
+}
+
+/// A search field inside a page, for what is on that page. Search has its own tab for everything.
+struct SourceSearchField: View {
+    @Binding var text: String
+    let prompt: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.body.weight(.medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text)
+                .font(.body)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .focused($focused)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -12)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+        .background(Theme.quietCard, in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture { focused = true }
+    }
+}
+
+/// What the user's sources have for `query`: sources with that name, then apps, each saying which source it's from.
+private struct SourceSearchResults: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.pageLayout) private var layout
+    let query: String
+    /// Made once per change to the sources: folding thousands of names is too slow for every letter.
+    @ViewState private var rows: [SourceSearch.Row]?
+    @ViewState private var found: [CatalogueBuild] = []
+    @ViewState private var searched: String?
+
+    private struct Key: Equatable {
+        var query: String
+        var ready: Bool
+        var version: Int
+    }
+
+    var body: some View {
+        let catalogue = model.catalogue
+        let words = SearchIndex.words(SearchIndex.fold(query))
+        let sources = catalogue.sourcesByFreshness.filter { source in
+            let name = SearchIndex.fold(source.name)
+            return !words.isEmpty && words.allSatisfy(name.contains)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            if !sources.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(sources) { source in
+                        NavigationLink(value: SourceRoute(id: source.id)) {
+                            HStack(spacing: 12) {
+                                SourceIcon(url: source.iconURL, apps: catalogue.newestApps(in: source.id, limit: 4)
+                                    .compactMap { catalogue.iconURL(for: catalogue.current($0)) }, size: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(source.name).font(.body).lineLimit(1)
+                                    SourceText.appCount(source.appCount).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.forward")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .rowCard(margin: layout.margin)
+                .padding(.bottom, Theme.margin)
+            }
+            if !found.isEmpty {
+                LazyVStack(spacing: 0) {
+                    ForEach(found) { build in
+                        BuildRow(build: build, subtitle: SourceText.subtitle(build, in: catalogue, showSource: true),
+                                 showsSeparator: build.id != found.last?.id) {
+                            RowGetButton(build: build)
+                        }
+                    }
+                }
+                .rowCard(margin: layout.margin)
+            } else if sources.isEmpty, searched == query {
+                Text("Nothing in your sources matches \u{201C}\(query)\u{201D}.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, layout.margin)
+            }
+        }
+        .task(id: catalogue.sourceRowsVersion) { rows = catalogue.sourceSearchRows() }
+        .task(id: Key(query: query, ready: rows != nil, version: catalogue.sourceRowsVersion)) {
+            guard let rows else { return }
+            let query = query
+            let hits = await Task.detached(priority: .userInitiated) { SourceSearch.find(query, in: rows).map(\.build) }.value
+            guard !Task.isCancelled else { return }
+            found = hits
+            searched = query
+        }
     }
 }
 
@@ -205,6 +332,7 @@ struct SourceAppsView: View {
     let sourceID: String
     @ViewState private var confirmRemove = false
     @ViewState private var showTitle = false
+    @ViewState private var query = ""
 
     var body: some View {
         Group {
@@ -221,6 +349,7 @@ struct SourceAppsView: View {
     private func content(_ source: SourceRecord) -> some View {
         let catalogue = model.catalogue
         let apps = catalogue.sourceApps(source.id)
+        let shown = query.trimmed.isEmpty ? apps : matching(apps)
         let skipped = catalogue.sourceSkipped[source.id] ?? []
         let icons = apps.prefix(4).compactMap { catalogue.iconURL(for: catalogue.current($0)) }
         return ScrollView {
@@ -252,12 +381,25 @@ struct SourceAppsView: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, layout.margin)
                 } else {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(apps.enumerated()), id: \.element.id) { i, upload in
-                            row(upload, last: i == apps.count - 1)
-                        }
+                    // A short list is quicker to read than to search.
+                    if apps.count > 12 {
+                        SourceSearchField(text: $query, prompt: "Search \(source.name)")
+                            .padding(.horizontal, layout.margin)
+                            .padding(.bottom, Theme.margin)
                     }
-                    .rowCard(margin: layout.margin)
+                    if shown.isEmpty {
+                        Text("Nothing here matches \u{201C}\(query.trimmed)\u{201D}.")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, layout.margin)
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(shown.enumerated()), id: \.element.id) { i, upload in
+                                row(upload, last: i == shown.count - 1)
+                            }
+                        }
+                        .rowCard(margin: layout.margin)
+                    }
                 }
                 if !skipped.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -274,6 +416,7 @@ struct SourceAppsView: View {
             }
             .padding(.bottom, 32)
         }
+        .scrollDismissesKeyboard(.immediately)
         .modifier(TitleOnScroll(show: $showTitle, threshold: 200))
         .background {
             // The app page's glow, from the source's icon or, without one, its first app's.
@@ -304,6 +447,15 @@ struct SourceAppsView: View {
         } message: {
             Text("Its apps leave Discover and Search. Apps you've installed stay.")
         }
+    }
+
+    private func matching(_ apps: [CatalogueBuild]) -> [CatalogueBuild] {
+        let catalogue = model.catalogue
+        let rows = apps.map { upload in
+            SourceSearch.Row(build: upload, name: catalogue.displayName(for: upload.groupKey, fallback: NameCleaner.base(upload.rawName)),
+                             others: [upload.rawName, catalogue.current(upload).rawName, upload.developer, upload.bundleID])
+        }
+        return SourceSearch.find(query, in: rows, limit: rows.count).map(\.build)
     }
 
     private func facts(_ source: SourceRecord, apps: [CatalogueBuild]) -> [FactStrip.Fact] {
@@ -384,17 +536,19 @@ enum SourceText {
 
 // MARK: - Add Source
 
-/// Paste or type a link, FastSign checks it, then shows what it found before anything is added.
+/// Paste or type a link, or several, FastSign checks them, then shows what it found before anything is added.
 struct AddSourceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var request: SourceLinkRequest? = nil
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
 
-    enum Stage { case entering, checking, ready(SourceCandidate) }
+    enum Stage { case entering, checking, ready(SourceCandidate), several }
     @ViewState private var stage: Stage = .entering
     @ViewState private var text = ""
     @ViewState private var problem: SourceProblem?
+    @ViewState private var finds: [SourceFind] = []
+    @ViewState private var finding: Task<Void, Never>?
     @ViewState private var clipboardHasText = false
     @ViewState private var detent: PresentationDetent = .medium
     @FocusState private var focused: Bool
@@ -406,15 +560,27 @@ struct AddSourceSheet: View {
                 case .entering: entering
                 case .checking: checking
                 case .ready(let candidate): ready(candidate)
+                case .several:
+                    SourceFindsList(finds: $finds) { add($0) }
                 }
             }
             .background(Theme.sheet)
-            .navigationTitle("Add Source")
+            .navigationTitle(finds.isEmpty ? "Add Source" : "Add Sources")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { CloseButton { dismiss() } }
+                if case .several = stage {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Edit") {
+                            finding?.cancel()
+                            withAnimation(Theme.smooth) { stage = .entering; finds = [] }
+                        }
+                        .accessibilityLabel("Edit links")
+                    }
+                }
             }
         }
+        .onDisappear { finding?.cancel() }
         .presentationDetents([.medium, .large], selection: $detent)
         .presentationBackground(Theme.sheet)
         .onAppear(perform: start)
@@ -439,7 +605,8 @@ struct AddSourceSheet: View {
     private var entering: some View {
         Form {
             Section {
-                TextField("Source link", text: $text, prompt: Text("https://example.com/apps.json"))
+                TextField("Source link", text: $text, prompt: Text("https://example.com/apps.json"), axis: .vertical)
+                    .lineLimit(1...8)
                     .font(Mono.font(.body))
                     .keyboardType(.URL)
                     .textContentType(.URL)
@@ -447,7 +614,6 @@ struct AddSourceSheet: View {
                     .autocorrectionDisabled()
                     .focused($focused)
                     .submitLabel(.go)
-                    .onSubmit(check)
                     .frame(minHeight: 44)
                     .accessibilityLabel("Source link")
                 if text.isEmpty && clipboardHasText {
@@ -468,7 +634,7 @@ struct AddSourceSheet: View {
                         .foregroundStyle(Theme.failure)
                         .accessibilityLabel("Problem: \(problem.message)")
                 } else {
-                    Text("Links from AltStore, SideStore and Feather work too.")
+                    Text("Links from AltStore, SideStore and Feather work too. You can paste several at once.")
                 }
             }
         }
@@ -478,7 +644,14 @@ struct AddSourceSheet: View {
                 .padding(.horizontal, Theme.margin)
                 .padding(.bottom, 8)
         }
-        .onChange(of: text) { _, _ in problem = nil }
+        .onChange(of: text) { old, new in
+            problem = nil
+            // The field grows for a pasted list, so Go types a new line instead of submitting.
+            if focused, new.count == old.count + 1, new.filter(\.isNewline).count > old.filter(\.isNewline).count {
+                text = old
+                check()
+            }
+        }
     }
 
     private var checking: some View {
@@ -503,6 +676,8 @@ struct AddSourceSheet: View {
         if case .checking = stage { return }
         problem = nil
         focused = false
+        let links = SourceLink.all(in: link)
+        if links.count > 1 { return find(links) }
         withAnimation(Theme.smooth) { stage = .checking }
         Task {
             let result = await model.catalogue.checkSource(link)
@@ -514,6 +689,34 @@ struct AddSourceSheet: View {
                 case .failure(let failure):
                     problem = failure
                     stage = .entering
+                }
+            }
+        }
+    }
+
+    /// Checks every pasted link, four at a time. Each row fills in as its answer lands.
+    private func find(_ links: [SourceLink.Pasted]) {
+        withAnimation(Theme.smooth) {
+            finds = links.map(SourceFind.init)
+            stage = .several
+            detent = .large
+        }
+        let catalogue = model.catalogue
+        let due = finds.filter { $0.state == .checking }.map { (id: $0.id, link: $0.link) }
+        finding?.cancel()
+        finding = Task {
+            await withTaskGroup(of: (String, Result<SourceCandidate, SourceProblem>).self) { group in
+                var next = 0
+                func start(_ item: (id: String, link: String)) {
+                    group.addTask { (item.id, await catalogue.checkSource(item.link)) }
+                }
+                while next < min(4, due.count) { start(due[next]); next += 1 }
+                while let (id, result) = await group.next() {
+                    if Task.isCancelled { return group.cancelAll() }
+                    if let i = finds.firstIndex(where: { $0.id == id }) {
+                        withAnimation(Theme.smooth) { finds[i].land(result, gathered: catalogue.gathers) }
+                    }
+                    if next < due.count { start(due[next]); next += 1 }
                 }
             }
         }
@@ -585,22 +788,151 @@ struct AddSourceSheet: View {
             PaletteReader(url: parsed.iconURL ?? shown.first?.iconURL) { IconGlow(palette: $0) }
         }
         .safeAreaInset(edge: .bottom) {
-            PrimaryButton(title: "Add Source") { add(candidate) }
+            PrimaryButton(title: "Add Source") { add([candidate]) }
                 .padding(.horizontal, Theme.margin)
                 .padding(.bottom, 8)
         }
     }
 
-    /// Adds it and lands on Discover's Sources side, where the new shelf is on top: that teaches where sources
+    /// Adds them and lands on Discover's Sources side, where the new shelf is on top: that teaches where sources
     /// live the moment it matters.
-    private func add(_ candidate: SourceCandidate) {
-        model.catalogue.addSource(candidate)
+    private func add(_ candidates: [SourceCandidate]) {
+        guard !candidates.isEmpty else { return dismiss() }
+        model.catalogue.addSources(candidates)
         SourceClipboard.shared.settle()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         dismiss()
         model.tab = .browse
         model.browsePath = NavigationPath()
         side = .sources
+    }
+}
+
+/// One of several pasted links: what FastSign found there, and whether to add it.
+struct SourceFind: Identifiable {
+    enum State: Equatable {
+        case checking, found, failed(SourceProblem)
+    }
+    /// The link as pasted, which also tells two rows apart.
+    let id: String
+    var link: String { id }
+    let host: String
+    var state = State.checking
+    var candidate: SourceCandidate?
+    /// FastSign's own catalogue already has its apps, so it starts unticked.
+    var gathered = false
+    var chosen = false
+
+    init(_ pasted: SourceLink.Pasted) {
+        id = pasted.text
+        switch pasted.result {
+        case .success(let url): host = url.host() ?? pasted.text
+        case .failure(let problem):
+            host = pasted.text
+            state = .failed(problem)
+        }
+    }
+
+    @MainActor mutating func land(_ result: Result<SourceCandidate, SourceProblem>, gathered: (URL) -> Bool) {
+        switch result {
+        case .success(let found):
+            candidate = found
+            state = .found
+            self.gathered = gathered(found.url)
+            chosen = !self.gathered
+        case .failure(let problem): state = .failed(problem)
+        }
+    }
+}
+
+/// Several links at once: a row each, ticked when it can be added, and one button for all of them.
+private struct SourceFindsList: View {
+    @Binding var finds: [SourceFind]
+    let add: ([SourceCandidate]) -> Void
+
+    var body: some View {
+        let chosen = finds.filter(\.chosen).compactMap(\.candidate)
+        let checking = finds.contains { $0.state == .checking }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(spacing: 0) {
+                    ForEach($finds) { $find in
+                        SourceFindRow(find: $find, last: find.id == finds.last?.id)
+                    }
+                }
+                .padding(.vertical, 4)
+                .quietCard(margin: 0)
+                PreviewNote(symbol: "checkmark.shield",
+                            text: "Their apps join Discover and Search, marked with the source's name. Only add sources you trust.")
+                    .padding(.horizontal, Theme.margin)
+            }
+            .padding(.horizontal, Theme.margin)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .safeAreaInset(edge: .bottom) {
+            PrimaryButton(title: checking ? "Checking" : chosen.isEmpty ? "Done" : chosen.count == 1 ? "Add 1 Source" : "Add \(chosen.count) Sources",
+                          enabled: !checking) { add(chosen) }
+                .padding(.horizontal, Theme.margin)
+                .padding(.bottom, 8)
+        }
+    }
+}
+
+private struct SourceFindRow: View {
+    @Binding var find: SourceFind
+    let last: Bool
+
+    var body: some View {
+        Button { find.chosen.toggle() } label: {
+            HStack(spacing: 12) {
+                SourceIcon(url: find.candidate?.parsed.iconURL,
+                           apps: find.candidate?.parsed.rows.prefix(4).compactMap(\.iconURL) ?? [], size: 44)
+                    .opacity(find.candidate == nil ? 0.4 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(find.candidate?.parsed.name ?? find.host)
+                        .font(.body)
+                        .foregroundStyle(find.candidate == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    detail
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                switch find.state {
+                case .checking: ProgressView()
+                case .found:
+                    Image(systemName: find.chosen ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(find.chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                        .contentTransition(.symbolEffect(.replace))
+                case .failed: EmptyView()
+                }
+            }
+            .padding(.vertical, 10)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) { if !last { RowSeparator(leadingInset: 56) } }
+        }
+        .buttonStyle(.plain)
+        .disabled(find.candidate == nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(find.chosen ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch find.state {
+        case .checking: Text("Checking")
+        case .failed(let problem):
+            Text(problem.message)
+                .foregroundStyle(problem == .duplicate || problem == .builtIn ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.failure))
+        case .found:
+            if find.gathered { Text("FastSign already includes this source.") }
+            else { SourceText.appCount(find.candidate?.parsed.appCount ?? 0) }
+        }
     }
 }
 

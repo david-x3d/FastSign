@@ -270,10 +270,12 @@ private struct ConfigureVersions: View {
     let tint: Color
     var pick: (CatalogueBuild) -> Void
     var back: () -> Void
+    /// Versions whose other copies are showing. The one holding the build in use starts open.
+    @ViewState private var open: Set<String> = []
     @Environment(\.tintedCard) private var card
 
     var body: some View {
-        let rows = choices.versionRows(for: flavour)
+        let groups = choices.versionGroups(for: flavour)
         let shown = flavour.editions.first { $0.builds.contains { $0.id == ctx.build.id } } ?? flavour.best
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -299,14 +301,10 @@ private struct ConfigureVersions: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
 
-                VStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        Button { pick(row.edition.build) } label: { versionRow(row) }
-                            .buttonStyle(ConfigureCardPress())
-                            .contextMenu { detailsMenu(row) }
-                    }
+                VStack(spacing: 10) {
+                    ForEach(groups) { group in versionCard(group) }
                 }
-                .padding(.top, 10)
+                .padding(.top, 14)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 30)
@@ -314,19 +312,70 @@ private struct ConfigureVersions: View {
         .scrollIndicators(.never)
         .toolbar(.hidden, for: .navigationBar)
         .background(ConfigureSheetBackground(tint: tint))
+        .onAppear { open = Set(groups.filter { $0.holdsCurrent || groups.count == 1 }.map(\.id)) }
     }
 
-    /// Two quiet lines: app version, optional pick star, size right; then tweak version, marks, age and tick.
-    private func versionRow(_ row: ConfigureChoices.VersionRow) -> some View {
+    /// One version: the copy to install, then the others folded behind a count.
+    private func versionCard(_ group: ConfigureChoices.VersionGroup) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let isOpen = open.contains(group.id)
+        return VStack(spacing: 0) {
+            choice(group.lead, title: group.lead.appVersion, detail: group.leadDetail, isVersion: true)
+            if !group.copies.isEmpty {
+                line
+                Button {
+                    withAnimation(Theme.smooth) { if isOpen { open.remove(group.id) } else { open.insert(group.id) } }
+                } label: {
+                    HStack {
+                        Text(group.copiesLabel)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 12, weight: .bold))
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(card.ink(tint))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(isOpen ? "Showing" : "Hidden")
+                if isOpen {
+                    ForEach(group.copies) { copy in
+                        line
+                        choice(copy.row, title: copy.title, detail: copy.detail, isVersion: false)
+                    }
+                    .transition(.opacity)
+                }
+            }
+        }
+        .padding(.horizontal, 15)
+        .background(Color.primary.opacity(card.isLight ? 0.05 : 0.07), in: shape)
+        .clipShape(shape)
+    }
+
+    private var line: some View { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
+
+    private func choice(_ row: ConfigureChoices.VersionRow, title: String, detail: String, isVersion: Bool) -> some View {
+        Button { pick(row.edition.build) } label: { versionRow(row, title: title, detail: detail, isVersion: isVersion) }
+            .buttonStyle(ConfigureCardPress())
+            .contextMenu { detailsMenu(row) }
+    }
+
+    /// Two quiet lines: the version (or how a copy differs), optional pick star, size right; then what else it is and
+    /// the tick.
+    private func versionRow(_ row: ConfigureChoices.VersionRow, title: String, detail: String, isVersion: Bool) -> some View {
         let runs = row.incompatibleOS == nil
-        let hasSecondLine = !row.secondaryLine.isEmpty || row.incompatibleOS != nil || row.isCurrent
+        let hasSecondLine = !detail.isEmpty || row.incompatibleOS != nil || row.isCurrent
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(row.appVersion)
-                    .font(.custom(Mono.regular, size: 18, relativeTo: .title3))
+                Text(title)
+                    .font(isVersion ? .custom(Mono.regular, size: 18, relativeTo: .title3) : .body)
                     .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(isVersion ? 1 : 2)
+                    .minimumScaleFactor(isVersion ? 0.8 : 1)
                 if row.isRecommended {
                     Image(systemName: "star.fill")
                         .font(.system(size: 12, weight: .semibold))
@@ -344,14 +393,14 @@ private struct ConfigureVersions: View {
             if hasSecondLine {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     HStack(spacing: 4) {
-                        if !row.secondaryLine.isEmpty {
-                            Text(row.secondaryLine)
+                        if !detail.isEmpty {
+                            Text(detail)
                                 .font(.footnote)
                                 .foregroundStyle(Color.primary.opacity(0.55))
                                 .lineLimit(1)
                         }
                         if let os = row.incompatibleOS {
-                            if !row.secondaryLine.isEmpty {
+                            if !detail.isEmpty {
                                 Text("·").font(.footnote).foregroundStyle(Color.primary.opacity(0.55))
                             }
                             Text(os)
@@ -370,8 +419,7 @@ private struct ConfigureVersions: View {
                 }
             }
         }
-        .padding(.vertical, 14)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) }
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
         .opacity(runs ? 1 : 0.72)
     }

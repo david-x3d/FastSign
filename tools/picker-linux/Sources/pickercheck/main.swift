@@ -237,7 +237,7 @@ let mergeFlavour = mergeChoices.flavours.first { $0.id == "ytkace" }
 let mergedEdition = mergeFlavour?.editions.first { $0.builds.contains { $0.id == "merge-alt" } }
 check(mergeFlavour?.editions.count == 2, "two valid hashes become two version groups, not three rows")
 check(mergeFlavour?.detail.hasPrefix("2 editions") == true, "flavour count counts groups: \(mergeFlavour?.detail ?? "-")")
-check(mergeFlavour?.versionCountLabel == "2 versions", "version button counts groups: \(mergeFlavour?.versionCountLabel ?? "-")")
+check(mergeFlavour?.versionCountLabel == "2 copies", "version button counts merged groups: \(mergeFlavour?.versionCountLabel ?? "-")")
 check(mergedEdition?.builds.count == 2, "identical valid hashes merge inside the flavour")
 check(mergedEdition?.build.id == "merge-alt", "selected exact build ID stays the representative")
 check(mergedEdition?.build.downloadURL.absoluteString == "https://example.com/merge-alt.ipa",
@@ -427,6 +427,61 @@ let dupLabels = dupSourceRow?.sources.map(\.label) ?? []
 check(dupSourceRow?.sources.count == 2, "merged uploads from the same repo keep both source choices")
 check(Set(dupLabels).count == 2, "same-name source choices get unique labels: \(dupLabels)")
 check(dupLabels.allSatisfy { $0.hasPrefix("TubeVault") }, "disambiguated source labels keep the source name")
+
+// MARK: One row per version, the others named by how they differ
+
+func tweaked(_ id: String, _ raw: String, minOS: String?, tweaks: [String]?, source: String, size: Int64, version: String = "459.1.0",
+             date: String = "2026-12-19", url: String? = nil) -> CatalogueBuild {
+    CatalogueBuild(rawName: raw, bundleID: "com.example.app", developer: "Dev", version: version, date: date, size: size, minOS: minOS,
+                   downloadURL: URL(string: url ?? "https://\(source.lowercased()).example/\(id).ipa")!, sourceName: source, sourceURL: nil, appURL: nil,
+                   pickNote: nil, feedID: id, displayName: "App", facts: BuildFacts(tweaks: tweaks))
+}
+let ryuk = [
+    tweaked("r15", "RyukGram (iOS 15)", minOS: "15.0", tweaks: ["RyukGram", "FLEXing"], source: "Ryuk", size: 360_900_000),
+    tweaked("r16", "RyukGram (iOS 16)", minOS: "16.0", tweaks: ["RyukGram", "FLEXing"], source: "Ryuk", size: 366_800_000),
+    tweaked("rfull", "RyukGram", minOS: "16.3", tweaks: ["RyukGram", "FLEXing"], source: "Ryuk", size: 411_200_000),
+    tweaked("vault", "App (RyukGram 2.1.0)", minOS: nil, tweaks: ["RyukGram"], source: "ipavault", size: 399_500_000),
+    tweaked("old", "RyukGram", minOS: "16.3", tweaks: ["RyukGram"], source: "Ryuk", size: 409_000_000, version: "458.0.0", date: "2026-12-10"),
+]
+let ryukChoices = choices(ryuk, selected: ryuk[0])
+let ryukGroups = ryukChoices.currentFlavour.map(ryukChoices.versionGroups) ?? []
+check(ryukGroups.map(\.id) == ["459.1.0", "458.0.0"], "one row per version, newest first: \(ryukGroups.map(\.id))")
+check(ryukGroups.first?.lead.edition.id == "rfull", "the copy for the newest iOS leads: \(ryukGroups.first?.lead.edition.id ?? "-")")
+let ryukTitles = Dictionary(uniqueKeysWithValues: (ryukGroups.first?.copies ?? []).map { ($0.id, $0.title) })
+check(ryukTitles == ["r15": "For iOS 15", "r16": "For iOS 16", "vault": "RyukGram 2.1.0, without FLEXing"], "copies say how they differ: \(ryukTitles)")
+check(ryukGroups.first?.copiesLabel == "3 other copies" && ryukGroups.first?.holdsCurrent == true, "the count, and the one in use is among them")
+check(ryukGroups.last?.copies.isEmpty == true, "a version with one copy has nothing to fold")
+check(ryukChoices.currentFlavour?.versionCountLabel == "2 versions", "the button counts versions")
+check(ryukChoices.currentFlavour?.best.id == ryukGroups.first?.lead.edition.id, "the card and the list lead with the same copy")
+
+let plainCopies = [tweaked("p1", "App", minOS: "15.0", tweaks: nil, source: "One", size: 100_000_000, version: "1.0"),
+                   tweaked("p2", "App", minOS: "15.0", tweaks: nil, source: "Two", size: 120_000_000, version: "1.0"),
+                   tweaked("p3", "App", minOS: "15.0", tweaks: nil, source: "One", size: 100_000_000, version: "1.0", url: "https://one.example/a.ipa"),
+                   tweaked("p4", "App", minOS: "15.0", tweaks: nil, source: "One", size: 100_000_000, version: "1.0", url: "https://one.example/b.ipa")]
+let plainGroup = choices(plainCopies, selected: plainCopies[0]).currentFlavour.map(choices(plainCopies, selected: plainCopies[0]).versionGroups)?.first
+check(plainGroup?.copies.contains { $0.title == "From Two" } == true, "nothing else to say: where it's from")
+check(Set(plainGroup?.copies.map { "\($0.title)|\($0.detail)|\($0.row.size)" } ?? []).count == 3, "no two copies read alike: \(plainGroup?.copies.map { $0.title + "|" + $0.detail } ?? [])")
+check(choices(plainCopies, selected: plainCopies[0]).currentFlavour?.versionCountLabel == "4 copies", "one version with four copies counts copies")
+
+let patchedPair = [tweaked("n", "Foo (1.0 - Not Patched)", minOS: "15.0", tweaks: ["Foo"], source: "One", size: 1, version: "2.0"),
+                   tweaked("y", "Foo (1.0 - Patched)", minOS: "15.0", tweaks: ["Foo"], source: "One", size: 2, version: "2.0")]
+let patchedGroup = choices(patchedPair, selected: patchedPair[0]).currentFlavour.map(choices(patchedPair, selected: patchedPair[0]).versionGroups)?.first
+check(["Patched", "Not patched"].contains(patchedGroup?.copies.first?.title ?? ""), "patched or not is the difference: \(patchedGroup?.copies.first?.title ?? "-")")
+
+func onlyCopy(_ lead: String, _ other: String) -> String {
+    let pair = [tweaked("lead", lead, minOS: "16.0", tweaks: ["Foo"], source: "One", size: 1, version: "2.0"),
+                tweaked("other", other, minOS: "15.0", tweaks: ["Foo"], source: "One", size: 2, version: "2.0")]
+    let list = choices(pair, selected: pair[0])
+    // The same iOS, so only the names differ.
+    let edition = { (id: String) in list.flavours.flatMap(\.editions).first { $0.id == id }! }
+    var same = edition("other").build
+    same.minOS = "16.0"
+    return ConfigureChoices.differences(.init(build: same, label: "", detail: "", nameLabel: edition("other").nameLabel, builds: [same]),
+                                        from: edition("lead"), tweak: "Foo").joined(separator: ", ")
+}
+check(onlyCopy("Foo (1.0) - Patched", "Foo (1.0)") == "Not marked as patched", "the lead says patched, this doesn't: \(onlyCopy("Foo (1.0) - Patched", "Foo (1.0)"))")
+check(onlyCopy("X (Foo 1.0)", "Twitter (Foo 1.0)") == "Named Twitter", "old and new app names: \(onlyCopy("X (Foo 1.0)", "Twitter (Foo 1.0)"))")
+check(onlyCopy("App (Foo 1.0)", "Foo (1.0)") == "", "a title that is the tweak's name says nothing new")
 
 print("\(checks - failures)/\(checks) picker checks passed")
 if failures > 0 { exit(1) }

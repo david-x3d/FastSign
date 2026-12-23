@@ -664,8 +664,12 @@ struct ConfigureChoices {
         func isRecommended(_ edition: Edition) -> Bool { recommended?.id == edition.id }
         /// True when any row carries more than one verified-identical download.
         var hasMultipleSources: Bool { editions.contains { $0.builds.count > 1 } }
-        /// Count of distinct rows, not raw uploads.
-        var versionCountLabel: String { editions.count == 1 ? "1 version" : "\(editions.count) versions" }
+        /// App versions, not uploads. With only one, how many copies of it there are.
+        var versionCountLabel: String {
+            let versions = Set(editions.map(\.build.version)).count
+            if versions == 1, editions.count > 1 { return "\(editions.count) copies" }
+            return versions == 1 ? "1 version" : "\(versions) versions"
+        }
         /// The hand-picked edition when it runs here, else the newest runnable edition by catalogue version order.
         var best: Edition {
             let runnable = editions.filter { AppGroup.runsHere($0.build) }
@@ -677,11 +681,18 @@ struct ConfigureChoices {
         /// The newest edition this iPhone can run, else the newest by catalogue version order.
         var preferred: Edition { newest(editions.filter { AppGroup.runsHere($0.build) }) ?? newest(editions) ?? editions[0] }
 
+        private static func system(_ build: CatalogueBuild) -> Double {
+            Double((build.minOS ?? "").split(separator: ".").prefix(2).joined(separator: ".")) ?? 0
+        }
+
         private func newest(_ list: [Edition]) -> Edition? {
             var result: Edition?
             for edition in list {
                 if let best = result {
-                    if AppGroup.fresher(edition.build, edition.nameLabel, than: best.build, best.nameLabel) { result = edition }
+                    let ahead = AppGroup.fresher(edition.build, edition.nameLabel, than: best.build, best.nameLabel)
+                    let behind = AppGroup.fresher(best.build, best.nameLabel, than: edition.build, edition.nameLabel)
+                    // The same version made for several iOS versions: the one for the newest leaves the least out.
+                    if ahead || !behind && Self.system(edition.build) > Self.system(best.build) { result = edition }
                 } else {
                     result = edition
                 }
@@ -1045,6 +1056,129 @@ struct ConfigureChoices {
                               sources: Self.sources(for: edition, selectedID: selectedID),
                               technical: Self.technicalDetails(for: edition))
         }
+    }
+
+    /// One app version in the list: the copy to install, and any others by how they differ from it.
+    struct VersionGroup: Identifiable {
+        struct Copy: Identifiable {
+            let row: VersionRow
+            /// "For iOS 16", "Without FLEXing", "From ipavault".
+            var title: String
+            var detail: String
+            var id: String { row.id }
+        }
+        let lead: VersionRow
+        let leadDetail: String
+        let copies: [Copy]
+        var id: String { lead.appVersion }
+        var holdsCurrent: Bool { copies.contains { $0.row.isCurrent } }
+        var copiesLabel: String { copies.count == 1 ? "1 other copy" : "\(copies.count) other copies" }
+    }
+
+    /// The versions in the list's order, each led by the copy the picker would choose of it.
+    func versionGroups(for flavour: Flavour) -> [VersionGroup] {
+        var order: [String] = []
+        var byVersion: [String: [VersionRow]] = [:]
+        for row in versionRows(for: flavour) {
+            if byVersion[row.appVersion] == nil { order.append(row.appVersion) }
+            byVersion[row.appVersion, default: []].append(row)
+        }
+        return order.map { version in
+            let rows = byVersion[version] ?? []
+            var same = flavour
+            same.editions = rows.map(\.edition)
+            let best = same.best.id
+            let lead = rows.first { $0.edition.id == best } ?? rows[0]
+            let leadMarks = Self.marks(lead.edition.build.rawName).filter {
+                !Self.isCompatibilityMark($0) && $0.caseInsensitiveCompare(Self.source(lead.edition.build)) != .orderedSame
+            }
+            let detail = [lead.tweakVersion].compactMap { $0 } + leadMarks + [Self.source(lead.edition.build), lead.age ?? ""]
+            var copies = rows.filter { $0.id != lead.id }.map { row -> VersionGroup.Copy in
+                let build = row.edition.build
+                let source = Self.source(build)
+                let parts = Self.differences(row.edition, from: lead.edition, tweak: flavour.name)
+                var title = parts.prefix(2).joined(separator: ", ")
+                var rest = Array(parts.dropFirst(2))
+                if title.isEmpty {
+                    title = source.isEmpty || source == Self.source(lead.edition.build) ? "Another copy" : "From \(source)"
+                }
+                if !source.isEmpty, !title.hasSuffix(source) { rest.append(source) }
+                if let age = row.age, age != lead.age { rest.append(age) }
+                return .init(row: row, title: title, detail: rest.joined(separator: " \u{00B7} "))
+            }
+            // Two that still read alike get what versionRows found to tell them apart (a build number, a host).
+            func alike() -> [[Int]] {
+                Dictionary(grouping: copies.indices) { "\(copies[$0].title)\t\(copies[$0].detail)\t\(copies[$0].row.size)" }
+                    .values.filter { $0.count > 1 }
+            }
+            for i in alike().joined() {
+                let told = (copies[i].title + copies[i].detail).lowercased()
+                let extra = copies[i].row.marks.filter { !told.contains($0.lowercased()) }
+                copies[i].detail = ([copies[i].detail].filter { !$0.isEmpty } + extra).joined(separator: " \u{00B7} ")
+            }
+            for same in alike() {
+                for (n, i) in same.sorted().enumerated() { copies[i].title += " \(n + 1)" }
+            }
+            return VersionGroup(lead: lead, leadDetail: detail.filter { !$0.isEmpty }.joined(separator: " \u{00B7} "), copies: copies)
+        }
+    }
+
+    /// What sets a copy apart from the one listed above it, most telling first. Empty when nothing known does.
+    static func differences(_ edition: Edition, from lead: Edition, tweak: String) -> [String] {
+        let build = edition.build, other = lead.build
+        var parts: [String] = []
+        if let version = edition.nameLabel?.version, !version.isEmpty, version != lead.nameLabel?.version {
+            parts.append("\(tweak) \(version)")
+        }
+        if let system = madeFor(build, against: other) { parts.append("for iOS \(system)") }
+        if isCutDown(build), !isCutDown(other) { parts.append("no extensions") }
+        if let mine = build.facts?.tweaks, let theirs = other.facts?.tweaks {
+            func missing(_ a: [String], from b: [String]) -> [String] {
+                let have = Set(b.map { $0.lowercased() })
+                return a.filter { !have.contains($0.lowercased()) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            }
+            func listed(_ names: [String]) -> String { names.count > 2 ? "\(names.count) tweaks" : names.joined(separator: " and ") }
+            let without = missing(theirs, from: mine), adds = missing(mine, from: theirs)
+            if !without.isEmpty { parts.append("without \(listed(without))") }
+            if !adds.isEmpty { parts.append("adds \(listed(adds))") }
+        }
+        let theirMarks = marks(other.rawName)
+        for mark in marks(build.rawName) where !theirMarks.contains(mark) && !isCompatibilityMark(mark) && mark != "No plugins" {
+            if mark.caseInsensitiveCompare(source(build)) == .orderedSame { continue }
+            // A count of tweaks says it better.
+            if mark == "Bonus Tweaks", build.facts?.tweaks != nil, other.facts?.tweaks != nil { continue }
+            parts.append(mark == "Patched" || mark == "Not patched" || mark == "Bonus Tweaks" ? mark.lowercased() : mark)
+        }
+        if parts.isEmpty, theirMarks.contains("Patched"), !marks(build.rawName).contains("Not patched") { parts.append("not marked as patched") }
+        // Uploaders post some apps twice, under the old name and the new one ("Twitter", "X").
+        if parts.isEmpty {
+            let mine = NameCleaner.base(build.rawName), theirs = NameCleaner.base(other.rawName)
+            let names = [mine, theirs].map { $0.lowercased() }
+            if names[0] != names[1], !names.contains(tweak.lowercased()), !names.contains(""), mine.count <= 20 { parts.append("named \(mine)") }
+        }
+        // A tweak's own name keeps its spelling; everything else starts the line.
+        if let first = parts.first, !first.hasPrefix(tweak) { parts[0] = first.prefix(1).uppercased() + first.dropFirst() }
+        return parts
+    }
+
+    /// The iOS a copy was made for, when that isn't what `other` was made for: from its name, else its minimum.
+    private static func madeFor(_ build: CatalogueBuild, against other: CatalogueBuild) -> String? {
+        func named(_ build: CatalogueBuild) -> String? {
+            let text = build.rawName
+            guard let range = text.range(of: #"(?i)(?<![a-z])ios ?\d{2}(?![\d.])"#, options: .regularExpression) else { return nil }
+            return String(text[range].filter(\.isNumber))
+        }
+        func minimum(_ build: CatalogueBuild) -> String? {
+            build.minOS?.split(separator: ".").first.map(String.init)
+        }
+        if let mine = named(build), mine != named(other),
+           build.minOS == nil || build.minOS != other.minOS || mine != minimum(other) { return mine }
+        if let mine = minimum(build), let theirs = minimum(other), mine != theirs { return mine }
+        return nil
+    }
+
+    private static func isCutDown(_ build: CatalogueBuild) -> Bool {
+        build.rawName.range(of: #"(?i)(?<![a-z])no[ ._-]?(?:plugins?|extensions?)(?![a-z])"#, options: .regularExpression) != nil
     }
 
     /// The quiet line for one edition: tweak version, meaningful marks and age. Compatible OS text, source,

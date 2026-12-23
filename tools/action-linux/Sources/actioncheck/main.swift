@@ -147,6 +147,7 @@ check(Policy.status(id: "COM.APP", ownID: "com.app", installed: false, knownOwne
 listingChecks()
 lateChecks()
 appIDChecks()
+certificateChecks()
 
 print("actioncheck: \(checks) checks, \(failures) failed")
 if failures > 0 { exit(1) }

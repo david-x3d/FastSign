@@ -90,6 +90,39 @@ enum SourceLink {
         return .success(url)
     }
 
+    struct Pasted: Equatable, Sendable {
+        /// The link as it was pasted, for a row that has nothing better to call it.
+        var text: String
+        var result: Result<URL, SourceProblem>
+    }
+
+    /// The most links one paste may add.
+    static let mostAtOnce = 50
+
+    /// Every link in pasted text, each source once, in order: a list with one per line, a chat message, or a file's
+    /// JSON array. Words around the links are ignored; a line that is only "example.com/repo.json" counts.
+    static func all(in text: String) -> [Pasted] {
+        let glued = "[,;|\"'<>\\[\\](){}]+(?=(?:https?|" + schemes.sorted().joined(separator: "|") + ")://)"
+        let spaced = text.replacingOccurrences(of: glued, with: " ", options: [.regularExpression, .caseInsensitive])
+        let edges = CharacterSet(charactersIn: "\"'<>[](){},;|")
+        var out: [Pasted] = []
+        var seen = Set<String>()
+        for line in spaced.split(whereSeparator: \.isNewline) {
+            let words = line.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: edges) }.filter { !$0.isEmpty }
+            let links = words.contains { $0.contains("://") } ? words.filter { $0.contains("://") }
+                : words.count == 1 && words[0].contains(".") ? words : []
+            for link in links {
+                let result = parse(link)
+                let known: String
+                if case .success(let url) = result { known = key(url) } else { known = link }
+                guard seen.insert(known).inserted else { continue }
+                out.append(Pasted(text: link, result: result))
+                if out.count == mostAtOnce { return out }
+            }
+        }
+        return out
+    }
+
     /// Two addresses for the same source: host, path without a trailing slash, and query.
     static func key(_ url: URL) -> String {
         var path = url.path

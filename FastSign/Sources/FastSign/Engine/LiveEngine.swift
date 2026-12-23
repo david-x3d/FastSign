@@ -21,6 +21,10 @@ final class LiveEngine: SigningEngine {
         certificates.first { $0.id == activeID } ?? certificates.first
     }
 
+    private func certificate(_ id: String?) -> Certificate? {
+        certificates.first { $0.id == id } ?? activeCertificate
+    }
+
     @ObservationIgnored private let store = CertificateStore.shared
     @ObservationIgnored private var current: InstallRun?
     /// Set by the run once the app is signed (Contract: lastReceipt).
@@ -263,7 +267,8 @@ final class LiveEngine: SigningEngine {
 
     // MARK: - Preflight
 
-    func preflight(_ inspection: AppInspection?, sizeBytes: Int64?, minimumOS: String?, bundleID: String) async -> [PreflightCheck] {
+    func preflight(_ inspection: AppInspection?, sizeBytes: Int64?, minimumOS: String?, bundleID: String,
+                   certificateID: String?) async -> [PreflightCheck] {
         var checks: [PreflightCheck] = []
         func add(_ id: String, _ label: String, _ value: String, _ level: PreflightCheck.Level, _ detail: String? = nil) {
             checks.append(PreflightCheck(id: id, label: label, value: value, level: level, detail: detail))
@@ -271,7 +276,7 @@ final class LiveEngine: SigningEngine {
 
         // Start the network checks now, read them at the end.
         async let reachable = Self.manifestReachable()
-        var cert = activeCertificate
+        var cert = certificate(certificateID)
         if let due = cert, RevocationCheck.due(checkedAt: due.checkedAt, triedAt: revocationTried[due.id]) {
             revocationTried[due.id] = Date()
             cert = await checkRevocation(due)
@@ -453,8 +458,8 @@ final class LiveEngine: SigningEngine {
 
     /// Signs an app that is on screen before anyone taps Install, with the options the tap would use. Best effort and
     /// silent: the tap signs whatever isn't ready, or has changed.
-    func signAhead(_ ipa: URL, options: SignOptions) async {
-        guard FlashSigner.enabled, current == nil, let cert = activeCertificate, options.certificateApp == nil,
+    func signAhead(_ ipa: URL, options: SignOptions, certificateID: String?) async {
+        guard FlashSigner.enabled, current == nil, let cert = certificate(certificateID), options.certificateApp == nil,
               let profile = storedProfile(cert), let password = Keychain.get(account: cert.id) else { return }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("install-ahead-\(UUID().uuidString)", isDirectory: true)
         let input = InstallRun.signInput(ipa: ipa, deleteAfterUnzip: false, work: work, cert: cert, paths: store.paths(cert.id),
@@ -466,8 +471,8 @@ final class LiveEngine: SigningEngine {
         }.value
     }
 
-    func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage> {
-        start(source, title: title, options: options, cert: activeCertificate, selfUpdate: nil)
+    func install(_ source: AppSource, title: String, options: SignOptions, certificateID: String?) -> AsyncStream<InstallStage> {
+        start(source, title: title, options: options, cert: certificate(certificateID), selfUpdate: nil)
     }
 
     /// One Get with `cert`. `selfUpdate`: FastSign signing a newer FastSign over itself.

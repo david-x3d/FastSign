@@ -33,6 +33,7 @@ struct DiscoverView: View {
                         }
                     }
                 }
+                .scrollDismissesKeyboard(.immediately)
                 .pullToRefresh(pull) { await model.catalogue.pullToRefresh() }
                 .onChange(of: side) { _, _ in proxy.scrollTo("top", anchor: .top) }
             }
@@ -40,6 +41,7 @@ struct DiscoverView: View {
             // People arrive from a chat with a link already copied: look each time FastSign comes forward.
             .task(id: scenePhase) {
                 if scenePhase == .active { await SourceClipboard.shared.check() }
+                if scenePhase == .background { SourceClipboard.shared.leave() }
             }
             .background(Theme.canvas)
             .navigationTitle("Discover")

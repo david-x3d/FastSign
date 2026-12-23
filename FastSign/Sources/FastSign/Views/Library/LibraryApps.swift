@@ -101,7 +101,7 @@ private struct NeedRow: View {
                     .contentShape(Rectangle())
                     .disabled(model.isBusy)
                     .accessibilityLabel("Reinstall \(app.name)")
-                    .accessibilityHint("Signs it again with \(model.activeCertificate.map(Pass.holder) ?? "the active certificate")")
+                    .accessibilityHint("Signs it again with \(model.certificate(for: app).map(Pass.holder) ?? "the active certificate")")
             case nil:
                 EmptyView()
             }
@@ -117,7 +117,7 @@ struct LibraryAppMenu: View {
 
     var body: some View {
         Button("Open", systemImage: "arrow.up.forward.app") { model.open(app) }
-        if model.activeCanSign, model.canReinstall(app) {
+        if model.canSign(app), model.canReinstall(app) {
             Button("Reinstall", systemImage: "arrow.clockwise") { model.reinstall(app) }
                 .disabled(model.isBusy)
         }

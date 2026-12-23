@@ -92,14 +92,14 @@ struct AppPageView: View {
             if let key = route.local { await model.readImport(key) }
         }
         .task(id: SignAheadInputs(build: build, options: build.map { model.rememberedOptions(for: $0.bundleID) },
-                                  draft: draftValid ? draft?.signOptions() : nil, certificate: model.activeCertificate?.id)) {
+                                  draft: draftValid ? draft?.signOptions() : nil, certificate: build.flatMap(signing)?.id)) {
             if let build { await model.signAhead(build, draft: draftValid ? draft?.signOptions() : nil) }
         }
         // A file that couldn't be read: back to where it was opened from, and the alert says why.
         .onChange(of: route.local.flatMap { model.imports[$0] } == .failed) { _, failed in
             if failed { dismiss() }
         }
-        .onChange(of: build.flatMap { model.certificateChoice(for: $0) }) { _, _ in
+        .onChange(of: build.flatMap(suggestion)) { _, _ in
             selectedCertificateID = nil
             certificateIDBefore = nil
         }
@@ -199,7 +199,7 @@ struct AppPageView: View {
         let binding = Binding(get: { draft ?? current }, set: { if draft != nil { draft = $0 } })
         return CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL, iconData: iconPNG,
                                extensions: (imported?.inspection ?? build.inspection)?.extensions ?? [],
-                               tint: Self.tint(palette), suggestion: model.certificateChoice(for: build),
+                               tint: Self.tint(palette), suggestion: suggestion(build),
                                selectedCertificateID: $selectedCertificateID,
                                attention: editorAttention(current, build: build), get: { editorGet(build: build) })
             .transition(.opacity)
@@ -221,11 +221,11 @@ struct AppPageView: View {
 
     /// Configure, the page in both debug and release builds.
     private func configure(group: AppGroup, build: CatalogueBuild, palette: IconPalette?) -> some View {
-        let suggestion = model.certificateChoice(for: build)
+        let suggestion = suggestion(build)
         let selected = suggestion == selectedCertificateID ? suggestion : nil
         let current = checkedKey == checkInputs(build)
         // Library changes are synchronous and do not require another network check.
-        let latest = current ? model.withLibraryChecks(checks, bundleID: selected?.id ?? build.bundleID) : []
+        let latest = current ? model.withLibraryChecks(checks, bundleID: selected?.id ?? build.bundleID, certificate: signing(build)) : []
         let attention = latest.filter { $0.level == .warning || $0.level == .blocker }
         let ctx = AppPageContext(
             group: group, build: build, builds: group.allDistinctBuilds(), iconURL: group.iconURL ?? build.iconURL,
@@ -236,17 +236,26 @@ struct AppPageView: View {
         return ConfigurePage(ctx: ctx, suggestion: suggestion, selectedCertificateID: $selectedCertificateID)
     }
 
+    /// The certificate Get would sign this build with: the choice being made in Customise, else the remembered one.
+    private func signing(_ build: CatalogueBuild) -> Certificate? {
+        model.certificate(for: draft?.options ?? model.customisation(for: build.bundleID))
+    }
+
+    private func suggestion(_ build: CatalogueBuild) -> CertificateIDChoice? {
+        model.certificateChoice(for: build, options: draft?.options)
+    }
+
     private func checkInputs(_ build: CatalogueBuild) -> CheckInputs {
-        let suggestion = model.certificateChoice(for: build)
-        return CheckInputs(build: build, localInspection: imported?.inspection, certificate: model.activeCertificate,
+        let suggestion = suggestion(build)
+        return CheckInputs(build: build, localInspection: imported?.inspection, certificate: signing(build),
                            targetID: suggestion == selectedCertificateID ? suggestion?.id : nil)
     }
 
     /// What the editor says above its Get. A warning about the copy already installed isn't about a duplicate.
     private func editorAttention(_ draft: CustomiseDraft, build: CatalogueBuild) -> [PreflightCheck] {
-        guard let checkedKey, checkedKey.build == build, checkedKey.certificate == model.activeCertificate else { return [] }
+        guard let checkedKey, checkedKey.build == build, checkedKey.certificate == signing(build) else { return [] }
         if draft.isCopy { return checks.filter { $0.level == .blocker } }
-        return model.withLibraryChecks(checks, bundleID: checkInputs(build).targetID ?? build.bundleID)
+        return model.withLibraryChecks(checks, bundleID: checkInputs(build).targetID ?? build.bundleID, certificate: signing(build))
     }
 
     private func runChecks(_ key: CheckInputs) async {
@@ -256,7 +265,8 @@ struct AppPageView: View {
         var inspection = key.localInspection ?? build.inspection
         if let target = key.targetID { inspection?.bundleID = target }
         var result = await model.engine.preflight(inspection, sizeBytes: build.size,
-                                                  minimumOS: build.minOS, bundleID: key.targetID ?? build.bundleID)
+                                                  minimumOS: build.minOS, bundleID: key.targetID ?? build.bundleID,
+                                                  certificateID: key.certificate?.id)
         // Without a certificate the engine stops before the app's own checks, but an encrypted file is worth
         // saying now: adding a certificate won't make it installable.
         if let inspection = key.localInspection, inspection.blockedByEncryption,

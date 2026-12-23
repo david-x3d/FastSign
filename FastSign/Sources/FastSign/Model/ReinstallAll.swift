@@ -106,6 +106,8 @@ extension AppModel {
         for app in library.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
             let signer = self.signer(for: app)
             guard signer.key != target.id else { continue }
+            // Its own certificate was picked for it and still works: moving it here wouldn't change who signs it.
+            if let picked = pickedCertificate(choices(for: app)), picked.id != target.id { continue }
             let bucket: Bucket?
             switch signer.state(now: now) {
             case .revoked, .ended: bucket = .dead

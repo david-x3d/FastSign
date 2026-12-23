@@ -62,7 +62,8 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(350))
             if Task.isCancelled || isBusy { return }
         }
-        await engine.signAhead(build.downloadURL, options: importedRequest(build, options: draft).options)
+        let options = importedRequest(build, options: draft).options
+        await engine.signAhead(build.downloadURL, options: options, certificateID: certificate(for: options)?.id)
     }
 
     /// Get from an imported app's page: the kept file, signed in place, with the icon read from inside it.

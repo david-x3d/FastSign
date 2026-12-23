@@ -57,7 +57,7 @@ extension AppModel {
         remembered.certificateApp = nil
         remembered.bundleID = nil
         remembered.notifications = false
-        return remembered != signed
+        return differs(remembered, from: signed, on: app)
     }
 
     func perform(_ action: PageAction, build: CatalogueBuild) {

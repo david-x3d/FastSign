@@ -19,6 +19,21 @@ struct InstallSession {
     var isRunning = true
 }
 
+/// Who signed an installed copy (AppModel.signer(for:) also knows certificates that have gone).
+struct AppSigner { var key: String }
+
+enum CertificateFan {
+    static func usable(_ c: Certificate) -> Bool { c.revoked != true && c.expires > Date() }
+}
+
+enum CustomiseRules { static func isValidVersion(_ text: String) -> Bool { !text.isEmpty } }
+
+enum Pass {
+    static func holder(_ c: Certificate) -> String { c.teamName }
+}
+
+extension Certificate.Kind { var title: String { rawValue } }
+
 final class CatalogueStore {
     let groups: [String: AppGroup]
     let aliases: [String: String]
@@ -39,6 +54,7 @@ final class AppModel {
     var installedBundles = Set<String>()
     var saved: [String: SignOptions] = [:]
     var activeCertificate: Certificate?
+    var certificates: [Certificate] = []
     var session: InstallSession?
     var showInstallSheet = false
     var certificateIDError: String?
@@ -52,10 +68,11 @@ final class AppModel {
         return session
     }
     func record(for bundleID: String) -> InstalledApp? { InstalledApp.index(library)[bundleID.lowercased()] }
+    func signer(for app: InstalledApp) -> AppSigner { AppSigner(key: app.certificateID ?? "unknown") }
     func isInstalled(_ id: String) -> Bool { record(for: id).map(isInstalled(record:)) ?? false }
     func needsReapply(_ id: String) -> Bool {
         guard let app = record(for: id) else { return false }
-        return customisation(for: id) != (app.options ?? SignOptions())
+        return differs(customisation(for: id), from: app.options ?? SignOptions(), on: app)
     }
     func isInstalled(record app: InstalledApp) -> Bool { installedBundles.contains(app.installedBundleID) }
     func customisation(for id: String) -> SignOptions { saved[id.lowercased()] ?? SignOptions() }
@@ -78,7 +95,7 @@ final class AppModel {
                                     canonicalBundleID: whose.canonical, name: request.build.rawName,
                                     variant: catalogue.variant(of: request.build), version: request.build.version,
                                     downloadURL: request.build.downloadURL, secondCopy: whose.isCopy, installedAt: Date(),
-                                    options: request.options), at: 0)
+                                    certificateID: certificate(for: request.options)?.id, options: request.options), at: 0)
         installedBundles.insert(installedID)
     }
 

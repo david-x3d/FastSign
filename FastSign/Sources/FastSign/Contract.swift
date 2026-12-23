@@ -86,12 +86,14 @@ public struct SignOptions: Codable, Hashable, Sendable {
     public var keepURLSchemes = true
     /// false strips aps-environment from every bundle. A changed bundle ID can't get notifications anyway.
     public var notifications = true
+    /// The certificate picked for this app, nil = whichever one Library uses (AppModel.certificate(for:)).
+    public var certificateID: String? = nil
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case bundleID, displayName, certificateApp, secondCopy, removeExtensions, expectedSHA256
-        case version, iconID, fileSharing, proMotion, gameMode, liquidGlassOff, keepURLSchemes, notifications
+        case version, iconID, fileSharing, proMotion, gameMode, liquidGlassOff, keepURLSchemes, notifications, certificateID
     }
 
     /// Every key optional, so options remembered by an older build still decode.
@@ -111,6 +113,7 @@ public struct SignOptions: Codable, Hashable, Sendable {
         liquidGlassOff = try container.decodeIfPresent(Bool.self, forKey: .liquidGlassOff) ?? false
         keepURLSchemes = try container.decodeIfPresent(Bool.self, forKey: .keepURLSchemes) ?? true
         notifications = try container.decodeIfPresent(Bool.self, forKey: .notifications) ?? true
+        certificateID = try container.decodeIfPresent(String.self, forKey: .certificateID)
     }
 
     /// Anything the user changed (the hash is per Get and doesn't count).
@@ -189,15 +192,18 @@ public protocol SigningEngine: AnyObject {
     func keepImports(_ folders: Set<String>)
     func inspect(_ localIPA: URL) async throws -> AppInspection
 
-    /// Plain checks for this app with the active certificate.
-    func preflight(_ inspection: AppInspection?, sizeBytes: Int64?, minimumOS: String?, bundleID: String) async -> [PreflightCheck]
+    // `certificateID` below is the certificate to sign with; nil, or one that isn't here, is the active one.
+
+    /// Plain checks for this app with that certificate.
+    func preflight(_ inspection: AppInspection?, sizeBytes: Int64?, minimumOS: String?, bundleID: String,
+                   certificateID: String?) async -> [PreflightCheck]
 
     /// Signs a local IPA that is on screen before the tap, with the options the tap would use. Best effort.
-    func signAhead(_ ipa: URL, options: SignOptions) async
+    func signAhead(_ ipa: URL, options: SignOptions, certificateID: String?) async
 
     /// Download if needed, sign on device, serve on 127.0.0.1, open the itms-services URL, watch to the end.
     /// Returns a stream of stages; the last element is .done or .failed.
-    func install(_ source: AppSource, title: String, options: SignOptions) -> AsyncStream<InstallStage>
+    func install(_ source: AppSource, title: String, options: SignOptions, certificateID: String?) -> AsyncStream<InstallStage>
     func cancel()
     /// Told about the signing of the install that is running.
     var onSigning: ((SigningNews) -> Void)? { get set }

@@ -226,13 +226,7 @@ struct CertificateFan: View {
         open ? label(c) + ", " + appCount(c) : label(c)
     }
 
-    /// The type, or the profile's name when another certificate has the same holder and type: two profiles for one
-    /// certificate look the same without it.
-    fileprivate func label(_ c: Certificate) -> String {
-        let twins = model.certificates.filter { $0.id != c.id && Pass.holder($0) == Pass.holder(c) && $0.kind == c.kind }
-        guard !twins.isEmpty, let name = c.profileName, !name.isEmpty else { return c.kind.title }
-        return twins.contains { $0.profileName == name } ? "\(name), \(c.applicationIdentifier)" : name
-    }
+    fileprivate func label(_ c: Certificate) -> String { model.certificateLabel(c) }
 
     private func appCount(_ c: Certificate) -> String {
         let count = model.appCounts[c.id] ?? 0

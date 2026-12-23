@@ -68,6 +68,19 @@ extension CatalogueStore {
             .map(\.0)
     }
 
+    /// Every app in the user's sources, ready to search: one row per build a list would show, whichever source has it.
+    func sourceSearchRows() -> [SourceSearch.Row] {
+        var seen = Set<String>()
+        return sources.flatMap { source in
+            sourceApps(source.id).compactMap { upload in
+                let build = current(upload)
+                guard seen.insert(build.id).inserted else { return nil }
+                return SourceSearch.Row(build: build, name: displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName)),
+                                        others: [upload.rawName, build.rawName, build.developer, build.bundleID, source.name])
+            }
+        }
+    }
+
     func source(for build: CatalogueBuild) -> SourceRecord? {
         guard let id = build.sourceID else { return nil }
         return sources.first { $0.id == id }
@@ -239,9 +252,14 @@ extension CatalogueStore {
         }
     }
 
-    @discardableResult
-    func addSource(_ candidate: SourceCandidate) -> SourceRecord {
-        if let have = sources.first(where: { SourceLink.key($0.url) == SourceLink.key(candidate.url) }) { return have }
+    func addSources(_ candidates: [SourceCandidate]) {
+        for candidate in candidates { insert(candidate) }
+        saveSources()
+        regroup()
+    }
+
+    private func insert(_ candidate: SourceCandidate) {
+        guard !hasSource(candidate.url) else { return }
         let parsed = candidate.parsed
         let record = SourceRecord(url: candidate.url, name: parsed.name, iconURL: parsed.iconURL, appCount: parsed.appCount,
                                   addedAt: .now, identifier: parsed.identifier, refreshedAt: .now, problem: nil,
@@ -252,9 +270,6 @@ extension CatalogueStore {
             let data = candidate.data, id = record.id
             Task.detached(priority: .utility) { SourceCache.save(data, id) }
         }
-        saveSources()
-        regroup()
-        return record
     }
 
     func removeSource(_ record: SourceRecord) {

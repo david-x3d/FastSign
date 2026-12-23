@@ -356,6 +356,11 @@ struct CustomiseEditor: View {
             group {
                 versionRow
                 separator
+                // With one certificate there is nothing to pick.
+                if model.certificates.count > 1 {
+                    certificateRow
+                    separator
+                }
                 notificationsRow
                 separator
                 toggleRow("Show in Files", detail: "Its documents appear in the Files app.", isOn: $draft.options.fileSharing)
@@ -396,6 +401,47 @@ struct CustomiseEditor: View {
         .contentShape(Rectangle())
         .onTapGesture { focus = .version }
         .animation(Theme.smooth, value: versionInvalid)
+    }
+
+    private var certificateRow: some View {
+        let picked = model.pickedCertificate(draft.options)
+        let value = Text(picked.map(Pass.holder) ?? "Same as Library")
+            .font(.body)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        return Menu {
+            Picker("Certificate", selection: Binding(get: { picked?.id }, set: { id in
+                withAnimation(Theme.smooth) { draft.options.certificateID = id }
+            })) {
+                Text("Same as Library").tag(String?.none)
+                ForEach(model.certificates.filter(CertificateFan.usable)) { certificate in
+                    Text("\(Pass.holder(certificate)), \(model.certificateLabel(certificate))").tag(Optional(certificate.id))
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Certificate").font(.body).foregroundStyle(Color.primary)
+                    if let picked {
+                        Text(model.certificateLabel(picked)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .layoutPriority(1)
+                Spacer(minLength: 8)
+                value
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .modifier(RowFrame())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Certificate")
+        .accessibilityValue(picked.map { "\(Pass.holder($0)), \(model.certificateLabel($0))" } ?? "Same as Library")
+        .accessibilityHint("Used for every update of this app")
     }
 
     @ViewBuilder private var notificationsRow: some View {

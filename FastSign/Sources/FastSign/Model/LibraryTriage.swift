@@ -142,7 +142,6 @@ extension AppModel {
     func libraryTriage(now: Date = .now) -> LibraryTriage {
         var triage = LibraryTriage()
         let active = activeCertificate
-        let canSign = activeCanSign
         var names: [String: Int] = [:]
         var byKey: [String: LibraryTriage.Group] = [:]
         let ledger = InstallLedger.all()
@@ -153,6 +152,8 @@ extension AppModel {
             triage.counts[signer.key, default: 0] += 1
             names[app.name.lowercased(), default: 0] += 1
             let state = signer.state(now: now)
+            let signing = certificate(for: app)
+            let canSign = canSign(app)
             let newer = canSign ? self.update(for: app) : nil
             let keeps = updateKeepsData(app, ledger: ledger)
             let need: LibraryTriage.Need? = {
@@ -179,8 +180,8 @@ extension AppModel {
                                  action: .update(newer, keepsData: keeps), signer: signer, keepsData: keeps)
                 }
                 if case .ending(let end) = state {
-                    // Reinstall only helps when the active certificate outlasts the app's own.
-                    let outlasts = canSign && active.map { $0.id != signer.key && $0.expires > end } == true
+                    // Reinstall only helps when the certificate it would use outlasts the app's own.
+                    let outlasts = canSign && signing.map { $0.id != signer.key && $0.expires > end } == true
                     let action: LibraryTriage.Need.Action? = outlasts && canReinstall(app) ? .reinstall : nil
                     return .init(app: app, kind: .ending, reason: Self.withTeamNote(Self.stopsOpening(end, now: now), action, keeps),
                                  action: action, signer: signer, keepsData: keeps)
@@ -210,10 +211,10 @@ extension AppModel {
     }
 
     /// A dead app: Update when there is one (it re-signs with the active certificate and brings the newer
-    /// build), else Reinstall. Nothing when the active certificate can't sign or is the one that died.
+    /// build), else Reinstall. Nothing when its certificate can't sign or is the one that died.
     private func deadAction(_ app: InstalledApp, update: CatalogueBuild?, keeps: Bool,
                             signer: AppSigner) -> LibraryTriage.Need.Action? {
-        guard activeCanSign, activeCertificate?.id != signer.key else { return nil }
+        guard canSign(app), certificate(for: app)?.id != signer.key else { return nil }
         if let update { return .update(update, keepsData: keeps) }
         return canReinstall(app) ? .reinstall : nil
     }
@@ -244,7 +245,7 @@ extension AppModel {
     /// hash is checked), else the saved download link. nil for an app imported from a file.
     func reinstallRequest(for app: InstalledApp) -> InstallRequest? {
         // Its own remembered customisation: the original's under its ID, a copy's under the copy's.
-        var options = customisation(for: app.installedBundleID)
+        var options = choices(for: app)
         options.certificateApp = app.options?.certificateApp
         options.secondCopy = app.secondCopy
         let sameID = app.installedBundleID.caseInsensitiveCompare(app.originalBundleID) == .orderedSame
@@ -281,7 +282,7 @@ extension AppModel {
     func update(_ app: InstalledApp, to build: CatalogueBuild) {
         let ownID = app.mislisted && build.bundleID.caseInsensitiveCompare(app.installedBundleID) == .orderedSame
         guard app.secondCopy, !ownID else { return get(build) }
-        var options = customisation(for: app.installedBundleID)
+        var options = choices(for: app)
         options.bundleID = app.installedBundleID
         options.certificateApp = app.options?.certificateApp
         options.secondCopy = true

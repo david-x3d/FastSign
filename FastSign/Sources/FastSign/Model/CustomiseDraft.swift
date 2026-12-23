@@ -57,6 +57,7 @@ struct CustomiseDraft: Equatable {
         follow(\.liquidGlassOff)
         follow(\.keepURLSchemes)
         follow(\.notifications)
+        follow(\.certificateID)
         untouched = start
     }
 

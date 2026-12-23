@@ -122,6 +122,23 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
         t.check((got["LSApplicationQueriesSchemes"] as? [String])?.count == 20, "self-update editor: the 20 check queries kept")
         t.check(got["CFBundleShortVersionString"] as? String == "1.0" && got["CFBundleVersion"] as? String == "2", "self-update editor: the version is the update's own", "\(log)")
 
+        // Feather signs with the profile's own application-identifier, wildcard and all. The update has to match it.
+        for (pattern, label) in [("com.*", "TEAM.com.*"), ("*", "TEAM.*")] {
+            let literal = "TEAM123456." + pattern
+            let theirs = try profile(pattern, ["keychain-access-groups": [literal, "com.apple.token"]])
+            var installed = target; installed.applicationIdentifier = literal; installed.keychainGroups = [literal, "com.apple.token"]
+            t.check(SelfUpdate.problems(target: installed, profileTeam: "TEAM123456", profileAppID: literal).isEmpty, "self-update: installed as \(label) by another signer, same certificate: fine")
+            var p = EntitlementPlanner.plan(app: app, profile: theirs, options: opts)
+            SelfUpdate.pinEntitlements(&p, target: installed, profile: theirs)
+            let signed = p.bundles.first { $0.relativePath == "/" }?.entitlements ?? [:]
+            t.check(signed["application-identifier"] as? String == literal && signed["keychain-access-groups"] as? [String] == [literal, "com.apple.token"],
+                    "self-update pin: signed as \(label) again, keychain groups too", "\(signed)")
+        }
+        let com = try profile("com.*", ["keychain-access-groups": ["TEAM123456.com.*"]])
+        var fitted = target; fitted.applicationIdentifier = "TEAM123456.com." + running
+        t.check(SelfUpdate.problems(target: fitted, profileTeam: "TEAM123456", profileAppID: com.applicationIdentifier).isEmpty, "self-update: installed by FastSign with TEAM.com.*: fine")
+        t.check(!SelfUpdate.problems(target: target, profileTeam: "TEAM123456", profileAppID: com.applicationIdentifier).isEmpty, "self-update: installed as an ID TEAM.com.* doesn't cover: still refused")
+
         // Pinning with nothing to pin leaves the plan alone.
         var bare = EntitlementPlanner.plan(app: app, profile: wild, options: opts)
         let before = bare.bundles.first?.entitlements["keychain-access-groups"] as? [String]

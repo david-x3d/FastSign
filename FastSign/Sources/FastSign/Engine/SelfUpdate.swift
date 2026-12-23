@@ -130,13 +130,22 @@ enum SelfUpdate {
         }
     }
 
+    /// The application-identifier the update is signed with: the running one while the profile covers it, since installd
+    /// compares the two as text. Some signers copy the profile's in as it stands ("TEAM.com.*"), and then the update
+    /// needs exactly that.
+    static func appID(target: Target, profileTeam: String, profileAppID: String) -> String {
+        if let running = target.applicationIdentifier, !running.isEmpty,
+           Entitlements.matches(pattern: profileAppID, value: running) { return running }
+        return InstallAttempt.appID(profile: profileAppID, team: profileTeam, bundleID: target.bundleID)
+    }
+
     /// What iOS would say about this certificate updating the running FastSign. Empty = it should take it.
     static func problems(target: Target, profileTeam: String, profileAppID: String) -> [Problem] {
         var problems: [Problem] = []
         if let team = target.teamID, !team.isEmpty, !profileTeam.isEmpty, team != profileTeam {
             problems.append(.otherTeam(running: team, signing: profileTeam))
         }
-        let new = InstallAttempt.appID(profile: profileAppID, team: profileTeam, bundleID: target.bundleID)
+        let new = appID(target: target, profileTeam: profileTeam, profileAppID: profileAppID)
         if problems.isEmpty, let running = target.applicationIdentifier, !running.isEmpty, running != new {
             problems.append(.appID(running: running, new: new))
         }
@@ -228,6 +237,11 @@ enum SelfUpdate {
     static func pinEntitlements(_ plan: inout SigningPlan, target: Target, profile: ProvisioningProfile) {
         guard let main = plan.bundles.firstIndex(where: { $0.relativePath == "/" }) else { return }
         var entitlements = plan.bundles[main].entitlements
+        let appID = appID(target: target, profileTeam: profile.teamID, profileAppID: profile.applicationIdentifier)
+        if entitlements["application-identifier"] as? String != appID {
+            entitlements["application-identifier"] = appID
+            plan.log.append("Self-update: application-identifier \(appID), as installed")
+        }
         let allowedKeychain = profile.entitlements["keychain-access-groups"] as? [String] ?? ["\(profile.teamID).*"]
         // The running copy's groups exactly, wildcards and order included. The Keychain items (certificate
         // passwords) were saved under its default group, so changing the first group or dropping TEAM.* loses them.

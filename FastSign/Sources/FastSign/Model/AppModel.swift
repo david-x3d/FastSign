@@ -180,6 +180,11 @@ final class AppModel {
     var interruptedNotice: String?
     @ObservationIgnored private static let inFlightKey = "install.inFlight"
 
+    /// The one-time offer of Faster signing, while it's up (FasterSigningOffer).
+    var fasterSigningOffer: (title: String, message: String)?
+    /// What "FastSign updated" would have said, kept for the offer to say along with its own.
+    @ObservationIgnored var updatedLine: String?
+
     /// What the Settings row offers, and what the last self-update came to (said once at launch).
     let selfUpdate = SelfUpdateModel()
 
@@ -226,6 +231,8 @@ final class AppModel {
         let defaults = UserDefaults.standard
         Self.dropPersistedLaunchKeys(defaults)
         #if DEBUG
+        // `-FSForgetFasterSigning YES`: as if the setting had never been touched, for testing its offer.
+        if defaults.bool(forKey: "FSForgetFasterSigning") { defaults.removeObject(forKey: FlashSigner.defaultsKey) }
         let lens = defaults.string(forKey: "FSLens") != nil
         #else
         let lens = false
@@ -252,6 +259,13 @@ final class AppModel {
             interruptedNotice = nil
         } else if !hasSeenEarlyAccess, selfUpdate.notice?.succeeded == true {
             // The early access note follows; two things to dismiss in a row is one too many.
+            selfUpdate.notice = nil
+        }
+        if welcome {
+            FasterSigningOffer().settle()
+        } else if FasterSigningOffer().due, selfUpdate.updated, let notice = selfUpdate.notice {
+            // One alert says both, once FastSign is on screen (offerFasterSigning).
+            updatedLine = notice.message
             selfUpdate.notice = nil
         }
         // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
@@ -386,7 +400,7 @@ final class AppModel {
         let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle", "FSSelfUpdate",
                      "FSSelfUpdateBeta", "FSSelfUpdateAuto", "FSSelfUpdateAllowSame", "FSSelfUpdateSHA256", "FSSelfUpdateHandOff",
                      "FSSelfUpdateSettle", "FSSelfUpdateExitDelay", "FSSelfUpdateByBrowser", "FSDescFixture",
-                     "FSSigning", "FSWave", "FSFrames", "FSNotFirst", "FSSize", "FSPrompt", "FSNoPicture"].filter { saved[$0] != nil }
+                     "FSForgetFasterSigning", "FSSigning", "FSWave", "FSFrames", "FSNotFirst", "FSSize", "FSPrompt", "FSNoPicture"].filter { saved[$0] != nil }
         guard !stale.isEmpty else { return }
         for key in stale { saved[key] = nil }
         defaults.setPersistentDomain(saved, forName: id)

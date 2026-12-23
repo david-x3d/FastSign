@@ -308,6 +308,7 @@ func runTests(work: URL) throws -> Int32 {
     runDownloadCheckTests(t)            // StorageTests.swift
     try runDeviceFitTests(t, work: work) // DeviceFitTests.swift
     try runSelfUpdateTests(t, work: work)
+    runFasterSigningOfferTests(t)
     try runPreloadTests(t, work: work)  // PreloadTests.swift
 
     print("\(t.count - t.failures)/\(t.count) passed")

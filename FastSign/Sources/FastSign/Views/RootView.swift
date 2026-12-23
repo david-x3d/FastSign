@@ -30,6 +30,7 @@ struct RootView: View {
                 // After the first frame, so a link that opened FastSign has put its own screen up.
                 try? await Task.sleep(for: .seconds(1))
                 model.offerEarlyAccess()
+                model.offerFasterSigning()
             }
             .task {
                 // "FastSign 1.3 is available", never over onboarding, the early access note, a lens or a Get.
@@ -69,6 +70,7 @@ struct RootView: View {
                         // A link that brought FastSign forward puts its own screen up first.
                         try? await Task.sleep(for: .seconds(1))
                         model.offerEarlyAccess()
+                        model.offerFasterSigning()
                     }
                 }
                 // FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts on
@@ -138,9 +140,16 @@ struct RootView: View {
             } message: {
                 Text(model.selfUpdate.notice?.message ?? "")
             }
+            .alert(model.fasterSigningOffer?.title ?? "FastSign", isPresented: Binding(get: { model.fasterSigningOffer != nil },
+                                                                                      set: { if !$0 { model.fasterSigningOffer = nil } })) {
+                Button("Turn On") { FasterSigningOffer().turnOn() }
+                Button("Not Now", role: .cancel) {}
+            } message: {
+                Text(model.fasterSigningOffer?.message ?? "")
+            }
             .alert("FastSign \(model.selfUpdate.prompt?.version?.title ?? "") is available",
                    isPresented: Binding(get: { model.selfUpdate.prompt != nil && model.selfUpdate.notice == nil
-                                            && model.interruptedNotice == nil },
+                                            && model.interruptedNotice == nil && model.fasterSigningOffer == nil },
                                         set: { if !$0 { model.selfUpdate.prompt = nil } }),
                    presenting: model.selfUpdate.prompt) { offer in
                 Button(SelfUpdateLive.updatesItself ? "Update" : "Open Website") { model.startPromptedSelfUpdate(offer) }

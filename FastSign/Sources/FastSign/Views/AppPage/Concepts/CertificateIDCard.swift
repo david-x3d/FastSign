@@ -46,12 +46,14 @@ struct CertificateIDToggle: View {
         .task(id: choice) { refresh() }
         .onChange(of: phase) { _, new in if new == .active { refresh() } }
         .onChange(of: model.isBusy) { _, busy in if !busy { refresh() } }
+        .onChange(of: model.certificateRecord(choice.id)?.installedAt) { refresh() }
     }
 
     private func refresh() {
         let result = model.certificateStatus(id: choice.id, app: choice.app, team: choice.team)
         status = result
-        if result.blocked { selection = nil }
+        // The app being installed can be on the iPhone before Library has it, and then looks like someone else's.
+        if result.blocked, !model.isBusy { selection = nil }
     }
 
     private var message: String {

@@ -792,13 +792,14 @@ final class AppModel {
             var handedOver = false
             for await stage in stream {
                 guard let self else { return }
+                // Library first: pages look again the moment the install stops running, and must find the app there.
+                if case .done = stage { self.finished(current) }
                 current.receive(stage)
                 switch stage {
                 case .installing, .waitingForIOS, .waitingForClose:
                     guard !handedOver, !request.isSelfUpdate else { break }
                     handedOver = true
                     Disk.save(LateRecords.adding(self.record(of: current), to: self.waitingRecords()), LateRecords.file)
-                case .done: self.finished(current)
                 case .failed(let failure) where failure.isCancellation: self.closeCancelled(current)
                 case .failed:
                     self.warnings += 1

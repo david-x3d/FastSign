@@ -22,7 +22,10 @@ struct RootView: View {
                 }
             }
             #endif
-            .task { await model.catalogue.load() }
+            .task {
+                await model.catalogue.load()
+                if UIApplication.shared.applicationState != .background { model.keeper.start() }
+            }
             .task {
                 // After the first frame, so a link that opened FastSign has put its own screen up.
                 try? await Task.sleep(for: .seconds(1))
@@ -57,11 +60,10 @@ struct RootView: View {
             }
             #endif
             .onChange(of: scenePhase) { _, phase in
-                // Back in the foreground: revalidate the feed (it checks at most every few minutes).
                 if phase == .active {
                     model.noteLateLandings()
                     model.refreshEngine()   // apps deleted or installed while away, certificates checked
-                    Task { await model.catalogue.revalidate() }
+                    model.keeper.start()
                     Task { await model.launchSelfUpdateCheck() }
                     Task {
                         // A link that brought FastSign forward puts its own screen up first.
@@ -72,7 +74,14 @@ struct RootView: View {
                 // FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts on
                 // Discover. Without this, iOS shows the last screen's snapshot while FastSign starts, which looks like
                 // FastSign reopening an app page by itself.
-                if phase == .background { UIApplication.shared.ignoreSnapshotOnNextApplicationLaunch() }
+                if phase == .background {
+                    UIApplication.shared.ignoreSnapshotOnNextApplicationLaunch()
+                    model.keeper.stop()
+                    BackgroundRefresh.schedule()
+                    #if DEBUG
+                    BackgroundRefresh.runNowIfAsked()
+                    #endif
+                }
             }
             .fullScreenCover(isPresented: Binding(get: { model.showInstallSheet && !installAsSheet },
                                                   set: { model.showInstallSheet = $0 }),

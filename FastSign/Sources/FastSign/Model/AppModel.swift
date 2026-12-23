@@ -102,6 +102,8 @@ enum LibrarySheet: String, Identifiable {
 final class AppModel {
     let engine: any SigningEngine
     let catalogue = CatalogueStore()
+    /// Keeps `catalogue` current while FastSign is on screen (RootView starts and stops it).
+    @ObservationIgnored private(set) lazy var keeper = CatalogueKeeper(catalogue: catalogue) { [weak self] in self?.isBusy == true }
 
     /// The tab Search returns to: the most recent non-search tab, Discover until another is chosen.
     private(set) var lastNonSearchTab: AppTab = .browse
@@ -206,6 +208,12 @@ final class AppModel {
         LibrarySpotlight.index(library)
         refreshEngine()
         noteSelfSigner()
+        BackgroundRefresh.run = { [weak self] in
+            guard let self, !self.isBusy else { return true }
+            let reached = await self.catalogue.revalidate()
+            await self.catalogue.settled()
+            return reached
+        }
         // Certificates pre-loaded into this copy by a seller: the welcome screen waits for them (it asks for
         // exactly what they provide) and shows only if none of them could be added. Their repos follow, and a
         // repo that couldn't be reached (offline on first launch) is tried again on later launches.

@@ -95,6 +95,8 @@ final class CatalogueStore {
     @ObservationIgnored private let feed = FeedClient()
     @ObservationIgnored private var feedTrending: [TrendingItem]?
     @ObservationIgnored private var inFlight = false
+    /// The feed's last check got an answer.
+    @ObservationIgnored private var feedAnswered = true
     @ObservationIgnored private var searchIndex = SearchIndex()
     /// The last launch's first screen, until the whole catalogue is grouped (DiscoverSnapshot).
     @ObservationIgnored private var snapshot: DiscoverSnapshot?
@@ -160,12 +162,13 @@ final class CatalogueStore {
 
     // MARK: Loading
 
-    func load(force: Bool = false) async {
+    /// `quietly`: trying again by itself, so what the page says stays until there's something better.
+    func load(force: Bool = false, quietly: Bool = false) async {
         if inFlight { return }
         if phase == .ready && !force { return }
         inFlight = true
         defer { inFlight = false }
-        if !hasBrowse { phase = .loading }
+        if !hasBrowse && !quietly { phase = .loading }
         LaunchTiming.mark("load")
         if let read = snapshotRead {
             snapshotRead = nil
@@ -183,12 +186,7 @@ final class CatalogueStore {
                 LaunchTiming.mark("restore")
                 await feed.restore { event in await self.handle(event) }
             }
-            do {
-                try await feed.refresh(force: force) { event in await self.handle(event) }
-                feedNotice = nil
-            } catch {
-                feedNotice = error.notice
-            }
+            await ask(feed, force: force)
             if usingFeed {
                 phase = .ready
                 if fastSignBuilds.isEmpty {
@@ -274,18 +272,44 @@ final class CatalogueStore {
         }
     }
 
-    /// Foreground check: cheap (If-None-Match, throttled in FeedClient), and only when the feed is in use.
-    func revalidate() async {
-        Task { await refreshSources(olderThan: SourceRules.staleAfter) }
-        guard usingFeed, !inFlight, let feed else { return }
-        inFlight = true
-        defer { inFlight = false }
+    /// Brings everything up to date: the feed and every source that hasn't answered lately. Cheap when nothing changed
+    /// (If-None-Match, throttled in FeedClient). False when something couldn't be reached (CatalogueKeeper tries again
+    /// sooner).
+    func revalidate() async -> Bool {
+        while inFlight, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        if phase != .ready {
+            var failed = false
+            if case .failed = phase { failed = true }
+            await load(quietly: failed)
+        } else {
+            async let sources: Void = refreshSources()
+            // Also while the public files stand in for a feed that didn't answer: the feed takes over once it does.
+            if let feed, !inFlight {
+                inFlight = true
+                await ask(feed, force: false)
+                inFlight = false
+            }
+            await sources
+        }
+        let silent = sources.filter { $0.problem != nil }.count
+        FSLog.engine.notice("catalogue checked: feed \(self.feedAnswered ? "answered" : "didn't answer"), \(self.sources.count - silent) of \(self.sources.count) sources did")
+        return phase == .ready && feedAnswered && silent == 0
+    }
+
+    private func ask(_ feed: FeedClient, force: Bool) async {
         do {
-            try await feed.refresh(force: false) { event in await self.handle(event) }
+            try await feed.refresh(force: force) { event in await self.handle(event) }
             feedNotice = nil
+            feedAnswered = true
         } catch {
             feedNotice = error.notice
+            feedAnswered = false
         }
+    }
+
+    /// Waits until everything fetched has been grouped (and the next launch's first screen is on its way to disk).
+    func settled() async {
+        while regrouping, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     private func handle(_ event: FeedClient.Event) {

@@ -111,40 +111,47 @@ extension CatalogueStore {
         await refreshSources()
     }
 
-    /// Fetches every source last refreshed more than `age` ago (all of them with `force`), four at a time. Each
-    /// source stands alone: one that fails keeps its last good copy and says why; the others carry on.
+    /// Fetches every source that hasn't answered lately (all of them with `force`), four at a time. Each source stands
+    /// alone: one that fails keeps its last good copy and says why; the others carry on.
     /// `only`: just these sources (a source's own page).
-    func refreshSources(force: Bool = false, olderThan age: TimeInterval = SourceRules.freshFor, only: Set<String>? = nil) async {
+    func refreshSources(force: Bool = false, only: Set<String>? = nil) async {
         guard !sourcesFixture else { return }
         await restoreSources()
         let due = sources.filter { record in
             (only?.contains(record.id) ?? true) && !refreshingSources.contains(record.id)
-                && (force || record.refreshedAt.map { Date.now.timeIntervalSince($0) > age } ?? true)
+                && (force || RefreshRules.isDue(last: record.refreshedAt, failed: record.problem != nil, age: SourceRules.freshFor))
         }
         guard !due.isEmpty else { return }
         for record in due { refreshingSources.insert(record.id) }
-        let cached = Set(due.filter { SourceCache.exists($0.id) }.map(\.id))
+        // Only a copy that's both showing and on disk may be told "not modified".
+        let held = Set(due.filter { sourceBuilds[$0.id] != nil && SourceCache.exists($0.id) }.map(\.id))
+        var changed = false
         await withTaskGroup(of: (String, SourceOutcome).self) { group in
             var next = 0
             func start(_ record: SourceRecord) -> @Sendable () async -> (String, SourceOutcome) {
-                let etag = cached.contains(record.id) ? record.etag : nil
-                return { (record.id, await Self.fetch(record.url, id: record.id, etag: etag)) }
+                let held = held.contains(record.id)
+                return { (record.id, await Self.fetch(record.url, id: record.id, etag: held ? record.etag : nil, saving: true, held: held)) }
             }
             while next < min(4, due.count) { group.addTask(operation: start(due[next])); next += 1 }
             while let (id, outcome) = await group.next() {
+                if case .fresh = outcome { changed = true }
                 apply(outcome, to: id)
                 if next < due.count { group.addTask(operation: start(due[next])); next += 1 }
             }
         }
         saveSources()
-        regroup()
+        // Nothing new, nothing redrawn: most checks end here.
+        if changed { regroup() }
     }
 
     private func apply(_ outcome: SourceOutcome, to id: String) {
         refreshingSources.remove(id)
-        guard let i = sources.firstIndex(where: { $0.id == id }) else { return }   // removed while it loaded
+        guard let i = sources.firstIndex(where: { $0.id == id }) else {   // removed while it loaded
+            SourceCache.remove(id)
+            return
+        }
         switch outcome {
-        case .fresh(let parsed, let data, let etag):
+        case .fresh(let parsed, _, let etag):
             keep(parsed, for: id)
             sources[i].name = parsed.name
             sources[i].iconURL = parsed.iconURL
@@ -154,8 +161,8 @@ extension CatalogueStore {
             sources[i].etag = etag
             sources[i].refreshedAt = .now
             sources[i].problem = nil
-            Task.detached(priority: .utility) { SourceCache.save(data, id) }
-        case .notModified:
+        case .notModified(let etag):
+            sources[i].etag = etag
             sources[i].refreshedAt = .now
             sources[i].problem = nil
         case .failed(let problem):
@@ -263,12 +270,18 @@ extension CatalogueStore {
         let parsed = candidate.parsed
         let record = SourceRecord(url: candidate.url, name: parsed.name, iconURL: parsed.iconURL, appCount: parsed.appCount,
                                   addedAt: .now, identifier: parsed.identifier, refreshedAt: .now, problem: nil,
-                                  skipped: parsed.skipped.count, etag: candidate.etag)
+                                  skipped: parsed.skipped.count)
         sources.append(record)
         keep(parsed, for: record.id)
         if !sourcesFixture {
             let data = candidate.data, id = record.id
-            Task.detached(priority: .utility) { SourceCache.save(data, id) }
+            Task {
+                let saved = await Task.detached(priority: .utility) { SourceCache.save(data, id) }.value
+                guard let i = sources.firstIndex(where: { $0.id == id }) else { return SourceCache.remove(id) }
+                guard saved, sources[i].etag == nil else { return }
+                sources[i].etag = candidate.etag
+                saveSources()
+            }
         }
     }
 
@@ -305,30 +318,32 @@ extension CatalogueStore {
 
     enum SourceOutcome: Sendable {
         case fresh(ParsedSource, Data, String?)
-        case notModified
+        case notModified(etag: String?)
         case failed(SourceProblem)
         /// The page that asked went away first. Says nothing about the source.
         case cancelled
     }
 
     /// One fetch and parse, off the main actor. Never logs the file.
-    nonisolated static func fetch(_ url: URL, id: String, etag: String?) async -> SourceOutcome {
+    /// - saving: a new file is on disk before its ETag is handed back. The other way round, FastSign closed in between
+    ///   would keep the old file under the new ETag, and be told "not modified" from then on.
+    /// - held: what's showing is the file on disk, so the same bytes again (many servers send no ETag) are no change.
+    nonisolated static func fetch(_ url: URL, id: String, etag: String?, saving: Bool = false, held: Bool = false) async -> SourceOutcome {
         let got: SourceFetch.Response
         do throws(SourceProblem) { got = try await SourceFetch.get(url, etag: etag) } catch {
             return Task.isCancelled ? .cancelled : .failed(error)
         }
-        guard let data = got.data else { return .notModified }
-        let parsed = await Task.detached(priority: .utility) { () -> Result<ParsedSource, SourceProblem> in
+        guard let data = got.data else { return .notModified(etag: got.etag) }
+        return await Task.detached(priority: .utility) { () -> SourceOutcome in
+            if held, SourceCache.load(id) == data { return .notModified(etag: got.etag) }
             do throws(SourceProblem) {
-                return .success(try SourceParse.parse(data, sourceURL: url, sourceID: id))
+                let source = try SourceParse.parse(data, sourceURL: url, sourceID: id)
+                let etag = !saving || SourceCache.save(data, id) ? got.etag : nil
+                return .fresh(source, data, etag)
             } catch {
-                return .failure(error)
+                return .failed(error)
             }
         }.value
-        switch parsed {
-        case .success(let source): return .fresh(source, data, got.etag)
-        case .failure(let problem): return .failed(problem)
-        }
     }
 }
 
@@ -411,9 +426,10 @@ enum SourceCache {
         return data
     }
 
-    static func save(_ data: Data, _ id: String) {
+    static func save(_ data: Data, _ id: String) -> Bool {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? data.write(to: file(id), options: .atomic)
+        do { try data.write(to: file(id), options: .atomic) } catch { return false }
+        return true
     }
 
     static func remove(_ id: String) { try? FileManager.default.removeItem(at: file(id)) }

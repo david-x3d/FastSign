@@ -12,10 +12,8 @@ enum SourceRules {
     /// Idle timeout per request, and the most one fetch may take in all.
     static let requestTimeout: TimeInterval = 20
     static let totalTimeout: TimeInterval = 60
-    /// A source refreshed this recently isn't fetched again on launch or foreground (pull to refresh always is).
+    /// A source that answered this recently isn't fetched again (pull to refresh always is).
     static let freshFor: TimeInterval = 15 * 60
-    /// Back in the foreground: sources older than this refresh.
-    static let staleAfter: TimeInterval = 60 * 60
     /// Names longer than this are cut (a source's name is a label, not a paragraph).
     static let maxNameLength = 60
 }

@@ -46,3 +46,20 @@ func lateChecks() {
     check(LateRecords.current([app("a", scheme: "fsck05", at: Date(timeIntervalSinceNow: -49 * 3600)), app("b", scheme: "fsck06")]).map(\.id) == ["b"],
           "late: none wait for ever")
 }
+
+/// Two profiles for one certificate can sign an app under different App IDs, which iOS won't swap in place.
+func appIDChecks() {
+    func cert(_ appID: String, team: String = "TEAM") -> Certificate {
+        Certificate(id: "aa", name: "n", teamID: team, teamName: "", kind: .adHoc, applicationIdentifier: appID, expires: Date(),
+                    deviceCount: 1, includesThisDevice: true, grantedEntitlements: [], appGroups: [])
+    }
+    func changes(_ from: String, _ to: Certificate, _ bundle: String = "com.a.b") -> Bool {
+        InstallAttempt.changesAppID(profile: from, team: "TEAM", to: to, bundleID: bundle)
+    }
+    check(!changes("TEAM.*", cert("TEAM.*")), "App ID: wildcard to wildcard stays")
+    check(changes("TEAM.*", cert("TEAM.com.car.app")), "App ID: wildcard to an explicit one changes")
+    check(changes("TEAM.com.car.app", cert("TEAM.*")), "App ID: and back again")
+    check(!changes("TEAM.*", cert("TEAM.com.a.b")), "App ID: an explicit one for this very app is the same")
+    check(!changes("TEAM.com.car.app", cert("TEAM.com.car.app")), "App ID: a renewed profile keeps it")
+    check(!changes("", cert("TEAM.*")), "App ID: unknown warns of nothing")
+}

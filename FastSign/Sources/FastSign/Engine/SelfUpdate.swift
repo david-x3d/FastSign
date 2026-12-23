@@ -147,9 +147,10 @@ enum SelfUpdate {
     // MARK: - Which certificate
 
     struct Candidate: Sendable, Equatable {
-        var id: String                 // Certificate.id: SHA-256 of the leaf
+        var id: String                 // Certificate.id: starts with the SHA-256 of the leaf
         var profileUUID: String?
         var usable: Bool               // not expired, not known revoked
+        var fits = true                // iOS would accept it over the running FastSign (team and App ID)
     }
 
     enum PickReason: Equatable, Sendable { case installedWith, active }
@@ -159,9 +160,9 @@ enum SelfUpdate {
     static func pickCertificate(_ certs: [Candidate], signerIDs: [String], ownProfileUUID: String?,
                                 activeID: String?) -> (id: String, reason: PickReason)? {
         let signers = Set(signerIDs.map { $0.lowercased() })
-        let mine = certs.filter { $0.usable && signers.contains($0.id.lowercased()) }
+        let mine = certs.filter { $0.usable && signers.contains(Certificate.leafID($0.id).lowercased()) }
         if let own = ownProfileUUID, let cert = mine.first(where: { $0.profileUUID == own }) { return (cert.id, .installedWith) }
-        if let cert = mine.first { return (cert.id, .installedWith) }
+        if let cert = mine.first(where: \.fits) ?? mine.first { return (cert.id, .installedWith) }
         if let activeID, certs.contains(where: { $0.id == activeID }) { return (activeID, .active) }
         return certs.first.map { ($0.id, .active) }
     }

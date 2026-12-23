@@ -78,7 +78,7 @@ struct LibraryTriage {
             case nil: false
             }
         }
-        /// Same team as the active certificate (AppModel.updateKeepsData).
+        /// Same team and App ID as the active certificate (AppModel.updateKeepsData).
         var keepsData = true
     }
 
@@ -145,6 +145,7 @@ extension AppModel {
         let canSign = activeCanSign
         var names: [String: Int] = [:]
         var byKey: [String: LibraryTriage.Group] = [:]
+        let ledger = InstallLedger.all()
         // Newest install first inside a group.
         for app in library.sorted(by: { $0.installedAt > $1.installedAt }) {
             if !isInstalled(record: app) { triage.gone.append(app); continue }
@@ -153,7 +154,7 @@ extension AppModel {
             names[app.name.lowercased(), default: 0] += 1
             let state = signer.state(now: now)
             let newer = canSign ? self.update(for: app) : nil
-            let keeps = updateKeepsData(app)
+            let keeps = updateKeepsData(app, ledger: ledger)
             let need: LibraryTriage.Need? = {
                 switch state {
                 case .revoked(let on):

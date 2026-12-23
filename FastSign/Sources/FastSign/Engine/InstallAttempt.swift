@@ -121,6 +121,14 @@ public struct InstallAttempt: Codable, Equatable, Sendable, Identifiable {
     }
     static let landingWindow: TimeInterval = 48 * 3600
 
+    /// Whether an app installed with one profile would change its App ID when signed with `cert`. iOS won't install that
+    /// over the copy that's there, whoever's it is.
+    static func changesAppID(profile: String, team: String, to cert: Certificate, bundleID: String) -> Bool {
+        let old = appID(profile: profile, team: team, bundleID: bundleID)
+        let new = appID(profile: cert.applicationIdentifier, team: cert.teamID, bundleID: bundleID)
+        return !old.isEmpty && !new.isEmpty && old != new
+    }
+
     /// The App ID an app is signed as: a wildcard profile gives TEAM.<bundle ID>, an explicit one its own ID.
     static func appID(profile: String, team: String, bundleID: String) -> String {
         profile.hasSuffix("*") ? "\(team).\(bundleID)" : profile

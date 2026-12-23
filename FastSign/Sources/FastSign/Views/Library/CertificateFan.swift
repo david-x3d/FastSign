@@ -223,8 +223,15 @@ struct CertificateFan: View {
 
     /// Open, each card counts the apps it signed: "Ad hoc, 5 apps", "Development, no apps".
     private func kindLine(_ c: Certificate) -> String? {
-        guard open else { return nil }
-        return c.kind.title + ", " + appCount(c)
+        open ? label(c) + ", " + appCount(c) : label(c)
+    }
+
+    /// The type, or the profile's name when another certificate has the same holder and type: two profiles for one
+    /// certificate look the same without it.
+    fileprivate func label(_ c: Certificate) -> String {
+        let twins = model.certificates.filter { $0.id != c.id && Pass.holder($0) == Pass.holder(c) && $0.kind == c.kind }
+        guard !twins.isEmpty, let name = c.profileName, !name.isEmpty else { return c.kind.title }
+        return twins.contains { $0.profileName == name } ? "\(name), \(c.applicationIdentifier)" : name
     }
 
     private func appCount(_ c: Certificate) -> String {
@@ -309,7 +316,7 @@ struct CertificateFan: View {
     private func name(_ c: Certificate) -> String {
         let holder = Pass.holder(c)
         let twin = model.certificates.contains { $0.id != c.id && Pass.holder($0) == holder }
-        return twin ? holder + ", " + c.kind.title : holder
+        return twin ? holder + ", " + label(c) : holder
     }
 
     // MARK: Actions
@@ -430,7 +437,7 @@ struct CertificateFan: View {
     // MARK: VoiceOver
 
     private func spoken(_ c: Certificate, front: Bool) -> String {
-        let head = "\(Pass.holder(c)), \(c.kind.title)"
+        let head = "\(Pass.holder(c)), \(label(c))"
         let days = Fmt.days(until: c.expires)
         let state: String = switch PassStatus(c) {
         case .revoked: ", revoked" + (c.checkedAt.map { " on " + Pass.shortDate($0) } ?? "") + ", can't sign"
@@ -519,7 +526,7 @@ private struct CardActions: ViewModifier {
                         Button("Switch certificate") { fan.openFan() }
                     }
                     ForEach(fan.others) { c in
-                        Button("Use \(Pass.holder(c)), \(c.kind.title)") { fan.use(c) }
+                        Button("Use \(Pass.holder(c)), \(fan.label(c))") { fan.use(c) }
                     }
                     Button("Add Certificate") { fan.addCertificate() }
                 }

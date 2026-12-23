@@ -6,7 +6,8 @@ import Foundation
 /// An imported signing identity (.p12 + .mobileprovision).
 public struct Certificate: Codable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case development, adHoc, enterprise, appStore, unknown }
-    public var id: String                // sha256 of the leaf cert, hex
+    /// SHA-256 of the leaf certificate, hex. A second profile for the same leaf adds "." and a UUID (`leafID`).
+    public var id: String
     public var name: String              // leaf CN, e.g. "iPhone Distribution: Jane Appleseed (A1B2C3D4E5)"
     public var teamID: String
     public var teamName: String
@@ -21,6 +22,10 @@ public struct Certificate: Codable, Identifiable, Hashable, Sendable {
     public var checkedAt: Date?
     public var profileName: String? = nil
     public var profileUUID: String? = nil    // replacing the profile keeps the certificate's id
+
+    /// SHA-256 of the leaf certificate, the same for every profile stored with it.
+    public var leafID: String { Self.leafID(id) }
+    public static func leafID(_ id: String) -> String { String(id.prefix { $0 != "." }) }
 }
 
 /// What we learned from an IPA before signing.

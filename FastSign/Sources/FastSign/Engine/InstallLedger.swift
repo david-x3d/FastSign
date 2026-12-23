@@ -21,7 +21,7 @@ enum InstallLedger {
 
     private static let key = "engine.installLedger"
 
-    private static func all() -> [String: Entry] {
+    static func all() -> [String: Entry] {
         guard let data = UserDefaults.standard.data(forKey: key),
               let map = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [:] }
         return map
@@ -53,6 +53,16 @@ enum InstallLedger {
     @MainActor static func answers(_ bundleID: String) -> Bool? {
         guard let recorded = entry(bundleID), let url = URL(string: "\(recorded.scheme)://") else { return nil }
         return UIApplication.shared.canOpenURL(url)
+    }
+}
+
+extension InstallLedger {
+    /// The copy FastSign installed is still there, and was signed under another App ID than `cert` would give it.
+    /// `known`: the ledger, for a caller asking about many apps.
+    @MainActor static func changesAppID(_ bundleID: String, to cert: Certificate, known: [String: Entry]? = nil) -> Bool {
+        guard let entry = (known ?? all())[bundleID.lowercased()],
+              InstallAttempt.changesAppID(profile: entry.appID, team: entry.teamID, to: cert, bundleID: bundleID) else { return false }
+        return answers(bundleID) == true
     }
 }
 

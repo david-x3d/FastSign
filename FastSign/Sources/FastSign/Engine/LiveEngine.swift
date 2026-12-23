@@ -110,7 +110,7 @@ final class LiveEngine: SigningEngine {
                 return .problem(Copy.problem(.couldNotSave, file: nil, date: nil, found: found))
             }
             let (final, outcome): (Certificate, CertificateImportReport.Outcome) = switch saved {
-            case .added: (cert, .added)
+            case .added(let new): (new, .added)
             case .alreadyAdded(let existing): (existing, .alreadyAdded)
             case .profileUpdated(let updated): (updated, .profileUpdated)
             }
@@ -136,7 +136,7 @@ final class LiveEngine: SigningEngine {
                 }).value else { continue }
                 let stored: Certificate
                 switch saved {
-                case .added: stored = cert
+                case .added(let new): stored = new
                 case .profileUpdated(let updated): stored = updated
                 case .alreadyAdded: continue
                 }
@@ -181,9 +181,13 @@ final class LiveEngine: SigningEngine {
         guard result.revoked != nil else { return cert }
         cert.revoked = result.revoked
         cert.checkedAt = Date()
-        try? store.saveMeta(cert)
-        if let index = certificates.firstIndex(where: { $0.id == cert.id }) { certificates[index] = cert }
-        return cert
+        // Apple's answer is about the certificate, so it holds for every profile stored with it.
+        for index in certificates.indices where certificates[index].leafID == cert.leafID {
+            certificates[index].revoked = cert.revoked
+            certificates[index].checkedAt = cert.checkedAt
+            try? store.saveMeta(certificates[index])
+        }
+        return certificates.first { $0.id == cert.id } ?? cert
     }
 
     /// The profile saved with a certificate, nil when it's missing or unreadable.
@@ -382,6 +386,8 @@ final class LiveEngine: SigningEngine {
         case true?:
             if let team = copy.teamID, !team.isEmpty, team != cert.teamID {
                 add("app.installed", "Installed", copy.version ?? "Yes", .warning, Self.otherTeamDetail)
+            } else if InstallLedger.changesAppID(finalID, to: cert) {
+                add("app.installed", "Installed", copy.version ?? "Yes", .warning, Self.otherAppIDDetail)
             } else {
                 add("app.installed", "Installed", copy.version ?? "Yes", .ok)
             }
@@ -415,6 +421,9 @@ final class LiveEngine: SigningEngine {
 
     /// Said before Install when another developer's copy is on the iPhone.
     static let otherTeamDetail = "A copy from another developer is installed, and iOS won't replace it. Delete the old copy first; that clears its data. Or install a second copy."
+
+    /// Said before Install when the copy on the iPhone was signed under another App ID (InstallDiagnosis.otherAppID).
+    static let otherAppIDDetail = "The copy on this iPhone was signed under a different App ID, and iOS won't replace it. Use the certificate and profile it was installed with, or delete the old copy first; that clears its data."
 
     /// Either manifest host answering is enough: the install picks whichever works.
     enum Reach: Sendable { case ok, offline, blocked }
@@ -566,7 +575,9 @@ extension LiveEngine: SelfUpdating {
     func selfUpdateReadiness() -> SelfUpdateReadiness {
         let target = SelfUpdateLive.target()
         let candidates = certificates.map {
-            SelfUpdate.Candidate(id: $0.id, profileUUID: $0.profileUUID, usable: $0.expires > Date() && $0.revoked != true)
+            SelfUpdate.Candidate(id: $0.id, profileUUID: $0.profileUUID, usable: $0.expires > Date() && $0.revoked != true,
+                                 fits: SelfUpdate.problems(target: target, profileTeam: $0.teamID,
+                                                           profileAppID: $0.applicationIdentifier).isEmpty)
         }
         let pick = SelfUpdate.pickCertificate(candidates, signerIDs: SelfUpdateLive.signerIDs,
                                               ownProfileUUID: ProvisioningProfile.own?.uuid, activeID: activeCertificate?.id)

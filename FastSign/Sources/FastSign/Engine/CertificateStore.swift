@@ -154,13 +154,14 @@ enum CertificateImporter {
         return Data(bytes).base64EncodedString()
     }
 
-    enum Saved { case added, alreadyAdded(Certificate), profileUpdated(Certificate) }
+    enum Saved { case added(Certificate), alreadyAdded(Certificate), profileUpdated(Certificate) }
 
-    /// Saves a ready pair. Same certificate and profile: already added. Same certificate, another profile: the
-    /// profile is replaced (the stored .p12 and its password stay).
+    /// Saves a ready pair. Same certificate and profile: already added. A newer copy of a stored profile: it's
+    /// replaced (the stored .p12, its password and the id stay). Another profile for the same certificate: its own
+    /// certificate beside the first.
     static func save(_ pair: CertificateIntake.Pair, cert: Certificate, storePassword: String,
                      existing: [Certificate], store: CertificateStore) throws -> Saved {
-        if var old = existing.first(where: { $0.id == cert.id }) {
+        if var old = CertificateIntake.stored(cert, in: existing) {
             let oldUUID = old.profileUUID ?? (try? ProvisioningProfile(data: Data(contentsOf: store.paths(old.id).profile)))?.uuid
             if oldUUID == cert.profileUUID {
                 if cert.revoked != nil { old.revoked = cert.revoked; old.checkedAt = cert.checkedAt }
@@ -170,12 +171,17 @@ enum CertificateImporter {
                 try? store.saveMeta(old)
                 return .alreadyAdded(old)
             }
-            try store.replaceProfile(cert, profile: pair.profile.profile.raw)
-            return .profileUpdated(cert)
+            var updated = cert
+            updated.id = old.id
+            try store.replaceProfile(updated, profile: pair.profile.profile.raw)
+            return .profileUpdated(updated)
         }
-        try store.save(cert, p12: pair.identity.p12, profile: pair.profile.profile.raw, leaf: pair.identity.leafDER,
+        var added = cert
+        // Never the profile's UUID: the profile in this place can be replaced later and the old one come back.
+        if existing.contains(where: { $0.id == cert.id }) { added.id = cert.id + "." + UUID().uuidString }
+        try store.save(added, p12: pair.identity.p12, profile: pair.profile.profile.raw, leaf: pair.identity.leafDER,
                        issuer: pair.identity.issuerDER, password: storePassword)
-        return .added
+        return .added(added)
     }
 
     /// With LSSupportsOpeningDocumentsInPlace = false, iOS copies opened files into Documents/Inbox: tidy up.

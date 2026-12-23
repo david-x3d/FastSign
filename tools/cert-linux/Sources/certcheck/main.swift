@@ -408,6 +408,38 @@ do {
           "revocation timing: no answer a minute ago (offline): not due, even with an old answer")
     check(RevocationCheck.due(checkedAt: now.addingTimeInterval(-7200), triedAt: now.addingTimeInterval(-3600), now: now), "revocation timing: both an hour old: due")
 }
+// MARK: Several profiles for one certificate
+
+do {
+    let context = CertificateIntake.Context(now: Date(), device: here, revocation: [:])
+    func certificate(_ profile: String, p12: String = "distA_1.p12") -> Certificate {
+        CertificateIntake.certificate(intake([p12, profile]).analysis.pairs[0], ctx: context)
+    }
+    var wildcard = certificate("adhocA.mobileprovision")
+    var car = certificate("carA.mobileprovision")
+    check(CertificateIntake.stored(car, in: [wildcard]) == nil, "another App ID for the same certificate: kept beside")
+    car.id += ".1"
+    check(car.leafID == wildcard.id && wildcard.leafID == wildcard.id, "leafID is the certificate's, whichever profile")
+    let both = [wildcard, car]
+    check(CertificateIntake.stored(certificate("adhocA.mobileprovision"), in: both)?.id == wildcard.id, "same profile again: found")
+    check(CertificateIntake.stored(certificate("carA_renewed.mobileprovision"), in: both)?.id == car.id, "renewed: replaces its own, not the first")
+    check(CertificateIntake.stored(certificate("adhocA_edited.mobileprovision"), in: both)?.id == wildcard.id, "edited, same name: replaces")
+    check(CertificateIntake.stored(certificate("adhocA_longer.mobileprovision"), in: both)?.id == wildcard.id, "renewed under another name, same permissions: replaces")
+    check(CertificateIntake.stored(certificate("carA_wildcard.mobileprovision"), in: both) == nil, "same App ID, other name and permissions: kept beside")
+    check(CertificateIntake.stored(certificate("entA.mobileprovision"), in: both) == nil, "other type: kept beside")
+    check(CertificateIntake.stored(certificate("adhocB.mobileprovision", p12: "distB_1.p12"), in: both) == nil, "another certificate of the team: kept beside")
+    wildcard.profileName = nil
+    wildcard.profileUUID = nil
+    check(CertificateIntake.stored(certificate("adhocA.mobileprovision"), in: [wildcard])?.id == wildcard.id, "saved without a profile name: still found")
+
+    let run = intake(["distA_1.p12", "adhocA.mobileprovision", "adhocA_longer.mobileprovision", "carA.mobileprovision"])
+    if case .ready(let pair, _, _, _) = run.decision {
+        let extras = CertificateIntake.extras(run.analysis, context, besides: pair)
+        check(extras.map(\.profile.profile.name) == ["Car"], "one p12, three profiles: the other App ID is an extra, the older copy isn't",
+              "\(extras.map(\.profile.profile.name))")
+    } else { check(false, "one p12, three profiles: ready", describe(run.decision)) }
+}
+
 if let i = args.firstIndex(of: "--ocsp") {
     let dir = URL(fileURLWithPath: args[i + 1])
     func file(_ name: String) -> Data { (try? Data(contentsOf: dir.appendingPathComponent(name))) ?? Data() }

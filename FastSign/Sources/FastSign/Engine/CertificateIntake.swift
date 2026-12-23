@@ -518,13 +518,34 @@ enum CertificateIntake {
         return ready(best)
     }
 
-    /// Every other usable certificate in the files, each with its best profile, so one ZIP holding several .p12s
-    /// adds them all. Blocked pairs and other profiles for the chosen certificate are left out.
+    /// The stored certificate `cert` is a newer (or edited) copy of, nil when it belongs beside what's there.
+    /// Apple gives a profile a new UUID every time it's renewed or edited, so the UUID alone can't tell. The same
+    /// type and App ID with either the same name or the same permissions is the same profile. Anything else is
+    /// kept: a pass too many is easily removed, a replaced one is gone.
+    static func stored(_ cert: Certificate, in existing: [Certificate]) -> Certificate? {
+        let same = existing.filter { $0.leafID == cert.leafID }
+        if let uuid = cert.profileUUID, !uuid.isEmpty, let exact = same.first(where: { $0.profileUUID == uuid }) { return exact }
+        let alike = same.filter {
+            $0.teamID == cert.teamID && $0.kind == cert.kind && $0.applicationIdentifier == cert.applicationIdentifier
+        }
+        if let name = cert.profileName, !name.isEmpty, let named = alike.first(where: { $0.profileName == name }) { return named }
+        return alike.first {
+            Set($0.grantedEntitlements) == Set(cert.grantedEntitlements) && Set($0.appGroups) == Set(cert.appGroups)
+        }
+    }
+
+    /// Every other usable pair in the files that would be stored beside the chosen one, best first, so one ZIP
+    /// holding several .p12s, or several profiles for one, adds them all. Blocked pairs and older copies of the same
+    /// profile are left out.
     static func extras(_ analysis: Analysis, _ ctx: Context, besides chosen: Pair) -> [Pair] {
-        var seen: Set<String> = [chosen.identity.info.sha256]
-        return analysis.pairs.map { evaluate($0, ctx) }.sorted(by: better)
-            .filter { $0.blockers.isEmpty && seen.insert($0.pair.identity.info.sha256).inserted }
-            .map(\.pair)
+        var kept = [certificate(chosen, ctx: ctx)]
+        return analysis.pairs.map { evaluate($0, ctx) }.sorted(by: better).filter(\.blockers.isEmpty).map(\.pair)
+            .filter { pair in
+                let cert = certificate(pair, ctx: ctx)
+                guard stored(cert, in: kept) == nil else { return false }
+                kept.append(cert)
+                return true
+            }
     }
 
     /// The line for certificates added alongside the chosen one; it replaces "Also found N other pairs".

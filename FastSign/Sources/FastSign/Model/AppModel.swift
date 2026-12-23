@@ -626,10 +626,10 @@ final class AppModel {
         catalogue.group(for: app)?.update(from: app.version, variant: app.variant, tweak: app.tweak)
     }
 
-    /// "Keeps your data" only when it truly does: same team as the copy on the phone.
-    func updateKeepsData(_ app: InstalledApp) -> Bool {
-        guard let team = app.teamID, let active = activeCertificate?.teamID else { return false }
-        return team == active
+    /// "Keeps your data" only when it truly does: same team and App ID as the copy on the phone.
+    func updateKeepsData(_ app: InstalledApp, ledger: [String: InstallLedger.Entry]? = nil) -> Bool {
+        guard let team = app.teamID, let active = activeCertificate, team == active.teamID else { return false }
+        return !InstallLedger.changesAppID(app.installedBundleID, to: active, known: ledger)
     }
 
     /// What Library knows when the engine can't see the installed copy (iOS 27's proxy, apps installed before

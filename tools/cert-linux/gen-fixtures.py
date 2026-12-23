@@ -80,14 +80,14 @@ def p12(out, name, password, *extra, chain=True):
 
 
 def profile(out, certs, devices=None, all_devices=False, get_task_allow=False, days=300, platform=("iOS",),
-            app_id="TEAMID0001.*", name=None, signed=True, team="TEAMID0001"):
+            app_id="TEAMID0001.*", name=None, signed=True, team="TEAMID0001", grants=None):
     pl = {
         "AppIDName": "Wildcard",
         "ApplicationIdentifierPrefix": [team],
         "CreationDate": (NOW - timedelta(days=1)).replace(tzinfo=None),
         "DeveloperCertificates": [der(c) for c in certs],
         "Entitlements": {"application-identifier": app_id, "get-task-allow": get_task_allow,
-                         "com.apple.developer.team-identifier": team, "keychain-access-groups": [f"{team}.*"]},
+                         "com.apple.developer.team-identifier": team, "keychain-access-groups": [f"{team}.*"], **(grants or {})},
         "ExpirationDate": (NOW + timedelta(days=days)).replace(tzinfo=None),
         "Name": name or os.path.splitext(out)[0],
         "TeamIdentifier": [team],
@@ -263,6 +263,11 @@ def main():
     profile("soon.mobileprovision", ["soon"], devices=[THIS])
     profile("explicitA.mobileprovision", ["distA"], devices=[THIS], app_id="TEAMID0001.com.example.one")
     profile("adhocA_longer.mobileprovision", ["distA"], devices=[THIS], days=360)
+    car = {"com.apple.developer.carplay-audio": True}
+    profile("carA.mobileprovision", ["distA"], devices=[THIS], days=200, app_id="TEAMID0001.com.example.car", name="Car", grants=car)
+    profile("carA_renewed.mobileprovision", ["distA"], devices=[THIS], days=350, app_id="TEAMID0001.com.example.car", name="Car", grants=car)
+    profile("carA_wildcard.mobileprovision", ["distA"], devices=[THIS], days=200, name="Wildcard with Car", grants=car)
+    profile("adhocA_edited.mobileprovision", ["distA"], devices=[THIS], name="adhocA", grants={"aps-environment": "production"})
     open(os.path.join(OUT, "garbage.mobileprovision"), "wb").write(os.urandom(3000))
     open(os.path.join(OUT, "garbage.p12"), "wb").write(os.urandom(3000))
     open(os.path.join(OUT, "photo.jpg"), "wb").write(b"\xff\xd8\xff\xe0" + os.urandom(5000))

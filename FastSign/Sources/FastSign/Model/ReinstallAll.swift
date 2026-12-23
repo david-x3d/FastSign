@@ -91,7 +91,7 @@ extension AppModel {
     func reinstallTarget() -> Certificate? {
         if let active = activeCertificate, PassStatus(active) == .fine { return active }
         let fine = certificates.filter { PassStatus($0) == .fine }
-        if let mine = SelfSigner.mine, let own = fine.first(where: { mine.certificateIDs.contains($0.id) }) { return own }
+        if let mine = SelfSigner.mine, let own = fine.first(where: { mine.certificateIDs.contains($0.leafID) }) { return own }
         return fine.max { $0.expires < $1.expires }
     }
 
@@ -112,7 +112,8 @@ extension AppModel {
             case .ending(let end): bucket = target.expires > end ? .ending(end) : nil
             case .fine:
                 // Unknown signer, or one that ends before the target: worth moving once nothing is broken.
-                bucket = (signer.expires.map { $0 < target.expires } ?? true) ? .older : nil
+                // Another profile for the same certificate was a choice, not something older.
+                bucket = Certificate.leafID(signer.key) == target.leafID ? nil : (signer.expires.map { $0 < target.expires } ?? true) ? .older : nil
             }
             guard let bucket else { continue }
             if let reason = reinstallBlocker(app, target: target) {
@@ -160,6 +161,9 @@ extension AppModel {
             return app.teamID == nil
                 ? "FastSign doesn't know who signed it. Delete it from your Home Screen first, then reinstall it here."
                 : "Signed by another team. Delete it from your Home Screen first, then reinstall it here."
+        }
+        if isInstalled(record: app), InstallLedger.changesAppID(app.installedBundleID, to: target) {
+            return "Signed with a different profile. Delete it from your Home Screen first, then reinstall it here."
         }
         return nil
     }

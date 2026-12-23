@@ -148,6 +148,12 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
             "self-update pick: the one FastSign is signed with, profile UUID breaking a tie")
     t.check(SelfUpdate.pickCertificate(certs, signerIDs: ["bb", "cc"], ownProfileUUID: nil, activeID: "aa")! == ("bb", .installedWith),
             "self-update pick: first signer when the profile is unknown")
+    // Two profiles for one certificate, FastSign's own profile not among them: the one iOS would accept wins.
+    let pair = [C(id: "bb.1", profileUUID: "p8", usable: true, fits: false), C(id: "bb", profileUUID: "p9", usable: true)]
+    t.check(SelfUpdate.pickCertificate(pair, signerIDs: ["BB"], ownProfileUUID: "gone", activeID: "bb.1")! == ("bb", .installedWith),
+            "self-update pick: of two profiles for the signer, the one that fits")
+    t.check(SelfUpdate.pickCertificate(pair, signerIDs: ["bb"], ownProfileUUID: "p8", activeID: "bb")! == ("bb.1", .installedWith),
+            "self-update pick: a second profile's certificate is still the signer")
     var dead = certs; dead[1].usable = false
     t.check(SelfUpdate.pickCertificate(dead, signerIDs: ["bb"], ownProfileUUID: "p2", activeID: "aa")! == ("aa", .active),
             "self-update pick: an expired or revoked signer falls back to the active one")

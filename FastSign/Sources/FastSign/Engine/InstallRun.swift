@@ -135,10 +135,10 @@ final class InstallRun {
         // FastSign's own update has its own record for the next launch, and always ends by closing FastSign.
         keepsAttempt = !selfUpdate
         if let cert {
-            scrubber.ids = [cert.teamID, cert.applicationIdentifier, cert.id, cert.profileUUID ?? ""]
+            scrubber.ids = [cert.teamID, cert.applicationIdentifier, cert.leafID, cert.profileUUID ?? ""]
             scrubber.names = AttemptLog.names(cert)
             attempt.new.teamID = cert.teamID
-            attempt.new.certificateID = cert.id
+            attempt.new.certificateID = cert.leafID
             attempt.new.profileID = cert.profileUUID
             attempt.new.kind = cert.kind.rawValue
             attempt.new.expires = cert.expires
@@ -983,7 +983,7 @@ final class InstallRun {
         if let scheme = checkScheme {
             InstallLedger.record(bundleID: bundleID, scheme: scheme, teamID: profile.teamID, appID: profile.applicationIdentifier,
                                  version: attempt.new.version, build: attempt.new.build,
-                                 certificateID: certificate?.id, profileID: profile.uuid)
+                                 certificateID: certificate?.leafID, profileID: profile.uuid)
         }
     }
 

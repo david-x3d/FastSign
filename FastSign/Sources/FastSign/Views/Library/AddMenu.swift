@@ -27,7 +27,7 @@ struct AddMenu: View {
                 plus
             }
         }
-        .filePicker(isPresented: $pickingIPA, types: [FileTypes.ipa]) { urls in
+        .filePicker(isPresented: $pickingIPA, types: FileTypes.appPicker) { urls in
             guard let url = urls.first else { return }
             Task { await model.importIPA(url) }
         }

@@ -273,7 +273,8 @@ private struct SigningView: View {
     private var footnote: String? {
         switch session.phase {
         case .waiting:
-            if session.request.isSelfUpdate { return InstallCopy.selfUpdate }
+            // Both buttons leave no room for it between them and the sentence.
+            if session.request.isSelfUpdate { return promptHint && stuck ? nil : InstallCopy.selfUpdate }
             return session.isFirstInstall && !promptHint && !stuck ? InstallCopy.firstInstall : nil
         case .running:
             if session.request.isSelfUpdate { return InstallCopy.selfUpdate }

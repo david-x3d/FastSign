@@ -39,16 +39,9 @@ extension EnvironmentValues {
     }
 }
 
-enum Device {
+extension Device {
     /// Fixed for the life of the process, so a branch on it never changes a view's identity at runtime.
     @MainActor static let isPad = UIDevice.current.userInterfaceIdiom == .pad
-    /// "iPad" or "iPhone" for copy. Read from the hardware model so it works off the main actor too.
-    static let name: String = {
-        var system = utsname()
-        uname(&system)
-        let machine = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        return machine.hasPrefix("iPad") ? "iPad" : "iPhone"
-    }()
 }
 
 /// Measures the tab content and publishes its PageLayout (iPad only; RootView installs it on each tab).

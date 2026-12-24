@@ -647,7 +647,7 @@ struct CertificateImportView: View {
             links = CertLinks.find(in: board.string ?? "")
         }
         guard !links.isEmpty else {
-            flow.show(Copy.problem(.linkInvalid, file: nil, date: nil, found: .init()))
+            flow.show(CertificateCopy.problem(.linkInvalid, file: nil, date: nil, found: .init()))
             return
         }
         Task { await flow.add(links: links) }

@@ -326,7 +326,7 @@ check(CertificateLink.parse(URL(string: huge)!) == nil, "oversized link refused 
 // MARK: Copy rules (every problem kind has a title, message and fix with no em dash and no seller names)
 
 for kind in CertificateImportProblem.Kind.allCases {
-    let problem = Copy.problem(kind, file: "x.p12", date: Date(), found: .init())
+    let problem = CertificateCopy.problem(kind, file: "x.p12", date: Date(), found: .init())
     let all = problem.title + problem.message + problem.fix
     check(!all.contains("\u{2014}") && !problem.title.isEmpty && !problem.message.isEmpty && !problem.fix.isEmpty, "copy \(kind.rawValue)")
 }

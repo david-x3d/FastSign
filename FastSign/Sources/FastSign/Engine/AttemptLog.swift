@@ -18,13 +18,6 @@ enum AttemptLog {
 
     static func scrubber() -> LogScrubber { LogScrubber(salt: salt) }
 
-    /// "iPhone17,2".
-    static let model: String = {
-        var system = utsname()
-        uname(&system)
-        return withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-    }()
-
     /// Every way a certificate names its holder.
     static func names(_ cert: Certificate) -> [String] {
         let holder = cert.name.split(separator: ":", maxSplits: 1).last.map(String.init) ?? cert.name

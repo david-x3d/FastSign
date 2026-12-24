@@ -1,1 +1,1 @@
-../../../../FastSign/Sources/FastSign/Views/AppPage/TweakLibraryData.swift
+../../../../FastSign/Sources/FastSign/Model/TweakLibraryData.swift

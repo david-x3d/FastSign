@@ -128,7 +128,7 @@ final class InstallRun {
         case .remote(let url): attempt.source = url.host ?? "link"
         }
         attempt.customised = options.isCustomised
-        attempt.model = AttemptLog.model
+        attempt.model = Device.model
         attempt.iOS = UIDevice.current.systemVersion
         attempt.fastSign = "\(SelfUpdateLive.runningVersion)"
         attempt.freeBytes = LiveEngine.freeSpace()
@@ -1157,28 +1157,4 @@ extension InstallRun {
         }
         return hasher.finalize().hexString
     }
-}
-
-/// Lets a callback fire at most every `interval` seconds (thread-safe).
-final class Throttle: @unchecked Sendable {
-    private let interval: TimeInterval
-    private var last = Date.distantPast
-    private let lock = NSLock()
-    init(interval: TimeInterval) { self.interval = interval }
-    func ready() -> Bool {
-        lock.withLock {
-            let now = Date()
-            guard now.timeIntervalSince(last) >= interval else { return false }
-            last = now
-            return true
-        }
-    }
-}
-
-/// Collects log lines from a background task.
-final class LineBuffer: @unchecked Sendable {
-    private var lines: [String] = []
-    private let lock = NSLock()
-    func append(_ line: String) { lock.withLock { lines.append(line) } }
-    func drain() -> [String] { lock.withLock { defer { lines = [] }; return lines } }
 }

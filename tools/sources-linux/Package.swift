@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 // Linux tests for user-added AltStore sources: links, limits, the tolerant parser and how source
 // builds group with the catalogue. Just run tools/sources-linux/run. App sources are symlinked in
-// (Sources/sourcecheck); CryptoKit is swift-crypto here (Catalogue.swift needs FeedModel.swift, which needs it).
+// (Sources/sourcecheck); CryptoKit is swift-crypto here (CatalogueBuild.swift needs FeedModel.swift, which needs it).
 import PackageDescription
 
 let package = Package(

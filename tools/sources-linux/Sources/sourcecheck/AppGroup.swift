@@ -1,0 +1,1 @@
+../../../../FastSign/Sources/FastSign/Model/AppGroup.swift

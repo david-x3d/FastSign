@@ -56,7 +56,7 @@ final class LiveEngine: SigningEngine {
         let device = DeviceContext.current
         let storePassword = CertificateImporter.newStorePassword()
         func problem(_ kind: CertificateImportProblem.Kind, file: String? = nil) -> CertificateImportResult {
-            .problem(Copy.problem(kind, file: file, date: nil, found: .init()))
+            .problem(CertificateCopy.problem(kind, file: file, date: nil, found: .init()))
         }
 
         // 1. Files, read now, inside the coordinator.
@@ -111,7 +111,7 @@ final class LiveEngine: SigningEngine {
                                                  store: store)
                 }.value
             } catch {
-                return .problem(Copy.problem(.couldNotSave, file: nil, date: nil, found: found))
+                return .problem(CertificateCopy.problem(.couldNotSave, file: nil, date: nil, found: found))
             }
             let (final, outcome): (Certificate, CertificateImportReport.Outcome) = switch saved {
             case .added(let new): (new, .added)

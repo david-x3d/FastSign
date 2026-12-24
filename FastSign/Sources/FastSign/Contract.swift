@@ -288,7 +288,7 @@ public enum CertificateImportResult: Sendable, Equatable {
     /// Saved (or already there) and ready to sign.
     case ready(Certificate, CertificateImportReport)
     /// Several certificates in the files would work equally well. Best first; send one back as `choice`.
-    /// The live engine no longer returns it (it adds them all and uses the recommended one); lenses still can.
+    /// The live engine adds them all and uses the recommended one, so this comes up only if that pick still isn't one.
     case choose([CertificateCandidate], CertificateImportFound)
     /// Something is missing or wrong. Nothing was saved.
     case problem(CertificateImportProblem)

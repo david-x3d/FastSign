@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// "Choose a build" (2026-12-20): every flavour as a small print, stacked so each
-/// tucks under the next. Only facts every build has: its name and version, the tweaks it carries (or the app
-/// version and date when it has none), how many versions exist, and whether this iPhone can run it.
-/// Tapping a print picks it at once; Versions opens that flavour's uploads.
+/// "Choose a build": every flavour as a small print, stacked so each tucks under the next. Only facts every build has:
+/// its name and version, the tweaks it carries (or the app version and date when it has none), how many versions exist,
+/// and whether this iPhone can run it. Tapping a print picks it at once; Versions opens that flavour's uploads.
 struct ConfigurePicker: View {
     let ctx: AppPageContext
     let choices: ConfigureChoices

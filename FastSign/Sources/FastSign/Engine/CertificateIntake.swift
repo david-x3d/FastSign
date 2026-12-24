@@ -16,16 +16,8 @@ struct IntakeFile: Sendable {
     var ext: String { (fileName as NSString).pathExtension.lowercased() }
 }
 
-/// "iPad" or "iPhone" for this file's copy (Views' Device.name isn't built into tools/cert-linux). From the
-/// hardware model, so it's right off the main actor too; anything else (a Linux test host) reads as iPhone.
-private let deviceName: String = {
-    var system = utsname()
-    uname(&system)
-    let machine = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-    return machine.hasPrefix("iPad") ? "iPad" : "iPhone"
-}()
-
 enum CertificateIntake {
+    // MARK: - Limits
 
     static let maxInputBytes = 32 << 20
     static let maxZipEntries = 400
@@ -41,8 +33,14 @@ enum CertificateIntake {
     static let maxPasswords = 40
     static let soonDays = 7
 
-    static let commonPasswords = ["", "1", "2", "123", "1234", "12345", "123456", "12345678", "111111", "0000",
-                                  "password"]
+    /// Tried after typed and found passwords.
+    static let commonPasswords: [String] = {
+        var list = ["", "1", "2", "123", "1234", "12345", "123456", "12345678", "111111", "0000", "password"]
+        #if OFFICIAL_BUILD
+        list += KnownPasswords.all
+        #endif
+        return list
+    }()
 
     // MARK: - Gather
 
@@ -78,10 +76,10 @@ enum CertificateIntake {
         inputs.seen.append(file.shortName)
         inputs.nameHints += passwordHints(fromPath: file.path)
         let data = file.data
-        if ZipFile.looksLikeZip(data) {
+        if CertificateZip.looksLikeZip(data) {
             inputs.sawArchive = true
             guard depth < maxZipDepth else { return }
-            switch ZipFile.read(data, want: { name, size in wantedSize(name: name, size: size) }, budget: &budget) {
+            switch CertificateZip.read(data, want: { name, size in wantedSize(name: name, size: size) }, budget: &budget) {
             case .failure(let kind): inputs.problems[kind] = inputs.problems[kind] ?? file.shortName
             case .success(let entries):
                 for entry in entries {
@@ -89,7 +87,7 @@ enum CertificateIntake {
                         budget: &budget)
                 }
                 // Names of entries we didn't read can still carry the password ("password 1234/").
-                for name in ZipFile.names(data) where !isJunk(name) {
+                for name in CertificateZip.names(data) where !isJunk(name) {
                     inputs.nameHints += passwordHints(fromPath: name)
                 }
             }
@@ -320,6 +318,7 @@ enum CertificateIntake {
         return analysis
     }
 
+    /// dist, adhoc, release, prod +1; dev, debug -1.
     static func nameHint(_ name: String) -> Int {
         let lower = name.lowercased()
         if lower.range(of: #"dist|ad[-_ ]?hoc|release|prod"#, options: .regularExpression) != nil { return 1 }
@@ -399,8 +398,8 @@ enum CertificateIntake {
             p12Count: analysis.inputs.identities.count, profileCount: analysis.inputs.profiles.count)
 
         func problem(_ kind: CertificateImportProblem.Kind, file: String? = nil, date: Date? = nil, canSkip: Bool = false,
-                     detail: Copy.Detail = .init(), candidate: CertificateCandidate? = nil) -> Decision {
-            var result = Copy.problem(kind, file: file, date: date, found: found, canSkip: canSkip, detail: detail)
+                     detail: CertificateCopy.Detail = .init(), candidate: CertificateCandidate? = nil) -> Decision {
+            var result = CertificateCopy.problem(kind, file: file, date: date, found: found, canSkip: canSkip, detail: detail)
             result.candidate = candidate
             return .problem(result)
         }
@@ -583,7 +582,7 @@ enum CertificateIntake {
             result.append(.init(kind: .revocationNotChecked, text: "Apple didn't answer the revocation check. FastSign will try again later."))
         }
         if evaluated.includes == nil {
-            result.append(.init(kind: .deviceNotChecked, text: "FastSign can't tell whether this \(deviceName) is in the profile."))
+            result.append(.init(kind: .deviceNotChecked, text: "FastSign can't tell whether this \(Device.name) is in the profile."))
         }
         switch evaluated.pair.identity.source {
         case .file: result.append(.init(kind: .passwordFound, text: "Unlocked with the password in the files."))
@@ -615,231 +614,4 @@ enum CertificateIntake {
     }
 }
 
-// MARK: - Copy (British English, terse, no em dashes, one fix each; never names a seller)
-
-enum Copy {
-    struct Detail: Sendable {
-        var renewed = false
-        var deviceCount = 0
-        var platforms: [String] = []
-    }
-
-    static func date(_ date: Date?) -> String {
-        guard let date else { return "" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "d MMM yyyy"
-        return formatter.string(from: date)
-    }
-
-    static func problem(_ kind: CertificateImportProblem.Kind, file: String?, date when: Date?, found: CertificateImportFound,
-                        canSkip: Bool = false, detail: Detail = .init()) -> CertificateImportProblem {
-        let name = file ?? "This file"
-        let on = when.map { " on \(date($0))" } ?? ""
-        let (title, message, fix): (String, String, String) = switch kind {
-        case .needsProfile:
-            ("Add the profile", "Got \(name). Now add the .mobileprovision that came with it.", "Choose the .mobileprovision file.")
-        case .needsP12:
-            ("Add the certificate", "Got \(name). Now add the .p12 that goes with it.", "Choose the .p12 file.")
-        case .needsPassword:
-            ("Enter the password",
-             canSkip ? "\(name) is locked. It may be a better certificate than the one that opened."
-                     : "\(name) is locked and no password in the files opened it.",
-             "Type the .p12 password.")
-        case .wrongPassword:
-            ("Wrong password", "That password doesn't open \(name).", "Check it and try again. Passwords are case-sensitive.")
-        case .mismatch:
-            ("Certificate and profile don't match",
-             detail.renewed ? "The profile was made for an older or newer copy of this certificate."
-                            : "The profile was made for a different certificate.",
-             "Use the profile that came with this certificate.")
-        case .deviceNotIncluded:
-            ("This certificate isn't for this \(deviceName)",
-             "It was made for other devices, so apps signed with it won't install here.",
-             "Use a certificate made for this \(deviceName).")
-        case .revoked:
-            ("Certificate revoked", "Apple revoked this certificate\(on). Apps signed with it won't open.",
-             "You'll need a new certificate.")
-        case .certificateExpired:
-            ("Certificate expired", "This certificate expired\(on).", "You'll need a new certificate.")
-        case .profileExpired:
-            ("Profile expired", "The profile expired\(on). The certificate itself is still valid.",
-             "You'll need a new profile for it.")
-        case .notYetValid:
-            ("Not valid yet", "This certificate only starts working\(on).",
-             "Check the date and time on this \(deviceName), or wait until then.")
-        case .appStoreProfile:
-            ("App Store profile", "This profile is for uploading to the App Store, so it can't install apps on an \(deviceName).",
-             "Use the development or ad hoc profile instead.")
-        case .wrongPlatform:
-            ("Not an \(deviceName) profile",
-             "This profile is for \(detail.platforms.isEmpty ? "another platform" : detail.platforms.joined(separator: ", ")), not iOS.",
-             "Use the iOS profile that came with the certificate.")
-        case .notACertificate:
-            ("No certificate found", "There's no .p12 or .mobileprovision in \(name).",
-             "Choose the .zip, or the .p12 and .mobileprovision.")
-        case .certificateWithoutKey:
-            ("Private key missing", "\(name) has the certificate but not its private key, so it can't sign.",
-             "Use the .p12 file instead. A .cer can't sign.")
-        case .damagedP12:
-            ("Certificate damaged", "\(name) isn't a working .p12.", "Download it again.")
-        case .unsupportedP12:
-            ("Can't open this .p12", "\(name) uses an encryption FastSign can't read.",
-             "Export it again as a .p12.")
-        case .damagedProfile:
-            ("Profile damaged", "\(name) can't be read.", "Download the .mobileprovision again.")
-        case .profileNotFromApple:
-            ("Profile not from Apple", "\(name) isn't signed by Apple, so iOS won't accept it.",
-             "Use the original .mobileprovision file.")
-        case .encryptedZip:
-            ("ZIP has a password", "\(name) is locked with its own password.", "Unzip it in Files first, then add what's inside.")
-        case .damagedZip:
-            ("Can't open the ZIP", "\(name) is damaged or incomplete.", "Download it again.")
-        case .tooLarge:
-            ("File too large", "\(name) is too big to be a certificate.", "Choose the certificate .zip, or the .p12 and .mobileprovision.")
-        case .unreadableFile:
-            ("Can't read the file", "\(name) couldn't be read.", "Choose it again.")
-        case .linkExpired:
-            ("Link expired", "This certificate link has expired. Links last 24 hours.", "Ask for a new link, or add the files instead.")
-        case .linkInvalid:
-            ("Link not recognised", "This link doesn't contain a certificate.", "Ask for a new link, or add the files instead.")
-        case .linkUnreachable:
-            ("Couldn't open the link", "FastSign couldn't download the certificate.", "Check your connection and try again.")
-        case .couldNotSave:
-            ("Couldn't save", "The certificate couldn't be saved on this \(deviceName).", "Try again. If it keeps failing, restart FastSign.")
-        }
-        return CertificateImportProblem(kind: kind, title: title, message: message, fix: fix, file: file, date: when,
-                                        found: found, canSkip: canSkip)
-    }
-}
-
-// MARK: - In-memory ZIP (wanted entries only, never written to disk by path)
-
-enum ZipFile {
-    struct Entry { var name: String; var data: Data }
-
-    static func looksLikeZip(_ data: Data) -> Bool {
-        data.count >= 22 && data[data.startIndex] == 0x50 && data[data.startIndex + 1] == 0x4b &&
-            ((data[data.startIndex + 2] == 3 && data[data.startIndex + 3] == 4) || (data[data.startIndex + 2] == 5 && data[data.startIndex + 3] == 6))
-    }
-
-    private struct Central {
-        var name: String
-        var flags: UInt16
-        var method: UInt16
-        var crc: UInt32
-        var compressedSize: Int
-        var size: Int
-        var localHeader: Int
-        var mode: UInt32
-    }
-
-    private static func centralDirectory(_ data: Data) -> [Central]? {
-        let bytes = [UInt8](data)
-        func u16(_ offset: Int) -> Int { Int(bytes[offset]) | Int(bytes[offset + 1]) << 8 }
-        func u32(_ offset: Int) -> Int { u16(offset) | u16(offset + 2) << 16 }
-        guard bytes.count >= 22 else { return nil }
-        var end = bytes.count - 22
-        let stop = max(0, bytes.count - 22 - 65_535)
-        while end >= stop {
-            if bytes[end] == 0x50, bytes[end + 1] == 0x4b, bytes[end + 2] == 5, bytes[end + 3] == 6 { break }
-            end -= 1
-        }
-        guard end >= stop else { return nil }
-        let count = u16(end + 10)
-        var at = u32(end + 16)
-        var entries: [Central] = []
-        for _ in 0..<count {
-            guard at + 46 <= bytes.count, u32(at) == 0x02014b50 else { return entries.isEmpty && count > 0 ? nil : entries }
-            let flags = UInt16(u16(at + 8)), method = UInt16(u16(at + 10))
-            let crc = UInt32(u32(at + 16)), compressedSize = u32(at + 20), size = u32(at + 24)
-            let nameLength = u16(at + 28), extraLength = u16(at + 30), commentLength = u16(at + 32)
-            let attributes = UInt32(truncatingIfNeeded: u32(at + 38)), localHeader = u32(at + 42)
-            guard at + 46 + nameLength <= bytes.count else { return nil }
-            let raw = Data(bytes[(at + 46)..<(at + 46 + nameLength)])
-            let name = (flags & 0x800) != 0 ? String(decoding: raw, as: UTF8.self)
-                : (String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1) ?? "")
-            entries.append(Central(name: name.replacingOccurrences(of: "\\", with: "/"), flags: flags, method: method, crc: crc,
-                                   compressedSize: compressedSize, size: size, localHeader: localHeader, mode: attributes >> 16))
-            at += 46 + nameLength + extraLength + commentLength
-            if entries.count > CertificateIntake.maxZipEntries { break }
-        }
-        return entries
-    }
-
-    static func names(_ data: Data) -> [String] { centralDirectory(data)?.map(\.name) ?? [] }
-
-    /// Reads the entries `want` asks for (want returns a byte cap, 0 = skip).
-    static func read(_ data: Data, want: (String, Int) -> Int, budget: inout Int) -> Result<[Entry], ZipError> {
-        guard let dir = centralDirectory(data) else { return .failure(.damagedZip) }
-        if dir.count > CertificateIntake.maxZipEntries { return .failure(.tooLarge) }
-        let base = data.startIndex
-        var entries: [Entry] = []
-        for entry in dir {
-            if entry.name.hasSuffix("/") || (entry.mode & 0o170000) == 0o120000 { continue }   // folders, symlinks
-            if entry.name.split(separator: "/").contains("..") || entry.name.hasPrefix("/") { continue }
-            let cap = want(entry.name, entry.size)
-            if cap <= 0 { continue }
-            if entry.flags & 1 != 0 { return .failure(.encryptedZip) }
-            if entry.size > cap || entry.size == 0xFFFF_FFFF || entry.compressedSize == 0xFFFF_FFFF { continue }
-            budget -= entry.size
-            if budget < 0 { return .failure(.tooLarge) }
-            guard entry.localHeader + 30 <= data.count else { return .failure(.damagedZip) }
-            let header = data.subdata(in: (base + entry.localHeader)..<(base + entry.localHeader + 30))
-            guard header[0] == 0x50, header[1] == 0x4b, header[2] == 3, header[3] == 4 else { return .failure(.damagedZip) }
-            let start = entry.localHeader + 30 + (Int(header[26]) | Int(header[27]) << 8) + (Int(header[28]) | Int(header[29]) << 8)
-            guard start + entry.compressedSize <= data.count else { return .failure(.damagedZip) }
-            let raw = data.subdata(in: (base + start)..<(base + start + entry.compressedSize))
-            let content: Data?
-            switch entry.method {
-            case 0: content = raw
-            case 8: content = CertCrypto.inflate(raw, size: entry.size)
-            default: content = nil                                     // bzip2, deflate64...: skip
-            }
-            guard let content else { if entry.method == 0 || entry.method == 8 { return .failure(.damagedZip) }; continue }
-            guard CertCrypto.crc32(content) == entry.crc else { return .failure(.damagedZip) }
-            entries.append(Entry(name: entry.name, data: content))
-        }
-        return .success(entries)
-    }
-
-    typealias ZipError = CertificateImportProblem.Kind
-}
-
 extension CertificateImportProblem.Kind: Error {}
-
-// MARK: - Links
-
-enum CertificateLink: Sendable, Equatable {
-    /// fastsign://import-certificate or feather://import-certificate, ?p12=<b64>&mobileprovision=<b64>&password=<b64>
-    /// (Feather's parameters). Everything is in the link itself: nothing is fetched.
-    case inline(p12: Data, profile: Data, password: String)
-
-    /// The schemes whose import-certificate links are read. Only fastsign is claimed in Info.plist; feather links
-    /// arrive by paste.
-    static let schemes: Set<String> = ["fastsign", "feather"]
-
-    /// Longest link read: the largest .p12 and profile the intake accepts, in base64, plus room for the rest.
-    static let maxLinkBytes = (CertificateIntake.maxIdentityBytes + CertificateIntake.maxProfileBytes) / 3 * 4 + 8_192
-
-    static func parse(_ url: URL) -> CertificateLink? {
-        guard let scheme = url.scheme?.lowercased(), schemes.contains(scheme), url.host?.lowercased() == "import-certificate",
-              url.absoluteString.utf8.count <= maxLinkBytes,
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-        func value(_ name: String) -> Data? {
-            guard let raw = items.first(where: { $0.name == name })?.value else { return nil }
-            return base64(raw.removingPercentEncoding ?? raw)
-        }
-        guard let p12 = value("p12"), let profile = value("mobileprovision") else { return nil }
-        let password = value("password").flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        return .inline(p12: p12, profile: profile, password: password)
-    }
-
-    private static func base64(_ string: String) -> Data? {
-        var padded = string.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-            .replacingOccurrences(of: " ", with: "+")
-        while padded.count % 4 != 0 { padded += "=" }
-        return Data(base64Encoded: padded)
-    }
-}

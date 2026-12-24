@@ -50,8 +50,8 @@ enum CertLensData {
 
     static func problem(_ kind: CertificateImportProblem.Kind, file: String? = nil, date: Date? = nil,
                         found: CertificateImportFound = zipFound, canSkip: Bool = false,
-                        detail: Copy.Detail = .init()) -> CertificateImportProblem {
-        Copy.problem(kind, file: file, date: date, found: found, canSkip: canSkip, detail: detail)
+                        detail: CertificateCopy.Detail = .init()) -> CertificateImportProblem {
+        CertificateCopy.problem(kind, file: file, date: date, found: found, canSkip: canSkip, detail: detail)
     }
 
     static func ready(_ candidate: CertificateCandidate, notes: [CertificateImportNote] = []) -> CertificateImportResult {

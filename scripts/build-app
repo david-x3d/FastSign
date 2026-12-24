@@ -9,7 +9,7 @@ mkdir -p build
 log=$PWD/build/build.log
 rm -f FastSign/xtool/*.ipa
 if ! (cd FastSign && xtool dev build --ipa -c "$conf") >"$log" 2>&1; then
-  grep -E 'error:' "$log" >&2 || tail -20 "$log" >&2
+  grep -E '^[^ ]+:[0-9]+:[0-9]+: .*error:' "$log" >&2 || tail -20 "$log" >&2
   echo "The build failed. All of it is in build/build.log." >&2
   exit 1
 fi
@@ -26,8 +26,9 @@ if nm -u "$app" | grep -q SwiftUI9LazyState; then
 fi
 
 # xtool links with the deployment target as the SDK version, and iOS 26 then runs the app with the look from before it.
-# The app is compiled against this SDK, so say so.
-vtool -set-build-version ios 17.0 27.1 -replace -output "$app.stamped" "$app"
+# The app is compiled against the newer SDK, so say so.
+sdk=$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) || sdk=27.1
+vtool -set-build-version ios 17.0 "$sdk" -replace -output "$app.stamped" "$app"
 mv "$app.stamped" "$app"
 
 if [ "$conf" = release ]; then

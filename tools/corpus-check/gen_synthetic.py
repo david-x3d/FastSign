@@ -46,15 +46,15 @@ def dylib_cmd(cmd, name):
 
 
 def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200, sub=SUB_ALL, dylib_id=None,
-             loads=(), rpaths=(), text_section=True, linkedit=0x100, encrypted=False, weak=(), signed=False):
-    """One thin arm64 slice."""
+             loads=(), rpaths=(), text_section=True, linkedit=0x100, encrypted=False, weak=(), signed=False, claimed=None):
+    """One thin arm64 slice. `claimed` is the size its load command gives for the signature, when that isn't the real one."""
     cmds = []
     base = 0x100000000 if filetype == MH_EXECUTE else 0
     if filetype == MH_EXECUTE:
         cmds.append(seg64("__PAGEZERO", 0, 0x100000000, 0, 0, prot=0))
     text_vmsize = text_vmsize or text_size
     cmds.append(None)   # __TEXT, filled in once sizeofcmds (and so the section offset) is known
-    cmds.append(seg64("__LINKEDIT", base + text_vmsize, PAGE, text_size, linkedit, prot=1))
+    cmds.append(seg64("__LINKEDIT", base + text_vmsize, -(-linkedit // PAGE) * PAGE, text_size, linkedit, prot=1))
     if dylib_id:
         cmds.append(dylib_cmd(LC_ID_DYLIB, dylib_id))
     for name in loads:
@@ -63,7 +63,7 @@ def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200
         cmds.append(dylib_cmd(LC_LOAD_WEAK_DYLIB, name))
     if signed:
         # LC_CODE_SIGNATURE over the whole of __LINKEDIT, which then holds an empty SuperBlob (an old signature).
-        cmds.append(struct.pack("<IIII", LC_CODE_SIGNATURE, 16, text_size, linkedit))
+        cmds.append(struct.pack("<IIII", LC_CODE_SIGNATURE, 16, text_size, claimed or linkedit))
     for path in rpaths:
         cmds.append(rpath_cmd(path))
     if encrypted:
@@ -336,6 +336,15 @@ def c_fat(p):
     b = mk_macho(MH_DYLIB, text_size=3 * PAGE, sub=SUB_E, dylib_id="@rpath/fat.dylib")
     f[APP + "Frameworks/fat.dylib"] = mk_fat([a, b])
     f[APP + "Frameworks/fatexe"] = mk_fat([mk_macho(MH_EXECUTE, text_size=2 * PAGE), mk_macho(MH_EXECUTE, text_size=PAGE, sub=SUB_E)])
+    write(p, f)
+
+
+@case("short_signature", "a tweak with room for a signature that its load command doesn't mention, in one slice and in all of a file")
+def c_short(p):
+    f = base_files()
+    short = dict(dylib_id="@rpath/short.dylib", linkedit=0x5000, signed=True, claimed=0x570)
+    f[APP + "Short.dylib"] = mk_fat([mk_macho(MH_DYLIB, **short), mk_macho(MH_DYLIB, sub=SUB_E, **{**short, "claimed": None})])
+    f[APP + "Thin.dylib"] = mk_macho(MH_DYLIB, **{**short, "linkedit": 0x20000})
     write(p, f)
 
 

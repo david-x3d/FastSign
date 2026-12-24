@@ -38,6 +38,7 @@ changes below. Each one is marked `FASTSIGN` in the source. zsign's `main.cpp` i
 |---|---|---|
 | archo | `Init` checks every load command, section and the signature's offset against the file | A truncated Mach-O was read past its end |
 | archo | Room for a new load command is measured to the first section or segment with data, and 16 bytes are needed | With 4 to 15 bytes free, the new command overwrote code |
+| archo | Room for a signature is what the load command says, not only what the file has. A file with room it doesn't mention is laid out again | iOS reads only what the load command says, so the end of the signature was cut off |
 | archo | `execSegLimit` belongs to each slice | All slices of a fat binary got the last one's, and two signings at once raced on it |
 | signing | DER entitlements: integers get their real length, and data is an octet string | Any integer but 1 gave entitlements iOS can't read |
 | common/json | XML entities are decoded in every plist string and key | `&amp;` was escaped again on the way out (zsign #419) |

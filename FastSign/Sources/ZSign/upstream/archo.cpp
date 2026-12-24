@@ -659,15 +659,18 @@ bool ZArchO::Sign(ZSignAsset* pSignAsset,
 		return false;
 	}
 
-	int nSpaceLength = (int)m_uLength - (int)m_uCodeLength - (int)strCodeSignBlob.size();
-	if (nSpaceLength < 0) {
+	// FASTSIGN: iOS reads as much as the load command says, which can be less than the file has room for.
+	int nSpace = (int)m_uLength - (int)m_uCodeLength;
+	if (NULL != m_pCodeSignSegment) {
+		nSpace = std::min(nSpace, (int)BO(((codesignature_command*)m_pCodeSignSegment)->datasize));
+	}
+	if (nSpace < (int)strCodeSignBlob.size()) {
 		m_bEnoughSpace = false;
-		ZLog::WarnV(">>> No enough CodeSignature space (now: %d, need: %d).\n", (int)m_uLength - (int)m_uCodeLength, (int)strCodeSignBlob.size());
+		ZLog::WarnV(">>> No enough CodeSignature space (now: %d, need: %d).\n", nSpace, (int)strCodeSignBlob.size());
 		return false;
 	}
 
 	memcpy(m_pBase + m_uCodeLength, strCodeSignBlob.data(), strCodeSignBlob.size());
-	//memset(m_pBase + m_uCodeLength + strCodeSignBlob.size(), 0, nSpaceLength);
 	return true;
 }
 
@@ -680,17 +683,14 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 		m_strError = "no __LINKEDIT segment to hold the code signature";   // FASTSIGN
 		return 0;
 	}
-	if (uNewLength <= m_uLength) {
-		m_strError = "the code signature space can't be grown";   // FASTSIGN
-		return 0;
-	}
+	uNewLength = std::max(uNewLength, m_uLength); // FASTSIGN: there can be room already that the load commands don't mention
 
 	load_command* pseglc = (load_command*)m_pLinkEditSegment;
 	switch (BO(pseglc->cmd)) {
 	case LC_SEGMENT:
 	{
 		segment_command* seglc = (segment_command*)m_pLinkEditSegment;
-		seglc->vmsize = ZUtil::ByteAlign(BO(seglc->vmsize) + (uNewLength - m_uLength), 4096);
+		seglc->vmsize = ZUtil::ByteAlign(std::max(BO(seglc->vmsize) + (uNewLength - m_uLength), uNewLength - BO(seglc->fileoff)), 4096);
 		seglc->vmsize = BO(seglc->vmsize);
 		seglc->filesize = uNewLength - BO(seglc->fileoff);
 		seglc->filesize = BO(seglc->filesize);
@@ -699,7 +699,7 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 	case LC_SEGMENT_64:
 	{
 		segment_command_64* seglc = (segment_command_64*)m_pLinkEditSegment;
-		seglc->vmsize = ZUtil::ByteAlign(BO((uint32_t)seglc->vmsize) + (uNewLength - m_uLength), 4096);
+		seglc->vmsize = ZUtil::ByteAlign(std::max(BO((uint32_t)seglc->vmsize) + (uNewLength - m_uLength), uNewLength - BO((uint32_t)seglc->fileoff)), 4096);
 		seglc->vmsize = BO((uint32_t)seglc->vmsize);
 		seglc->filesize = uNewLength - BO((uint32_t)seglc->fileoff);
 		seglc->filesize = BO((uint32_t)seglc->filesize);

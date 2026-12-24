@@ -4,7 +4,9 @@ HARNESS=$ROOT/tools/corpus-check
 # cert.p12, password.txt and cert.mobileprovision. The password is passed to the signer, never printed.
 CERT=${FASTSIGN_TEST_CERT:-$HOME/.local/share/fastsign-signer/test-cert}
 ZSIGN_DIR=$ROOT/.ios-cache/zsign-linux
-ENGINECHECK=/work/.ios-cache/engine-linux/release/enginecheck   # inside the toolkit container
+# Where bin/ios sees the repo and the certificate.
+if [ -x "$ROOT/private/bin/toolkit" ]; then R=/work C=/cert; else R=$ROOT C=$CERT; fi
+ENGINECHECK=$R/.ios-cache/engine-linux/release/enginecheck
 
 # corpus_ipa NAME: the corpus IPA called NAME, else the synthetic case of that name.
 corpus_ipa() {
@@ -23,13 +25,7 @@ zsign_sign() {
       "$CERT/cert.mobileprovision" --strict )
 }
 
-# toolkit SECONDS [DOCKER_ARGS...] -- COMMAND: COMMAND in the iOS toolkit, as bin/ios runs it. DOCKER_ARGS
-# must mount the repo at /work.
+# toolkit SECONDS COMMAND: COMMAND with the iOS toolchain (bin/ios), at $R with the certificate at $C.
 toolkit() {
-  local secs=$1 args=()
-  shift
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
-  shift
-  echo | timeout "$secs" docker run -i --rm -u 1000:1000 -e HOME=/tmp -v /opt/ios-toolkit:/opt/ios:ro "${args[@]}" \
-    -w /work ios-toolkit bash -c 'export PATH=/opt/ios/bin:$PATH; . /opt/ios/bin/ios-env; '"$*"
+  IOS_TIMEOUT=$1 TOOLKIT_ARGS="-v $CERT:/cert:ro ${TOOLKIT_ARGS:-}" "$ROOT/bin/ios" "$2"
 }

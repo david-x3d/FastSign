@@ -99,7 +99,7 @@ final class CatalogueStore {
     @ObservationIgnored var installedApps: () -> [InstalledApp] = { [] }
     /// A DEBUG lens's fake sources are showing: nothing is fetched or written to disk.
     @ObservationIgnored var sourcesFixture = false
-    @ObservationIgnored private let feed = FeedClient()
+    @ObservationIgnored private let feed = OfficialFeed.make()
     @ObservationIgnored private var feedTrending: [TrendingItem]?
     @ObservationIgnored private var inFlight = false
     /// The feed's last check got an answer.
@@ -251,7 +251,7 @@ final class CatalogueStore {
 
     /// Runs a forced feed refresh to the end, but answers as soon as a new index arrives (or the refresh ends
     /// without one: unchanged, or failed).
-    private func firstAnswer(_ feed: FeedClient) async -> FirstAnswer {
+    private func firstAnswer(_ feed: any CatalogueFeed) async -> FirstAnswer {
         await withCheckedContinuation { (continuation: CheckedContinuation<FirstAnswer, Never>) in
             let once = Once(continuation)
             Task {
@@ -284,7 +284,7 @@ final class CatalogueStore {
     }
 
     /// Brings everything up to date: the feed and every source that hasn't answered lately. Cheap when nothing changed
-    /// (If-None-Match, throttled in FeedClient). False when something couldn't be reached (CatalogueKeeper tries again
+    /// (If-None-Match, throttled by the feed). False when something couldn't be reached (CatalogueKeeper tries again
     /// sooner).
     func revalidate() async -> Bool {
         while inFlight, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
@@ -307,7 +307,7 @@ final class CatalogueStore {
         return phase == .ready && feedAnswered && silent == 0
     }
 
-    private func ask(_ feed: FeedClient, force: Bool) async {
+    private func ask(_ feed: any CatalogueFeed, force: Bool) async {
         do {
             try await feed.refresh(force: force) { event in await self.handle(event) }
             feedNotice = nil
@@ -323,7 +323,7 @@ final class CatalogueStore {
         while regrouping, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
-    private func handle(_ event: FeedClient.Event) {
+    private func handle(_ event: FeedEvent) {
         switch event {
         case .index(let index):
             LaunchTiming.mark("index")

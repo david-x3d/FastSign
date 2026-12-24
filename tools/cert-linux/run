@@ -1,5 +1,5 @@
 #!/bin/sh
-# Generates fixtures (host openssl + python), then builds and runs certcheck in the iOS toolkit container.
+# Certificate intake and checks, against fixtures made here with openssl and Python.
 # usage: tools/cert-linux/run            all fixture cases
 #        tools/cert-linux/run --real DIR  also one real pair (mounted read-only, facts only)
 #        tools/cert-linux/run --ocsp DIR  also one real OCSP answer saved from Apple (leaf.der, issuer.der, resp.der)
@@ -7,17 +7,11 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 python3 -I "$here/gen-fixtures.py"
-real=""
-mount=""
-if [ "$1" = "--real" ]; then
-  mount="-v $(cd "$2" && pwd):/real:ro"
-  real="--real /real"
-fi
-# A saved answer from Apple's responder must pass the same checks as the fixtures.
-if [ "$1" = "--ocsp" ]; then
-  mount="-v $(cd "$2" && pwd):/ocsp:ro"
-  real="--ocsp /ocsp"
-fi
-echo | exec timeout ${IOS_TIMEOUT:-900} docker run -i --rm -u 1000:1000 -e HOME=/tmp --memory 6g --network none \
-  -v /opt/ios-toolkit:/opt/ios:ro -v "$repo":/work $mount -w /work/tools/cert-linux ios-toolkit \
-  bash -c 'export PATH=/opt/ios/bin:$PATH; . /opt/ios/bin/ios-env; swift run -c release --scratch-path /work/.ios-cache/cert-linux certcheck /work/tools/cert-linux/fixtures '"$real"
+real=
+case "${1:-}" in
+  --real|--ocsp)
+    dir=$(cd "$2" && pwd)
+    real="$1 $dir"
+    export TOOLKIT_ARGS="-v $dir:$dir:ro" ;;
+esac
+exec "$repo/bin/ios" "swift run -c release --package-path tools/cert-linux --scratch-path .ios-cache/cert-linux certcheck tools/cert-linux/fixtures $real"

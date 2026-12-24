@@ -1,5 +1,6 @@
 // swift-tools-version: 6.0
 
+import Foundation
 import PackageDescription
 
 // Static OpenSSL libcrypto for iOS arm64, built by scripts/build-openssl.sh.
@@ -8,6 +9,9 @@ let openssl = Context.packageDirectory + "/Vendor/openssl"
 // The signer spends its time in a few tight loops. Debug builds leave them unoptimised, several times slower than what
 // people get, and release builds go for size, which keeps the page hasher's state in memory instead of registers.
 let optimise = "-O2"
+
+// Official builds put FastSign's own feed client in Sources/FastSign/Private (see Feed/CatalogueFeed.swift).
+let hasFeed = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Sources/FastSign/Private/FeedClient.swift")
 
 let package = Package(
     name: "FastSign",
@@ -28,7 +32,8 @@ let package = Package(
             name: "FastSign",
             dependencies: ["ZSign"],
             // ElleKit/CydiaSubstrate (pinned by scripts/third-party.sh) and the licence texts keep their folders.
-            resources: [.process("Assets"), .copy("ElleKit"), .copy("Notices")]
+            resources: [.process("Assets"), .copy("ElleKit"), .copy("Notices")],
+            swiftSettings: hasFeed ? [.define("OFFICIAL_FEED")] : []
         ),
         // Upstream zsign v1.1.3 (MIT) + FastSign's C API (include/zsign_api.h). Patches: Sources/ZSign/PATCHES.md.
         .target(

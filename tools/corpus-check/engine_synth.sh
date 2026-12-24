@@ -36,7 +36,7 @@ CASES=(
 bad=0
 for row in "${CASES[@]}"; do
   IFS='|' read -r n first want avoid1 avoid2 <<< "$row"
-  KEEP_WORK=1 IPA_DIR=build/synthetic ENGINE_ARGS="--tamper --ellekit /work/FastSign/Sources/FastSign/ElleKit/CydiaSubstrate" \
+  KEEP_WORK=1 IPA_DIR=build/synthetic ENGINE_ARGS="--tamper --ellekit $R/FastSign/Sources/FastSign/ElleKit/CydiaSubstrate" \
     "$HARNESS/engine_run.sh" "$n" > /dev/null 2>&1
   log=$ROOT/build/corpus-check/engine/$n.log
   ok=1; why=""

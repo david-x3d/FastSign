@@ -1,5 +1,3 @@
 #!/bin/sh
-# Tweak display name checks on Linux (the iOS toolkit).
-set -e
-repo=$(cd "$(dirname "$0")/../.." && pwd)
-exec "$repo/bin/ios" "cd /work/tools/tweakname-linux && swift run -c release --scratch-path /work/.ios-cache/tweakname-linux tweaknamecheck"
+# How tweaks' file names are shown.
+exec "$(dirname "$0")/../../bin/ios" 'swift run -c release --package-path tools/tweakname-linux --scratch-path .ios-cache/tweakname-linux tweaknamecheck'

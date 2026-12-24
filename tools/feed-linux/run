@@ -1,0 +1,3 @@
+#!/bin/sh
+# The catalogue: rows into builds and groups, versions, search.
+exec "$(dirname "$0")/../../bin/ios" 'swift run -c release --package-path tools/feed-linux --scratch-path .ios-cache/feed-linux feedcheck tools/feed-linux/fixtures/rows.json'

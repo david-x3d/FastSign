@@ -1,5 +1,3 @@
 #!/bin/sh
-# App page action tests on Linux (the iOS toolkit).
-set -e
-repo=$(cd "$(dirname "$0")/../.." && pwd)
-exec "$repo/bin/ios" "cd /work/tools/action-linux && swift run -c release --scratch-path /work/.ios-cache/action-linux actioncheck"
+# The app page's actions: what Get, Update, Open and Reinstall do for each app.
+exec "$(dirname "$0")/../../bin/ios" 'swift run -c release --package-path tools/action-linux --scratch-path .ios-cache/action-linux actioncheck'

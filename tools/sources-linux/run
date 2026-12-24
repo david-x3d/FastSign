@@ -1,5 +1,5 @@
 #!/bin/sh
-# Source parser tests on Linux (the iOS toolkit).
+# Reading sources: links, limits and the parser.
 #   tools/sources-linux/run         every check against the fixtures in tools/sources-linux/fixtures
 #   tools/sources-linux/run real    also the public sources in real-sources.txt, compared with Feather:
 #                                   each is fetched once (read-only, at most 64 MB) into .ios-cache/source-samples
@@ -8,7 +8,7 @@
 #                                   FastSign's parser. Prints counts only, never a source's apps.
 set -e
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-args=/work/tools/sources-linux/fixtures
+args=tools/sources-linux/fixtures
 if [ "$1" = real ]; then
     dir="$repo/.ios-cache/source-samples"
     mkdir -p "$dir"
@@ -32,7 +32,7 @@ if [ "$1" = real ]; then
     cp "$repo/tools/sources-linux/feather-ref/Package.swift" "$ref/"
     cp "$repo/tools/sources-linux/feather-ref/main.swift" "$repo/tools/sources-linux/feather-ref/Shim.swift" "$src/"
     rm -rf "$repo/.ios-cache/feather-out"
-    "$repo/bin/ios" "cd /work/.ios-cache/feather-ref && swift build -c release --scratch-path /work/.ios-cache/feather-ref/.build >/dev/null && .build/release/featherref /work/.ios-cache/feather-out /work/.ios-cache/source-samples/*.json "
-    args="$args /work/.ios-cache/source-samples /work/.ios-cache/feather-out"
+    "$repo/bin/ios" 'swift build -c release --package-path .ios-cache/feather-ref --scratch-path .ios-cache/feather-ref/.build >/dev/null && .ios-cache/feather-ref/.build/release/featherref .ios-cache/feather-out .ios-cache/source-samples/*.json'
+    args="$args .ios-cache/source-samples .ios-cache/feather-out"
 fi
-exec "$repo/bin/ios" "cd /work/tools/sources-linux && swift run -c release --scratch-path /work/.ios-cache/sources-linux sourcecheck $args"
+exec "$repo/bin/ios" "swift run -c release --package-path tools/sources-linux --scratch-path .ios-cache/sources-linux sourcecheck $args"

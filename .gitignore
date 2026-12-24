@@ -6,5 +6,7 @@ xtool/
 *.ipa
 .swiftpm/
 secrets/
-FastSign/Sources/FastSign/Generated/
+# FastSign's own feed client, website and release scripts live in a repository of their own.
+private/
+FastSign/Sources/FastSign/Private/
 __pycache__/

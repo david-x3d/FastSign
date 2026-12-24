@@ -1,13 +1,8 @@
 #!/bin/sh
-# Builds and runs the engine suite (FastSign's real signing pipeline) in the iOS toolkit container.
-# usage: tools/engine-linux/run
-# It links a host libcrypto from .ios-cache, which a cache clean-out removes, so that is rebuilt first when missing.
+# The signing engine: the app's whole pipeline. It links a libcrypto for this machine, built first when it's missing.
 set -e
-repo=$(cd "$(dirname "$0")/../.." && pwd)
-cd "$repo"
-if [ ! -f .ios-cache/openssl-host/out/lib/libcrypto.a ]; then
-  IOS_TIMEOUT=${IOS_TIMEOUT:-1500} bin/ios 'scripts/build-openssl.sh --host' >/dev/null
-fi
-IOS_TIMEOUT=${IOS_TIMEOUT:-1500} bin/ios 'cd /work/tools/engine-linux \
-  && swift build -c release --scratch-path /work/.ios-cache/engine-linux >/dev/null \
-  && /work/.ios-cache/engine-linux/release/enginecheck tests /work/build/enginetests'
+cd "$(dirname "$0")/../.."
+export IOS_TIMEOUT="${IOS_TIMEOUT:-1500}"
+[ -f .ios-cache/openssl-host/out/lib/libcrypto.a ] || bin/ios 'scripts/build-openssl.sh --host' >/dev/null
+bin/ios 'swift build -c release --package-path tools/engine-linux --scratch-path .ios-cache/engine-linux >/dev/null \
+  && .ios-cache/engine-linux/release/enginecheck tests build/enginetests'

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Runs the app's real Swift pipeline (SignPipeline.run, through tools/engine-linux's enginecheck) over corpus IPAs in
-# the iOS toolkit. The test certificate folder is mounted read-only; nothing is copied.
+# Runs the app's real Swift pipeline (SignPipeline.run, through tools/engine-linux's enginecheck) over corpus IPAs.
 #   tools/corpus-check/engine_run.sh [NAME...]     (default: every IPA in build/corpus/ipa)
 #   IPA_DIR=build/synthetic ENGINE_ARGS="--id com.x --name X" tools/corpus-check/engine_run.sh plist_fidelity
 #   KEEP_WORK=1 keeps build/corpus-check/work/NAME.engine (with --vzip: vzip.ipa and zs.ipa, ZS.zip of the same folder)
@@ -14,8 +13,8 @@ names=("$@"); [ ${#names[@]} -gt 0 ] || names=($(cd "$ROOT/$IPA_DIR" && ls *.ipa
 for n in "${names[@]}"; do
   echo "== $n"
   set +e
-  toolkit 3600 --memory 6g -v "$ROOT":/work -v "$CERT":/cert:ro -- \
-    "$ENGINECHECK /work/$IPA_DIR/$n.ipa /cert/cert.p12 \"\$(cat /cert/password.txt)\" /cert/cert.mobileprovision /work/build/corpus-check/work/$n.engine $ENGINE_ARGS" \
+  toolkit 3600 \
+    "$ENGINECHECK $R/$IPA_DIR/$n.ipa $C/cert.p12 \"\$(cat $C/password.txt)\" $C/cert.mobileprovision $R/build/corpus-check/work/$n.engine $ENGINE_ARGS" \
     > "$OUT/$n.log" 2>&1
   echo "rc=$?" >> "$OUT/$n.log"
   set -e

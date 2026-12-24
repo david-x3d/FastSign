@@ -1,0 +1,41 @@
+#!/bin/sh
+# bin/build's work, inside the toolchain: xtool builds the IPA, then the binary is checked, stamped and stripped.
+set -eu
+cd "$(dirname "$0")/.."
+conf=debug
+case "${1:-}" in "") ;; --release) conf=release ;; *) echo "usage: bin/build [--release]" >&2; exit 2 ;; esac
+
+mkdir -p build
+log=$PWD/build/build.log
+rm -f FastSign/xtool/*.ipa
+if ! (cd FastSign && xtool dev build --ipa -c "$conf") >"$log" 2>&1; then
+  grep -E 'error:' "$log" >&2 || tail -20 "$log" >&2
+  echo "The build failed. All of it is in build/build.log." >&2
+  exit 1
+fi
+
+work=$(mktemp -d "$PWD/build/app.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+unzip -q FastSign/xtool/FastSign.ipa -d "$work"
+app=$work/Payload/FastSign.app/FastSign
+
+# SwiftUI's LazyState isn't in iOS 18, so a binary that asks for it closes on launch there.
+if nm -u "$app" | grep -q SwiftUI9LazyState; then
+  echo "The binary uses SwiftUI.LazyState, which closes the app on iOS 18: use @ViewState instead of @State." >&2
+  exit 1
+fi
+
+# xtool links with the deployment target as the SDK version, and iOS 26 then runs the app with the look from before it.
+# The app is compiled against this SDK, so say so.
+vtool -set-build-version ios 17.0 27.1 -replace -output "$app.stamped" "$app"
+mv "$app.stamped" "$app"
+
+if [ "$conf" = release ]; then
+  # Function names are half the binary. The copy with names stays here, to read crash reports with.
+  cp "$app" build/FastSign.symbols
+  if command -v llvm-objcopy >/dev/null; then llvm-objcopy --strip-all "$app"; else strip "$app"; fi
+fi
+chmod +x "$app"
+rm -f build/FastSign.ipa
+(cd "$work" && zip -qry ../FastSign.ipa Payload)
+echo "build/FastSign.ipa ($conf, $(($(wc -c <build/FastSign.ipa) / 1024)) KB)"

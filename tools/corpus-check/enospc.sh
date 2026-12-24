@@ -29,9 +29,8 @@ bad=0; n=0; sizes=""
 for pct in 10 40 70 95 100 103 106 110 115 120 130 160 190 205 215 220 300; do
   size=$(( U * pct / 100 / 1024 + 64 ))k
   log=$OUT/t$pct.log
-  toolkit 600 --memory 2g --tmpfs /fill:rw,size=$size,uid=1000,gid=1000,mode=0755 \
-    -v "$ROOT":/work:ro -v "$CERT":/cert:ro -- \
-    "stdbuf -oL $ENGINECHECK /work/build/corpus-check/enospc/bulk.ipa /cert/cert.p12 \"\$(cat /cert/password.txt)\" /cert/cert.mobileprovision /fill/work" \
+  TOOLKIT_ARGS="--tmpfs /fill:rw,size=$size,uid=1000,gid=1000,mode=0755" toolkit 600 \
+    "stdbuf -oL $ENGINECHECK $R/build/corpus-check/enospc/bulk.ipa $C/cert.p12 \"\$(cat $C/password.txt)\" $C/cert.mobileprovision /fill/work" \
     > "$log" 2>&1
   echo "rc=$?" >> "$log"
   n=$((n + 1))

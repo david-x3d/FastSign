@@ -10,7 +10,7 @@ IPA_DIR=${IPA_DIR:-build/corpus/ipa}
 OUT=$ROOT/build/corpus-check/space; mkdir -p "$OUT"
 printf "ipa\tU_plan\tZ_plan\twork_plan\twork_measured\tmeasured/plan\tpeak_plan_download\theadroom\n"
 for n in "$@"; do
-  row=$(toolkit 600 --memory 2g -v "$ROOT":/work -- "$ENGINECHECK space /work/$IPA_DIR/$n.ipa" | tail -1)
+  row=$(toolkit 600 "$ENGINECHECK space $R/$IPA_DIR/$n.ipa" | tail -1)
   U=$(cut -f3 <<<"$row"); Z=$(cut -f4 <<<"$row"); L=$(cut -f5 <<<"$row"); PD=$(cut -f6 <<<"$row")
   work=$ROOT/build/corpus-check/work/$n.engine
   ENGINE_ARGS=" " timeout 3600 python3 -I "$HARNESS/disk_peak.py" "$OUT/$n.peak" "$work" -- \

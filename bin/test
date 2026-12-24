@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs the test suites, which need Swift but no iPhone. usage: bin/test [SUITE...]   e.g. bin/test engine sources
+set -u
+repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
+[ $# -gt 0 ] || set -- $(ls -d tools/*-linux/run private/tests/*/run 2>/dev/null | sed -E 's|/run$||; s|-linux$||; s|.*/||')
+mkdir -p build/tests
+failed=0
+for suite in "$@"; do
+  run=tools/$suite-linux/run
+  [ -x "$run" ] || run=private/tests/$suite/run
+  if "$run" >"build/tests/$suite.log" 2>&1; then state=ok; else state=FAILED failed=1; fi
+  printf '%-10s %-6s %s\n' "$suite" "$state" "$(tail -1 "build/tests/$suite.log")"
+  [ "$state" = ok ] || grep -E 'FAIL|error:' "build/tests/$suite.log" | head -10
+done
+exit $failed

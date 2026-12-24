@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// FastSign's public catalogue files. The store (Feed/CatalogueFeed.swift)
-/// replaces them; these stay as the fallback while the feed is missing, refusing or unreachable.
+/// FastSign's public catalogue files, which stand in for the feed (Feed/CatalogueFeed.swift) while it's refusing or
+/// unreachable.
 enum FastSignFeeds {
     static let home = URL(string: "https://fastsign.dev/home.json")!          // picks, trending, latest (~30 KB)
     static let repoLite = URL(string: "https://fastsign.dev/repo.lite.json")! // AltStore format, newest 1,000 builds
@@ -187,25 +187,26 @@ final class CatalogueStore {
         // The last good copy of every user source joins in as soon as it's read, without holding up the rest.
         Task { await restoreSources() }
 
-        if let feed {
-            // Cache first: the last good index and catalogue paint before any request.
-            if feedIndex == nil {
-                LaunchTiming.mark("restore")
-                await feed.restore { event in await self.handle(event) }
-            }
-            await ask(feed, force: force)
-            if usingFeed {
-                phase = .ready
-                if fastSignBuilds.isEmpty {
-                    // Discover came from the feed but the catalogue didn't: search the public repo meanwhile.
-                    await loadPublicRepos()
-                } else {
-                    await loadUserSources()
-                }
-                return
-            }
+        guard let feed else {
+            // No store in this build: the sources are the whole catalogue.
+            phase = .ready
+            fullyLoaded = true
+            return await loadUserSources()
         }
-        await loadPublic(force: force)
+        // Cache first: the last good index and catalogue paint before any request.
+        if feedIndex == nil {
+            LaunchTiming.mark("restore")
+            await feed.restore { event in await self.handle(event) }
+        }
+        await ask(feed, force: force)
+        guard usingFeed else { return await loadPublic(force: force) }
+        phase = .ready
+        if fastSignBuilds.isEmpty {
+            // Discover came from the feed but the catalogue didn't: search the public repo meanwhile.
+            await loadPublicRepos()
+        } else {
+            await loadUserSources()
+        }
     }
 
     enum RefreshResult: Equatable {

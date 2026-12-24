@@ -18,13 +18,6 @@ enum AppTab: Hashable {
     case category(String)
 }
 
-/// Library's own sheets (certificates switch in place, in the Library's fan).
-enum LibrarySheet: String, Identifiable {
-    case settings
-    case saveSetup
-    var id: String { rawValue }
-}
-
 /// The app's single source of truth. Wraps the engine (obtained only via EngineFactory.make()).
 @MainActor
 @Observable
@@ -69,7 +62,7 @@ final class AppModel {
     var showsInstallBar: Bool { session != nil && !showInstallSheet && openAppPages.isEmpty }
     var inbound: Inbound?
     var showCertificateSheet = false
-    var librarySheet: LibrarySheet?
+    var showSettings = false
     var showOnboarding = false
     /// The early access note, once, for a copy that never shows the welcome screen (EarlyAccess.swift).
     var showEarlyAccess = false

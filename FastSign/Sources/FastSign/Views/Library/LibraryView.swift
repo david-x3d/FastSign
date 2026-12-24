@@ -16,7 +16,7 @@ struct LibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     PageHeader(title: "Library") {
-                        HeaderCircleButton(systemImage: "gearshape", label: "Settings") { model.librarySheet = .settings }
+                        HeaderCircleButton(systemImage: "gearshape", label: "Settings") { model.showSettings = true }
                     }
                     if layout.columns {
                         // iPad, wide: the pass on the left, the apps beside it.
@@ -64,14 +64,7 @@ struct LibraryView: View {
             }
             .onAppear { model.refreshEngine() }
             .onChange(of: model.landing) { _, landing in land(landing) }
-            .sheet(item: $model.librarySheet) { sheet in
-                Group {
-                    switch sheet {
-                    case .settings: SettingsSheet()
-                    }
-                }
-                .padSheet()
-            }
+            .sheet(isPresented: $model.showSettings) { SettingsSheet().padSheet() }
             // Phone and compact iPad: a page-level dialog. Regular iPad: it hangs off the row (TileRemoveDialog).
             .removeFromLibraryDialog($confirmForget, shows: confirmForget != nil && !layout.regular)
         }

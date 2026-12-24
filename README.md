@@ -24,8 +24,8 @@ Sign the IPA with whatever you normally use. From then on, FastSign can sign its
 
 Some things are only in the builds we publish:
 
-- The catalogue on the first tab comes from our own feed, whose client isn't in this repository. Your build reads the
-  public one at fastsign.dev instead, with the same apps.
+- The store. Its client isn't in this repository, so your build opens on Sources, with none added. Everything else works
+  the same, with any source you add or any IPA you open.
 - Your build doesn't look for updates, since ours would replace it.
 
 ## How an install works

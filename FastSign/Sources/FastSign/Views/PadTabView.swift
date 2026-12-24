@@ -16,7 +16,7 @@ struct PadTabView: View {
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.tab) {
-            Tab("Discover", systemImage: "square.grid.2x2.fill", value: AppTab.browse) {
+            Tab(DiscoverView.title, systemImage: "square.grid.2x2.fill", value: AppTab.browse) {
                 DiscoverView().modifier(PadTabContent(sidebarShown: $sidebarShown))
             }
             Tab("Library", systemImage: "square.stack.3d.up.fill", value: AppTab.library) {

@@ -42,7 +42,7 @@ extension AppModel {
 
     private var nothingUp: Bool {
         !showEarlyAccess && fasterSigningOffer == nil && !showInstallSheet && session == nil && !showCertificateSheet && inbound == nil
-            && sourceLink == nil && librarySheet == nil && interruptedNotice == nil && importError == nil && certificateIDError == nil
+            && sourceLink == nil && !showSettings && interruptedNotice == nil && importError == nil && certificateIDError == nil
             && selfUpdate.notice == nil && selfUpdate.prompt == nil
     }
 

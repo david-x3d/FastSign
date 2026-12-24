@@ -2,8 +2,8 @@ import Foundation
 
 /// A catalogue that arrives as events: from its last saved copy first, then from its server.
 ///
-/// FastSign's own feed client isn't part of this repository. Official builds add it (Package.swift defines
-/// OFFICIAL_BUILD when its files are there), and any other build reads the public catalogue at fastsign.dev instead.
+/// FastSign's own store isn't part of this repository. Official builds add its client (Package.swift defines
+/// OFFICIAL_BUILD when the files are there). Any other build has no store, only the sources people add.
 protocol CatalogueFeed: Sendable {
     func restore(_ emit: @Sendable (FeedEvent) async -> Void) async
     /// Asks the server for anything new. Not forced, it may decide that it asked recently enough.
@@ -31,7 +31,12 @@ enum FeedFailure: Error, Equatable {
 }
 
 enum OfficialFeed {
-    /// nil when this build has no feed.
+    #if OFFICIAL_BUILD
+    static let isIncluded = true
+    #else
+    static let isIncluded = false
+    #endif
+
     static func make() -> (any CatalogueFeed)? {
         #if OFFICIAL_BUILD
         FeedClient()

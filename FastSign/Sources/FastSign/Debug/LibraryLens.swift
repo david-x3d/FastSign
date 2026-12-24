@@ -79,7 +79,7 @@ extension AppModel {
         applyLibraryFixture(certificates: certs, active: active, library: apps)
         if light { updatePrefs { $0.appearance = .light } }   // in memory only while the fixture is on
         switch state {
-        case "settings": librarySheet = .settings
+        case "settings": showSettings = true
         default: break
         }
     }

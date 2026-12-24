@@ -12,10 +12,12 @@ struct SettingsSheet: View {
                 Section("Look") {
                     segmented("Appearance", Preferences.Appearance.allCases, \.appearance, title: \.title)
                     segmented("Install screen", Preferences.InstallStyle.allCases, \.installStyle, title: \.title)
-                    segmented("Start page", DiscoverSide.allCases, \.startPage, title: \.title)
-                        .onChange(of: model.prefs.startPage) { _, page in
-                            UserDefaults.standard.set(page.rawValue, forKey: DiscoverSide.storageKey)
-                        }
+                    if OfficialFeed.isIncluded {
+                        segmented("Start page", DiscoverSide.allCases, \.startPage, title: \.title)
+                            .onChange(of: model.prefs.startPage) { _, page in
+                                UserDefaults.standard.set(page.rawValue, forKey: DiscoverSide.storageKey)
+                            }
+                    }
                 }
                 Section("App page icon") {
                     HeroStylePicker(selection: model.prefs.heroStyle) { style in model.updatePrefs { $0.heroStyle = style } }

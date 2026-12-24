@@ -14,16 +14,20 @@ struct DiscoverView: View {
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
     @ViewState private var pull = PullState()
 
+    /// Without the store there is only the sources' half, under its own name.
+    static let title = OfficialFeed.isIncluded ? "Discover" : "Sources"
+    private var showsSources: Bool { side == .sources || !OfficialFeed.isIncluded }
+
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.browsePath) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    PageHeader(title: "Discover", side: $side)
+                    PageHeader(title: Self.title, side: OfficialFeed.isIncluded ? $side : nil)
                         .id("top")
                     // Both halves in one ZStack so the slide overlaps them instead of stacking them for a moment.
                     ZStack(alignment: .top) {
-                        if side == .sources {
+                        if showsSources {
                             SourcesHome()
                                 .transition(slide(from: 1))
                         } else {
@@ -44,7 +48,7 @@ struct DiscoverView: View {
                 if scenePhase == .background { SourceClipboard.shared.leave() }
             }
             .background(Theme.canvas)
-            .navigationTitle("Discover")
+            .navigationTitle(Self.title)
             // Inline even though the bar is hidden: a large title makes UIKit bounce a pull back to a spot 54pt short
             // of the top, then jump the rest of the way once the bounce ends.
             .navigationBarTitleDisplayMode(.inline)

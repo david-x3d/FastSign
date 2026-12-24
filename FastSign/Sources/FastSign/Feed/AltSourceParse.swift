@@ -35,7 +35,12 @@ enum SourceProblem: Error, Equatable, Sendable {
         switch self {
         case .notALink: "That isn't a link."
         case .notHTTPS: "FastSign only adds sources that start with https."
-        case .builtIn: "FastSign's own catalogue is already in."
+        case .builtIn:
+            #if OFFICIAL_BUILD
+            "FastSign's own catalogue is already in."
+            #else
+            "FastSign's own catalogue only comes with the official app."
+            #endif
         case .duplicate: "You already have this source."
         case .offline: "You're offline."
         case .unreachable: "Couldn't reach it."

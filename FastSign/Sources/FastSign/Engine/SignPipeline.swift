@@ -132,9 +132,54 @@ enum SignPipeline {
             throw fail("Not enough space", space.shortfallMessage(free: free, onDisk: space.ipa), "Free up space")
         }
 
-        // 1. Unzip.
         report(.preparing)
-        let unzipStart = Date()
+        let app = try unpack(input, to: root, space: space, log: log)
+        let prepared = try prepare(input, app: app, log: log)
+        let plan = prepared.plan
+        var entitlementFiles: [String: URL] = [:]
+        for (index, bundle) in plan.bundles.enumerated() {
+            let url = entitlementsDir.appendingPathComponent("\(index).plist")
+            do { try prepared.entitlements[bundle.relativePath]?.write(to: url) } catch {
+                let name = bundle.relativePath == "/" ? "the app" : bundle.relativePath
+                throw fail("Signing failed", "Writing the entitlements for \(name) failed. Your storage may be full.", "Free up space", "\(error)")
+            }
+            entitlementFiles[bundle.relativePath] = url
+        }
+
+        let signStart = Date()
+        try sign(input, app: app, root: root, plan: plan, entitlements: entitlementFiles, space: space, report: report, log: log)
+        let signSeconds = Date().timeIntervalSince(signStart)
+        log("Signed in \(String(format: "%.1f", signSeconds)) s")
+
+        report(.verifying)
+        let verifyStart = Date()
+        let files = try verify(app: app, expected: prepared.expected, profile: input.profile, log: log)
+        log("Verified in \(String(format: "%.1f", Date().timeIntervalSince(verifyStart))) s")
+
+        let info: [String: Any]
+        do {
+            let data = try Data(contentsOf: app.appendingPathComponent("Info.plist"))
+            info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] ?? [:]
+        } catch {
+            throw fail("Signature check failed", "The signed app's Info.plist can't be read.", "Try Again", "\(error)")
+        }
+        func output(_ signed: Signed, sizeBytes: Int64) -> Output {
+            var output = describe(prepared, info: info, signed: signed, sizeBytes: sizeBytes, signSeconds: signSeconds)
+            output.files = files
+            return output
+        }
+        if space.virtualZip {
+            log("Virtual zip: serving the signed folder, no zip written")
+            return output(.folder(root), sizeBytes: space.zipped)
+        }
+        let out = outDir.appendingPathComponent("app.ipa")
+        let size = try pack(root, to: out, input: input, space: space, log: log)
+        return output(.zip(out), sizeBytes: size)
+    }
+
+    /// Unzips the IPA into `root` and finds the app in it.
+    private static func unpack(_ input: Input, to root: URL, space: SpacePlan, log: Log) throws -> URL {
+        let start = Date()
         do { try ZS.unzip(input.ipa, to: root, ipa: true) } catch let error as ZSignFailure {
             if error.noSpace { throw outOfSpace("unpacking", space, input.work, error) }
             // A zip-slip entry or the same file twice is refused for what it is, not as a bad download.
@@ -149,37 +194,29 @@ enum SignPipeline {
             throw fail("Couldn't open the app", "The IPA is damaged or incomplete.", "Download it again", error.description)
         }
         if input.deleteIPAAfterUnzip {
-            do { try fm.removeItem(at: input.ipa) } catch { log("Couldn't delete the IPA after unzipping (\(input.ipa.lastPathComponent)): \(error)") }
+            do { try FileManager.default.removeItem(at: input.ipa) } catch { log("Couldn't delete the IPA after unzipping (\(input.ipa.lastPathComponent)): \(error)") }
         }
-        log("Unzipped in \(String(format: "%.1f", Date().timeIntervalSince(unzipStart))) s")
+        log("Unzipped in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
         guard let app = AppInspector.findApp(in: root) else {
             throw fail("Couldn't open the app", "There's no app inside this IPA.", "Choose another file")
         }
-        let prepared = try prepare(input, app: app, log: log)
-        let plan = prepared.plan
-        var entitlementFiles: [String: URL] = [:]
-        for (index, bundle) in plan.bundles.enumerated() {
-            let url = entitlementsDir.appendingPathComponent("\(index).plist")
-            do { try prepared.entitlements[bundle.relativePath]?.write(to: url) } catch {
-                let name = bundle.relativePath == "/" ? "the app" : bundle.relativePath
-                throw fail("Signing failed", "Writing the entitlements for \(name) failed. Your storage may be full.", "Free up space", "\(error)")
-            }
-            entitlementFiles[bundle.relativePath] = url
-        }
+        return app
+    }
 
-        // 3. Sign.
+    /// Every bundle, inside out, with zsign.
+    private static func sign(_ input: Input, app: URL, root: URL, plan: SigningPlan, entitlements: [String: URL], space: SpacePlan,
+                             report: @escaping Report, log: @escaping Log) throws {
         report(.signing(fraction: 0))
         let bundleCount = max(1, codeBundles(app).count)
         let counter = Counter()
-        let signStart = Date()
         do {
             try ZS.sign(.init(
                 appFolder: root,
                 p12: input.p12,
                 password: input.password,
                 profile: input.profileURL,
-                defaultEntitlements: entitlementFiles["/"],
-                entitlements: entitlementFiles,
+                defaultEntitlements: entitlements["/"],
+                entitlements: entitlements,
                 removeBundles: plan.remove,
                 removeWatch: true,
                 strict: true
@@ -198,47 +235,23 @@ enum SignPipeline {
             }
             throw fail("Signing failed", error.file.isEmpty ? error.reason : "\(error.reason) File: \(error.file).", "Try Again", error.description)
         }
-        let signSeconds = Date().timeIntervalSince(signStart)
-        log("Signed in \(String(format: "%.1f", signSeconds)) s")
+    }
 
-        // 4. Verify.
-        report(.verifying)
-        let verifyStart = Date()
-        let files = try verify(app: app, expected: prepared.expected, profile: input.profile, log: log)
-        log("Verified in \(String(format: "%.1f", Date().timeIntervalSince(verifyStart))) s")
-
-        // 5. Zip (STORE) and drop the unpacked copy.
-        let info: [String: Any]
-        do {
-            let data = try Data(contentsOf: app.appendingPathComponent("Info.plist"))
-            info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] ?? [:]
-        } catch {
-            throw fail("Signature check failed", "The signed app's Info.plist can't be read.", "Try Again", "\(error)")
-        }
-        func output(_ signed: Signed, sizeBytes: Int64) -> Output {
-            var output = describe(prepared, info: info, signed: signed, sizeBytes: sizeBytes, signSeconds: signSeconds)
-            output.files = files
-            return output
-        }
-        if space.virtualZip {
-            log("Virtual zip: serving the signed folder, no zip written")
-            return output(.folder(root), sizeBytes: space.zipped)
-        }
+    /// Zips the signed app, stored rather than compressed, and deletes the unpacked copy. Returns the zip's size.
+    private static func pack(_ root: URL, to out: URL, input: Input, space: SpacePlan, log: Log) throws -> Int64 {
+        let fm = FileManager.default
         if let free = freeSpace(input.work), free < space.needBeforePackaging {
             throw fail("Not enough space", "Packaging the signed app needs about \(SpacePlan.format(space.needBeforePackaging)) free and \(SpacePlan.format(free)) is free: free up \(SpacePlan.format(space.needBeforePackaging - free)) more.", "Free up space")
         }
-        let out = outDir.appendingPathComponent("app.ipa")
         do { try ZS.zip(folder: root, to: out, level: 0) } catch let error as ZSignFailure {
             if error.noSpace { throw outOfSpace("packaging", space, input.work, error) }
             let free = freeSpace(input.work).map { " \(SpacePlan.format($0)) is free." } ?? ""
             throw fail("Couldn't package the app", "Writing the signed app failed. It needs about \(SpacePlan.format(space.needBeforePackaging)) free.\(free)", "Free up space", error.description)
         }
         do { try fm.removeItem(at: root) } catch { log("Couldn't delete the unpacked copy: \(error)") }
-        let size: Int64
-        do { size = (try fm.attributesOfItem(atPath: out.path)[.size] as? NSNumber)?.int64Value ?? 0 } catch {
+        do { return (try fm.attributesOfItem(atPath: out.path)[.size] as? NSNumber)?.int64Value ?? 0 } catch {
             throw fail("Couldn't package the app", "The signed app wasn't written.", "Try Again", "\(error)")
         }
-        return output(.zip(out), sizeBytes: size)
     }
 
     /// Cleans, plans and edits the unpacked app in place, ready to sign. `beforePlan` runs once unsignable bundles are

@@ -124,31 +124,10 @@ final class LiveEngine: SigningEngine {
                 store.remove(final.id)
                 return problem(.couldNotSave)
             }
-            certificates.removeAll { $0.id == final.id }
-            certificates.append(final)
+            keep(final)
             if activeID == nil || !certificates.contains(where: { $0.id == activeID }) { setActive(final) }
-            if final.revoked == nil { Task { _ = await self.checkRevocation(final) } }
 
-            // The rest of a multi-certificate ZIP: saved as well, never made active. One that fails to save is
-            // skipped quietly; the chosen certificate is what the sheet reports on.
-            var alsoAdded: [Certificate] = []
-            for extra in CertificateIntake.extras(analysis, context, besides: pair) where !Task.isCancelled {
-                let cert = CertificateIntake.certificate(extra, ctx: context)
-                let known = certificates
-                guard let saved = try? await Task.detached(priority: .userInitiated, operation: {
-                    try CertificateImporter.save(extra, cert: cert, storePassword: storePassword, existing: known, store: store)
-                }).value else { continue }
-                let stored: Certificate
-                switch saved {
-                case .added(let new): stored = new
-                case .profileUpdated(let updated): stored = updated
-                case .alreadyAdded: continue
-                }
-                certificates.removeAll { $0.id == stored.id }
-                certificates.append(stored)
-                alsoAdded.append(stored)
-                if stored.revoked == nil { Task { _ = await self.checkRevocation(stored) } }
-            }
+            let alsoAdded = await addExtras(CertificateIntake.extras(analysis, context, besides: pair), context, storePassword: storePassword)
             certificates.sort { $0.expires > $1.expires }
             if !alsoAdded.isEmpty {
                 notes.removeAll { $0.kind == .otherPairs }
@@ -157,6 +136,34 @@ final class LiveEngine: SigningEngine {
             return .ready(final, CertificateImportReport(outcome: outcome, notes: notes, alternatives: alternatives,
                                                          found: found, alsoAdded: alsoAdded))
         }
+    }
+
+    /// The rest of a multi-certificate ZIP: saved as well, never made active. One that fails to save is skipped quietly;
+    /// the chosen certificate is what the sheet reports on.
+    private func addExtras(_ pairs: [CertificateIntake.Pair], _ context: CertificateIntake.Context, storePassword: String) async -> [Certificate] {
+        let store = self.store
+        var added: [Certificate] = []
+        for pair in pairs where !Task.isCancelled {
+            let cert = CertificateIntake.certificate(pair, ctx: context)
+            let known = certificates
+            let saved = try? await Task.detached(priority: .userInitiated) {
+                try CertificateImporter.save(pair, cert: cert, storePassword: storePassword, existing: known, store: store)
+            }.value
+            switch saved {
+            case .added(let stored), .profileUpdated(let stored):
+                keep(stored)
+                added.append(stored)
+            case .alreadyAdded, nil: continue
+            }
+        }
+        return added
+    }
+
+    /// Lists a saved certificate, in place of its older self, and asks Apple about it if nobody has.
+    private func keep(_ certificate: Certificate) {
+        certificates.removeAll { $0.id == certificate.id }
+        certificates.append(certificate)
+        if certificate.revoked == nil { Task { _ = await self.checkRevocation(certificate) } }
     }
 
     func setActive(_ certificate: Certificate) {

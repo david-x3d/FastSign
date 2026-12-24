@@ -184,10 +184,10 @@ if case .success(let s) = parse(fixture("empty.json")) {
 // MARK: Huge file
 
 do {
-    // 20 MB + 1 of a valid-looking source: refused on size before any decoding.
+    // 20 MB of a valid-looking source, then padded to one byte over the limit: refused on size before any decoding.
     var big = Data("{\"name\":\"Huge\",\"apps\":[".utf8)
     let app = Data("{\"name\":\"A\",\"bundleIdentifier\":\"a.b\",\"versions\":[{\"version\":\"1\",\"downloadURL\":\"https://x.example/a.ipa\"}]},".utf8)
-    while big.count + app.count < SourceRules.maxBytes { big.append(app) }
+    while big.count + app.count < 20 * 1024 * 1024 { big.append(app) }
     big.removeLast()
     big.append(Data("]}".utf8))
     let under = big
@@ -198,9 +198,9 @@ do {
         print("  parsed \(under.count / 1_048_576) MB in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
     } else { check(false, "huge under the limit should parse") }
     var over = under
-    over.append(contentsOf: [UInt8](repeating: 0x20, count: SourceRules.maxBytes - under.count + 1))
+    over.append(Data(repeating: 0x20, count: SourceRules.maxBytes - under.count + 1))
     check(over.count == SourceRules.maxBytes + 1, "huge: fixture one byte over")
-    check(problem(parse(over)) == .tooBig, "huge: one byte over 20 MB is refused")
+    check(problem(parse(over)) == .tooBig, "huge: one byte over the limit is refused")
 }
 
 // MARK: Duplicate bundle IDs across sources, and with the catalogue
@@ -377,12 +377,12 @@ if args.count >= 3 {
             // An app Feather offers is covered when FastSign kept a build from the same listing (FastSign may pick
             // a newer version from its versions than Feather's first one).
             var missing: [SkippedApp.Reason?] = []
-            if featherCount != nil, let raw = try? JSONDecoder().decode(RawSource.self, from: data), let apps = raw.apps {
+            if featherCount != nil, let apps = try? JSONDecoder().decode(EveryApp.self, from: data).apps.map(\.app) {
                 for (i, link) in featherLinks.enumerated() where link != "-" {
                     guard i < apps.count, let app = apps[i] else { missing.append(.unreadable); continue }
                     let links = ([app.downloadURL] + (app.versions ?? []).map { $0?.downloadURL }).compactMap { SourceParse.httpsURL($0)?.absoluteString }
                     if links.contains(where: have.contains) { continue }
-                    if case .failure(let why) = SourceParse.build(from: app, sourceName: s.name, sourceURL: url, sourceID: f) {
+                    if case .failure(let why) = SourceParse.build(from: app, icon: nil, words: nil, sourceName: s.name, sourceURL: url, sourceID: f) {
                         missing.append(why)
                     } else {
                         missing.append(nil)
@@ -422,6 +422,7 @@ bundledChecks()
 descriptionChecks()
 matchChecks()
 refreshChecks()
+bigSourceChecks()
 
 print("\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

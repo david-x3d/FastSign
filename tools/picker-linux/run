@@ -9,7 +9,9 @@ mkdir -p "$pkg/Sources/pickercheck"
 cp "$repo/tools/picker-linux/Package.swift" "$pkg/Package.swift"
 cp "$repo/tools/picker-linux/Sources/pickercheck/Shims.swift" "$pkg/Sources/pickercheck/Shims.swift"
 cp "$repo/tools/picker-linux/Sources/pickercheck/main.swift" "$pkg/Sources/pickercheck/main.swift"
-cp "$repo/FastSign/Sources/FastSign/Model/Catalogue.swift" "$pkg/Sources/pickercheck/Catalogue.swift"
+for file in Model/Catalogue Model/PlainText Model/SourceSearch Feed/AltSourceParse Feed/SourceFile Feed/SourcePage; do
+    cp "$repo/FastSign/Sources/FastSign/$file.swift" "$pkg/Sources/pickercheck/"
+done
 cp "$repo/FastSign/Sources/FastSign/Model/TweakLine.swift" "$repo/FastSign/Sources/FastSign/Views/AppPage/TweakLibraryData.swift" "$pkg/Sources/pickercheck/"
 python3 - "$repo/FastSign/Sources/FastSign/Views/AppPage/Concepts/ConfigurePage.swift" \
               "$pkg/Sources/pickercheck/ConfigureChoices.swift" <<'PY'

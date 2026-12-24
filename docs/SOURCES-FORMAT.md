@@ -74,6 +74,22 @@ fallbacks. News, featured apps, permissions and screenshots are ignored.
   `minOSVersion`, so pre-flight can warn before the download.
 - From `versions`, the highest version (then build number, then date), not the first.
 
+## Big sources
+
+Some sources are 300 MB, so nothing here may depend on the size of one: up to 512 MB (`SourceRules.maxBytes`) it has to
+add, refresh and open without a stutter, on a phone with 4 GB of memory.
+
+- The file is downloaded to disk and stays there. It's mapped (`SourceFile`), which iOS doesn't count as FastSign's memory.
+- `SourceScan` finds each app in it, then `SourceParse` decodes a few hundred KB of apps at a time on every core.
+- Descriptions stay in the file. A page reads and cleans the one it shows (`SourceWords`).
+- Names go through many patterns. `PlainText` rules most of them out first, without changing any result.
+- A regroup only works out the apps whose builds changed (`Grouping.pass`), and lets go of the old ones off the main actor.
+- What the source screens show (`SourcePage`) is worked out with the groups, never while drawing. Lists grow as they're
+  scrolled, and searches run off the main actor.
+- A big download is asked for less often (`RefreshRules.age`). Pull to refresh always asks.
+
+`-FSStalls YES` (DEBUG) logs every time the main thread was busy for over 50 ms, and FastSign's memory.
+
 ## Not copied, on purpose
 
 | Feather does | FastSign | Why |

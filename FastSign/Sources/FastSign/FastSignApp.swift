@@ -9,6 +9,7 @@ struct FastSignApp: App {
 
     init() {
         LaunchTiming.begin()
+        LaunchTiming.watchForStalls()
         Mono.registerFonts()
         _model = State(initialValue: AppModel())
     }

@@ -400,7 +400,7 @@ final class AppModel {
         let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle", "FSSelfUpdate",
                      "FSSelfUpdateBeta", "FSSelfUpdateAuto", "FSSelfUpdateAllowSame", "FSSelfUpdateSHA256", "FSSelfUpdateHandOff",
                      "FSSelfUpdateSettle", "FSSelfUpdateExitDelay", "FSSelfUpdateByBrowser", "FSDescFixture",
-                     "FSForgetFasterSigning", "FSSigning", "FSWave", "FSFrames", "FSNotFirst", "FSSize", "FSPrompt", "FSNoPicture"].filter { saved[$0] != nil }
+                     "FSForgetFasterSigning", "FSSigning", "FSWave", "FSFrames", "FSNotFirst", "FSSize", "FSPrompt", "FSNoPicture", "FSStalls"].filter { saved[$0] != nil }
         guard !stale.isEmpty else { return }
         for key in stale { saved[key] = nil }
         defaults.setPersistentDomain(saved, forName: id)

@@ -1,43 +1,109 @@
 import Foundation
 
-/// One downloadable build from any source (FastSign catalogue or an AltStore-format repo).
-struct CatalogueBuild: Codable, Hashable, Identifiable, Sendable {
+/// One downloadable build from any source (FastSign catalogue or an AltStore-format repo). Its fields live in one shared
+/// object, copied when a copy is changed: the same builds sit in many lists at once (a source, its page, their groups,
+/// search), and a big source has hundreds of thousands of them.
+struct CatalogueBuild: Hashable, Identifiable, Sendable {
+    struct Fields: Codable, Hashable, Sendable {
+        var rawName: String
+        var bundleID: String
+        var developer: String
+        var version: String
+        var date: String
+        var size: Int64?
+        var minOS: String?
+        var iconURL: URL?
+        var downloadURL: URL
+        var sourceName: String
+        var sourceURL: URL?
+        var appURL: URL?
+        var pickNote: String?
+        var feedID: String?
+        var displayName: String?
+        var facts: BuildFacts?
+        var sourceID: String?
+        var canonicalAppID: String?
+        var listedBundleID: String?
+        var note: String?
+        var overview: String?
+        var about: String?
+        var peeked: PeekedFiles?
+    }
+
+    /// Written only while one build holds it (`own`), so sharing it between threads is safe.
+    private final class Box: @unchecked Sendable {
+        var fields: Fields
+        /// Where a user-added source describes this build, in the source's own file.
+        let words: SourceWords?
+        init(_ fields: Fields, _ words: SourceWords?) { self.fields = fields; self.words = words }
+    }
+    private var box: Box
+
+    private mutating func own() {
+        if !isKnownUniquelyReferenced(&box) { box = Box(box.fields, box.words) }
+    }
+
     /// The feed's stable build id when known, else the download URL (hosted feed links rotate daily).
-    var id: String { feedID ?? downloadURL.absoluteString }
-    var rawName: String
+    var id: String { box.fields.feedID ?? box.fields.downloadURL.absoluteString }
+    var rawName: String { get { box.fields.rawName } set { own(); box.fields.rawName = newValue } }
     /// The ID inside the IPA when the feed knows it, else the listing's. It's what the build installs as, so what is
     /// installed, customised or copied goes by this one.
-    var bundleID: String
-    var developer: String
-    var version: String
-    var date: String              // yyyy-MM-dd when known
-    var size: Int64?
-    var minOS: String?
-    var iconURL: URL?
-    var downloadURL: URL
-    var sourceName: String        // repo label shown to people ("TubeVault")
-    var sourceURL: URL?
-    var appURL: URL?              // fastsign.dev/app/<id> when known
-    var pickNote: String?
+    var bundleID: String { get { box.fields.bundleID } set { own(); box.fields.bundleID = newValue } }
+    var developer: String { get { box.fields.developer } set { own(); box.fields.developer = newValue } }
+    var version: String { get { box.fields.version } set { own(); box.fields.version = newValue } }
+    /// yyyy-MM-dd when known
+    var date: String { get { box.fields.date } set { own(); box.fields.date = newValue } }
+    var size: Int64? { get { box.fields.size } set { own(); box.fields.size = newValue } }
+    var minOS: String? { get { box.fields.minOS } set { own(); box.fields.minOS = newValue } }
+    var iconURL: URL? { get { box.fields.iconURL } set { own(); box.fields.iconURL = newValue } }
+    var downloadURL: URL { get { box.fields.downloadURL } set { own(); box.fields.downloadURL = newValue } }
+    /// repo label shown to people ("TubeVault")
+    var sourceName: String { get { box.fields.sourceName } set { own(); box.fields.sourceName = newValue } }
+    var sourceURL: URL? { get { box.fields.sourceURL } set { own(); box.fields.sourceURL = newValue } }
+    /// fastsign.dev/app/<id> when known
+    var appURL: URL? { get { box.fields.appURL } set { own(); box.fields.appURL = newValue } }
+    var pickNote: String? { get { box.fields.pickNote } set { own(); box.fields.pickNote = newValue } }
     // FastSign app feed only.
-    var feedID: String?
-    var displayName: String?      // the app's real name, decided server-side
-    var facts: BuildFacts?        // from the IPA itself, before download
+    var feedID: String? { get { box.fields.feedID } set { own(); box.fields.feedID = newValue } }
+    /// the app's real name, decided server-side
+    var displayName: String? { get { box.fields.displayName } set { own(); box.fields.displayName = newValue } }
+    /// from the IPA itself, before download
+    var facts: BuildFacts? { get { box.fields.facts } set { own(); box.fields.facts = newValue } }
     /// The user-added source this build came from (SourceRecord.id); nil for FastSign's own catalogue.
-    var sourceID: String? = nil
+    var sourceID: String? { get { box.fields.sourceID } set { own(); box.fields.sourceID = newValue } }
     /// Canonical app bundle ID from catalogue identity, when it differs from the listed bundleID.
-    var canonicalAppID: String? = nil
+    var canonicalAppID: String? { get { box.fields.canonicalAppID } set { own(); box.fields.canonicalAppID = newValue } }
     /// The listing's bundle ID when the IPA has another. Repos list some builds under a different app's ID.
-    var listedBundleID: String? = nil
-    /// What this build adds, in its uploader's words (cleaned): the feed's `desc`, a source version's notes.
-    var note: String? = nil
+    var listedBundleID: String? { get { box.fields.listedBundleID } set { own(); box.fields.listedBundleID = newValue } }
+    /// What this build adds, in its uploader's words (cleaned): the feed's `desc`, a source version's notes. A source's
+    /// are read from its file when something asks (SourceWords).
+    var note: String? { get { box.fields.note ?? box.words?.note } set { own(); box.fields.note = newValue } }
     /// Optional unified FastSign overview for this build (replaces About + This build when set by the feed).
-    var overview: String? = nil
+    var overview: String? { get { box.fields.overview } set { own(); box.fields.overview = newValue } }
     /// What the app is, as a user-added source describes it (its subtitle or the opening of its description).
     /// FastSign's own catalogue keeps this per app instead (the app list, AppAbout).
-    var about: String? = nil
+    var about: String? { get { box.fields.about ?? box.words?.about } set { own(); box.fields.about = newValue } }
     /// What is inside a build from a user-added source, from a look at the file's listing. nil until then.
-    var peeked: PeekedFiles? = nil
+    var peeked: PeekedFiles? { get { box.fields.peeked } set { own(); box.fields.peeked = newValue } }
+
+    init(rawName: String, bundleID: String, developer: String, version: String, date: String, size: Int64? = nil,
+         minOS: String? = nil, iconURL: URL? = nil, downloadURL: URL, sourceName: String, sourceURL: URL? = nil,
+         appURL: URL? = nil, pickNote: String? = nil, feedID: String? = nil, displayName: String? = nil,
+         facts: BuildFacts? = nil, sourceID: String? = nil, canonicalAppID: String? = nil, listedBundleID: String? = nil,
+         note: String? = nil, overview: String? = nil, about: String? = nil, peeked: PeekedFiles? = nil,
+         words: SourceWords? = nil) {
+        box = Box(Fields(rawName: rawName, bundleID: bundleID, developer: developer, version: version, date: date, size: size,
+                         minOS: minOS, iconURL: iconURL, downloadURL: downloadURL, sourceName: sourceName, sourceURL: sourceURL,
+                         appURL: appURL, pickNote: pickNote, feedID: feedID, displayName: displayName, facts: facts,
+                         sourceID: sourceID, canonicalAppID: canonicalAppID, listedBundleID: listedBundleID, note: note,
+                         overview: overview, about: about, peeked: peeked), words)
+    }
+
+    static func == (a: CatalogueBuild, b: CatalogueBuild) -> Bool {
+        a.box === b.box || (a.box.fields == b.box.fields && a.box.words == b.box.words)
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     var groupKey: String { (canonicalAppID ?? listedID).lowercased() }
     var listedID: String { listedBundleID ?? bundleID }
@@ -66,6 +132,17 @@ struct PeekedFiles: Codable, Hashable, Sendable {
     var names: [String]?
     /// The file isn't there any more.
     var isGone = false
+}
+
+extension CatalogueBuild: Codable {
+    init(from decoder: Decoder) throws { box = Box(try Fields(from: decoder), nil) }
+
+    /// Saved with its source's words written out: the source's file can change or go.
+    func encode(to encoder: Encoder) throws {
+        var fields = box.fields
+        if box.words != nil { (fields.note, fields.about) = (note, about) }
+        try fields.encode(to: encoder)
+    }
 }
 
 extension CatalogueBuild {
@@ -485,40 +562,44 @@ struct SearchIndex: Sendable {
         folded.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
     }
 
-    static func build(_ groups: [String: AppGroup]) -> SearchIndex {
-        var out: [Entry] = []
-        out.reserveCapacity(groups.count)
-        for group in groups.values {
-            var rawSeen = Set<String>()
-            var raws: [(text: String, line: String)] = []
-            var developerSeen = Set<String>()
-            var developers: [String] = []
-            var wordSeen = Set<String>()
-            var others: [(word: String, line: String?)] = []
-            let nameFolded = fold(group.name)
-            let nameWords = words(nameFolded)
-            func keep(_ word: String) -> Bool {
-                word.count > 1 && others.count < maxWordsPerApp && wordSeen.insert(word).inserted
-            }
-            for build in group.builds {
-                let line = group.line(of: build)
-                for text in [build.rawName] + (build.facts?.tweaks ?? []) {
-                    let folded = fold(text)
-                    guard !folded.isEmpty, rawSeen.insert(folded).inserted else { continue }
-                    raws.append((folded, line))
-                    for word in words(folded) where !nameWords.contains(word) && keep(word) { others.append((word, line)) }
-                }
-                let developer = fold(NameCleaner.sourceLabel(build.developer))
-                if !developer.isEmpty, developerSeen.insert(developer).inserted {
-                    developers.append(developer)
-                    for word in words(developer) where keep(word) { others.append((word, nil)) }
-                }
-            }
-            out.append(Entry(name: nameFolded, nameWords: nameWords, developers: developers, raws: raws, otherWords: others,
-                             nameBytes: nameWords.map { Array($0.utf8) }, otherBytes: others.map { Array($0.word.utf8) },
-                             bundleID: group.id, group: group))
+    /// `last`: the index before this one. Apps that are still the same keep their entries.
+    static func build(_ groups: [String: AppGroup], after last: SearchIndex = SearchIndex()) -> SearchIndex {
+        let known = Dictionary(last.entries.map { ($0.group.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return SearchIndex(entries: Array(groups.values).parallelMap { group in
+            if let entry = known[group.id], entry.group == group { return entry }
+            return entry(group)
+        })
+    }
+
+    private static func entry(_ group: AppGroup) -> Entry {
+        var rawSeen = Set<String>()
+        var raws: [(text: String, line: String)] = []
+        var developerSeen = Set<String>()
+        var developers: [String] = []
+        var wordSeen = Set<String>()
+        var others: [(word: String, line: String?)] = []
+        let nameFolded = fold(group.name)
+        let nameWords = words(nameFolded)
+        func keep(_ word: String) -> Bool {
+            word.count > 1 && others.count < maxWordsPerApp && wordSeen.insert(word).inserted
         }
-        return SearchIndex(entries: out)
+        for build in group.builds {
+            let line = group.line(of: build)
+            for text in [build.rawName] + (build.facts?.tweaks ?? []) {
+                let folded = fold(text)
+                guard !folded.isEmpty, rawSeen.insert(folded).inserted else { continue }
+                raws.append((folded, line))
+                for word in words(folded) where !nameWords.contains(word) && keep(word) { others.append((word, line)) }
+            }
+            let developer = fold(NameCleaner.sourceLabel(build.developer))
+            if !developer.isEmpty, developerSeen.insert(developer).inserted {
+                developers.append(developer)
+                for word in words(developer) where keep(word) { others.append((word, nil)) }
+            }
+        }
+        return Entry(name: nameFolded, nameWords: nameWords, developers: developers, raws: raws, otherWords: others,
+                     nameBytes: nameWords.map { Array($0.utf8) }, otherBytes: others.map { Array($0.word.utf8) },
+                     bundleID: group.id, group: group)
     }
 
     /// Tiers, best first: the name exactly, the name's start, a word in the name starting with the query, the name
@@ -538,7 +619,7 @@ struct SearchIndex: Sendable {
             hits.append(SearchHit(group: entry.group, line: line, score: score + min(entry.group.builds.count, 99)))
         }
         if Task.isCancelled { return [] }
-        return hits.sorted { $0.score != $1.score ? $0.score > $1.score : $0.group.name < $1.group.name }
+        return hits.sorted { $0.score != $1.score ? $0.score > $1.score : ($0.group.name, $0.group.id) < ($1.group.name, $1.group.id) }
             .prefix(limit).map { $0 }
     }
 
@@ -806,7 +887,10 @@ enum NameCleaner {
 
     /// Lower-cased letters and digits only, for comparing names.
     private static func normalised(_ text: String) -> String {
-        text.lowercased().filter { $0.isLetter || $0.isNumber }
+        if let plain = PlainText(text) {
+            return String(decoding: plain.bytes.filter { PlainText.isLetter($0) || PlainText.isDigit($0) }, as: UTF8.self)
+        }
+        return text.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
     /// "DontEatMyContent, MaxTubeSections": comma-separated tweak names with no version or words between them.
@@ -823,17 +907,21 @@ enum NameCleaner {
         }
     }
 
+    private static let separators: [(String, StaticString)] = [(" (", " ("), (" - ", " - "), (" + ", " + "), (" | ", " | "), (" [", " [")]
+
     /// The app part of a raw build name: "Instagram (Sparkle 1.7.0)" -> "Instagram",
     /// "Astral Slim 0.15.1 (Discord ...)" -> "Astral Slim".
     static func base(_ raw: String) -> String {
         // Underscores are spaces in uploaders' names ("Fall_Guys_1.2"); a version glued on with a dash goes:
         // "Stremio-1.3.6", "Stremio_1.0.1-17", "App-v2.0" -> the app's name.
         var name = raw.replacingOccurrences(of: "_", with: " ")
-        if let version = name.range(of: #"(?:-|\s)+v?\d+(?:\.\d+)+(?:-\d+)?$"#, options: .regularExpression),
+        let plain = PlainText(name)
+        if plain.map({ $0.hasVersion && $0.bytes.last.map(PlainText.isDigit) == true }) ?? true,
+           let version = name.range(of: #"(?:-|\s)+v?\d+(?:\.\d+)+(?:-\d+)?$"#, options: .regularExpression),
            version.lowerBound > name.startIndex {
             name = String(name[..<version.lowerBound])
         }
-        for separator in [" (", " - ", " + ", " | ", " ["] {
+        for (separator, sign) in separators where plain?.contains(sign) ?? true {
             if let found = name.range(of: separator) { name = String(name[..<found.lowerBound]) }
         }
         // Drop trailing version-like tokens ("Astral Slim 0.15.1").
@@ -850,6 +938,9 @@ enum NameCleaner {
         return String(word)
     }
 
+    /// How many of a group's newest builds its name is worked out from.
+    private static let mostNamed = 2_000
+
     /// The group's name. The feed's real name (decided server-side, a Best Pick's first) or a Best Pick's raw name
     /// wins; otherwise a heuristic over bases and bracketed names, scored by how many raw names contain each, with
     /// a bonus when a build is called exactly that.
@@ -859,20 +950,32 @@ enum NameCleaner {
             return name
         }
         if let pick = builds.first(where: { $0.pickNote != nil }) { return pick.rawName }
-        let names = builds.map { $0.rawName.lowercased() }
-        var candidates = Set<String>()
+        // A big source can file tens of thousands of builds under one ID; the newest are plenty to go by.
+        let builds = builds.prefix(mostNamed)
+        // Each name once, with how many builds have it.
+        var counts: [String: Int] = [:]
+        for build in builds { counts[build.rawName.lowercased(), default: 0] += 1 }
+        let names = counts.map { (name: $0.key, plain: PlainText($0.key), count: $0.value) }
+        // In the builds' order, so a tie always goes to the newest.
+        var candidates: [String] = []
+        var had = Set<String>()
         for build in builds {
-            candidates.insert(base(build.rawName))
-            if let inner = bracketed(build.rawName) { candidates.insert(inner) }
+            for candidate in [base(build.rawName), bracketed(build.rawName) ?? ""] where !candidate.isEmpty && had.insert(candidate).inserted {
+                candidates.append(candidate)
+            }
         }
         func score(_ candidate: String) -> Int {
             let lower = candidate.lowercased()
-            return names.reduce(0) { $0 + ($1 == lower ? 3 : ($1.contains(lower) ? 1 : 0)) }
+            let plain = PlainText(lower)
+            return names.reduce(0) { sum, name in
+                if name.name == lower { return sum + 3 * name.count }
+                let inside = if let plain, let text = name.plain { text.contains(plain) } else { name.name.contains(lower) }
+                return inside ? sum + name.count : sum
+            }
         }
-        let best = candidates.filter { !$0.isEmpty }.max { a, b in
-            let scoreA = score(a), scoreB = score(b)
-            return scoreA != scoreB ? scoreA < scoreB : a.count > b.count
-        }
+        let best = candidates.count < 2 ? candidates.first : candidates.map { (name: $0, score: score($0)) }.max { a, b in
+            a.score != b.score ? a.score < b.score : a.name.count > b.name.count
+        }?.name
         return best ?? builds.first?.rawName ?? ""
     }
 
@@ -898,9 +1001,10 @@ enum NameCleaner {
 
     static func label(rawName: String, groupName: String, source: String) -> Label? {
         let group = groupName.trimmingCharacters(in: .whitespaces)
-        var name = Rx.dashes.replace(rawName.replacingOccurrences(of: "_", with: " "), with: " - ")
-            .trimmingCharacters(in: .whitespaces)
-        if !group.isEmpty, name.range(of: group, options: [.caseInsensitive, .anchored]) != nil {
+        var name = rawName.contains("_") ? rawName.replacingOccurrences(of: "_", with: " ") : rawName
+        if PlainText(name) == nil { name = Rx.dashes.replace(name, with: " - ") }
+        name = name.trimmingCharacters(in: .whitespaces)
+        if !group.isEmpty, starts(name, with: group) {
             let rest = name.dropFirst(group.count).trimmingCharacters(in: .whitespaces)
             if rest.hasPrefix("("), rest.hasSuffix(")") {
                 let inner = String(rest.dropFirst().dropLast())
@@ -925,15 +1029,18 @@ enum NameCleaner {
             }
         }
         if !group.isEmpty { name = removing("for " + group, from: name) }
-        name = Rx.noise.replace(name, with: " ")
+        if PlainText(name)?.hasWord(startingWith: Rx.noiseStarts) ?? true { name = Rx.noise.replace(name, with: " ") }
         if source.count > 2 { name = removing(source, from: name) }
         name = tidy(name)
         var version: String?
-        if let match = Rx.version.firstMatch(name) {
+        if PlainText(name)?.hasVersion ?? true, let match = Rx.version.firstMatch(name) {
             // "Stremio_1.0.1-17": the -17 after the version is its build number, not part of the name.
-            name = tidy(match.before + " " + Rx.stray.replace(Rx.buildTail.replace(match.after, with: ""), with: " "))
-            var text = Rx.prerelease.replace(match.group, with: " $1 ").lowercased()
-            text = Rx.buildSuffix.replace(text, with: " b$1")
+            let after = match.after.isEmpty ? "" : Rx.stray.replace(Rx.buildTail.replace(match.after, with: ""), with: " ")
+            name = tidy(match.before + " " + after)
+            var text = match.group
+            if PlainText(text)?.bytes.contains(where: PlainText.isLetter) ?? true {
+                text = Rx.buildSuffix.replace(Rx.prerelease.replace(text, with: " $1 ").lowercased(), with: " b$1")
+            }
             version = text.split(separator: " ").joined(separator: " ")
         }
         if version == nil, !group.isEmpty, isTweakList(name) { return nil }
@@ -943,6 +1050,7 @@ enum NameCleaner {
 
     /// Every whole-word, case-insensitive occurrence of `phrase` replaced by a space.
     private static func removing(_ phrase: String, from text: String) -> String {
+        if let plain = PlainText(text), let phrase = PlainText(phrase), !plain.contains(phrase) { return text }
         func isWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
         var result = text
         var searchStart = result.startIndex
@@ -959,8 +1067,31 @@ enum NameCleaner {
         return result
     }
 
+    /// `phrase` begins `text`, in any case.
+    private static func starts(_ text: String, with phrase: String) -> Bool {
+        if let text = PlainText(text), let phrase = PlainText(phrase) { return text.bytes.starts(with: phrase.bytes) }
+        return text.range(of: phrase, options: [.caseInsensitive, .anchored]) != nil
+    }
+
+    /// No brackets, no space beside a space or a separator, and no separator at either end: `tidy` has nothing to do.
+    private static func isTidy(_ text: PlainText) -> Bool {
+        let space = UInt8(ascii: " ")
+        func isSeparator(_ byte: UInt8) -> Bool {
+            byte == UInt8(ascii: "-") || byte == UInt8(ascii: "+") || byte == UInt8(ascii: "|") || byte == UInt8(ascii: ":") || byte == UInt8(ascii: ",")
+        }
+        guard let first = text.bytes.first, let last = text.bytes.last else { return true }
+        if first == space || last == space || isSeparator(first) || isSeparator(last) { return false }
+        var before: UInt8 = 0
+        for byte in text.bytes {
+            if byte == UInt8(ascii: "(") || byte == UInt8(ascii: ")") || (before == space && (byte == space || isSeparator(byte))) { return false }
+            before = byte
+        }
+        return true
+    }
+
     /// Separators and brackets left behind once noise is gone: "( - x" -> "(x", "x - )" -> "x)", "()" -> "".
     private static func tidy(_ text: String) -> String {
+        if let plain = PlainText(text), isTidy(plain) { return text }
         var result = Rx.openSep.replace(text, with: "(")
         result = Rx.sepClose.replace(result, with: ")")
         result = Rx.emptyParens.replace(result, with: " ")
@@ -988,6 +1119,10 @@ private enum Rx {
         "ipavault", "mrdrvt\\d*", "drifty(?:winds)?", "spy_g", "iosdecrypted", "hazel's eeveespotify ipas", "_?cypwn",
         "-\\s*v\\d+\\.\\d+(?:\\.\\d+)?(?=\\s|\\)|$)",
     ].joined(separator: "|") + ")(?!\\w)")
+    /// How the words above start.
+    static let noiseStarts = (["bonus", "not p", "patched", "cracked", "original", "only", "no p", "lightly", "downg", "for", "ios",
+                               "legacy", "ipavault", "mrdrvt", "drifty", "spy_g", "hazel", "_", "cypwn"] + (0...9).map { "v\($0)" })
+        .map { Array($0.utf8) }
     static let version = make("(?<![\\w.])v?(\\d+(?:\\.\\d+)+(?:\\s?-?b\\d+|b|[-. ]?(?:beta|alpha|rc)(?:[ .]?\\d+)?)?)(?![\\w.])")
     /// A second version after the build's own is the base app's ("EeveeSpotify-5.8.8-9.0.26"): dropped.
     static let stray = make("-?(?<![\\w.])\\d+(?:\\.\\d+)+(?![\\w.])")
@@ -1034,6 +1169,7 @@ enum VersionOrder {
 
     /// -1, 0 or 1. Missing components count as 0. No overflow: digit strings compare by length, then text.
     static func compare(_ a: String, _ b: String) -> Int {
+        if a == b { return 0 }
         let partsA = parts(a), partsB = parts(b)
         for i in 0..<max(partsA.count, partsB.count) {
             let left = i < partsA.count ? partsA[i] : "0", right = i < partsB.count ? partsB[i] : "0"
@@ -1070,24 +1206,35 @@ enum Grouping {
     /// One file once: by build id, and by download link, since the feed carries other repos' builds under its own
     /// ids (a source's copy of a file the catalogue has adds nothing). Earlier builds win, so callers put the
     /// catalogue's first.
-    static func groups(_ builds: [CatalogueBuild]) -> [String: AppGroup] {
+    static func groups(_ builds: [CatalogueBuild]) -> [String: AppGroup] { pass(builds).groups }
+
+    /// The groups, with the builds each was made from: the next pass keeps every group whose builds are the same, so a
+    /// change in one source doesn't work out every other app again.
+    struct Pass: Sendable {
+        var groups: [String: AppGroup] = [:]
+        fileprivate var builds: [String: [CatalogueBuild]] = [:]
+    }
+
+    static func pass(_ builds: [CatalogueBuild], after last: Pass = Pass()) -> Pass {
         var byKey: [String: [CatalogueBuild]] = [:]
         var seen = Set<String>()
         var links = Set<String>()
         for build in builds where seen.insert(build.id).inserted && links.insert(build.downloadURL.absoluteString).inserted {
             byKey[build.groupKey, default: []].append(build)
         }
-        var out: [String: AppGroup] = [:]
-        out.reserveCapacity(byKey.count)
-        for (key, list) in byKey {
+        // The most crowded first, so no core is left with a huge one at the end.
+        let lists = byKey.filter { last.builds[$0.key] != $0.value }.sorted { $0.value.count > $1.value.count }
+        let made = lists.parallelMap { key, list in
             let sorted = list.sorted { a, b in
                 if a.date != b.date { return a.date > b.date }
                 return VersionOrder.compare(a, b) > 0
             }
             let name = NameCleaner.groupName(sorted)
-            out[key] = AppGroup(id: key, name: name, builds: withoutAppleIDCuts(sorted, key: key, name: name))
+            return AppGroup(id: key, name: name, builds: withoutAppleIDCuts(sorted, key: key, name: name))
         }
-        return out
+        var groups = last.groups.filter { byKey[$0.key] != nil }
+        for group in made { groups[group.id] = group }
+        return Pass(groups: groups, builds: byKey)
     }
 
     /// Listed bundle IDs that lead to another app's group, for the builds the feed files under that app. An ID that has
@@ -1112,8 +1259,17 @@ enum Grouping {
         func has(_ pattern: NSRegularExpression, _ text: String) -> Bool {
             pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
         }
-        let cut = Set(builds.filter { has(cutDown, $0.rawName) || has(cutDown, $0.downloadURL.lastPathComponent) }.map(\.id))
-        let bundled = key.hasPrefix("com.sidestore.") ? [] : Set(builds.filter { has(sideStore, $0.rawName) }.map(\.id))
+        /// Neither word is in it, so there's no need to look closer. A letter in a link can also be written as its code.
+        func cannotBeCut(_ text: String, link: Bool = false) -> Bool {
+            guard let plain = PlainText(text) else { return false }
+            return !plain.contains("plugin") && !plain.contains("extension") && !(link && plain.hasLetterCode)
+        }
+        let cut = Set(builds.filter {
+            (!cannotBeCut($0.rawName) && has(cutDown, $0.rawName))
+                || (!cannotBeCut($0.downloadURL.absoluteString, link: true) && has(cutDown, $0.downloadURL.lastPathComponent))
+        }.map(\.id))
+        let bundled = key.hasPrefix("com.sidestore.") ? []
+            : Set(builds.filter { PlainText($0.rawName)?.contains("side") ?? true && has(sideStore, $0.rawName) }.map(\.id))
         guard !cut.isEmpty || !bundled.isEmpty else { return builds }
         func line(_ build: CatalogueBuild) -> String {
             NameCleaner.label(rawName: build.rawName, groupName: name, source: build.sourceName)?.name.lowercased() ?? ""

@@ -46,7 +46,7 @@ final class CatalogueStore {
     private(set) var fullyLoaded = false
     /// Observed mirror of `!fastSignBuilds.isEmpty` so Latest wakes up on the first streamed chunk even if `latest` is empty.
     private(set) var hasFastSignBuilds = false
-    /// `groups` are built from the complete catalogue. Grouping runs off the main actor, so this follows
+    /// `groups` are built from the complete catalogue and every source. Grouping runs off the main actor, so this follows
     /// `fullyLoaded` by a moment; until then groups may hold only the index's builds.
     private(set) var groupsComplete = false
     /// The category shelves and their covers are real: from the whole catalogue, or from the last launch's
@@ -79,10 +79,17 @@ final class CatalogueStore {
     @ObservationIgnored var sourceBuilds: [String: [CatalogueBuild]] = [:]
     /// What each source's page lists: one build per app and build line (ParsedSource.rows).
     @ObservationIgnored var sourceRows: [String: [CatalogueBuild]] = [:]
-    /// Bumped whenever sourceRows changes: the rows aren't observed (they're large), so screens listing a source's
+    /// Those rows as its screens show them, kept up with the whole catalogue by each regroup.
+    @ObservationIgnored var sourcePages: [String: SourcePage] = [:]
+    /// Bumped whenever sourcePages changes: the pages aren't observed (they're large), so screens listing a source's
     /// apps read this to redraw when a source's last good copy finishes loading after they first drew.
     var sourceRowsVersion = 0
-    @ObservationIgnored var sourcesRestored = false
+    /// Where FastSign's own catalogue gets its builds, as SourceLink.key.
+    @ObservationIgnored private(set) var gatheredSources: Set<String> = []
+    /// Reading the sources' last good copies, once per launch.
+    @ObservationIgnored var restoring: Task<Void, Never>?
+    /// Every source's last good copy has been read, so an app that isn't in the groups isn't on its way either.
+    @ObservationIgnored var sourcesRead = false
     /// What was found inside files the user's sources list, by peekKey (lookInside).
     @ObservationIgnored var peeked: [String: PeekedFiles] = Disk.load([String: PeekedFiles].self, "peeked.json", in: .caches) ?? [:]
     /// Files that couldn't be reached: asked about again the next time FastSign opens.
@@ -98,6 +105,8 @@ final class CatalogueStore {
     /// The feed's last check got an answer.
     @ObservationIgnored private var feedAnswered = true
     @ObservationIgnored private var searchIndex = SearchIndex()
+    /// The last regroup, which the next one starts from.
+    @ObservationIgnored private var lastPass = Grouping.Pass()
     /// The last launch's first screen, until the whole catalogue is grouped (DiscoverSnapshot).
     @ObservationIgnored private var snapshot: DiscoverSnapshot?
 
@@ -106,6 +115,7 @@ final class CatalogueStore {
 
     init() {
         sources = Disk.load([SourceRecord].self, "sources.json") ?? []
+        sourcesRead = sources.isEmpty
     }
 
     // MARK: Lookup
@@ -178,7 +188,8 @@ final class CatalogueStore {
                 regroup()
             }
         }
-        await restoreSources()   // the last good copy of every user source paints before any request
+        // The last good copy of every user source joins in as soon as it's read, without holding up the rest.
+        Task { await restoreSources() }
 
         if let feed {
             // Cache first: the last good index and catalogue paint before any request.
@@ -428,15 +439,7 @@ final class CatalogueStore {
         Task {
             repeat {
                 regroupAgain = false
-                // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
-                let input = RegroupInput(complete: fullyLoaded, picks: picks, latest: latest, fastSign: fastSignBuilds,
-                                         sources: Array(sourceBuilds.values), peeked: peeked,
-                                         snapshot: fullyLoaded ? nil : snapshot,
-                                         saveSnapshot: fullyLoaded && usingFeed && !sourcesFixture,
-                                         trends: home?.trending ?? [], presetTrending: feedTrending,
-                                         categoryLabels: usingFeed ? (feedIndex?.categories ?? []) : [])
-                LaunchTiming.mark("regroup start \(input.fastSign.count)")
-                let result = await Task.detached(priority: .userInitiated) { Self.compute(input) }.value
+                let result = await startPass().value
                 publish(result)
                 LaunchTiming.mark("regroup published complete=\(result.complete)")
             } while regroupAgain
@@ -445,26 +448,62 @@ final class CatalogueStore {
         }
     }
 
+    /// Only the pass itself holds what it was given, so a catalogue it replaces is never let go of on the main actor.
+    private func startPass() -> Task<Computed, Never> {
+        // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
+        let input = RegroupInput(complete: fullyLoaded, sourcesRead: sourcesRead, picks: picks, latest: latest, fastSign: fastSignBuilds,
+                                 sources: sourceBuilds, sourceRows: sourceRows, sourcePages: sourcePages,
+                                 last: lastPass, lastIndex: searchIndex, peeked: peeked,
+                                 snapshot: fullyLoaded ? nil : snapshot,
+                                 saveSnapshot: fullyLoaded && usingFeed && !sourcesFixture,
+                                 trends: home?.trending ?? [], presetTrending: feedTrending,
+                                 categoryLabels: usingFeed ? (feedIndex?.categories ?? []) : [])
+        LaunchTiming.mark("regroup start \(input.fastSign.count)")
+        return Task.detached(priority: .userInitiated) { Self.compute(input) }
+    }
+
     private func publish(_ result: Computed) {
         if result.complete { snapshot = nil }
+        // Letting go of a big catalogue takes a moment too, so that's done elsewhere, once nothing here holds it.
+        let old = (searchIndex, lastPass, groups)
+        defer {
+            Task.detached(priority: .utility) {
+                try? await Task.sleep(for: .seconds(1))
+                withExtendedLifetime(old) {}
+            }
+        }
+        lastPass = result.pass
+        gatheredSources = result.gathered
+        // A source that changed or went while this ran keeps what it has: the next regroup is already due.
+        let pages = result.pages.filter { id, page in page.isMade(of: sourceRows[id]) && sourcePages[id] !== page }
+        if !pages.isEmpty {
+            sourcePages.merge(pages) { $1 }
+            sourceRowsVersion &+= 1
+        }
         if let saved = result.snapshot { Task.detached(priority: .utility) { saved.save() } }
         searchIndex = result.searchIndex
         aliasGroupKey = result.aliasGroupKey
-        groups = result.groups
+        groups = result.pass.groups
         if buildCount != result.buildCount { buildCount = result.buildCount }
         if trending != result.trending { trending = result.trending }
         if categories != result.categories { categories = result.categories }
-        if groupsComplete != result.complete { groupsComplete = result.complete }
+        let whole = result.complete && result.sourcesRead
+        if groupsComplete != whole { groupsComplete = whole }
         let ready = result.complete || result.fromSnapshot
         if shelvesReady != ready { shelvesReady = ready }
     }
 
     private struct RegroupInput: Sendable {
         var complete: Bool
+        var sourcesRead: Bool
         var picks: [CatalogueBuild]
         var latest: [CatalogueBuild]
         var fastSign: [CatalogueBuild]
-        var sources: [[CatalogueBuild]]
+        var sources: [String: [CatalogueBuild]]
+        var sourceRows: [String: [CatalogueBuild]]
+        var sourcePages: [String: SourcePage]
+        var last: Grouping.Pass
+        var lastIndex: SearchIndex
         var peeked: [String: PeekedFiles]
         var snapshot: DiscoverSnapshot?
         var saveSnapshot: Bool
@@ -475,7 +514,10 @@ final class CatalogueStore {
 
     private struct Computed: Sendable {
         var complete = false
-        var groups: [String: AppGroup]
+        var sourcesRead = false
+        var pass: Grouping.Pass
+        var pages: [String: SourcePage]
+        var gathered: Set<String>
         var aliasGroupKey: [String: String] = [:]
         var buildCount: Int
         var trending: [TrendingItem]
@@ -488,22 +530,29 @@ final class CatalogueStore {
     nonisolated private static func compute(_ input: RegroupInput) -> Computed {
         // Home builds first so picks keep their pick note when deduplicated by download URL.
         var all = input.picks + input.latest + input.fastSign
-        for list in input.sources {
+        for list in input.sources.values {
             all += input.peeked.isEmpty ? list : list.map { build in
+                guard let found = input.peeked[Self.peekKey(build)] else { return build }
                 var build = build
-                build.peeked = input.peeked[Self.peekKey(build)]
+                build.peeked = found
                 return build
             }
         }
         // Last launch's builds for the first screen; grouping drops the ones the index also has.
         if let snapshot = input.snapshot { all += snapshot.builds }
         LaunchTiming.mark("compute begin \(all.count)")
-        let groups = Grouping.groups(all)
+        let pass = Grouping.pass(all, after: input.last)
+        let groups = pass.groups
         let aliasGroupKey = Grouping.aliases(all, groups: groups)
         LaunchTiming.mark("compute grouped \(groups.count)")
         let count = groups.values.reduce(0) { $0 + $1.builds.count }
-        let index = SearchIndex.build(groups)
+        let index = SearchIndex.build(groups, after: input.lastIndex)
         LaunchTiming.mark("compute indexed")
+        let pages = Dictionary(uniqueKeysWithValues: input.sourceRows.map { id, rows in
+            (id, SourcePage.make(rows: rows, groups: groups, last: input.sourcePages[id]))
+        })
+        let addresses = Set(groups.values.lazy.flatMap(\.builds).filter { $0.sourceID == nil }.compactMap(\.sourceURL))
+        LaunchTiming.mark("compute pages")
         let fromSnapshot = !input.complete && input.snapshot.map { !$0.shelves.isEmpty } == true
         let shelves = fromSnapshot ? input.snapshot!.shelves : CategoryShelf.shelves(labels: input.categoryLabels, groups: groups)
         LaunchTiming.mark("compute shelves")
@@ -522,7 +571,8 @@ final class CatalogueStore {
         let saved = input.saveSnapshot && !shelves.isEmpty
             ? DiscoverSnapshot.make(shelves: shelves, groups: groups, picks: input.picks, latest: input.latest, trending: trending)
             : nil
-        return Computed(complete: input.complete, groups: groups, aliasGroupKey: aliasGroupKey, buildCount: count, trending: trending,
+        return Computed(complete: input.complete, sourcesRead: input.sourcesRead, pass: pass, pages: pages,
+                        gathered: Set(addresses.map(SourceLink.key)), aliasGroupKey: aliasGroupKey, buildCount: count, trending: trending,
                         searchIndex: index, categories: shelves, fromSnapshot: fromSnapshot, snapshot: saved)
     }
 }

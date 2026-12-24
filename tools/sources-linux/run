@@ -2,7 +2,7 @@
 # Source parser tests on Linux (the iOS toolkit).
 #   tools/sources-linux/run         every check against the fixtures in tools/sources-linux/fixtures
 #   tools/sources-linux/run real    also the public sources in real-sources.txt, compared with Feather:
-#                                   each is fetched once (read-only, at most 20 MB) into .ios-cache/source-samples
+#                                   each is fetched once (read-only, at most 64 MB) into .ios-cache/source-samples
 #                                   (never committed; REFETCH=1 fetches again), then decoded by Feather's own
 #                                   AltSourceKit model (pinned below, fetched into .ios-cache/feather-ref) and by
 #                                   FastSign's parser. Prints counts only, never a source's apps.
@@ -15,7 +15,7 @@ if [ "$1" = real ]; then
     grep -v '^#' "$repo/tools/sources-linux/real-sources.txt" | while read -r name url; do
         [ -n "$name" ] || continue
         [ -s "$dir/$name.json" ] && [ -z "$REFETCH" ] && continue
-        curl -sSL --proto '=https' --max-time 30 --max-filesize 20971520 -o "$dir/$name.json" "$url" || echo "fetch failed: $name"
+        curl -sSL --proto '=https' --max-time 30 --max-filesize 67108864 -o "$dir/$name.json" "$url" || echo "fetch failed: $name"
     done
 
     # Feather's model, as Feather ships it (claration/Feather, AltSourceKit, MIT). SwiftUI's Color is shimmed.

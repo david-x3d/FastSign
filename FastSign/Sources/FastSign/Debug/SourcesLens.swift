@@ -142,7 +142,7 @@ extension AppModel {
         }
         let parsed = ParsedSource(name: "Harbourlight", identifier: "example.harbourlight", iconURL: builds.first?.iconURL,
                                   builds: builds, skipped: [SkippedApp(name: "Legacy Tool", reason: .notHTTPS)])
-        return SourceCandidate(url: url, parsed: parsed, data: Data(), etag: nil)
+        return SourceCandidate(url: url, parsed: parsed, file: SourceFile(Data()))
     }
 }
 #endif

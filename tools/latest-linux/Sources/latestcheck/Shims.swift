@@ -1,6 +1,6 @@
 import Foundation
 
-// Types Catalogue.swift refers to from Contract.swift and FeedModel.swift.
+// Types Catalogue.swift and AltSourceParse.swift refer to from Contract.swift and FeedModel.swift.
 struct AppInspection {
     var name: String
     var bundleID: String
@@ -62,4 +62,11 @@ struct FeedRow {
     var capabilities: [String]?
     var pickName: String?
     var pickNote: String?
+}
+
+/// SourceParse.day's fallback for dates written as seconds.
+enum FeedRules {
+    static func utcDay(_ date: Date) -> String {
+        date.formatted(.iso8601.year().month().day())
+    }
 }

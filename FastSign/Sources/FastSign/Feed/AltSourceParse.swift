@@ -4,14 +4,13 @@
 
 import Foundation
 
-/// Limits for fetching a source. Sources are a few KB to a couple of MB; FastSign's own repo.json, the biggest
-/// AltStore file we know of, is about 40 MB unpacked and isn't fetched through this path.
+/// Limits for fetching a source. Most are a few KB to a couple of MB, but some list tens of thousands of apps in 300 MB.
 enum SourceRules {
-    /// Bigger than this and it isn't treated as a source (memory on older phones).
-    static let maxBytes = 20 * 1024 * 1024
+    /// Bigger than this and it isn't treated as a source.
+    static let maxBytes = 512 * 1024 * 1024
     /// Idle timeout per request, and the most one fetch may take in all.
     static let requestTimeout: TimeInterval = 20
-    static let totalTimeout: TimeInterval = 60
+    static let totalTimeout: TimeInterval = 15 * 60
     /// A source that answered this recently isn't fetched again (pull to refresh always is).
     static let freshFor: TimeInterval = 15 * 60
     /// Names longer than this are cut (a source's name is a label, not a paragraph).
@@ -172,7 +171,7 @@ enum SourceLink {
 // MARK: - Parsing
 
 /// An app the source lists that FastSign left out, and why. Shown as a count on the source's page.
-struct SkippedApp: Hashable, Sendable {
+struct SkippedApp: Error, Hashable, Sendable {
     enum Reason: String, Error, Sendable {
         case unreadable      // not an object
         case noBundleID
@@ -196,6 +195,8 @@ struct ParsedSource: Sendable {
     var skipped: [SkippedApp]
     /// What the source's page lists: the newest build on each of its apps' build lines (SourceParse.rows).
     var rows: [CatalogueBuild]
+    /// Those rows in order, until they have been grouped with the rest of the catalogue.
+    var page: SourcePage
     /// The same download listed more than once: kept once.
     var repeatedLinks: Int
 
@@ -206,7 +207,9 @@ struct ParsedSource: Sendable {
         self.builds = builds
         self.skipped = skipped
         self.repeatedLinks = repeatedLinks
-        rows = SourceParse.rows(builds)
+        let groups = Grouping.groups(builds)
+        rows = SourceParse.rows(builds, groups: groups)
+        page = SourcePage(rows: rows, groups: groups)
     }
 
     /// Apps FastSign offers from this source, as its page lists them: one per app and build line.
@@ -218,42 +221,98 @@ enum SourceParse {
     /// isn't an AltStore source at all (too big, not JSON, no `apps` list).
     /// `sourceID` marks every build as this source's (CatalogueBuild.sourceID).
     static func parse(_ data: Data, sourceURL: URL, sourceID: String) throws(SourceProblem) -> ParsedSource {
-        guard data.count <= SourceRules.maxBytes else { throw .tooBig }
-        let doc: RawSource
-        do { doc = try JSONDecoder().decode(RawSource.self, from: data) } catch { throw .notASource }
-        guard let rawApps = doc.apps else { throw .notASource }
+        try parse(SourceFile(data), sourceURL: sourceURL, sourceID: sourceID)
+    }
 
+    static func parse(_ file: SourceFile, sourceURL: URL, sourceID: String) throws(SourceProblem) -> ParsedSource {
+        guard file.count <= SourceRules.maxBytes else { throw .tooBig }
+        if let encoding = wideEncoding(file.data) {
+            guard let text = String(data: file.data, encoding: encoding) else { throw .notASource }
+            return try parse(Data(text.utf8), sourceURL: sourceURL, sourceID: sourceID)
+        }
+        let wanted = RawSource.CodingKeys.self
+        guard let scan = file.data.withUnsafeBytes({ SourceScan($0, wanted: [wanted.name.rawValue, wanted.identifier.rawValue, wanted.iconURL.rawValue]) }),
+              let places = scan.apps else { throw .notASource }
+        let doc = RawSource(file, scan.fields)
         let name = shortLabel(doc.name) ?? sourceURL.host ?? sourceURL.absoluteString
+
+        let read = batches(places).parallelMap { apps(in: $0, places: places, file: file, sourceName: name, sourceURL: sourceURL, sourceID: sourceID) }
         var builds: [CatalogueBuild] = []
+        builds.reserveCapacity(places.count)
         var skipped: [SkippedApp] = []
-        var links = Set<String>()         // downloads already kept: the same file listed twice is one build
+        var links = Set<String>(minimumCapacity: places.count)   // downloads already kept: the same file listed twice is one build
         var repeated = 0
-        for (position, item) in rawApps.enumerated() {
-            let fallbackName = "App \(position + 1)"
-            guard let app = item else {
-                skipped.append(SkippedApp(name: fallbackName, reason: .unreadable))
-                continue
-            }
-            switch build(from: app, sourceName: name, sourceURL: sourceURL, sourceID: sourceID) {
+        for result in read.joined() {
+            switch result {
             case .success(let build):
                 // The same bundle ID listed again (a tweak, an older version, another name) is another build, as in
                 // Feather; the catalogue's build lines decide what a row shows and what an update moves to.
                 if links.insert(build.id).inserted { builds.append(build) } else { repeated += 1 }
-            case .failure(let reason):
-                skipped.append(SkippedApp(name: label(app.name) ?? label(app.bundleIdentifier) ?? fallbackName, reason: reason))
+            case .failure(let app): skipped.append(app)
             }
         }
         return ParsedSource(name: name, identifier: shortLabel(doc.identifier), iconURL: httpsURL(doc.iconURL),
                             builds: builds, skipped: skipped, repeatedLinks: repeated)
     }
 
+    /// Which UTF-16 the file is in, as JSON may be; nil for UTF-8, as nearly all of it is.
+    private static func wideEncoding(_ data: Data) -> String.Encoding? {
+        let start = Array(data.prefix(2))
+        guard start.count == 2 else { return nil }
+        if start == [0xFF, 0xFE] || start == [0xFE, 0xFF] { return .utf16 }   // says which itself
+        if start[0] == 0 { return .utf16BigEndian }
+        return start[1] == 0 ? .utf16LittleEndian : nil
+    }
+
+    /// Neighbouring apps, a few hundred KB at a time: what one core decodes in one go.
+    private static func batches(_ places: [Range<Int>]) -> [Range<Int>] {
+        var out: [Range<Int>] = []
+        var first = 0
+        while first < places.count {
+            var next = first + 1
+            while next < places.count, next - first < 128, places[next].upperBound - places[first].lowerBound < 256 * 1024 { next += 1 }
+            out.append(first..<next)
+            first = next
+        }
+        return out
+    }
+
+    private static func apps(in batch: Range<Int>, places: [Range<Int>], file: SourceFile, sourceName: String, sourceURL: URL,
+                             sourceID: String) -> [Result<CatalogueBuild, SkippedApp>] {
+        let decoder = JSONDecoder()
+        var raw = (try? decoder.decode([LossyApp].self, from: file.list(places[batch.lowerBound].lowerBound..<places[batch.upperBound - 1].upperBound)))?.map(\.app)
+        // One of them isn't even JSON: only that one is lost.
+        if raw?.count != batch.count { raw = batch.map { (try? decoder.decode([LossyApp].self, from: file.list(places[$0])))?.first?.app } }
+        var icons: [String: URL?] = [:]
+        return zip(batch, raw ?? []).map { position, app in
+            let fallbackName = "App \(position + 1)"
+            guard let app else { return .failure(SkippedApp(name: fallbackName, reason: .unreadable)) }
+            let place = places[position]
+            let words = SourceWords(file: file, start: place.lowerBound, length: place.count,
+                                    hasAbout: !(app.subtitle ?? "").isEmpty || !(app.localizedDescription ?? "").isEmpty,
+                                    hasNote: app.versions?.contains { !($0?.localizedDescription ?? "").isEmpty } == true)
+            // Many apps share an icon.
+            let icon = app.iconURL.flatMap { text in
+                if let known = icons[text] { return known }
+                let url = httpsURL(text)
+                icons[text] = .some(url)
+                return url
+            }
+            return build(from: app, icon: icon, words: words.hasAbout || words.hasNote ? words : nil,
+                         sourceName: sourceName, sourceURL: sourceURL, sourceID: sourceID)
+                .mapError { SkippedApp(name: label(app.name) ?? label(app.bundleIdentifier) ?? fallbackName, reason: $0) }
+        }
+    }
+
     /// One row per app and build line: the newest build on each line (AppGroup's rule: tweaks are lines of their
     /// own, a line's newest version wins), in the source's order. Lines are worked out from this source alone; the
     /// catalogue may still point a row at a newer build on the same line from elsewhere (AppGroup.freshest(like:)).
-    static func rows(_ builds: [CatalogueBuild]) -> [CatalogueBuild] {
+    static func rows(_ builds: [CatalogueBuild]) -> [CatalogueBuild] { rows(builds, groups: Grouping.groups(builds)) }
+
+    static func rows(_ builds: [CatalogueBuild], groups: [String: AppGroup]) -> [CatalogueBuild] {
         guard builds.count > 1 else { return builds }
         var picked = Set<String>()
-        for group in Grouping.groups(builds).values {
+        for group in groups.values {
             for line in group.lineNames {
                 if let newest = group.newest(onLine: line.line) { picked.insert(newest.id) }
             }
@@ -264,9 +323,36 @@ enum SourceParse {
 
     /// One app's newest build: the highest version (then build number, then date) among its `versions`, or the
     /// legacy top-level fields when it has none.
-    static func build(from app: RawApp, sourceName: String, sourceURL: URL, sourceID: String) -> Result<CatalogueBuild, SkippedApp.Reason> {
-        guard let bundleID = label(app.bundleIdentifier), !bundleID.contains(where: \.isWhitespace) else { return .failure(.noBundleID) }
+    static func build(from app: RawApp, icon: URL?, words: SourceWords?, sourceName: String, sourceURL: URL,
+                      sourceID: String) -> Result<CatalogueBuild, SkippedApp.Reason> {
+        guard let bundleID = label(app.bundleIdentifier), !(isPlain(bundleID) ? bundleID.utf8.contains(0x20) : bundleID.contains(where: \.isWhitespace)) else { return .failure(.noBundleID) }
         if label(app.marketplaceID) != nil { return .failure(.marketplace) }
+        let best: RawVersion, downloadURL: URL
+        switch newest(of: app) {
+        case .success(let found): (best, downloadURL) = found
+        case .failure(let reason): return .failure(reason)
+        }
+        let name = label(app.name)
+        let buildNumber = label(best.buildVersion)
+        let date = day(best.date)
+        return .success(CatalogueBuild(
+            rawName: name ?? bundleID,
+            bundleID: bundleID,
+            developer: label(app.developerName) ?? "",
+            version: label(best.version) ?? label(app.version) ?? "",
+            date: date.isEmpty ? day(app.versionDate) : date,
+            size: positive(best.size) ?? positive(app.size),
+            minOS: label(best.minOSVersion) ?? label(app.minOSVersion) ?? minOS(inName: app.name),
+            iconURL: icon,
+            downloadURL: downloadURL,
+            sourceName: sourceName,
+            sourceURL: sourceURL,
+            facts: buildNumber.map { BuildFacts(build: $0) },
+            sourceID: sourceID,
+            words: words))
+    }
+
+    private static func newest(of app: RawApp) -> Result<(RawVersion, URL), SkippedApp.Reason> {
         var candidates = (app.versions ?? []).compactMap { $0 }
         if candidates.isEmpty || !candidates.contains(where: { label($0.downloadURL) != nil }) {
             candidates = [RawVersion(version: app.version, buildVersion: nil, date: app.versionDate, downloadURL: app.downloadURL,
@@ -274,33 +360,20 @@ enum SourceParse {
         }
         let withLink = candidates.filter { label($0.downloadURL) != nil }
         guard !withLink.isEmpty else { return .failure(.noDownload) }
-        let usable = withLink.filter { httpsURL($0.downloadURL) != nil }
-        guard !usable.isEmpty else { return .failure(.notHTTPS) }
-        var best = usable[0]
-        for version in usable.dropFirst() where compare(version, best) > 0 { best = version }
-        guard let downloadURL = httpsURL(best.downloadURL) else { return .failure(.notHTTPS) }
-        let buildNumber = label(best.buildVersion)
+        var best: (version: RawVersion, url: URL)?
+        for version in withLink {
+            if let best, compare(version, best.version) <= 0 { continue }
+            if let url = httpsURL(version.downloadURL) { best = (version, url) }
+        }
+        return best.map { .success(($0.version, $0.url)) } ?? .failure(.notHTTPS)
+    }
+
+    /// What the source says about an app and about its newest version (SourceWords).
+    static func words(of app: RawApp) -> (about: String?, note: String?) {
         let about = SourceNotes.about(subtitle: app.subtitle, description: app.localizedDescription)
-        var note = SourceNotes.note(best.localizedDescription)
-        if let text = note, let about, SourceNotes.same(text, about) { note = nil }
-        return .success(CatalogueBuild(
-            rawName: label(app.name) ?? bundleID,
-            bundleID: bundleID,
-            developer: label(app.developerName) ?? "",
-            version: label(best.version) ?? label(app.version) ?? "",
-            date: day(best.date).isEmpty ? day(app.versionDate) : day(best.date),
-            size: positive(best.size) ?? positive(app.size),
-            minOS: label(best.minOSVersion) ?? label(app.minOSVersion) ?? minOS(inName: app.name),
-            iconURL: httpsURL(app.iconURL),
-            downloadURL: downloadURL,
-            sourceName: sourceName,
-            sourceURL: sourceURL,
-            appURL: nil,
-            pickNote: nil,
-            facts: buildNumber.map { BuildFacts(build: $0) },
-            sourceID: sourceID,
-            note: note,
-            about: about))
+        guard case .success(let best) = newest(of: app), let note = SourceNotes.note(best.0.localizedDescription) else { return (about, nil) }
+        if let about, SourceNotes.same(note, about) { return (about, nil) }
+        return (about, note)
     }
 
     private static func positive(_ size: Int64?) -> Int64? {
@@ -316,7 +389,7 @@ enum SourceParse {
     /// "RyukGram (No Plugins, iOS 16)", "ASJTube (2.1 - iOS 16+ Support)" -> "15.0", "16.0", "16.0". The engine
     /// checks the real one inside the IPA; this lets pre-flight say so before the download.
     static func minOS(inName name: String?) -> String? {
-        guard let name,
+        guard let name, PlainText(name)?.contains("ios") ?? true,
               let match = name.range(of: #"(?i)(?<![a-z])ios\s?\d{2}(?:\.\d)?\s*(?:\+|(?=[),]))"#, options: .regularExpression)
         else { return nil }
         let digits = name[match].split(whereSeparator: { !$0.isNumber })
@@ -328,6 +401,7 @@ enum SourceParse {
     /// Unix seconds (Feather reads all three); anything else ("unknown") would sort above every real date.
     static func day(_ text: String?) -> String {
         guard let text = label(text) else { return "" }
+        if let day = plainDay(text) { return day }
         let parts = text.prefix(10).split(separator: "-", maxSplits: 2).map { $0.prefix { $0.isNumber } }
         if parts.count == 3, parts[0].count == 4, (1...2).contains(parts[1].count), (1...2).contains(parts[2].count),
            let month = Int(parts[1]), let day = Int(parts[2]), (1...12).contains(month), (1...31).contains(day) {
@@ -339,9 +413,32 @@ enum SourceParse {
         return ""
     }
 
+    /// The day when it's already written in full ("2026-12-01T10:00:00Z"), as nearly all are.
+    private static func plainDay(_ text: String) -> String? {
+        let bytes = text.utf8.prefix(10)
+        guard bytes.count == 10 else { return nil }
+        var digits: [Int] = []
+        for (i, byte) in bytes.enumerated() {
+            if i == 4 || i == 7 {
+                guard byte == UInt8(ascii: "-") else { return nil }
+            } else {
+                guard PlainText.isDigit(byte) else { return nil }
+                digits.append(Int(byte) - 0x30)
+            }
+        }
+        guard (1...12).contains(digits[4] * 10 + digits[5]), (1...31).contains(digits[6] * 10 + digits[7]) else { return nil }
+        return text.utf8.count == 10 ? text : String(Substring(bytes))
+    }
+
+    /// Printable ASCII with nothing to trim: most of what a source says.
+    private static func isPlain(_ text: String) -> Bool {
+        text.utf8.first.map { $0 > 0x20 } == true && text.utf8.last.map { $0 > 0x20 } == true && text.utf8.allSatisfy { $0 >= 0x20 && $0 < 0x7F }
+    }
+
     /// Trimmed, single-line, capped; nil when empty.
     static func label(_ text: String?) -> String? {
         guard let text else { return nil }
+        if text.utf8.count <= SourceRules.maxNameLength * 4, isPlain(text) { return text }
         var line = text.split(whereSeparator: { $0.isNewline }).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         if line.count > SourceRules.maxNameLength * 4 { line = String(line.prefix(SourceRules.maxNameLength * 4)) }
         return line.isEmpty ? nil : line
@@ -353,7 +450,9 @@ enum SourceParse {
     }
 
     static func httpsURL(_ text: String?) -> URL? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+        guard let raw = text else { return nil }
+        let text = isPlain(raw) ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty,
               let url = URL(string: text)
                 ?? text.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)),
               url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return nil }
@@ -484,25 +583,36 @@ enum SourceNotes {
 
 // MARK: - Raw shapes (every field optional and loosely typed)
 
-/// The parts of a source FastSign reads. News, featured apps, permissions and screenshots are ignored.
+/// The parts of a source itself that FastSign reads. News and featured apps are ignored.
 struct RawSource: Decodable, Sendable {
     var name: String?
     var identifier: String?
     var iconURL: String?
-    /// nil = no `apps` list (not a source). An element is nil when it couldn't be read at all.
-    var apps: [RawApp?]?
 
-    enum CodingKeys: String, CodingKey { case name, identifier, iconURL, apps }
+    enum CodingKeys: String, CodingKey { case name, identifier, iconURL }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = container.loose(.name)
         identifier = container.loose(.identifier)
         iconURL = container.loose(.iconURL)
-        apps = container.lossyArray(RawApp.self, .apps)
+    }
+
+    /// From the fields a scan found. One that isn't JSON is left out.
+    init(_ file: SourceFile, _ fields: [(key: String, value: Range<Int>)]) {
+        func text(_ key: CodingKeys) -> String? {
+            guard let place = fields.first(where: { $0.key == key.rawValue })?.value else { return nil }
+            var object = Data(#"{"\#(key.rawValue)":"#.utf8)
+            object.append(file.data[file.data.startIndex + place.lowerBound ..< file.data.startIndex + place.upperBound])
+            object.append(UInt8(ascii: "}"))
+            guard let source = try? JSONDecoder().decode(RawSource.self, from: object) else { return nil }
+            return switch key { case .name: source.name; case .identifier: source.identifier; case .iconURL: source.iconURL }
+        }
+        (name, identifier, iconURL) = (text(.name), text(.identifier), text(.iconURL))
     }
 }
 
+/// An app as a source lists it. Permissions and screenshots are ignored.
 struct RawApp: Decodable, Sendable {
     var name: String?
     var bundleIdentifier: String?

@@ -23,6 +23,14 @@ enum RefreshRules {
         return passed < 0 || passed > age
     }
 
+    /// How long a source's answer is good for. A big one that can't say "not modified" is a whole download each time, so
+    /// it's asked much less often. Pull to refresh always asks.
+    /// - download: how much came over the network the last time it sent its file.
+    static func age(download: Int64?, conditional: Bool) -> TimeInterval {
+        guard let download, download > 8 * 1024 * 1024 else { return SourceRules.freshFor }
+        return conditional ? 60 * 60 : 6 * 60 * 60
+    }
+
     /// The background check's name, from Info.plist's BGTaskSchedulerPermittedIdentifiers: whoever signs FastSign can
     /// change its bundle ID and this with it.
     static func backgroundID(in info: [String: Any]?) -> String? {

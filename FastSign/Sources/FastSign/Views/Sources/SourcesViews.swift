@@ -97,16 +97,9 @@ private struct SourceSearchResults: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
     let query: String
-    /// Made once per change to the sources: folding thousands of names is too slow for every letter.
-    @ViewState private var rows: [SourceSearch.Row]?
+    @ViewState private var search = SourceQuery()
     @ViewState private var found: [CatalogueBuild] = []
     @ViewState private var searched: String?
-
-    private struct Key: Equatable {
-        var query: String
-        var ready: Bool
-        var version: Int
-    }
 
     var body: some View {
         let catalogue = model.catalogue
@@ -160,15 +153,41 @@ private struct SourceSearchResults: View {
                     .padding(.horizontal, layout.margin)
             }
         }
-        .task(id: catalogue.sourceRowsVersion) { rows = catalogue.sourceSearchRows() }
-        .task(id: Key(query: query, ready: rows != nil, version: catalogue.sourceRowsVersion)) {
-            guard let rows else { return }
-            let query = query
-            let hits = await Task.detached(priority: .userInitiated) { SourceSearch.find(query, in: rows).map(\.build) }.value
-            guard !Task.isCancelled else { return }
-            found = hits
+        .task(id: SourceQuery.Key(query: query, version: catalogue.sourceRowsVersion)) {
+            guard let hits = await search.run(query, in: catalogue) else { return }
+            // Two uploads can stand for the same build.
+            var seen = Set<String>()
+            found = hits.map(catalogue.current).filter { seen.insert($0.id).inserted }
             searched = query
         }
+    }
+}
+
+/// Searching what the user's sources list. The rows are made once per change to the sources, not for every letter:
+/// folding thousands of names takes a moment.
+@MainActor
+private final class SourceQuery {
+    struct Key: Equatable {
+        var query: String
+        var version: Int
+    }
+    private var rows: [SourceSearch.Source] = []
+    private var version: Int?
+
+    /// nil when a newer letter came first. `source`: just this one, with no limit on what's found.
+    func run(_ query: String, in catalogue: CatalogueStore, source: String? = nil) async -> [CatalogueBuild]? {
+        let wanted = catalogue.sourceRowsVersion
+        if version != wanted {
+            let made = await catalogue.sourceSearchRows(only: source)
+            guard !Task.isCancelled else { return nil }
+            (rows, version) = (made, wanted)
+        }
+        let rows = rows
+        let task = Task.detached(priority: .userInitiated) {
+            SourceSearch.find(query, in: rows, limit: source == nil ? 200 : .max).map(\.build)
+        }
+        let hits = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        return Task.isCancelled ? nil : hits
     }
 }
 
@@ -334,6 +353,10 @@ struct SourceAppsView: View {
     @ViewState private var confirmRemove = false
     @ViewState private var showTitle = false
     @ViewState private var query = ""
+    @ViewState private var search = SourceQuery()
+    /// What matches `searched`; nil until something is typed.
+    @ViewState private var found: [CatalogueBuild]?
+    @ViewState private var searched = ""
 
     var body: some View {
         Group {
@@ -349,8 +372,10 @@ struct SourceAppsView: View {
 
     private func content(_ source: SourceRecord) -> some View {
         let catalogue = model.catalogue
-        let apps = catalogue.sourceApps(source.id)
-        let shown = query.trimmed.isEmpty ? apps : matching(apps)
+        let page = catalogue.page(source.id)
+        let apps = page.apps
+        let query = query.trimmed
+        let shown = query.isEmpty ? apps : found ?? apps
         let skipped = catalogue.sourceSkipped[source.id] ?? []
         let icons = apps.prefix(4).compactMap { catalogue.iconURL(for: catalogue.current($0)) }
         return ScrollView {
@@ -372,7 +397,7 @@ struct SourceAppsView: View {
                     }
                 }
                 .padding(.horizontal, layout.margin)
-                FactStrip(facts: facts(source, apps: apps), fill: .clear)
+                FactStrip(facts: facts(source, page: page), fill: .clear)
                     .padding(.horizontal, layout.margin)
                     .padding(.top, 20)
                     .padding(.bottom, 16)
@@ -389,17 +414,14 @@ struct SourceAppsView: View {
                             .padding(.bottom, Theme.margin)
                     }
                     if shown.isEmpty {
-                        Text("Nothing here matches \u{201C}\(query.trimmed)\u{201D}.")
+                        Text("Nothing here matches \u{201C}\(searched)\u{201D}.")
                             .font(.body)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, layout.margin)
                     } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(shown.enumerated()), id: \.element.id) { i, upload in
-                                row(upload, last: i == shown.count - 1)
-                            }
-                        }
-                        .rowCard(margin: layout.margin)
+                        SourceAppList(apps: shown)
+                            .id(query.isEmpty ? "" : searched)
+                            .rowCard(margin: layout.margin)
                     }
                 }
                 if !skipped.isEmpty {
@@ -424,6 +446,11 @@ struct SourceAppsView: View {
             PaletteReader(url: source.iconURL ?? icons.first) { IconGlow(palette: $0) }
         }
         .refreshable { await catalogue.refreshSources(force: true, only: [source.id]) }
+        .task(id: SourceQuery.Key(query: query, version: catalogue.sourceRowsVersion)) {
+            guard !query.isEmpty else { return found = nil }
+            guard let hits = await search.run(query, in: catalogue, source: source.id) else { return }
+            (found, searched) = (hits, query)
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(source.name).font(.headline).lineLimit(1)
@@ -450,24 +477,38 @@ struct SourceAppsView: View {
         }
     }
 
-    private func matching(_ apps: [CatalogueBuild]) -> [CatalogueBuild] {
-        let catalogue = model.catalogue
-        let rows = apps.map { upload in
-            SourceSearch.Row(build: upload, name: catalogue.displayName(for: upload.groupKey, fallback: NameCleaner.base(upload.rawName)),
-                             others: [upload.rawName, catalogue.current(upload).rawName, upload.developer, upload.bundleID])
-        }
-        return SourceSearch.find(query, in: rows, limit: rows.count).map(\.build)
-    }
-
-    private func facts(_ source: SourceRecord, apps: [CatalogueBuild]) -> [FactStrip.Fact] {
-        var facts = [FactStrip.Fact(label: "Apps", value: "\(apps.count)")]
-        if let newest = apps.map(\.date).max().flatMap(SourceDates.day) {
+    private func facts(_ source: SourceRecord, page: SourcePage) -> [FactStrip.Fact] {
+        var facts = [FactStrip.Fact(label: "Apps", value: "\(page.apps.count)")]
+        if let newest = SourceDates.day(page.newestDay) {
             facts.append(.init(label: "Newest", value: newest))
         }
         if let checked = source.refreshedAt {
             facts.append(.init(label: "Checked", value: SourceDates.short(checked)))
         }
         return facts
+    }
+
+}
+
+/// A source's apps, a few hundred at a time: a list with tens of thousands of rows takes a moment to lay out each time it
+/// changes, and nobody scrolls that far.
+private struct SourceAppList: View {
+    @Environment(AppModel.self) private var model
+    let apps: [CatalogueBuild]
+    @ViewState private var limit = Self.step
+    private static let step = 300
+
+    var body: some View {
+        let shown = apps.prefix(limit)
+        let last = shown.last?.id
+        // Well before the end, so the rest is there by the time it's scrolled to.
+        let near = limit < apps.count ? shown.dropLast(Self.step / 3).last?.id : nil
+        LazyVStack(spacing: 0) {
+            ForEach(shown) { upload in
+                row(upload, last: upload.id == last)
+                    .onAppear { if upload.id == near || (near != nil && upload.id == last) { limit += Self.step } }
+            }
+        }
     }
 
     /// The newest build on the app's line from any source, as every list does (AppGroup.freshest(like:)).
@@ -551,6 +592,8 @@ struct AddSourceSheet: View {
     @ViewState private var finds: [SourceFind] = []
     @ViewState private var finding: Task<Void, Never>?
     @ViewState private var clipboardHasText = false
+    /// How much of a big source has come in, in bytes.
+    @ViewState private var received = 0
     @ViewState private var detent: PresentationDetent = .medium
     @FocusState private var focused: Bool
 
@@ -666,6 +709,12 @@ struct AddSourceSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
             }
+            // Only a big one takes long enough to wonder about.
+            if received > 5_000_000 {
+                Text(Fmt.size(Int64(received)))
+                    .font(Mono.font(.footnote))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
@@ -679,9 +728,10 @@ struct AddSourceSheet: View {
         focused = false
         let links = SourceLink.all(in: link)
         if links.count > 1 { return find(links) }
+        received = 0
         withAnimation(Theme.smooth) { stage = .checking }
         Task {
-            let result = await model.catalogue.checkSource(link)
+            let result = await model.catalogue.checkSource(link) { received = $0 }
             withAnimation(Theme.smooth) {
                 switch result {
                 case .success(let candidate):

@@ -7,7 +7,7 @@ set -eu
 build=1 launch=1 conf=
 for a in "$@"; do case $a in --no-build) build=0;; --no-launch) launch=0;; --release) conf=--release;; esac; done
 [ $build = 0 ] || IOS_TIMEOUT=900 bin/build $conf >/dev/null
-bid=$(test_bundle_id)
+bid=$test_bundle_id
 # BGContinuedProcessingTask identifiers must start with the running bundle ID (iOS refuses to register
 # dev.fastsign.app.install.* under another ID), so they follow the re-sign. zsign -b only changes CFBundleIdentifier.
 python3 - build/FastSign.ipa build/FastSign-ship.ipa "$bid" <<'PY'

@@ -30,10 +30,20 @@ let package = Package(
     targets: [
         .target(
             name: "FastSign",
-            dependencies: ["ZSign"],
+            dependencies: ["Burrow", "ZSign"],
             // ElleKit/CydiaSubstrate (pinned by scripts/third-party.sh) and the licence texts keep their folders.
             resources: [.process("Assets"), .copy("ElleKit"), .copy("Notices")],
             swiftSettings: isOfficial ? [.define("OFFICIAL_BUILD")] : []
+        ),
+        // FastSign's own signer: signs an IPA without unpacking it. It borrows zsign's certificate and plist code.
+        .target(
+            name: "Burrow",
+            dependencies: ["ZSign"],
+            cxxSettings: [
+                .headerSearchPath("../ZSign/upstream"),
+                .headerSearchPath("../ZSign/upstream/common"),
+                .unsafeFlags(["-I", openssl + "/include", optimise]),
+            ]
         ),
         // Upstream zsign v1.1.3 (MIT) + FastSign's C API (include/zsign_api.h). Patches: Sources/ZSign/PATCHES.md.
         .target(

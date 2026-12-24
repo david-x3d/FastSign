@@ -60,7 +60,7 @@ sha=$(sha256sum "$serve/$name" | cut -d' ' -f1)
 size=$(stat -c %s "$serve/$name")
 
 # The bundle ID FastSign is installed under (bin/ship's development ID), for the launch command only.
-bid=$(test_bundle_id || true)
+bid=$test_bundle_id
 [ -n "$bid" ] || bid="<FastSign's bundle ID>"
 url="http://$ip:$port/$name"
 

@@ -30,7 +30,16 @@ let package = Package(
                 .linkedLibrary("pthread"),
             ]
         ),
-        .executableTarget(name: "enginecheck", dependencies: ["ZSign"]),
+        .target(
+            name: "Burrow",
+            dependencies: ["ZSign"],
+            cxxSettings: [
+                .headerSearchPath("../ZSign/upstream"),
+                .headerSearchPath("../ZSign/upstream/common"),
+                .unsafeFlags(["-I", ossl + "/include", "-O2"]),
+            ]
+        ),
+        .executableTarget(name: "enginecheck", dependencies: ["Burrow", "ZSign"]),
     ],
     cxxLanguageStandard: .cxx17
 )

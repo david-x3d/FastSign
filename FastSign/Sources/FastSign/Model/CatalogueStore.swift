@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// FastSign's public catalogue files. The store (Feed/FeedClient.swift)
+/// FastSign's public catalogue files. The store (Feed/CatalogueFeed.swift)
 /// replaces them; these stay as the fallback while the feed is missing, refusing or unreachable.
 enum FastSignFeeds {
     static let home = URL(string: "https://fastsign.dev/home.json")!          // picks, trending, latest (~30 KB)

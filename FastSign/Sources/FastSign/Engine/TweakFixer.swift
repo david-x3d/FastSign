@@ -118,7 +118,7 @@ enum TweakFixer {
 
     // MARK: - Run
 
-    /// `mentions`: how to look for names in a file, for an app whose files aren't all there (FlashTree).
+    /// `mentions`: how to look for names in a file, for an app whose files aren't all there (BurrowTree).
     static func run(app: URL, remove: [String], elleKit: URL? = nil,
                     mentions: (URL, [String]) throws -> Bool = TweakFixer.mentions) throws -> Report {
         var report = Report()

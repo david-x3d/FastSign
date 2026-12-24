@@ -117,7 +117,7 @@ final class InstallSession: Identifiable {
     /// When the session ended (done or failed).
     private(set) var endedAt: Date?
 
-    init(request: InstallRequest, isFirstInstall: Bool, startedAt: Date = Date(), usesSigningScreen: Bool = FlashSigner.enabled) {
+    init(request: InstallRequest, isFirstInstall: Bool, startedAt: Date = Date(), usesSigningScreen: Bool = BurrowSigner.enabled) {
         self.usesSigningScreen = usesSigningScreen
         self.request = request
         self.isFirstInstall = isFirstInstall

@@ -65,7 +65,7 @@ the words opens the Steps sheet.
 
 Both are measured on that install, or left out.
 
-- **Files**: how many the app's own seal lists (`fl_sealed`), so each file in the app counts once, however many nested
+- **Files**: how many the app's own seal lists (`bw_sealed`), so each file in the app counts once, however many nested
   seals repeat it. The check note in the log adds those repeats up and can be higher.
 - **Seconds**: from the download being ready, or the tap for an imported app, to the last file being signed. For an app
   signed ahead of the tap: what that took when it was done, hashing included. Under 0.1 s it has two decimals.

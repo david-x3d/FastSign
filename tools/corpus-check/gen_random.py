@@ -2,7 +2,7 @@
 
 Each is a plausible app with a few oddities: bundles inside bundles, executables that are links, folders, text or
 missing, odd plist encodings, loose code, languages, links between them, plain folders, hidden and Unicode names. The
-same seed gives the same file. Run with python3 -I, then tools/corpus-check/flash_compare.sh over the result.
+same seed gives the same file. Run with python3 -I, then tools/corpus-check/burrow_compare.sh over the result.
 """
 import os
 import plistlib

@@ -158,7 +158,7 @@ extension CatalogueBuild {
     var isUnchecked: Bool { sourceID != nil && facts == nil && peeked.map { $0.names == nil && !$0.isGone } == true }
 }
 
-/// What we know about the IPA. nil = unknown.
+/// What the server learnt by reading the IPA itself. nil = unknown.
 struct BuildFacts: Codable, Hashable, Sendable {
     var build: String?
     var ipaBundleID: String?

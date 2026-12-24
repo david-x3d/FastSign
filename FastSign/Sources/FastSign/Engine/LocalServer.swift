@@ -2,7 +2,7 @@ import Foundation
 import Network
 import Security
 
-/// Serves one file, the flash signer's IPA (FlashApp), or a zip built on the fly over the signed folder (VirtualZipBody), on
+/// Serves one file, Burrow's IPA (BurrowApp), or a zip built on the fly over the signed folder (VirtualZipBody), on
 /// http://127.0.0.1:<random port>/<token>/<name>. Loopback only, GET/HEAD with Range and
 /// Content-Length, 404 for everything else, counts bytes. Not reachable from the network: the listener is bound to
 /// 127.0.0.1 and refuses non-loopback peers.

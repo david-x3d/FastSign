@@ -54,7 +54,7 @@ struct EarlyAccessSheet: View {
 private struct EarlyAccessRows: View {
     var body: some View {
         VStack(spacing: 0) {
-            if SelfUpdateLive.updatesItself {
+            if SelfUpdateLive.updatesItself, SelfUpdateLive.configuredSource != nil {
                 BetaToggle().padding(.horizontal, 16).padding(.vertical, 12)
                 RowSeparator(leadingInset: 16)
             }

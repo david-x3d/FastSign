@@ -49,7 +49,7 @@ enum BundleHygiene {
         let fm = FileManager.default
         // Watch apps never go along, so nothing about them is worth a word.
         let dirs = FileTree.list(app.path).filter { file in
-            file.kind == .dir && !FlashSigner.watch.contains { file.rel == $0 || file.rel.hasPrefix($0 + "/") }
+            file.kind == .dir && !BurrowSigner.watch.contains { file.rel == $0 || file.rel.hasPrefix($0 + "/") }
         }.map(\.rel)
         var gone: [String] = []
         let isGone = { (rel: String) in gone.contains { rel == $0 || rel.hasPrefix($0 + "/") } }

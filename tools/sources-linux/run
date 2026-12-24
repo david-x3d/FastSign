@@ -12,7 +12,9 @@ args=tools/sources-linux/fixtures
 if [ "$1" = real ]; then
     dir="$repo/.ios-cache/source-samples"
     mkdir -p "$dir"
-    grep -v '^#' "$repo/tools/sources-linux/real-sources.txt" | while read -r name url; do
+    list="$repo/private/corpus/real-sources.txt"
+    [ -f "$list" ] || list="$repo/tools/sources-linux/real-sources.txt"
+    grep -v '^#' "$list" | while read -r name url; do
         [ -n "$name" ] || continue
         [ -s "$dir/$name.json" ] && [ -z "$REFETCH" ] && continue
         curl -sSL --proto '=https' --max-time 30 --max-filesize 67108864 -o "$dir/$name.json" "$url" || echo "fetch failed: $name"

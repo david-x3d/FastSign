@@ -42,7 +42,7 @@ final class LiveEngine: SigningEngine {
         activeID = UserDefaults.standard.string(forKey: Self.activeKey)
         Self.cleanStaleWork()
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
-            FlashDesk.shared.clear()
+            BurrowDesk.shared.clear()
         }
     }
 
@@ -252,11 +252,11 @@ final class LiveEngine: SigningEngine {
             return dest
         }.value
         // Signing can start with the hashes while the file is being read and its page opens.
-        if FlashSigner.enabled { Task.detached(priority: .userInitiated) { _ = try? FlashDesk.shared.open(local) } }
+        if BurrowSigner.enabled { Task.detached(priority: .userInitiated) { _ = try? BurrowDesk.shared.open(local) } }
         do {
             return (local, try await inspect(local))
         } catch {
-            FlashDesk.shared.close(local)
+            BurrowDesk.shared.close(local)
             try? FileManager.default.removeItem(at: dir)
             throw error
         }
@@ -468,7 +468,7 @@ final class LiveEngine: SigningEngine {
     /// Signs an app that is on screen before anyone taps Install, with the options the tap would use. Best effort and
     /// silent: the tap signs whatever isn't ready, or has changed.
     func signAhead(_ ipa: URL, options: SignOptions, certificateID: String?) async {
-        guard FlashSigner.enabled, current == nil, let cert = certificate(certificateID), options.certificateApp == nil,
+        guard BurrowSigner.enabled, current == nil, let cert = certificate(certificateID), options.certificateApp == nil,
               let profile = storedProfile(cert), let password = Keychain.get(account: cert.id) else { return }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("install-ahead-\(UUID().uuidString)", isDirectory: true)
         let input = InstallRun.signInput(ipa: ipa, deleteAfterUnzip: false, work: work, cert: cert, paths: store.paths(cert.id),
@@ -476,7 +476,7 @@ final class LiveEngine: SigningEngine {
         await Task.detached(priority: .userInitiated) {
             defer { try? FileManager.default.removeItem(at: work) }
             guard (try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)) != nil else { return }
-            FlashDesk.shared.signAhead(input)
+            BurrowDesk.shared.signAhead(input)
         }.value
     }
 
@@ -533,7 +533,7 @@ final class LiveEngine: SigningEngine {
     }
 
     @ObservationIgnored var onSigning: ((SigningNews) -> Void)?
-    var hashed: @Sendable () -> Double? { { FlashDesk.shared.hashed } }
+    var hashed: @Sendable () -> Double? { { BurrowDesk.shared.hashed } }
 
     func reopenPrompt() { current?.reopenPrompt() }
 

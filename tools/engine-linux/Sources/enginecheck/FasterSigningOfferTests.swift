@@ -7,10 +7,10 @@ func runFasterSigningOfferTests(_ t: TestRun) {
     func fresh(_ value: Bool? = nil) -> UserDefaults {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
-        if let value { defaults.set(value, forKey: FlashSigner.defaultsKey) }
+        if let value { defaults.set(value, forKey: BurrowSigner.defaultsKey) }
         return defaults
     }
-    func on(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: FlashSigner.defaultsKey) }
+    func on(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: BurrowSigner.defaultsKey) }
 
     var defaults = fresh()
     t.check(FasterSigningOffer(defaults: defaults).take(), "faster signing offer: made to someone who never touched the setting")
@@ -23,7 +23,7 @@ func runFasterSigningOfferTests(_ t: TestRun) {
     _ = FasterSigningOffer(defaults: defaults).take()
     FasterSigningOffer(defaults: defaults).turnOn()
     t.check(on(defaults) && !FasterSigningOffer(defaults: defaults).take(), "faster signing offer: Turn On turns it on, and it isn't made again")
-    defaults.set(false, forKey: FlashSigner.defaultsKey)
+    defaults.set(false, forKey: BurrowSigner.defaultsKey)
     t.check(!FasterSigningOffer(defaults: defaults).take(), "faster signing offer: not made after turning it off again")
 
     defaults = fresh(true)

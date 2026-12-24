@@ -17,7 +17,7 @@ enum SelfUpdate {
     /// CFBundleURLName of the check-scheme entry InfoPlistEditor adds to apps it installs.
     static let checkURLName = "dev.fastsign.check"
 
-    /// Info.plist key, only in beta builds.
+    /// Info.plist key that only beta builds have.
     static let channelKey = "FSReleaseChannel"
     static let betaChannel = "beta"
 

@@ -40,7 +40,7 @@ extension AppModel {
     }
 
     static var lensSigningScreen: Bool {
-        UserDefaults.standard.object(forKey: "FSSigning") == nil ? FlashSigner.enabled : UserDefaults.standard.bool(forKey: "FSSigning")
+        UserDefaults.standard.object(forKey: "FSSigning") == nil ? BurrowSigner.enabled : UserDefaults.standard.bool(forKey: "FSSigning")
     }
 
     /// The signing screen's states. Its figures are what Burrow took over the same app on an iPhone 17 Pro Max.

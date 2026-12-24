@@ -52,7 +52,7 @@ public:
 	static string	ASN1_TIMEtoString(const void* time);
 
 public:
-	// FASTSIGN (flash signer): the loaded key, an EVP_PKEY owned by this asset.
+	// FASTSIGN (Burrow): the loaded key, an EVP_PKEY owned by this asset.
 	void*	PrivateKey() const { return m_evpPKey; }
 
 public:

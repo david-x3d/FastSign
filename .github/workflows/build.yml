@@ -1,0 +1,36 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    container: swift:6.4-noble
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y curl make perl python3 zlib1g-dev
+      - run: CXX=clang++ CC=clang bin/test
+      - if: failure()
+        run: tail -n 60 build/tests/*.log
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xtool-org/tap/xtool
+      - run: bin/build --release
+      - if: failure()
+        run: tail -n 100 build/build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FastSign
+          path: build/FastSign.ipa

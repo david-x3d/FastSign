@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Downloads the real-IPA corpus listed in manifest.tsv into build/corpus/ipa (gitignored), resumably, and checks
-# every SHA-256. About 3.7 GB, on disk (never /tmp). A mirror that now serves different bytes shows "SHA MISMATCH":
-# results are only comparable with the listed hashes.
-#   tools/corpus-check/fetch.sh [NAME...]
+# Downloads the IPAs listed in manifest.tsv into build/corpus/ipa (gitignored), resumably, and checks every SHA-256. A
+# mirror that now serves different bytes shows "SHA MISMATCH": results are only comparable with the listed hashes.
+#   tools/corpus-check/fetch.sh [NAME...]        MANIFEST=FILE for another list
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
+own=$ROOT/private/corpus/manifest.tsv
+[ -f "$own" ] || own=$HARNESS/manifest.tsv
 OUT=$ROOT/build/corpus/ipa
 mkdir -p "$OUT"
-grep -v '^#' "$HARNESS/manifest.tsv" | while IFS="$(printf '\t')" read -r name url bytes sha; do
+grep -v '^#' "${MANIFEST:-$own}" | while IFS="$(printf '\t')" read -r name url bytes sha; do
   if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name"; then continue; fi
   f=$OUT/$name.ipa
   if [ ! -s "$f.done" ]; then

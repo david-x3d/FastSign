@@ -73,7 +73,7 @@ struct SettingsSheet: View {
     }
 
     private struct FasterSigningToggle: View {
-        @AppStorage(FlashSigner.defaultsKey) private var on = false
+        @AppStorage(BurrowSigner.defaultsKey) private var on = false
 
         var body: some View {
             Toggle(isOn: $on) {
@@ -87,7 +87,7 @@ struct SettingsSheet: View {
             }
             // The app's tint would make an on switch a white pill with a white knob.
             .tint(.green)
-            .onChange(of: on) { _, on in if !on { FlashDesk.shared.clear() } }
+            .onChange(of: on) { _, on in if !on { BurrowDesk.shared.clear() } }
         }
     }
 

@@ -94,14 +94,14 @@ if args.count == 3, args[1] == "tests" {
     let base = try runTests(work: URL(fileURLWithPath: args[2]))
     exit(extra == 0 && base == 0 ? 0 : 1)
 }
-if args.count >= 9, args[1] == "flash-compare" { exit(try runFlashCompare(Array(args.dropFirst(2)))) }
-if args.count >= 8, args[1] == "flash-desk" {
-    let code = try runFlashDesk(Array(args.dropFirst(2)))
+if args.count >= 9, args[1] == "burrow-compare" { exit(try runBurrowCompare(Array(args.dropFirst(2)))) }
+if args.count >= 8, args[1] == "burrow-desk" {
+    let code = try runBurrowDesk(Array(args.dropFirst(2)))
     fflush(nil)
     _exit(code)    // as the app does: threads may still be at work
 }
-if args.count >= 7, args[1] == "flash-bench" { exit(try runFlashBench(Array(args.dropFirst(2)))) }
-if args.count >= 5, args[1] == "flash-steps" { exit(try runFlashSteps(Array(args.dropFirst(2)))) }
+if args.count >= 7, args[1] == "burrow-bench" { exit(try runBurrowBench(Array(args.dropFirst(2)))) }
+if args.count >= 5, args[1] == "burrow-steps" { exit(try runBurrowSteps(Array(args.dropFirst(2)))) }
 if args.count >= 3, args[1] == "report" {   // enginecheck report FOLDER: what Copy Log gives for records pulled from a phone
     let all = AttemptStore(folder: URL(fileURLWithPath: args[2])).all()
     for attempt in all { print(AttemptReport.text(attempt, recent: all, salt: "tool") + "\n") }
@@ -169,7 +169,7 @@ do {
     if args.contains("--remove-encrypted") { input.encryptedPolicy = .removeEncryptedExtensions }   // the shipped default
     if args.contains("--refuse-encrypted") { input.encryptedPolicy = .refuseApp }   // the stricter policy
     if let i = args.firstIndex(of: "--ellekit") { input.elleKit = URL(fileURLWithPath: args[i + 1]) }   // FastSign's ElleKit copy
-    input.flash = args.contains("--flash")
+    input.burrow = args.contains("--burrow")
     let out = try SignPipeline.run(
         input,
         report: { print("stage: \($0)") },
@@ -208,10 +208,10 @@ do {
         try whole.close()
         print(String(format: "vzip: %lld bytes, %d entries, index and CRCs %.2f s, 200 ranges match", body.size, body.entries.count, built))
         try ZS.zip(folder: folder, to: work.appendingPathComponent("zs.ipa"), level: 0)   // the reference, for cmp
-    case .flash(let app):
+    case .burrow(let app):
         try app.waitForCheck()
-        print("flash: \(app.checkNote ?? "")")
-        signedIPA = work.appendingPathComponent("flash.ipa")
+        print("burrow: \(app.checkNote ?? "")")
+        signedIPA = work.appendingPathComponent("burrow.ipa")
         try app.write(to: signedIPA)
     }
 

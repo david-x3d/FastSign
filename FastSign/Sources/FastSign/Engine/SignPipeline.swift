@@ -1,6 +1,6 @@
 import Foundation
 
-/// Unzip -> plan -> sign -> verify -> zip, off the main actor. Throws InstallFailure. FlashSigner goes first and does it
+/// Unzip -> plan -> sign -> verify -> zip, off the main actor. Throws InstallFailure. BurrowSigner goes first and does it
 /// without unpacking; the steps here are the classic way, for everything it leaves alone.
 enum SignPipeline {
     struct Input: Sendable {
@@ -24,15 +24,15 @@ enum SignPipeline {
         var selfUpdate: SelfUpdate.Target? = nil
         /// The ElleKit build for tweaks that need Cydia Substrate (FastSign's bundled copy; the harness passes one).
         var elleKit: URL? = TweakFixer.bundledElleKit()
-        /// Try the flash signer first. Whatever it leaves alone is signed the classic way.
-        var flash = FlashSigner.enabled
+        /// Try Burrow first. Whatever it leaves alone is signed the classic way.
+        var burrow = BurrowSigner.enabled
         /// Told when the classic way begins.
         var onClassic: (@Sendable () -> Void)? = nil
     }
 
     /// The signed app: a STORE zip on disk, the signed folder (holding Payload/) to serve as a virtual zip, or the
-    /// flash signer's IPA, which is served from its parts while they are still being signed and checked.
-    enum Signed: Sendable { case zip(URL), folder(URL), flash(FlashApp) }
+    /// Burrow's IPA, which is served from its parts while they are still being signed and checked.
+    enum Signed: Sendable { case zip(URL), folder(URL), burrow(BurrowApp) }
 
     struct Output: Sendable {
         var signed: Signed
@@ -41,7 +41,7 @@ enum SignPipeline {
         var version: String          // CFBundleShortVersionString
         var build: String            // CFBundleVersion
         var name: String
-        var sizeBytes: Int64         // about what iOS writes: the zip on disk; flash signer: the app unpacked; virtual zip: SpacePlan's Z (within 2% on the corpus)
+        var sizeBytes: Int64         // about what iOS writes: the zip on disk; Burrow: the app unpacked; virtual zip: SpacePlan's Z (within 2% on the corpus)
         var signSeconds: Double
         /// How many files the app's own seal lists.
         var files = 0
@@ -70,16 +70,16 @@ enum SignPipeline {
     }
 
     static func run(_ input: Input, report: @escaping Report, log: @escaping Log) throws -> Output {
-        if input.flash {
+        if input.burrow {
             report(.preparing)
             let there = FileManager.default.fileExists(atPath: input.work.path)
-            if let output = FlashSigner.sign(input, report: report, log: log) { return output }
+            if let output = BurrowSigner.sign(input, report: report, log: log) { return output }
             // Cancelled: the work folder was deleted under it. The classic path would make it again and unpack the app.
             if there, !FileManager.default.fileExists(atPath: input.work.path) {
                 throw fail("Signing failed", "Something unexpected went wrong.", "Try Again", "the work folder is gone")
             }
             // The space plan counts on what deleting the IPA gives back, and it gives nothing while it is open.
-            if input.deleteIPAAfterUnzip { FlashDesk.shared.close(input.ipa) }
+            if input.deleteIPAAfterUnzip { BurrowDesk.shared.close(input.ipa) }
         }
         return try classic(input, report: report, log: log)
     }
@@ -350,7 +350,7 @@ enum SignPipeline {
             expected[bundle.relativePath] = bundle.entitlements
         }
         steps.mark("tweaks")
-        return Prepared(plan: plan, notes: notes, inside: facts.inside, entitlements: entitlements, expected: expected, removed: removed, steps: steps)
+        return Prepared(plan: plan, notes: notes, inside: facts.inside, entitlements: entitlements, expected: expected, removed: hygiene.removed, steps: steps)
     }
 
     static func describe(_ prepared: Prepared, info: [String: Any], signed: Signed, sizeBytes: Int64, signSeconds: Double) -> Output {

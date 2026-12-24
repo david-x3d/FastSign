@@ -7,11 +7,11 @@ import Foundation
 struct FasterSigningOffer {
     var defaults: UserDefaults = .standard
 
-    var due: Bool { defaults.object(forKey: FlashSigner.defaultsKey) == nil }
+    var due: Bool { defaults.object(forKey: BurrowSigner.defaultsKey) == nil }
 
     /// Asked, or never to be asked. Leaves a choice already made alone.
     func settle() {
-        if due { defaults.set(false, forKey: FlashSigner.defaultsKey) }
+        if due { defaults.set(false, forKey: BurrowSigner.defaultsKey) }
     }
 
     /// True once, for whoever shows it.
@@ -22,7 +22,7 @@ struct FasterSigningOffer {
         return !due
     }
 
-    func turnOn() { defaults.set(true, forKey: FlashSigner.defaultsKey) }
+    func turnOn() { defaults.set(true, forKey: BurrowSigner.defaultsKey) }
 
     /// `updated`: the "FastSign updated" line this is said along with, if there is one.
     static func words(updated: String?) -> (title: String, message: String) {

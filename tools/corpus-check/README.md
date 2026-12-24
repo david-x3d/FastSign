@@ -5,8 +5,7 @@ without trusting zsign's own verdict. Linux only. Two signers are under test:
 
 - **fszsign**, FastSign's zsign C API built for Linux (tools/zsign-linux): unzip, sign, verify and STORE zip, the
   same calls the app makes.
-- **enginecheck**, the app's whole Swift pipeline (`SignPipeline.run` from tools/engine-linux), run in the
-  iOS toolkit container. It covers what FastSign does around zsign: bundle hygiene, tweak fixes, refusals, the
+- **enginecheck**, the app's whole Swift pipeline (`SignPipeline.run`), built by tools/engine-linux. It covers what FastSign does around zsign: bundle hygiene, tweak fixes, refusals, the
   space plan and the virtual zip.
 
 Independent checkers judge the output: `verify.py` (zip readers, Mach-O signatures, CodeResources seals,
@@ -16,7 +15,7 @@ entitlements, profile), optionally `rcodesign verify`, and `cmp_trees.py` for by
 
     scripts/build-openssl.sh --host                 # host OpenSSL for the Linux zsign build
     make -C tools/zsign-linux -j5                   # .ios-cache/zsign-linux/fszsign
-    bin/ios 'cd /work/tools/engine-linux && swift build -c release --scratch-path /work/.ios-cache/engine-linux'
+    bin/test engine                                 # .ios-cache/engine-linux/release/enginecheck
     gcc -shared -fPIC -O2 -o .ios-cache/fixtime.so tools/corpus-check/fixtime/fixtime.c   # determinism.sh only
 
 Other signer builds (a serial build for determinism.sh, an older one for before/after numbers) sit next to fszsign
@@ -31,7 +30,7 @@ The test certificate folder holds `cert.p12`, `password.txt` and `cert.mobilepro
     tools/corpus-check/fetch.sh                      # real IPAs from manifest.tsv into build/corpus/ipa, SHA-256 checked
     python3 -I tools/corpus-check/gen_synthetic.py   # synthetic edge cases into build/synthetic (CASES.tsv lists them)
 
-The corpus is about 3.7 GB. The synthetic set is small and deterministic: names, symlinks, zip quirks, nested
+manifest.tsv lists a few open-source apps; `MANIFEST=FILE` fetches a list of your own. The synthetic set is small and deterministic: names, symlinks, zip quirks, nested
 bundles, FAT and dSYM Mach-Os, plist formats, encrypted binaries and so on.
 
 ## Scripts
@@ -41,7 +40,7 @@ Scripts that take a NAME look in build/corpus/ipa first, then build/synthetic.
 | Script | Checks |
 |---|---|
 | `run.sh [--signer B] [--only NAME] [--keep] [--rcodesign]` | Signs every corpus IPA with fszsign and runs verify.py (and rcodesign) on each. Writes summary.tsv. |
-| `synth_check.py SYNTH_DIR WORK_DIR [--gate]` | Every synthetic case through fszsign plus a case-specific check. `--gate` fails on any departure from the promised behaviour. |
+| `synth_check.py build/synthetic WORK_DIR [--gate]` | Every synthetic case through fszsign plus a case-specific check. `--gate` fails on any departure from the promised behaviour. |
 | `engine_run.sh [NAME...]` | The Swift pipeline over corpus IPAs, `--tamper` by default (a flipped byte must fail verification). |
 | `engine_synth.sh` | The synthetic cases FastSign handles in Swift, through the pipeline, then verify.py. |
 | `enospc.sh` | Fills the work folder's disk mid-unzip, mid-sign and mid-package. Every run must end OK or "Not enough space". |
@@ -51,10 +50,9 @@ Scripts that take a NAME look in build/corpus/ipa first, then build/synthetic.
 | `vzip_check.sh NAME` | The reference virtual zip (vzip.py) against ZS.zip: same files, three zip readers, verify.py, exact HTTP ranges. |
 | `vzip_edge_check.sh` | The virtual zip on symlinks, a sparse 4.6 GB file (zip64 sizes and offsets) and an NFD name. |
 | `changeset.py ORIGINAL SIGNED` | Lists what signing changed and whether a zip-native signer's extraction rule covers it. |
-| `device_proof.sh [--big]` | Builds signed IPAs into build/device-proof for cases only a real device can judge. |
-| `flash_compare.sh OPTIONS IPA...` | Every byte the flash signer ships against the classic path's, through the app's own pipeline. OPTIONS are described in FlashCompare.swift; a number picks random install options from that seed. |
-| `flash_desk.sh IPA_A IPA_B` | What the flash signer keeps ready between a page opening and the tap: used only for the same app and options, right with 8 threads at once, stopped when the IPA changes on disk. |
-| `gen_random.py OUTDIR FIRSTSEED COUNT` | Small random apps, many of them odd or broken, to feed flash_compare.sh. |
+| `burrow_compare.sh OPTIONS IPA...` | Every byte Burrow ships against the classic path's, through the app's own pipeline. OPTIONS are described in BurrowCompare.swift; a number picks random install options from that seed. |
+| `burrow_desk.sh IPA_A IPA_B` | What Burrow keeps ready between a page opening and the tap: used only for the same app and options, right with 8 threads at once, stopped when the IPA changes on disk. |
+| `gen_random.py OUTDIR FIRSTSEED COUNT` | Small random apps, many of them odd or broken, to feed burrow_compare.sh. |
 | `sanitizers/lsan.sh` | LeakSanitizer on the signing path; zsign-owned leaks must be 0. |
 | `sanitizers/tsan.sh` | ThreadSanitizer on two concurrent signs, with and without zsign_api's global lock. |
 
@@ -65,8 +63,7 @@ follows).
 
 ## Rules
 
-- Everything big lives under build/ (gitignored, on disk). Never /tmp, which can be RAM.
-- Every step runs under `timeout`. fszsign also runs under a 12 GB address-space `ulimit` and the container under
-  a docker memory cap. The sanitizer builds need unlimited address space, so only the timeout caps them.
+- Everything big lives under build/ (gitignored), not /tmp, which is often memory.
+- Every step runs under `timeout`, and fszsign under a 12 GB address-space `ulimit`. The sanitizer builds need unlimited address space, so only the timeout caps them.
 - The certificate password goes to the signer as an argument and is never printed or logged.
 - Delete build/corpus and build/corpus-check when done.

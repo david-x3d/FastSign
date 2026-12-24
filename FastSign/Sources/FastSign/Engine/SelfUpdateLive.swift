@@ -72,8 +72,9 @@ enum SelfUpdateLive {
 
     // MARK: - Where updates come from
 
-    /// Info.plist key for the feed (https JSON, see SelfUpdate.parseFeed): https://fastsign.dev/ios/latest.json,
-    /// DEBUG builds also take `-FSSelfUpdate <link, feed, file URL or Documents/…>`.
+    /// Info.plist key for the feed (https JSON, see SelfUpdate.parseFeed): https://fastsign.dev/ios/latest.json.
+    /// Official builds only: a copy someone built themselves would be replaced by ours. DEBUG builds also take
+    /// `-FSSelfUpdate <link, feed, file URL or Documents/…>`.
     static let feedInfoKey = "FSSelfUpdateFeedURL"
     /// The same for Beta updates, asked only while the setting is on. DEBUG: `-FSSelfUpdateBeta <feed>`.
     static let betaFeedInfoKey = "FSSelfUpdateBetaFeedURL"
@@ -99,9 +100,13 @@ enum SelfUpdateLive {
     }
 
     private static func feed(_ key: String) -> SelfUpdate.Source? {
+        #if OFFICIAL_BUILD
         guard let link = Bundle.main.object(forInfoDictionaryKey: key) as? String, let url = URL(string: link),
               url.scheme?.lowercased() == "https" else { return nil }
         return .feed(url)
+        #else
+        return nil
+        #endif
     }
 
     enum LookupError: Error { case unreachable, badFeed, missingFile, notAnApp }

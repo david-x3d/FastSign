@@ -126,7 +126,7 @@ enum EntitlementPlanner {
             }
         }
         // One whose Info.plist can't be read isn't in `bundles`, and goes just the same.
-        for folder in FlashSigner.watch
+        for folder in BurrowSigner.watch
         where (try? FileManager.default.attributesOfItem(atPath: app.appendingPathComponent(folder).path))?[.type] as? FileAttributeType == .typeDirectory {
             remove.insert(folder)
         }

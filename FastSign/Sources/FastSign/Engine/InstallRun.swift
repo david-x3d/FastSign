@@ -34,7 +34,7 @@ final class InstallRun {
     private var ready = Date()
 
     private var server: LocalServer?
-    private var flash: FlashApp?
+    private var burrow: BurrowApp?
     /// The download, which the signer keeps open until told to let go.
     private var downloaded: URL?
     private var downloader: Downloader?
@@ -242,8 +242,8 @@ final class InstallRun {
         observers.removeAll()
         server?.stop()
         server = nil
-        flash = nil
-        if let downloaded { FlashDesk.shared.close(downloaded) }
+        burrow = nil
+        if let downloaded { BurrowDesk.shared.close(downloaded) }
         keepAlive.stop()
         if let work { DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: work) } }
         work = nil
@@ -344,7 +344,7 @@ final class InstallRun {
                 note("Downloaded in the background")
             }
             // The signer can hash the app while its download is still being checked.
-            if FlashSigner.enabled { Task.detached(priority: .userInitiated) { _ = try? FlashDesk.shared.open(ipa) } }
+            if BurrowSigner.enabled { Task.detached(priority: .userInitiated) { _ = try? BurrowDesk.shared.open(ipa) } }
             // The feed's hash, when it gave one: never sign a file that isn't the one the catalogue lists.
             if let expected = options.expectedSHA256?.lowercased(), !expected.isEmpty {
                 let actual = await Task.detached(priority: .userInitiated) { Self.sha256Hex(of: ipa) }.value
@@ -472,9 +472,9 @@ final class InstallRun {
                 // Virtual zip (off by default): CRC pass and layout over the signed folder, no zip on disk.
                 body = try await Task.detached(priority: .userInitiated) { try VirtualZipBody(folder: folder) }.value
                 note("Virtual zip: \(body.size) bytes")
-            case .flash(let app):
+            case .burrow(let app):
                 body = app
-                flash = app
+                burrow = app
             }
             let localServer = LocalServer(body: body, name: "app.ipa") { [weak self] event in
                 Task { @MainActor in self?.serverEvent(event) }
@@ -517,21 +517,21 @@ final class InstallRun {
         freshItmsURL = { [ipa = server.url, bundleID = out.bundleID, version = out.version, title = appTitle] in
             ManifestEndpoint.itmsURL(ipa: ipa, bundleID: bundleID, version: version, title: title, nonce: Self.newNonce(), base: base)
         }
-        // The flash signer's app is checked while the prompt is prepared. One that has failed by now is signed again the
+        // Burrow's app is checked while the prompt is prepared. One that has failed by now is signed again the
         // classic way, and nobody notices; a later failure stops the transfer before iOS has the whole app.
         var again: String?
-        switch flash?.checked {
-        case .failed(let why): again = why; FlashDesk.shared.distrust()
+        switch burrow?.checked {
+        case .failed(let why): again = why; BurrowDesk.shared.distrust()
         case .damaged(let why): again = why       // which the classic path words
         case .running, .passed, nil: break
         }
         if let again {
             note("Signing again the classic way: \(again)")
             // Nothing may hold on to the IPA, or deleting it once it's unpacked frees no space.
-            flash = nil
+            burrow = nil
             server.replace(NoBody())
-            FlashDesk.shared.close(input.ipa)
-            input.flash = false
+            BurrowDesk.shared.close(input.ipa)
+            input.burrow = false
             let result = await sign(input)
             if phase == .finished { return }
             switch result {
@@ -544,7 +544,7 @@ final class InstallRun {
                     switch output.signed {
                     case .zip(let ipa): body = try FileBody(ipa)
                     case .folder(let folder): body = try await Task.detached(priority: .userInitiated) { try VirtualZipBody(folder: folder) }.value
-                    case .flash(let app): body = app
+                    case .burrow(let app): body = app
                     }
                     server.replace(body)
                     signedBytes = output.sizeBytes
@@ -614,7 +614,7 @@ final class InstallRun {
         }.value
         lines.drain().forEach(note)
         if case .success(let output) = result {
-            if case .flash(let app) = output.signed {
+            if case .burrow(let app) = output.signed {
                 app.whenSigned(since: ready) { [weak self, files = app.files] seconds in
                     Task { @MainActor in self?.signed(files, in: seconds) }
                 }
@@ -763,7 +763,7 @@ final class InstallRun {
             }
         case .finished:
             note("iOS has the whole app")
-            if let line = flash?.checkNote { note(line) }
+            if let line = burrow?.checkNote { note(line) }
             attempt.sentPercent = 100
             attempt.lastByteAt = Date()
             saveAttempt(now: true)
@@ -775,10 +775,10 @@ final class InstallRun {
                 scheduleHandOff("iOS has every byte")
             }
         case .failed(let why):
-            switch flash?.checked {
+            switch burrow?.checked {
             case .failed(let reason):
                 // Try Again signs it the classic way.
-                FlashDesk.shared.distrust()
+                BurrowDesk.shared.distrust()
                 fail("Signature check failed", "The signed app didn't pass its check, so iOS didn't get it.", detail: reason)
                 return
             case .damaged(let reason):
@@ -828,7 +828,7 @@ final class InstallRun {
             }
         case .transfer:
             // The end of the app waits for its check, which isn't iOS standing still.
-            if let flash, case .running = flash.checked { lastByte = Date() }
+            if let burrow, case .running = burrow.checked { lastByte = Date() }
             if selfUpdate != nil { selfUpdateTransferTick() }
             if selfUpdate == nil, !fetching {
                 let facts = InstallDiagnosis.Facts(moment: .refused, freeBytes: LiveEngine.freeSpace(), appBytes: signedBytes)

@@ -161,7 +161,7 @@ final class AppModel {
         Self.dropPersistedLaunchKeys(defaults)
         #if DEBUG
         // `-FSForgetFasterSigning YES`: as if the setting had never been touched, for testing its offer.
-        if defaults.bool(forKey: "FSForgetFasterSigning") { defaults.removeObject(forKey: FlashSigner.defaultsKey) }
+        if defaults.bool(forKey: "FSForgetFasterSigning") { defaults.removeObject(forKey: BurrowSigner.defaultsKey) }
         let lens = defaults.string(forKey: "FSLens") != nil
         #else
         let lens = false

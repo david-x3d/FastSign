@@ -607,7 +607,7 @@ enum ExtensionNames {
     static func plain(_ names: [String]) -> [Name] {
         let labels = names.map { name -> String in
             let file = name.hasSuffix(".appex") ? name : name + ".appex"
-            let label = EncryptedPolicy.label(of: "PlugIns/" + file)
+            let label = EncryptedCode.label(of: "PlugIns/" + file)
             let text = [label.what, label.noun].compactMap { $0 }.joined(separator: " ")
             return text.prefix(1).uppercased() + text.dropFirst()
         }

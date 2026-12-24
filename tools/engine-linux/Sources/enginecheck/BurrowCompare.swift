@@ -4,7 +4,7 @@ import Foundation
 // Signs every IPA with both signers, on the same input, and compares what comes out: the refusal, or every byte of
 // the app, plus what the app is told about it. Run it with the clock frozen (tools/corpus-check/fixtime), or the
 // signing times differ. OPTIONS is a comma-separated list: a seed (a number) for random Customise options, "plain",
-// "encrypted" (the shipped policy for encrypted extensions), "ellekit=PATH", "ahead" (sign ahead, then again).
+// "ellekit=PATH", "ahead" (sign ahead, then again).
 
 struct Seeded: RandomNumberGenerator {
     var state: UInt64
@@ -85,7 +85,6 @@ func runBurrowCompare(_ args: [String]) throws -> Int32 {
         input.ipa = ipa
         for word in words {
             if let seed = UInt64(word) { (input.options, input.icon) = randomOptions(seed, ipa: ipa, icons: icons) }
-            if word == "encrypted" { input.encryptedPolicy = .removeEncryptedExtensions }
             if word.hasPrefix("ellekit=") { input.elleKit = URL(fileURLWithPath: String(word.dropFirst(8))) }
         }
         func attempt(_ burrow: Bool) -> (Result<SignPipeline.Output, InstallFailure>, [String], URL) {
@@ -167,7 +166,6 @@ func runBurrowBench(_ args: [String]) throws -> Int32 {
         let ipa = URL(fileURLWithPath: path), name = ipa.deletingPathExtension().lastPathComponent
         var input = baseInput
         input.ipa = ipa
-        input.encryptedPolicy = .removeEncryptedExtensions
         input.elleKit = args.first { $0.hasPrefix("--ellekit=") }.map { URL(fileURLWithPath: String($0.dropFirst(10))) }
         input.burrow = true
         try? fm.removeItem(at: work)
@@ -295,7 +293,7 @@ func runBurrowDesk(_ args: [String]) throws -> Int32 {
         ("second copy", { $0.options.secondCopy = true }), ("version", { $0.options.version = "7.7" }),
         ("file sharing", { $0.options.fileSharing = true }), ("removed extension", { $0.options.removeExtensions = ["Nope"] }),
         ("check scheme", { $0.checkScheme = "fsck08" }), ("no check scheme", { $0.checkScheme = nil }),
-        ("App Group ledger", { $0.groupLedger.teams = ["T": ["a": ["b": "c"]]] }), ("encrypted policy", { $0.encryptedPolicy = .refuseApp }),
+        ("App Group ledger", { $0.groupLedger.teams = ["T": ["a": ["b": "c"]]] }),
         ("ElleKit", { $0.elleKit = URL(fileURLWithPath: "/nowhere") }),
     ]
     for (name, change) in changes {

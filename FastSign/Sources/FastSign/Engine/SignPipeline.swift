@@ -14,8 +14,6 @@ enum SignPipeline {
         var profile: ProvisioningProfile
         var options: SignOptions
         var checkScheme: String?
-        /// The app uses EncryptedPolicy.current; the Linux harness overrides it.
-        var encryptedPolicy: EncryptedPolicy = .current
         /// The picked icon's CustomIcon folder, nil = the app's own.
         var icon: URL? = nil
         /// App Groups already handed out on this device; the plan adds this app's.
@@ -280,45 +278,35 @@ enum SignPipeline {
             options = SelfUpdate.signOptions(options, target: target)
             log("Self-update: FastSign \(facts.version) (\(facts.build)) over \(target.running) as \(target.bundleID)")
         }
-        // Encrypted code: EncryptedPolicy decides, here and in preflight.
         let encryptedParts = facts.encryptedParts
-        let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: encryptedParts)
-        var removeEncrypted: [String] = []
-        switch EncryptedPolicy.decide(encryptedParts: encryptedParts, points: points, policy: input.encryptedPolicy) {
-        case .fine: break
-        case let .refuse(title, reason, action, _):
-            throw fail(title, reason, action, "encrypted: " + encryptedParts.joined(separator: ", "))
-        case let .remove(bundles, _, _, _):
-            removeEncrypted = bundles
-            log("Still encrypted from the App Store: " + encryptedParts.joined(separator: ", "))
-        }
-
-        if let warning = EncryptedPolicy.warning(encryptedParts: encryptedParts) {
+        let points = EncryptedCode.extensionPoints(app: app, encryptedParts: encryptedParts)
+        let removeEncrypted = EncryptedCode.removal(encryptedParts: encryptedParts, points: points)?.bundles ?? []
+        if !removeEncrypted.isEmpty { log("Still encrypted from the App Store: " + encryptedParts.joined(separator: ", ")) }
+        if let warning = EncryptedCode.warning(encryptedParts: encryptedParts) {
             notes.append(warning)
-            log("Encrypted code in the app itself: " + encryptedParts.filter { EncryptedPolicy.extensionBundle(of: $0) == nil }.joined(separator: ", "))
+            log("Encrypted code in the app itself: " + encryptedParts.filter { EncryptedCode.extensionBundle(of: $0) == nil }.joined(separator: ", "))
         }
 
         steps.mark("code")
         try beforePlan()
         steps.mark(nil)
 
-        // 2. Plan, then every Info.plist change in one step.
         func planned() -> SigningPlan {
             EntitlementPlanner.plan(app: app, profile: input.profile, options: options, ledger: input.groupLedger,
                                     fillMissing: input.selfUpdate == nil)
         }
         var plan = planned()
-        // Watch apps and App Clips go anyway, so only the encrypted
-        // extensions the plan would have kept are added, planned again and told to the user.
-        let extra = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted)
+        // Watch apps and App Clips go anyway, so only the encrypted extensions the plan would have kept are added, planned
+        // again and told to the user.
+        let extra = EncryptedCode.keptBy(planRemoving: plan.remove, removeEncrypted)
         if !extra.isEmpty {
             options.removeExtensions += extra
             plan = planned()
-            let note = EncryptedPolicy.removalNote(bundles: extra, points: points)
+            let note = EncryptedCode.removalNote(bundles: extra, points: points)
             notes.append(note)
             log(note)
         }
-        if let kept = EncryptedPolicy.keptBy(planRemoving: plan.remove, removeEncrypted).first {
+        if let kept = EncryptedCode.keptBy(planRemoving: plan.remove, removeEncrypted).first {
             throw fail("Signing failed", "FastSign couldn't remove an encrypted extension.", "Try Again", "still planned: \(kept)")
         }
         if let target = input.selfUpdate { SelfUpdate.pinEntitlements(&plan, target: target, profile: input.profile) }

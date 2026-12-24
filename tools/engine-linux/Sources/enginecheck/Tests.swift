@@ -1,7 +1,7 @@
 import Foundation
 
 // enginecheck tests WORKDIR: unit tests for the Swift engine pieces that need no certificate.
-// InfoPlistEditor, EncryptedPolicy, the seal check and more. Prints one line per check.
+// InfoPlistEditor, EncryptedCode, the seal check and more. Prints one line per check.
 
 final class TestRun {
     var failures = 0
@@ -150,37 +150,25 @@ func runTests(work: URL) throws -> Int32 {
         }
     }
 
-    // MARK: EncryptedPolicy: both policies, one switch point, plain names.
+    // MARK: EncryptedCode: extensions go, the app's own code is signed with a warning, plain names.
     do {
-        typealias P = EncryptedPolicy
-        t.check(P.decide(encryptedParts: []) == .fine, "encrypted: nothing encrypted is fine")
-        for parts in [["App"], ["Frameworks/F.framework/F", "PlugIns/S.appex/S"], ["libtweak.dylib"]] {
-            if case let .refuse(title, _, _, _) = P.decide(encryptedParts: parts, policy: .refuseApp) {
-                t.check(title == "App is encrypted", "encrypted refuseApp: encrypted app code \(parts) refuses")
-            } else { t.check(false, "encrypted refuseApp: encrypted app code \(parts) refuses") }
-        }
-        t.check(P.decide(encryptedParts: ["App", "Frameworks/F.framework/F", "libtweak.dylib"]) == .fine, "encrypted: the app's own code is signed")
-        if case let .remove(bundles, _, _, _) = P.decide(encryptedParts: ["App", "PlugIns/S.appex/S"]) {
-            t.check(bundles == ["PlugIns/S.appex"], "encrypted: the app's own code stays when an extension goes", "\(bundles)")
-        } else { t.check(false, "encrypted: the app's own code stays when an extension goes") }
+        typealias P = EncryptedCode
+        t.check(P.removal(encryptedParts: []) == nil, "encrypted: nothing encrypted is fine")
+        t.check(P.removal(encryptedParts: ["App", "Frameworks/F.framework/F", "libtweak.dylib"]) == nil, "encrypted: the app's own code is signed")
+        t.check(P.removal(encryptedParts: ["App", "PlugIns/S.appex/S"])?.bundles == ["PlugIns/S.appex"],
+                "encrypted: the app's own code stays when an extension goes")
         let whole = "This IPA is still encrypted from the App Store, so it probably won't open. A decrypted IPA will."
         let part = "Part of this app is still encrypted from the App Store, so it may not open."
         for (parts, want) in [([], nil), (["PlugIns/S.appex/S", "Watch/W.app/W"], nil), (["App", "Frameworks/F.framework/F"], whole),
                               (["Frameworks/F.framework/F"], part), (["libtweak.dylib", "PlugIns/S.appex/S"], part)] as [([String], String?)] {
             t.check(P.warning(encryptedParts: parts) == want, "encrypted: warning for \(parts)", P.warning(encryptedParts: parts) ?? "nil")
         }
-        if case let .refuse(title, reason, _, _) = P.decide(encryptedParts: ["PlugIns/Share.appex/Share"], policy: .refuseApp) {
-            t.check(title == "Extension is encrypted" && reason == "Its share extension is still encrypted from the App Store, so FastSign can't sign this IPA.",
-                    "encrypted refuseApp: names the extension", reason)
-        } else { t.check(false, "encrypted refuseApp: names the extension") }
-        let d = P.decide(encryptedParts: ["PlugIns/B.appex/B", "PlugIns/A.appex/Frameworks/X.framework/X", "Watch/W.app/W"],
-                         policy: .removeEncryptedExtensions)
-        if case let .remove(bundles, names, note, _) = d {
-            t.check(bundles == ["PlugIns/A.appex", "PlugIns/B.appex", "Watch"], "encrypted remove: bundles to drop", "\(bundles)")
-            t.check(names == ["the A extension", "the B extension", "the Apple Watch app"], "encrypted remove: names", "\(names)")
-            t.check(note == "Removed the A and B extensions and the Apple Watch app: they're still encrypted from the App Store. The app works without them.",
-                    "encrypted remove: user note", note)
-        } else { t.check(false, "encrypted: remove policy returns .remove", "\(d)") }
+        let mixed = P.removal(encryptedParts: ["PlugIns/B.appex/B", "PlugIns/A.appex/Frameworks/X.framework/X", "Watch/W.app/W"])
+        t.check(mixed?.bundles == ["PlugIns/A.appex", "PlugIns/B.appex", "Watch"], "encrypted: bundles to drop", "\(String(describing: mixed))")
+        t.check(mixed?.names == ["the A extension", "the B extension", "the Apple Watch app"], "encrypted: names", "\(String(describing: mixed))")
+        let note = P.removalNote(bundles: mixed?.bundles ?? [])
+        t.check(note == "Removed the A and B extensions and the Apple Watch app: they're still encrypted from the App Store. The app works without them.",
+                "encrypted: user note", note)
         // The corpus apps, named from their extension points (pipeline) and from folder names alone (preflight).
         let corpus: [(String, [String: String], String)] = [
             ("discord", ["PlugIns/BroadcastUpload.appex": "com.apple.broadcast-services-upload",
@@ -199,26 +187,18 @@ func runTests(work: URL) throws -> Int32 {
              "Removed the widget: it's still encrypted from the App Store. The app works without it."),
         ]
         for (name, points, want) in corpus {
-            let parts = points.keys.map { $0 + "/" + (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
             for (how, pts) in [("points", points), ("folder names", [:])] {
-                if case let .remove(_, _, note, _) = P.decide(encryptedParts: parts, points: pts, policy: .removeEncryptedExtensions) {
-                    t.check(note == want, "encrypted: note \(name) from \(how)", note)
-                } else { t.check(false, "encrypted: note \(name) from \(how) returns .remove") }
+                let note = P.removalNote(bundles: points.keys.sorted(), points: pts)
+                t.check(note == want, "encrypted: note \(name) from \(how)", note)
             }
         }
-        if case let .remove(_, _, _, preflight) = P.decide(encryptedParts: ["PlugIns/Share.appex/Share", "PlugIns/W.appex/W"],
-                                                            points: ["PlugIns/W.appex": "com.apple.widgetkit-extension"]) {
-            t.check(preflight == "Its share extension and its widget are still encrypted from the App Store, so FastSign removes them. The app works without them.",
-                    "encrypted remove: preflight copy", preflight)
-        } else { t.check(false, "encrypted remove: preflight copy") }
+        let preflight = P.removal(encryptedParts: ["PlugIns/Share.appex/Share", "PlugIns/W.appex/W"],
+                                  points: ["PlugIns/W.appex": "com.apple.widgetkit-extension"])?.preflight
+        t.check(preflight == "Its share extension and its widget are still encrypted from the App Store, so FastSign removes them. The app works without them.",
+                "encrypted: preflight copy", preflight ?? "nil")
         t.check(P.label(of: "AppClips/C.app") == .init(what: nil, noun: "App Clip"), "encrypted: App Clip label")
         t.check(P.label(of: "PlugIns/FooBarExtension.appex") == .init(what: "FooBar", noun: "extension"), "encrypted: unknown extension keeps its name")
         t.check(P.phrase([.init(what: nil, noun: "widget"), .init(what: nil, noun: "widget")], article: "the") == "the widgets", "encrypted: two widgets")
-        let all = ([P.refuseApp, .removeEncryptedExtensions].flatMap { pol in
-            [["PlugIns/S.appex/S"], ["App"], ["PlugIns/A.appex/A", "Watch/W.app/W"]].map { P.decide(encryptedParts: $0, policy: pol) }
-        }).map { "\($0)" }.joined()
-        t.check(!all.contains("\u{2014}") && !all.contains("\u{2013}"), "encrypted: no dashes in the copy")
-        t.check(P.current == .removeEncryptedExtensions, "encrypted: shipped policy removes encrypted extensions")
         var insp = AppInspection(name: "a", bundleID: "b", version: "", build: "", minimumOS: "", sizeBytes: 0, encrypted: true,
                                  injectedLibraries: [], extensions: [], iconPNG: nil)
         t.check(insp.encryptionWarning == whole, "encrypted: feed data (main binary encrypted, no part detail) warns")
@@ -268,7 +248,7 @@ func runTests(work: URL) throws -> Int32 {
         t.check(unsaid.minimumOS == "18.0" && unsaid.builtForOS == nil, "minimum iOS: the binary's when the Info.plist has none", unsaid.minimumOS)
     }
 
-    // MARK: EncryptedPolicy with the planner: which encrypted extensions are worth a note.
+    // MARK: EncryptedCode with the planner: which encrypted extensions are worth a note.
     do {
         let app = work.appendingPathComponent("b26/Syn.app")
         try writePlist(["CFBundleIdentifier": "com.fastsign.syn"], app.appendingPathComponent("Info.plist"), .xml)
@@ -283,26 +263,25 @@ func runTests(work: URL) throws -> Int32 {
             return try ProvisioningProfile(data: PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0))
         }
         let parts = ["PlugIns/Share.appex/Share", "Watch/W.app/W"]
-        let points = EncryptedPolicy.extensionPoints(app: app, encryptedParts: parts)
+        let points = EncryptedCode.extensionPoints(app: app, encryptedParts: parts)
         t.check(points == ["PlugIns/Share.appex": "com.apple.share-services"], "encrypted: extension points read from Info.plist", "\(points)")
-        var bundles: [String] = []
-        if case let .remove(b, _, _, _) = EncryptedPolicy.decide(encryptedParts: parts, points: points) { bundles = b }
-        t.check(bundles == ["PlugIns/Share.appex", "Watch"], "encrypted planner: decide removes the share extension and Watch", "\(bundles)")
+        let bundles = EncryptedCode.removal(encryptedParts: parts, points: points)?.bundles ?? []
+        t.check(bundles == ["PlugIns/Share.appex", "Watch"], "encrypted planner: removes the share extension and Watch", "\(bundles)")
         let wild = try profile("*")
         var options = SignOptions()
         let first = EntitlementPlanner.plan(app: app, profile: wild, options: options)
-        let extra = EncryptedPolicy.keptBy(planRemoving: first.remove, bundles)
+        let extra = EncryptedCode.keptBy(planRemoving: first.remove, bundles)
         t.check(extra == ["PlugIns/Share.appex"], "encrypted wildcard: only the share extension needs removing (Watch goes anyway)", "\(extra)")
         options.removeExtensions += extra
         let second = EntitlementPlanner.plan(app: app, profile: wild, options: options)
-        t.check(EncryptedPolicy.keptBy(planRemoving: second.remove, bundles).isEmpty, "encrypted wildcard: replan removes every encrypted bundle", "\(second.remove)")
+        t.check(EncryptedCode.keptBy(planRemoving: second.remove, bundles).isEmpty, "encrypted wildcard: replan removes every encrypted bundle", "\(second.remove)")
         t.check(second.remove.contains("PlugIns/Share.appex") && !second.remove.contains("PlugIns/Widget.appex"),
                 "encrypted wildcard: the decrypted widget stays", "\(second.remove)")
-        t.check(EncryptedPolicy.removalNote(bundles: extra, points: points)
+        t.check(EncryptedCode.removalNote(bundles: extra, points: points)
                 == "Removed the share extension: it's still encrypted from the App Store. The app works without it.", "encrypted wildcard: note")
         let explicit = try profile("com.fastsign.syn")
         let ex = EntitlementPlanner.plan(app: app, profile: explicit, options: SignOptions())
-        t.check(EncryptedPolicy.keptBy(planRemoving: ex.remove, bundles) == ["PlugIns/Share.appex"],
+        t.check(EncryptedCode.keptBy(planRemoving: ex.remove, bundles) == ["PlugIns/Share.appex"],
                 "encrypted explicit: extensions stay, so only the encrypted share extension needs removing", "\(ex.remove)")
         t.check(!ex.remove.contains("PlugIns/Widget.appex"), "explicit: the widget stays", "\(ex.remove)")
         let widget = ex.bundles.first { $0.relativePath == "PlugIns/Widget.appex" }

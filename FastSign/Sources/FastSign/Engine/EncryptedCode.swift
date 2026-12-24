@@ -1,27 +1,21 @@
 import Foundation
 
-/// What to do with code that is still encrypted from the App Store. An extension (appex, Watch app, App Clip) is often
-/// left that way in tweaked IPAs. It can't run, so FastSign removes it, signs the rest and says so in one line on the
-/// done screen. Encrypted code in the app itself (main executable, frameworks, loose dylibs) gets a warning and is
-/// signed all the same, as other signers do: a framework nothing loads does no harm, and only opening the app settles
-/// it. `current` is the single switch point: preflight (LiveEngine) and the pipeline (SignPipeline) both ask `decide`
-/// and `warning`, and the copy lives here.
+/// What to do with code that is still encrypted from the App Store, and what FastSign says about it. Both preflight
+/// (LiveEngine) and the pipeline (SignPipeline) ask here.
 ///
-/// The feed's `encrypted` fact covers the main binary only, so an encrypted extension shows up only
-/// after download.
-enum EncryptedPolicy: Sendable {
-    /// Any encrypted binary refuses the whole app.
-    case refuseApp
-    /// Remove each encrypted extension, sign the rest and say which extension won't work.
-    case removeEncryptedExtensions
-
-    static let current: EncryptedPolicy = .removeEncryptedExtensions
-
-    enum Decision: Equatable, Sendable {
-        case fine
-        case refuse(title: String, reason: String, action: String, preflight: String)
-        /// Remove these bundles (relative to the app) before signing; `note` is said to the user.
-        case remove(bundles: [String], names: [String], note: String, preflight: String)
+/// - An extension (appex, Watch app, App Clip) is often left that way in tweaked IPAs. It can't run, so it is removed,
+///   the rest is signed, and the done screen says so in one line.
+/// - The app's own code (main executable, frameworks, loose dylibs) gets a warning and is signed all the same: a
+///   framework nothing loads does no harm, and only opening the app settles it.
+///
+/// The feed only knows about the main executable, so an encrypted extension shows up after the download.
+enum EncryptedCode {
+    /// Extensions to take out before signing, relative to the app.
+    struct Removal: Equatable {
+        var bundles: [String]
+        var names: [String]
+        /// Said before Get.
+        var preflight: String
     }
 
     /// The bundle to remove for an encrypted file, or nil when the file belongs to the app itself.
@@ -154,39 +148,18 @@ enum EncryptedPolicy: Sendable {
         bundles.filter { bundle in !remove.contains { bundle == $0 || bundle.hasPrefix($0 + "/") } }
     }
 
-    // MARK: - Decision
+    // MARK: - What to do
 
     /// `encryptedParts`: Mach-O files still encrypted, relative to the app (AppInspection.encryptedParts).
-    /// `points`: extension point per bundle when known, for the names in the copy.
-    static func decide(encryptedParts: [String], points: [String: String] = [:], policy: EncryptedPolicy = current) -> Decision {
-        guard !encryptedParts.isEmpty else { return .fine }
-        let bundles = encryptedParts.map(extensionBundle(of:))
-        let extensions = Array(Set(bundles.compactMap { $0 })).sorted()
-        let extensionLabels = labels(extensions, points)
-        if policy == .refuseApp, bundles.contains(where: { $0 == nil }) {
-            return .refuse(
-                title: "App is encrypted",
-                reason: "This IPA comes from the App Store and is still encrypted, so it can't run when re-signed.",
-                action: "Use a decrypted IPA",
-                preflight: "This IPA comes from the App Store and is still encrypted, so it won't open. Use a decrypted IPA.")
-        }
-        guard !extensions.isEmpty else { return .fine }
-        let one = extensions.count == 1
-        let what = "\(capitalised(phrase(extensionLabels, article: "its"))) \(one ? "is" : "are") still encrypted from the App Store"
-        switch policy {
-        case .refuseApp:
-            return .refuse(
-                title: "Extension is encrypted",
-                reason: "\(what), so FastSign can't sign this IPA.",
-                action: "Use a fully decrypted IPA",
-                preflight: "\(what), so FastSign can't sign this IPA. Use a fully decrypted IPA.")
-        case .removeEncryptedExtensions:
-            let them = one ? "it" : "them"
-            return .remove(
-                bundles: extensions, names: extensionLabels.map { phrase([$0], article: "the") },
-                note: removalNote(bundles: extensions, points: points),
-                preflight: "\(what), so FastSign removes \(them). The app works without \(them).")
-        }
+    /// `points`: extension point per bundle when known, for the names in the copy. nil when no extension is encrypted.
+    static func removal(encryptedParts: [String], points: [String: String] = [:]) -> Removal? {
+        let extensions = Array(Set(encryptedParts.compactMap(extensionBundle(of:)))).sorted()
+        guard !extensions.isEmpty else { return nil }
+        let labels = labels(extensions, points)
+        let (are, them) = extensions.count == 1 ? ("is", "it") : ("are", "them")
+        return Removal(bundles: extensions, names: labels.map { phrase([$0], article: "the") },
+                       preflight: "\(capitalised(phrase(labels, article: "its"))) \(are) still encrypted from the App Store, "
+                           + "so FastSign removes \(them). The app works without \(them).")
     }
 
     /// Said before Get and on the done screen when code of the app itself is encrypted. nil when it isn't.
@@ -202,9 +175,9 @@ enum EncryptedPolicy: Sendable {
 }
 
 extension AppInspection {
-    /// EncryptedPolicy.warning for this app. Without the per-file detail (feed or preview data) `encrypted` is the
+    /// EncryptedCode.warning for this app. Without the per-file detail (feed or preview data) `encrypted` is the
     /// main executable's.
     var encryptionWarning: String? {
-        encrypted ? EncryptedPolicy.warning(encryptedParts: encryptedParts ?? ["(app)"]) : nil
+        encrypted ? EncryptedCode.warning(encryptedParts: encryptedParts ?? ["(app)"]) : nil
     }
 }

@@ -349,15 +349,11 @@ final class LiveEngine: SigningEngine {
 
         // App
         if let inspection, inspection.encrypted {
-            // EncryptedPolicy holds the rule and the copy.
             if let warning = inspection.encryptionWarning { add("app.encrypted", "Encryption", "Encrypted", .warning, warning) }
-            switch EncryptedPolicy.decide(encryptedParts: inspection.encryptedParts ?? []) {
-            case let .refuse(_, _, _, preflight):
-                add("app.encrypted", "Encryption", "Encrypted", .blocker, preflight)
-            case let .remove(_, names, _, preflight):
+            if let removal = EncryptedCode.removal(encryptedParts: inspection.encryptedParts ?? []) {
                 // Calm: nothing to do, the app installs without them (the done screen says it again).
-                add("app.encryptedExtensions", "Encryption", names.count == 1 ? "1 extension encrypted" : "\(names.count) extensions encrypted", .info, preflight)
-            case .fine: break
+                let count = removal.names.count
+                add("app.encryptedExtensions", "Encryption", count == 1 ? "1 extension encrypted" : "\(count) extensions encrypted", .info, removal.preflight)
             }
         } else if inspection != nil {
             add("app.encrypted", "Encryption", "Decrypted", .ok)

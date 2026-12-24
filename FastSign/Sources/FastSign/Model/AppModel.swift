@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Something that arrived from outside (Files, share sheet, a link).
 enum Inbound: Identifiable {
@@ -76,6 +75,8 @@ final class AppModel {
     var showEarlyAccess = false
     var certificateIDError: String?
     var importError: String?
+    /// Set by links like fastsign://app?bundleID=...; Discover pushes the app page.
+    var pendingAppBundleID: String?
     /// IPAs opened from files, by AppRoute.local.
     var imports: [String: ImportState] = [:]
     /// Set when an import opens while Search is showing; SearchView pushes it (its path is its own).
@@ -92,6 +93,8 @@ final class AppModel {
     private(set) var getTaps = 0
     private(set) var successes = 0
     private(set) var warnings = 0
+
+    func warn() { warnings += 1 }
 
     @ObservationIgnored private var installTask: Task<Void, Never>?
 
@@ -122,16 +125,7 @@ final class AppModel {
         self.engine = engine
         prefs = Disk.load(Preferences.self, "preferences.json") ?? Preferences()
         #if DEBUG
-        // Screenshot switches, for this launch only (never saved): -FSAccent pink, -FSStartPage sources, -FSAppearance dark.
-        if let raw = UserDefaults.standard.string(forKey: "FSAppearance"), let look = Preferences.Appearance(rawValue: raw) {
-            prefs.appearance = look
-        }
-        if let raw = UserDefaults.standard.string(forKey: "FSAccent"), let accent = Preferences.Accent(rawValue: raw) {
-            prefs.accent = accent
-        }
-        if let raw = UserDefaults.standard.string(forKey: "FSStartPage"), let page = DiscoverSide(rawValue: raw) {
-            prefs.startPage = page
-        }
+        useLaunchLook()
         #endif
         AccentState.shared.accent = prefs.accent
         // Discover opens on the start page each launch; switching sides still holds until the app is closed.
@@ -157,8 +151,33 @@ final class AppModel {
         if !bundled.isEmpty || UserDefaults.standard.data(forKey: Self.pendingReposKey) != nil {
             Task { await importBundled(bundled, welcome: welcome) }
         }
+        Self.dropPersistedLaunchKeys(UserDefaults.standard)
+        noteLastLaunch(welcome: welcome)
+        // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
+        Notify.opened = { [weak self] in
+            guard let self, self.session != nil else { return }
+            self.showInstallSheet = true
+        }
+    }
+
+    #if DEBUG
+    /// Screenshot switches, for this launch only (never saved): -FSAccent pink, -FSStartPage sources, -FSAppearance dark.
+    private func useLaunchLook() {
+        if let raw = UserDefaults.standard.string(forKey: "FSAppearance"), let look = Preferences.Appearance(rawValue: raw) {
+            prefs.appearance = look
+        }
+        if let raw = UserDefaults.standard.string(forKey: "FSAccent"), let accent = Preferences.Accent(rawValue: raw) {
+            prefs.accent = accent
+        }
+        if let raw = UserDefaults.standard.string(forKey: "FSStartPage"), let page = DiscoverSide(rawValue: raw) {
+            prefs.startPage = page
+        }
+    }
+    #endif
+
+    /// How the install that was running when FastSign last closed ended, and the one-time offers, in at most one alert.
+    private func noteLastLaunch(welcome: Bool) {
         let defaults = UserDefaults.standard
-        Self.dropPersistedLaunchKeys(defaults)
         #if DEBUG
         // `-FSForgetFasterSigning YES`: as if the setting had never been touched, for testing its offer.
         if defaults.bool(forKey: "FSForgetFasterSigning") { defaults.removeObject(forKey: BurrowSigner.defaultsKey) }
@@ -186,139 +205,18 @@ final class AppModel {
         if welcome {
             selfUpdate.notice = nil
             interruptedNotice = nil
-        } else if !hasSeenEarlyAccess, selfUpdate.notice?.succeeded == true {
+            FasterSigningOffer().settle()
+            return
+        }
+        if !hasSeenEarlyAccess, selfUpdate.notice?.succeeded == true {
             // The early access note follows; two things to dismiss in a row is one too many.
             selfUpdate.notice = nil
         }
-        if welcome {
-            FasterSigningOffer().settle()
-        } else if FasterSigningOffer().due, selfUpdate.updated, let notice = selfUpdate.notice {
+        if FasterSigningOffer().due, selfUpdate.updated, let notice = selfUpdate.notice {
             // One alert says both, once FastSign is on screen (offerFasterSigning).
             updatedLine = notice.message
             selfUpdate.notice = nil
         }
-        // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
-        Notify.opened = { [weak self] in
-            guard let self, self.session != nil else { return }
-            self.showInstallSheet = true
-        }
-    }
-
-    private func importBundled(_ groups: [BundledCertificates.Group], welcome: Bool) async {
-        for group in groups where group.hasCertificate {
-            let result = await engine.importCertificate(CertificateImportRequest(files: group.files, passwords: group.passwords))
-            BundledCertificates.markSeen(group)
-            switch result {
-            case .ready(let cert, let report):
-                FSLog.engine.notice("pre-loaded \(group.name, privacy: .public): \(report.outcome.rawValue, privacy: .public), \(report.alsoAdded.count) more, \(cert.kind.rawValue, privacy: .public)")
-            case .choose:
-                FSLog.engine.notice("pre-loaded \(group.name, privacy: .public): several certificates, none chosen")
-            case .problem(let problem):
-                FSLog.engine.error("pre-loaded \(group.name, privacy: .public): \(problem.kind.rawValue, privacy: .public)")
-            }
-        }
-        for group in groups {
-            if let setup = group.setup {
-                let parsed = PreloadedSetup.parse(setup)
-                let result = applyPreloadedSetup(parsed.patch)
-                let ignored = parsed.ignored + result.ignored
-                if let reason = parsed.reason {
-                    FSLog.engine.notice("pre-loaded setup \(group.name, privacy: .public) skipped: \(reason, privacy: .public)")
-                } else {
-                    FSLog.engine.notice("pre-loaded setup \(group.name, privacy: .public): applied [\(result.applied.joined(separator: ", "), privacy: .public)] ignored [\(ignored.joined(separator: ", "), privacy: .public)]")
-                }
-            }
-            BundledCertificates.markSeen(group)
-        }
-        if groups.contains(where: \.hasCertificate) {
-            refreshEngine()
-            if welcome && certificates.isEmpty && !prefs.skippedCertificate { showOnboarding = true }
-        }
-        await addBundledRepos(groups.flatMap(\.repos))
-    }
-
-    private func applyPreloadedSetup(_ patch: PreloadedSetup.Patch) -> (applied: [String], ignored: [String]) {
-        var appearance: Preferences.Appearance?
-        var installStyle: Preferences.InstallStyle?
-        var heroStyle: Preferences.HeroStyle?
-        var accent: Preferences.Accent?
-        var startPage: DiscoverSide?
-        var applied: [String] = []
-        var ignored: [String] = []
-        if let raw = patch.appearance {
-            if let value = Preferences.Appearance(rawValue: raw) {
-                appearance = value
-                applied.append("appearance=\(raw)")
-            } else { ignored.append("appearance") }
-        }
-        if let raw = patch.installStyle {
-            if let value = Preferences.InstallStyle(rawValue: raw) {
-                installStyle = value
-                applied.append("installScreen=\(raw)")
-            } else { ignored.append("installScreen") }
-        }
-        if let raw = patch.heroStyle {
-            if let value = Preferences.HeroStyle(rawValue: raw) {
-                heroStyle = value
-                applied.append("iconStyle=\(raw)")
-            } else { ignored.append("iconStyle") }
-        }
-        if let raw = patch.accent {
-            if let value = Preferences.Accent(rawValue: raw) {
-                accent = value
-                applied.append("accent=\(raw)")
-            } else { ignored.append("accent") }
-        }
-        if let raw = patch.startPage {
-            if let value = DiscoverSide(rawValue: raw) {
-                startPage = value
-                applied.append("startPage=\(raw)")
-            } else { ignored.append("startPage") }
-        }
-        if appearance != nil || installStyle != nil || heroStyle != nil || accent != nil || startPage != nil {
-            if let startPage { UserDefaults.standard.set(startPage.rawValue, forKey: DiscoverSide.storageKey) }
-            updatePrefs { prefs in
-                if let startPage { prefs.startPage = startPage }
-                if let accent { prefs.accent = accent }
-                if let appearance { prefs.appearance = appearance }
-                if let installStyle { prefs.installStyle = installStyle }
-                if let heroStyle { prefs.heroStyle = heroStyle }
-            }
-        }
-        return (applied, ignored)
-    }
-
-    /// Pre-loaded repos still to add, saved so one that couldn't be reached is tried on the next launches.
-    private struct PendingRepo: Codable { var link: String; var triesLeft: Int }
-    private static let pendingReposKey = "sources.bundledPending"
-
-    private func addBundledRepos(_ new: [URL]) async {
-        let defaults = UserDefaults.standard
-        var pending = defaults.data(forKey: Self.pendingReposKey)
-            .flatMap { try? JSONDecoder().decode([PendingRepo].self, from: $0) } ?? []
-        for url in new where !pending.contains(where: { $0.link == url.absoluteString }) {
-            pending.append(PendingRepo(link: url.absoluteString, triesLeft: 5))
-        }
-        var still: [PendingRepo] = []
-        for var repo in pending {
-            switch await catalogue.checkSource(repo.link) {
-            case .success(let candidate):
-                catalogue.addSources([candidate])
-                FSLog.engine.notice("pre-loaded repo added: \(candidate.parsed.appCount) apps")
-            case .failure(let problem):
-                let retry: Bool
-                switch problem {
-                case .offline, .unreachable, .timedOut: retry = true
-                case .status(let code): retry = code >= 500
-                default: retry = false   // already added, not a repo, no apps: nothing to try again
-                }
-                repo.triesLeft -= 1
-                if retry && repo.triesLeft > 0 { still.append(repo) }
-                FSLog.engine.notice("pre-loaded repo not added: \(String(describing: problem), privacy: .public)")
-            }
-        }
-        if still.isEmpty { defaults.removeObject(forKey: Self.pendingReposKey) }
-        else if let data = try? JSONEncoder().encode(still) { defaults.set(data, forKey: Self.pendingReposKey) }
     }
 
     /// The DEBUG launch keys (`-FSOpenURL`, `-FSLens`...) belong to one launch's arguments. If one lands in the
@@ -822,21 +720,6 @@ final class AppModel {
         session = lensSession
         showInstallSheet = true
     }
-
-    /// `-FSLens <name>`: routes to the lens that owns the name. Release builds have no lenses.
-    func openLens(_ name: String) async {
-        if name.hasPrefix("bg-") { return await openBackgroundLens(name) }
-        if name.hasPrefix("library-") { return await openLibraryLens(name) }
-        if name.hasPrefix("cert-") { return await openCertificateLens(name) }
-        if name.hasPrefix("customise") { return await openCustomiseLens(name) }
-        if name.hasPrefix("sources-") { return await openSourcesLens(name) }
-        if name.hasPrefix("install-fail-") || name == "install-warn-team" || name == "install-queued" || name == "background-progress" {
-            return await openInstallDiagnosisLens(name)
-        }
-        if name.hasPrefix("search-") { return await openSearchLens(name) }
-        if name.hasPrefix("import-") { return await openImportLens(name) }
-        if name.hasPrefix("install-") { return await openInstallLens(name) }
-    }
     #endif
 
     private func finished(_ done: InstallSession) {
@@ -889,112 +772,4 @@ final class AppModel {
         if case .local(let url) = request.source { record.importedIPA = ImportedIPA.relativePath(url) }
         return record
     }
-
-    // MARK: Inbound files and links
-
-    func handle(url: URL) {
-        if showEarlyAccess {
-            // A sheet can't open over another: the note goes first, then the link carries on.
-            showEarlyAccess = false
-            Task {
-                try? await Task.sleep(for: .milliseconds(600))
-                handle(url: url)
-            }
-            return
-        }
-        if url.isFileURL {
-            let ext = url.pathExtension.lowercased()
-            if FileTypes.appExtensions.contains(ext) {
-                Task { await importIPA(url) }
-            } else if FileTypes.certificateExtensions.contains(ext) {
-                openCertificateFiles([url])
-            } else {
-                importError = "FastSign opens .ipa apps and certificate files (.zip, .p12, .mobileprovision)."
-            }
-            return
-        }
-        guard let scheme = url.scheme?.lowercased() else { return }
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let query = Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } },
-                               uniquingKeysWith: { first, _ in first })
-        let host = url.host()?.lowercased() ?? ""
-        switch scheme {
-        case "fastsign", "altstore", "sidestore", "feather":
-            // fastsign://import-certificate?p12=&mobileprovision=&password= (Feather's form; feather:// by paste only),
-            // fastsign://source?url=..., altstore://source?url=..., feather://source/<url>
-            if host == "import-certificate", CertificateLink.schemes.contains(scheme) {
-                openCertificateLink(url)
-            } else if ["source", "add-source", "addsource", "addrepo"].contains(host) || host.hasPrefix("addrepo=") {
-                // Add Source checks the link and asks before adding anything (SourceLink reads every form).
-                sourceLink = SourceLinkRequest(text: url.absoluteString)
-            } else if host == "app", let id = query["bundleID"] ?? query["id"] {
-                pendingAppBundleID = id
-                tab = .browse
-            }
-        default:
-            break
-        }
-    }
-
-    /// Set by links like fastsign://app?bundleID=...; Discover pushes the app page.
-    var pendingAppBundleID: String?
-
-    /// Open IPA, Files, Safari, AirDrop and drops: the app page goes up at once in the current tab, as its loading
-    /// skeleton, and fills in once the file is copied and read.
-    func importIPA(_ url: URL) async {
-        let key = UUID().uuidString
-        imports[key] = .reading
-        push(AppRoute(groupKey: "", local: key))
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let (local, inspection) = try await engine.importIPA(url)
-            imports[key] = .ready(ImportedApp(local: local, inspection: inspection))
-        } catch {
-            failImport(key, error)
-        }
-    }
-
-    /// A Library record's kept IPA (AppRoute(record:in:)), read again when its page opens.
-    func readImport(_ key: String) async {
-        guard imports[key] == nil else { return }
-        guard let file = ImportedIPA.file(key) else {
-            return failImport(key, EngineError(message: "This app's file is no longer on this \(Device.name). Open the IPA again."))
-        }
-        imports[key] = .reading
-        do {
-            imports[key] = .ready(ImportedApp(local: file, inspection: try await engine.inspect(file)))
-        } catch {
-            failImport(key, error)
-        }
-    }
-
-    /// The page pops itself on `.failed`; the alert follows once it has gone. The engine's message already says
-    /// the cause and what to do, so it stands alone.
-    private func failImport(_ key: String, _ error: Error) {
-        warnings += 1
-        imports[key] = .failed
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            imports[key] = nil
-            importError = (error as NSError).localizedDescription
-        }
-    }
-}
-
-enum FileTypes {
-    static var ipa: UTType { UTType("com.apple.itunes.ipa") ?? UTType(filenameExtension: "ipa") ?? .zip }
-    /// Every type an .ipa can be here. Another signer can give .ipa files a type of its own, one that isn't Apple's, and
-    /// then they all are that type on this iPhone.
-    static var apps: [UTType] {
-        appExtensions.sorted().reduce(into: [ipa]) { types, ext in
-            for type in UTType.types(tag: ext, tagClass: .filenameExtension, conformingTo: nil) where !types.contains(type) { types.append(type) }
-        }
-    }
-    /// Open IPA's picker. `.data` keeps every file pickable, whatever type it was given; reading it says if it's not an app.
-    static var appPicker: [UTType] { apps + [.zip, .data] }
-    static var mobileProvision: UTType { UTType(filenameExtension: "mobileprovision") ?? .data }
-    /// Extensions opened from Files, the share sheet or a drop.
-    static let appExtensions: Set<String> = ["ipa", "tipa"]
-    static let certificateExtensions: Set<String> = ["zip", "p12", "pfx", "mobileprovision", "esigncert", "pem", "cer"]
 }

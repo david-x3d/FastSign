@@ -231,7 +231,7 @@ struct AppPageView: View {
         let ctx = AppPageContext(
             group: group, build: build, builds: group.allDistinctBuilds(), iconURL: group.iconURL ?? build.iconURL,
             iconPNG: iconPNG, palette: palette, about: description(group: group, build: build),
-            facts: facts(build, group: group), attention: attention, checked: current,
+            attention: attention, checked: current,
             blocked: !current || latest.worst == .blocker, imported: imported != nil,
             select: { picked in withAnimation(Theme.smooth) { selectedID = picked.id } })
         return ConfigurePage(ctx: ctx, suggestion: suggestion, selectedCertificateID: $selectedCertificateID)
@@ -281,19 +281,6 @@ struct AppPageView: View {
         return palette.dominant.field(maxBrightness: 0.8).color
     }
 
-    private func facts(_ build: CatalogueBuild, group: AppGroup) -> [FactStrip.Fact] {
-        var facts: [FactStrip.Fact] = []
-        // Under "YTKACE 1.2.2" a bare "Version" would read as the tweak's: name the app it belongs to.
-        let versionLabel = variant(of: build) == nil ? "Version" : group.name
-        if !build.version.isEmpty { facts.append(.init(label: versionLabel, value: build.version)) }
-        if let size = build.size, size > 0 { facts.append(.init(label: "Size", value: Fmt.size(size))) }
-        if let minOS = build.minOS, !minOS.isEmpty { facts.append(.init(label: "Needs iOS", value: minOS)) }
-        // Aggregated repos list every uploader ("AppDB / DPixel / ..."): the first one is enough here.
-        let source = build.sourceName.components(separatedBy: " / ").first?.trimmingCharacters(in: .whitespaces) ?? ""
-        if !source.isEmpty { facts.append(.init(label: "Source", value: source, mono: false)) }
-        return facts
-    }
-
     /// About (the App Store's words, or the app's own repo text when the App Store doesn't have it) and this
     /// build's note. DEBUG `-FSDescFixture 1` shows fixed text for layout checks.
     private func description(group: AppGroup, build: CatalogueBuild) -> AppDescription {
@@ -310,11 +297,6 @@ struct AppPageView: View {
         let customOverview = buildOverview ?? (about?.isCustom == true ? about?.text : nil)
         return AppDescription(overview: customOverview, about: about?.text, aboutSource: about?.sourceLabel,
                               note: model.catalogue.buildNote(build))
-    }
-
-    /// An imported file has no build line, whatever a source carrying the same bundle ID calls its builds.
-    private func variant(of build: CatalogueBuild) -> String? {
-        imported == nil ? model.catalogue.variant(of: build) : nil
     }
 
     private var heroSkeleton: some View {

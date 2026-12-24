@@ -61,6 +61,15 @@ public struct PreflightCheck: Codable, Hashable, Identifiable, Sendable {
     public var detail: String?           // one sentence when level != ok
 }
 
+extension Array where Element == PreflightCheck {
+    var worst: PreflightCheck.Level {
+        if contains(where: { $0.level == .blocker }) { return .blocker }
+        if contains(where: { $0.level == .warning }) { return .warning }
+        if contains(where: { $0.level == .info }) { return .info }
+        return .ok
+    }
+}
+
 /// Options the user can choose per app (remembered by the installed bundle ID: the original's for Customise,
 /// the copy's own for Install a Copy). Every Info.plist edit they ask for happens in InfoPlistEditor.apply.
 public struct SignOptions: Codable, Hashable, Sendable {

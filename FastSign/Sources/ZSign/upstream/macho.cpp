@@ -149,7 +149,7 @@ bool ZMachO::OpenFile(const char* szPath)
 		m_strError = "couldn't open the file";
 		return false;
 	}
-	// FASTSIGN (B29, B36): validate before trusting nfat_arch and the slice offsets.
+	// FASTSIGN: validate before trusting nfat_arch and the slice offsets.
 	Kind k = Classify(m_pBase, m_sSize);
 	if (KIND_FAT64 == k) {
 		m_strError = "uses a 64-bit fat header (FAT_MAGIC_64), which FastSign can't sign yet";
@@ -268,7 +268,7 @@ bool ZMachO::ReallocCodeSignSpace()
 		ZUtil::StringFormatV(strNewArchOFile, "%s.archo.%d", m_strFile.c_str(), i);
 		uint32_t uNewLength = m_arrArchOes[i]->ReallocCodeSignSpace(strNewArchOFile);
 		if (uNewLength <= 0) {
-			// FASTSIGN (B40): say why and where (path last, so the C API can split it off).
+			// FASTSIGN: say why and where (path last, so the C API can split it off).
 			m_strError = m_arrArchOes[i]->m_strError.empty() ? "couldn't make room for the code signature" : m_arrArchOes[i]->m_strError;
 			if (m_arrArchOes.size() > 1) {
 				m_strError = "slice " + std::to_string(i) + ": " + m_strError;
@@ -332,7 +332,7 @@ bool ZMachO::ReallocCodeSignSpace()
 		string strPadding1;
 		strPadding1.append(uPadding1, 0);
 
-		// FASTSIGN (B22): every write is checked. Upstream ignored them, so a full disk renamed a truncated fat
+		// FASTSIGN: every write is checked. Upstream ignored them, so a full disk renamed a truncated fat
 		// file over the original and signing carried on. The original is only removed once the new file is whole.
 		auto fail = [&](size_t from) {
 			ZFile::RemoveFile(strNewFatMachOFile.c_str());

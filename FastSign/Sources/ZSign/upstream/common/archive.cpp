@@ -41,7 +41,7 @@ void Zip::GetModificationTime(const char* path, void* zfi)
 	}
 }
 
-// FASTSIGN (B33): bit 11 says the name is UTF-8. Set it on non-ASCII names so readers that follow the spec don't
+// FASTSIGN: bit 11 says the name is UTF-8. Set it on non-ASCII names so readers that follow the spec don't
 // decode them as CP437 (they would no longer match the seal).
 static int NameFlag(const string& strName)
 {
@@ -53,7 +53,7 @@ static int NameFlag(const string& strName)
 	return 0;
 }
 
-// FASTSIGN (B27): a symlink is stored as a symlink (S_IFLNK in the external attributes, the target as the data),
+// FASTSIGN: a symlink is stored as a symlink (S_IFLNK in the external attributes, the target as the data),
 // the way Apple's tools and Info-ZIP do, so frameworks keep Versions/Current and tweaks keep their links.
 bool Zip::_WriteLinkToZip(void* hZip, const string& strFile, const string& strRelativePath)
 {
@@ -71,7 +71,7 @@ bool Zip::_WriteLinkToZip(void* hZip, const string& strFile, const string& strRe
 		return false;
 	}
 	bool bRet = zipWriteInFileInZip(hZip, szTarget, (unsigned)n) >= 0;
-	if (ZIP_OK != zipCloseFileInZip(hZip)) {   // FASTSIGN (B22)
+	if (ZIP_OK != zipCloseFileInZip(hZip)) {   // FASTSIGN
 		bRet = false;
 	}
 	if (!bRet) {
@@ -131,7 +131,7 @@ bool Zip::_WriteFileToZip(void* hZip, const string& strFile, const string& strRe
 		bRet = false;
 	}
 
-	// FASTSIGN (B22): closing the entry flushes it; a full disk shows here. Upstream ignored it, so a truncated
+	// FASTSIGN: closing the entry flushes it; a full disk shows here. Upstream ignored it, so a truncated
 	// zip came back as success.
 	int nErr = bRet ? 0 : errno;
 	if (ZIP_OK != zipCloseFileInZip(hZip) && bRet) {
@@ -154,7 +154,7 @@ bool Zip::_CreateFolderToZip(void* hZip, const string& strFolder, const string& 
 		ZLog::ErrorV(">>> Zip: Failed to create folder to zip: %s\n", strRelativePath.c_str());
 		return false;
 	}
-	if (ZIP_OK != zipCloseFileInZip(hZip)) {   // FASTSIGN (B22)
+	if (ZIP_OK != zipCloseFileInZip(hZip)) {   // FASTSIGN
 		ZLog::ErrorV(">>> Zip: couldn't write %s (%s)\n", strRelativePath.c_str(), strerror(errno ? errno : EIO));
 		return false;
 	}
@@ -175,7 +175,7 @@ bool Zip::Archive(const string& strFolder, const string& strZipFile, int nZipLev
     }
 
 	bool bRet = true;
-	// FASTSIGN (B35): an IPA is Payload/ only; nothing else in the folder is zipped.
+	// FASTSIGN: an IPA is Payload/ only; nothing else in the folder is zipped.
 	auto filter = [&](bool bFolder, const string& strPath) {
 		if (!bPayloadOnly) {
 			return false;
@@ -207,7 +207,7 @@ bool Zip::Archive(const string& strFolder, const string& strZipFile, int nZipLev
 		return false;
 	});
 
-	// FASTSIGN (B22): zipClose writes the central directory; without it the zip is unreadable.
+	// FASTSIGN: zipClose writes the central directory; without it the zip is unreadable.
 	if (ZIP_OK != zipClose(zf, NULL) && bRet) {
 		ZLog::ErrorV(">>> Zip: couldn't finish %s (%s)\n", strZipFile.c_str(), strerror(errno ? errno : EIO));
 		bRet = false;
@@ -237,7 +237,7 @@ bool Zip::_EnumZipItems(const char* zip_file, enum_zip_items_callback callback)
 			break;
 		}
 
-		// FASTSIGN (B33): names are kept byte for byte (upstream trimmed spaces, renaming files). A name that
+		// FASTSIGN: names are kept byte for byte (upstream trimmed spaces, renaming files). A name that
 		// doesn't fit or holds a NUL byte is refused rather than shortened.
 		if (fi.size_filename >= PATH_MAX || strlen(szPath) != fi.size_filename) {
 			ZLog::ErrorV(">>> Zip: an entry name is too long or contains a NUL byte: %s\n", szPath);
@@ -292,7 +292,7 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 	string strFolder = strFile;
 	ZFile::PathRemoveFileSpec(strFolder);
 	if (!ZFile::CreateFolder(strFolder.c_str())) {
-		ZLog::ErrorV(">>> Zip: couldn't create the folder %s (%s)\n", strFolder.c_str(), strerror(errno ? errno : EIO));   // FASTSIGN (B22)
+		ZLog::ErrorV(">>> Zip: couldn't create the folder %s (%s)\n", strFolder.c_str(), strerror(errno ? errno : EIO));   // FASTSIGN
 		return false;
 	}
 
@@ -310,7 +310,7 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 	FILE* fp = NULL;
 	_fopen64(fp, strFile.c_str(), "wb");
 	if (NULL == fp) {
-		ZLog::ErrorV(">>> Zip: couldn't create %s (%s)\n", strFile.c_str(), strerror(errno ? errno : EIO));   // FASTSIGN (B22)
+		ZLog::ErrorV(">>> Zip: couldn't create %s (%s)\n", strFile.c_str(), strerror(errno ? errno : EIO));   // FASTSIGN
 		unzCloseCurrentFile(hZip);
 		return false;
 	}
@@ -337,7 +337,7 @@ bool Zip::_ReadFileFromZip(void* hZip, const string& strPath, const string& strR
 		bRet = false;
 	}
 
-	// FASTSIGN (B22): the last buffer is written on fclose; a full disk there left a short file and success.
+	// FASTSIGN: the last buffer is written on fclose; a full disk there left a short file and success.
 	if (0 != fclose(fp) && 0 == nWriteErr) {
 		nWriteErr = errno ? errno : EIO;
 		bRet = false;
@@ -406,7 +406,7 @@ static vector<string> SplitPath(const string& strPath)
 	return arr;
 }
 
-// FASTSIGN (B27): follows the archive's own links (no other links exist in a fresh extraction) from the link's
+// FASTSIGN: follows the archive's own links (no other links exist in a fresh extraction) from the link's
 // folder. False if the walk ever leaves the app folder (the first two components, Payload/X.app), is absolute,
 // or loops.
 static bool LinkStaysInside(const map<string, string>& mapLinks, const string& strLink, const string& strTarget)
@@ -494,7 +494,7 @@ bool Zip::_Extract(const char* zip_file, const char* output_folder, bool bPayloa
 	vector<string> arrLinks;
 	bool bOK = _EnumZipItems(zip_file, [&](unzFile uFile, bool bFolder, const string& strPath, const void* pfi) {
 		const unz_file_info64& fi = *(const unz_file_info64*)pfi;
-		// FASTSIGN (B35): an IPA is Payload/ only (iTunesMetadata.plist, __MACOSX, SC_Info are left out).
+		// FASTSIGN: an IPA is Payload/ only (iTunesMetadata.plist, __MACOSX, SC_Info are left out).
 		if (bPayloadOnly && "Payload" != strPath && 0 != strPath.rfind("Payload/", 0)) {
 			ZLog::PrintV(">>> Zip: left out (not under Payload/): %s\n", strPath.c_str());
 			return true;
@@ -503,7 +503,7 @@ bool Zip::_Extract(const char* zip_file, const char* output_folder, bool bPayloa
 			ZLog::ErrorV(">>> Zip: Skipping unsafe path: %s\n", strPath.c_str());
 			return true;
 		}
-		// FASTSIGN (B33): the same name twice is refused in strict mode (upstream let the last one win silently).
+		// FASTSIGN: the same name twice is refused in strict mode (upstream let the last one win silently).
 		// The same file again, byte for byte as far as its checksum can tell, is skipped.
 		std::array<uint64_t, 3> arrFacts = { (uint64_t)fi.crc, (uint64_t)fi.uncompressed_size,
 			(uint64_t)((3 == (fi.version >> 8) && S_IFLNK == ((fi.external_fa >> 16) & S_IFMT)) ? 1 : 0) };
@@ -515,7 +515,7 @@ bool Zip::_Extract(const char* zip_file, const char* output_folder, bool bPayloa
 			}
 			ZLog::ErrorV(">>> Zip: the archive has this file twice: %s/%s\n", output_folder, strPath.c_str());
 		}
-		// FASTSIGN (B32): only STORE and deflate. Upstream wrote bzip2 data raw as the file and called deflate64
+		// FASTSIGN: only STORE and deflate. Upstream wrote bzip2 data raw as the file and called deflate64
 		// "not a zip".
 		if (fi.flag & 1) {
 			ZLog::ErrorV(">>> Zip: this entry is encrypted, which isn't supported: %s/%s\n", output_folder, strPath.c_str());
@@ -528,7 +528,7 @@ bool Zip::_Extract(const char* zip_file, const char* output_folder, bool bPayloa
 		}
 		uint32_t uMode = (3 == (fi.version >> 8)) ? (uint32_t)(fi.external_fa >> 16) : 0;
 		if (!bFolder && S_IFLNK == (uMode & S_IFMT)) {
-			// FASTSIGN (B27): read the target now, create the link once every file is out.
+			// FASTSIGN: read the target now, create the link once every file is out.
 			if (fi.uncompressed_size == 0 || fi.uncompressed_size > PATH_MAX) {
 				ZLog::ErrorV(">>> Zip: a symlink has no target or one that is too long: %s/%s\n", output_folder, strPath.c_str());
 				return false;

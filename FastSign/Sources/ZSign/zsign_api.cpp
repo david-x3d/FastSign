@@ -36,7 +36,7 @@ struct LogCapture {
     string lastError;
     int errors = 0;
     int warnings = 0;
-    bool noSpace = false;   // B22: an error said the disk is full (zsign logs strerror on every failed write)
+    bool noSpace = false;   // an error said the disk is full (zsign logs strerror on every failed write)
 };
 
 string Clean(const char* msg)
@@ -86,7 +86,7 @@ void SetErr(zs_error* err, const string& reason, const string& file = "")
     snprintf(err->file, sizeof(err->file), "%s", file.c_str());
 }
 
-// B22: a full disk is its own error, whatever failed first, so the app can say "free up space" and not "damaged".
+// A full disk is its own error, whatever failed first, so the app can say "free up space" and not "damaged".
 bool NoSpace(zs_error* err, const LogCapture& cap)
 {
     if (!cap.noSpace) return false;
@@ -229,7 +229,7 @@ bool GetSlices(const uint8_t* base, size_t size, vector<Slice>& out)
             uint64_t off = is64 ? RdBE64(a + 8) : RdBE32(a + 8);
             uint64_t len = is64 ? RdBE64(a + 16) : RdBE32(a + 12);
             if (off + len > size || len < 32) return false;
-            // FASTSIGN: a slice must itself start with a Mach-O magic, or this is not a fat file.
+            // A slice must itself start with a Mach-O magic, or this is not a fat file.
             uint32_t sm = RdLE32(base + off);
             if (sm != 0xfeedfacf && sm != 0xfeedface) return false;
             out.push_back({ base + off, (size_t)len });
@@ -385,7 +385,7 @@ extern "C" int zs_sign(const zs_sign_request* req, zs_error* err)
         return ZS_ERR_IDENTITY;
     }
 
-    // FASTSIGN: zsign's plist writer corrupts binary Info.plists (CESU-8 emoji, dates shifted 8 h,
+    // zsign's plist writer corrupts binary Info.plists (CESU-8 emoji, dates shifted 8 h,
     // CFBundleName overwritten). Every Info.plist edit happens in Swift (InfoPlistEditor) before signing.
     if ((req->bundle_id && *req->bundle_id) || (req->display_name && *req->display_name) || (req->bundle_version && *req->bundle_version)) {
         SetErr(err, "Info.plist changes go through InfoPlistEditor, not zs_sign.");
@@ -457,7 +457,7 @@ extern "C" int zs_zip(const char* folder, const char* zip_path, int level, zs_er
     Scope scope;
     ZFile::RemoveFile(zip_path);
     if (!Zip::Archive(folder, zip_path, level, true)) {
-        ZFile::RemoveFile(zip_path);   // B22: never leave a partial IPA behind
+        ZFile::RemoveFile(zip_path);   // never leave a partial IPA behind
         if (NoSpace(err, scope.cap)) return ZS_ERR_NOSPACE;
         SetErrFromLog(err, scope.cap.lastError, folder, "Couldn't write the signed app archive.");
         return ZS_ERR_ZIP;
@@ -638,7 +638,7 @@ extern "C" int zs_ocsp_parse(const void* resp, size_t resp_len, const void* leaf
             OCSP_CERTID* id = OCSP_cert_to_id(EVP_sha1(), l, i);
             int st = 0, reason = 0;
             ASN1_GENERALIZEDTIME *rev = NULL, *thisupd = NULL, *nextupd = NULL;
-            // FASTSIGN H1: believe the answer only when the issuer signed it (directly, or through a responder
+            // Believe the answer only when the issuer signed it (directly, or through a responder
             // certificate it issued for OCSP signing) and it is current, so a network can't forge "good" or
             // "revoked", or replay an old "good". Anything else stays unknown.
             X509_STORE* store = X509_STORE_new();
@@ -720,7 +720,7 @@ extern "C" int zs_macho_kind(const char* path)
     return (int)ZMachO::ProbeFile(path);
 }
 
-// FASTSIGN: SHA-256 of a whole file for verify()'s seal check (Linux Swift has no CryptoKit).
+// SHA-256 of a whole file for verify()'s seal check (Linux Swift has no CryptoKit).
 extern "C" int zs_sha256_file(const char* path, unsigned char out[32])
 {
     if (!path || !out) return ZS_ERR_INPUT;
@@ -741,7 +741,7 @@ extern "C" int zs_sha256_file(const char* path, unsigned char out[32])
     return rc;
 }
 
-// FASTSIGN: CRC-32 of a whole file for the virtual zip's headers (a separate pass after signing).
+// CRC-32 of a whole file for the virtual zip's headers (a separate pass after signing).
 extern "C" int zs_crc32_file(const char* path, uint32_t* out)
 {
     if (!path || !out) return ZS_ERR_INPUT;

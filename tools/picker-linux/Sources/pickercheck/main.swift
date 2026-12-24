@@ -202,8 +202,7 @@ check(!plainChoice2.currentIsRecommended, "the plain flavour gets no gold star")
 
 let patched = build("patched-1", "YTKACE 1.2.2 Bonus Tweaks Patched", version: "21.30.1", date: "2026-12-10")
 let patchedChoice2 = choices([patched], selected: patched, name: "YouTube")
-let patchedEdition = patchedChoice2.flavours.first?.editions.first
-let patchedDetails = patchedEdition.map { ConfigureChoices.versionDetails(for: $0, now: now) } ?? ""
+let patchedDetails = patchedChoice2.flavours.first.flatMap { patchedChoice2.versionRows(for: $0).first?.secondaryLine } ?? ""
 func occurrences(_ needle: String, in text: String) -> Int {
     text.lowercased().components(separatedBy: needle.lowercased()).count - 1
 }
@@ -211,13 +210,11 @@ check(occurrences("Patched", in: patchedDetails) == 1,
       "Patched appears once in version details: \(patchedDetails)")
 check(occurrences("Bonus Tweaks", in: patchedDetails) == 1,
       "Bonus Tweaks appears once in version details: \(patchedDetails)")
-let betaEditionRow = taurusFlavour?.editions.first { $0.id == "taurus-old-beta" }
-let betaRowDetails = betaEditionRow.map { ConfigureChoices.versionDetails(for: $0, now: now) } ?? ""
+let betaRowDetails = betaChoice.versionRows(for: taurusFlavour!).first { $0.edition.id == "taurus-old-beta" }?.secondaryLine ?? ""
 check(occurrences("Not patched", in: betaRowDetails) == 1,
       "Not patched appears once in version details: \(betaRowDetails)")
 check(occurrences("0.60.5 beta 2", in: betaRowDetails) == 1,
       "the Taurus beta version appears once in version details: \(betaRowDetails)")
-
 
 // MARK: Verified identical SHA-256 merging
 

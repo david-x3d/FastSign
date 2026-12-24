@@ -16,8 +16,6 @@ struct AppPageContext {
     let palette: IconPalette?
     /// The App Store's (or repo's) description of the app, and the uploader's note on this build.
     let about: AppDescription
-    /// App version, size, needs iOS, source.
-    let facts: [FactStrip.Fact]
     /// Pre-flight warnings and blockers for this build (empty when all is fine).
     let attention: [PreflightCheck]
     let checked: Bool

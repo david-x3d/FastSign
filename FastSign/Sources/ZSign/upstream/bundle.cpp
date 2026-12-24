@@ -3,7 +3,7 @@
 #include "macho.h"
 #include "sys/stat.h"
 #include "sys/types.h"
-// FASTSIGN (B23 stage 1): CodeResources file hashes on a small pool.
+// FASTSIGN: CodeResources file hashes on a small pool.
 #include <atomic>
 #include <deque>
 #include <thread>
@@ -113,7 +113,7 @@ static bool IsDSYMComponent(const string& strName)
 		(strName[n + 4] == 'm' || strName[n + 4] == 'M');
 }
 
-// FASTSIGN (B43): skip debug-symbol folders by whole path component, never a file whose name merely
+// FASTSIGN: skip debug-symbol folders by whole path component, never a file whose name merely
 // contains ".dSYM"; BundleHygiene removes these folders before the app signs, the raw signer matches it.
 static bool IsInDSYMFolder(const string& strFolder, const string& strPath, bool bFolder)
 {
@@ -138,7 +138,7 @@ static bool IsInDSYMFolder(const string& strFolder, const string& strPath, bool 
 	return false;
 }
 
-// FASTSIGN (B43): Apple/stock zsign omit these exact names from files2 at any depth for .DS_Store and
+// FASTSIGN: Apple/stock zsign omit these exact names from files2 at any depth for .DS_Store and
 // locversion.plist, and only at the bundle root for Info.plist and PkgInfo. Links follow the same rules.
 static bool IsOmittedResource(const string& strKey)
 {
@@ -148,7 +148,7 @@ static bool IsOmittedResource(const string& strKey)
 	return ZFile::IsPathSuffix(strKey, ".lproj/locversion.plist");
 }
 
-// FASTSIGN (B43): resolve a bundle executable that is a symlink to a regular file inside the same bundle.
+// FASTSIGN: resolve a bundle executable that is a symlink to a regular file inside the same bundle.
 // Follows relative links only, never leaves the bundle, and returns the final relative target path.
 static bool ResolveBundleExecutable(const string& strBaseFolder, const string& strBundleExe, string& strRel, string& strError)
 {
@@ -264,7 +264,7 @@ static bool ResolveBundleExecutable(const string& strBaseFolder, const string& s
 	return true;
 }
 
-// FASTSIGN (B36): which folders are code bundles. .xpc services and plug-in .bundles that name an executable
+// FASTSIGN: which folders are code bundles. .xpc services and plug-in .bundles that name an executable
 // get their own seal like .app, .appex and .framework (upstream left them unsealed).
 static bool IsBundleSuffix(const string& strPath)
 {
@@ -285,7 +285,7 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 				if (!bBundle && ZFile::IsPathSuffix(strPath, ".bundle")) {
 					jvalue jvPlist;
 					jvPlist.read_plist_from_file("%s/Info.plist", strPath.c_str());
-					// FASTSIGN (B43): a .bundle is code only when CFBundleExecutable names an existing regular
+					// FASTSIGN: a .bundle is code only when CFBundleExecutable names an existing regular
 					// Mach-O file. Otherwise it is resources sealed by its parent: never removed or signed alone.
 					string strExe = jvPlist["CFBundleExecutable"].as_string();
 					if (!strExe.empty()) {
@@ -319,7 +319,7 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 			jvInfo["folders"].push_back(jvNode);
 			continue;
 		}
-		// FASTSIGN (B36): upstream dropped these silently and the bundle shipped without a seal. iOS refuses to
+		// FASTSIGN: upstream dropped these silently and the bundle shipped without a seal. iOS refuses to
 		// install a framework or extension it can't read, so say which one and why.
 		jvalue jvPlist;
 		bool bHasPlist = ZFile::IsFileExistsV("%s/Info.plist", bundlePath.c_str());
@@ -348,11 +348,11 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 		if (bFolder || IsInDSYMFolder(strFolder, strPath, bFolder)) {
 			return false;
 		}
-		// FASTSIGN (B27): a symlink is sealed as a link; the file it points to is signed in its own right.
+		// FASTSIGN: a symlink is sealed as a link; the file it points to is signed in its own right.
 		if (IsSymlink(strPath)) {
 			return false;
 		}
-		// FASTSIGN (B29, B36): a bounds-checked probe instead of the bare magic test. Broken fat headers
+		// FASTSIGN: a bounds-checked probe instead of the bare magic test. Broken fat headers
 		// (Java classes) are resources; FAT_MAGIC_64 is listed so signing refuses it by name.
 		bool bMachO = (ZMachO::KIND_NONE != ZMachO::ProbeFile(strPath.c_str()));
 		if (bMachO) {
@@ -367,7 +367,7 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 {
 	set<string> setFiles;
-	map<string, string> mapLinks; // FASTSIGN (B27): sealed as {symlink: target} in files2, left out of files
+	map<string, string> mapLinks; // FASTSIGN: sealed as {symlink: target} in files2, left out of files
 	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
 		if (!bFolder) {
 			string strNode = strPath.substr(strFolder.size() + 1);
@@ -394,7 +394,7 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 
 	string strExeRel = strBundleExe;
 	string strExeError;
-	// FASTSIGN (B43): an executable symlink is signed at its in-bundle target, which is excluded from
+	// FASTSIGN: an executable symlink is signed at its in-bundle target, which is excluded from
 	// resource hashes; the link itself stays in mapLinks and is sealed as a symlink.
 	if (!ResolveBundleExecutable(strFolder, strBundleExe, strExeRel, strExeError)) {
 		ZLog::ErrorV(">>> Can't seal the bundle, %s: %s\n", strExeError.c_str(), strFolder.c_str());
@@ -408,7 +408,7 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 	jvCodeRes["files"] = jvalue(jvalue::E_OBJECT);
 	jvCodeRes["files2"] = jvalue(jvalue::E_OBJECT);
 
-	// FASTSIGN (B23 stage 1): hash every file on up to 4 threads first (no logging, each thread writes only its
+	// FASTSIGN: hash every file on up to 4 threads first (no logging, each thread writes only its
 	// own slots), then build the plist serially in set order, so the output is byte-identical to a serial run.
 	// 4 is the audit's cap: more threads raised peak memory (fallguys 132 to 217 MB at 6) for little gain.
 	vector<string> arrKeys(setFiles.begin(), setFiles.end());
@@ -461,7 +461,7 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 			bomit2 = true;
 		}
 
-		// FASTSIGN (B43): exact basename for .DS_Store, not any name merely ending in it.
+		// FASTSIGN: exact basename for .DS_Store, not any name merely ending in it.
 		if (".DS_Store" == PathBaseName(strKey) || "Info.plist" == strKey || "PkgInfo" == strKey) {
 			bomit2 = true;
 		}
@@ -485,7 +485,7 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 	}
 
 	for (map<string, string>::const_iterator it = mapLinks.begin(); it != mapLinks.end(); ++it) {
-		// FASTSIGN (B43): omitted names are left out of files2 as links too (a PkgInfo symlink, say).
+		// FASTSIGN: omitted names are left out of files2 as links too (a PkgInfo symlink, say).
 		if (IsOmittedResource(it->first)) {
 			continue;
 		}
@@ -583,13 +583,13 @@ bool ZBundle::SignNode(jvalue& jvNode)
 			ZLog::PrintV(">>> SignFile: \t%s\n", strFile.c_str());
 			ZMachO macho;
 			if (macho.InitV("%s/%s", m_strAppFolder.c_str(), strFile.c_str())) {
-				// FASTSIGN (B41): loose code gets no entitlements unless the plan names this file. Bundle
+				// FASTSIGN: loose code gets no entitlements unless the plan names this file. Bundle
 				// executables are listed here too and are signed again with their bundle's entitlements below.
 				ZSignAsset assetLoose = *m_pSignAsset;
 				map<string, string>::const_iterator itLoose = m_mapEntitlements.find(strFile);
 				assetLoose.m_strEntitleData = (itLoose != m_mapEntitlements.end()) ? itLoose->second : "";
 				if (!macho.Sign(&assetLoose, m_bForceSign, "", "", "", "")) {
-					// FASTSIGN (B40): reason first, path last.
+					// FASTSIGN: reason first, path last.
 					ZLog::ErrorV(">>> Can't sign, %s: %s/%s\n", macho.m_strError.c_str(), m_strAppFolder.c_str(), strFile.c_str());
 					return false;
 				}
@@ -637,7 +637,7 @@ bool ZBundle::SignNode(jvalue& jvNode)
 
 	string strExeRel = strBundleExe;
 	string strExeError;
-	// FASTSIGN (B43): resolve an executable symlink once to its safe in-bundle target, then sign that file.
+	// FASTSIGN: resolve an executable symlink once to its safe in-bundle target, then sign that file.
 	if (!ResolveBundleExecutable(strBaseFolder, strBundleExe, strExeRel, strExeError)) {
 		ZLog::ErrorV(">>> Can't sign the bundle executable, %s: %s (%s)\n", strExeError.c_str(), strBundleExe.c_str(), strBaseFolder.c_str());
 		return false;
@@ -762,7 +762,7 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		pAsset = &assetOverride;
 		ZLog::PrintV(">>> Entitlements: \t%s (per bundle)\n", strFolder.c_str());
 	} else if (!m_mapEntitlements.empty()) {
-		// FASTSIGN (B41): with a plan, a bundle it doesn't name (an XPC service, a plug-in .bundle) gets no
+		// FASTSIGN: with a plan, a bundle it doesn't name (an XPC service, a plug-in .bundle) gets no
 		// entitlements rather than the profile's full set.
 		assetOverride = *m_pSignAsset;
 		assetOverride.m_strEntitleData = "";

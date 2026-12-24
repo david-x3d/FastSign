@@ -23,7 +23,7 @@ enum {
     ZS_ERR_ZIP = 7,
     ZS_ERR_VERIFY = 8,
     ZS_ERR_PARSE = 9,
-    ZS_ERR_NOSPACE = 10,     // the disk filled up while unzipping, signing or zipping (FASTSIGN B22)
+    ZS_ERR_NOSPACE = 10,     // the disk filled up while unzipping, signing or zipping
 };
 
 /// Error detail. `file` is relative to the app when it can be worked out.
@@ -121,9 +121,9 @@ int zs_macho_inspect(const char *path, zs_macho_info *out);
 /// 0 not a Mach-O (including CA FE BA BE files whose fat header doesn't hold up, such as Java classes),
 /// 1 a Mach-O it signs, 2 a FAT_MAGIC_64 file it refuses.
 int zs_macho_kind(const char *path);
-/// SHA-256 of a whole file into out (verify()'s seal check, B34). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
+/// SHA-256 of a whole file into out (verify()'s seal check). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
 int zs_sha256_file(const char *path, unsigned char out[32]);
-/// CRC-32 (zip) of a whole file (the virtual zip, B20). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
+/// CRC-32 (zip) of a whole file (the virtual zip). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
 int zs_crc32_file(const char *path, uint32_t *out);
 void zs_macho_info_free(zs_macho_info *info);
 

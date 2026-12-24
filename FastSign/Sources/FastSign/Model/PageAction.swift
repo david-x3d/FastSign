@@ -25,16 +25,6 @@ enum PageAction: Equatable, Sendable {
         }
     }
 
-    /// The action starts a Get for the shown build; Open only launches what is already installed.
-    var startsInstall: Bool {
-        switch self {
-        case .get, .update, .reinstall: true
-        case .open, .progress, .blocked: false
-        }
-    }
-
-    var opensInstalled: Bool { self == .open }
-
     /// Resolves the action from the shown build and the installed record.
     ///
     /// - `versionOrder`: VersionOrder.compare(selected.version, installed.version): positive when selected is newer.

@@ -157,10 +157,6 @@ final class CatalogueStore {
         return filled
     }
 
-    var fastSignAppCount: Int {
-        Set(fastSignBuilds.map(\.groupKey)).count
-    }
-
     /// Matching runs off the main actor on the prebuilt index. Cancelling the calling task (a newer keystroke)
     /// stops the scan; the caller should drop the result when cancelled.
     func search(_ query: String, limit: Int = 60) async -> [SearchHit] {

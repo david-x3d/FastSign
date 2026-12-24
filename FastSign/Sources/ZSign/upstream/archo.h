@@ -55,10 +55,10 @@ public:
 	uint32_t		m_uFileType;
 	mach_header*	m_pHeader;
 	uint32_t		m_uHeaderSize;
-	string			m_strError;		// FASTSIGN (B40): why Init or ReallocCodeSignSpace failed
+	string			m_strError;		// FASTSIGN: why Init or ReallocCodeSignSpace failed
 
 private:
-	// FASTSIGN (B31): per slice. Upstream kept this static, so every slice of a fat file got the last slice's
+	// FASTSIGN: per slice. Upstream kept this static, so every slice of a fat file got the last slice's
 	// __TEXT size, and concurrent signing raced on it.
 	uint64_t		m_uExecSegLimit;
 };

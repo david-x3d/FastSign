@@ -25,7 +25,7 @@ ZArchO::ZArchO()
 
 bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 {
-	// FASTSIGN (B29, B30, B40): every offset is bounds-checked before it is used, failures say why in
+	// FASTSIGN: every offset is bounds-checked before it is used, failures say why in
 	// m_strError, and the load command free space is measured to the first byte of section or segment data,
 	// not to __text only.
 	m_strError.clear();
@@ -677,11 +677,11 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 
 	uint32_t uNewLength = m_uCodeLength + ZUtil::ByteAlign(((m_uCodeLength / 4096) + 1) * (20 + 32), 4096) + 32768; //32K Should Be Enough
 	if (NULL == m_pLinkEditSegment) {
-		m_strError = "no __LINKEDIT segment to hold the code signature"; // FASTSIGN (B40)
+		m_strError = "no __LINKEDIT segment to hold the code signature";   // FASTSIGN
 		return 0;
 	}
 	if (uNewLength <= m_uLength) {
-		m_strError = "the code signature space can't be grown"; // FASTSIGN (B40)
+		m_strError = "the code signature space can't be grown";   // FASTSIGN
 		return 0;
 	}
 
@@ -709,7 +709,7 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 
 	codesignature_command* pcslc = (codesignature_command*)m_pCodeSignSegment;
 	if (NULL == pcslc) {
-		// FASTSIGN (B30): the command is 16 bytes; upstream checked for 4, so 4 to 15 free bytes let it
+		// FASTSIGN: the command is 16 bytes; upstream checked for 4, so 4 to 15 free bytes let it
 		// overwrite the start of the code.
 		if (m_uLoadCommandsFreeSpace < sizeof(codesignature_command)) {
 			m_strError = "no room for the code signature load command (" + std::to_string(m_uLoadCommandsFreeSpace) +
@@ -727,7 +727,7 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 	pcslc->datasize = BO(uNewLength - m_uCodeLength);
 
 	if (!ZFile::AppendFile(strNewFile.c_str(), (const char*)m_pBase, m_uLength)) {
-		ZFile::RemoveFile(strNewFile.c_str());   // FASTSIGN (B22): no partial file left behind
+		ZFile::RemoveFile(strNewFile.c_str());   // FASTSIGN: no partial file left behind
 		return 0;
 	}
 

@@ -744,7 +744,6 @@ struct HomeFeed: Codable, Sendable {
         var name: String
         var downloads: Int
     }
-    var generatedAt: String?
     var apps: [App]
     var picks: [App]
     var trending: [Trend]

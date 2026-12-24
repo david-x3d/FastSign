@@ -102,7 +102,7 @@ bool ZFile::WriteFile(const char* szFile, const char* szData, size_t sLen)
 				written += ret;
 			}
 		}
-		// FASTSIGN (B22): a full disk often shows only when the buffer is flushed, so fclose counts too.
+		// FASTSIGN: a full disk often shows only when the buffer is flushed, so fclose counts too.
 		int nErr = (written == to_write) ? 0 : errno;
 		if (0 != fclose(fp) && 0 == nErr) {
 			nErr = errno ? errno : EIO;
@@ -182,7 +182,7 @@ bool ZFile::AppendFile(const char* szFile, const char* szData, size_t sLen)
 			towrite -= nwrite;
 		}
 
-		// FASTSIGN (B22): as WriteFile, a failed flush on fclose is a failed write.
+		// FASTSIGN: as WriteFile, a failed flush on fclose is a failed write.
 		int nErr = (towrite > 0) ? errno : 0;
 		if (0 != fclose(fp) && 0 == nErr) {
 			nErr = errno ? errno : EIO;
@@ -543,7 +543,7 @@ bool ZFile::EnumFolder(const char* szFolder, bool bRecursive, enum_folder_callba
 			bFolder = true;
 		} else if (DT_UNKNOWN == ptr->d_type) {
 			struct stat st = { 0 };
-			// FASTSIGN (B27): lstat, so a symlink to a folder is a link (not followed), as with d_type.
+			// FASTSIGN: lstat, so a symlink to a folder is a link (not followed), as with d_type.
 			if (0 == lstat(strPath.c_str(), &st) && S_ISDIR(st.st_mode)) {
 				bFolder = true;
 			}

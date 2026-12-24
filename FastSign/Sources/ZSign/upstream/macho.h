@@ -22,14 +22,14 @@ public:
 	bool InjectDylib(bool bWeakInject, const char* szDylibFile);
 	void RemoveDylibs(const set<string>& setDylibs);
 
-	// FASTSIGN (B29, B36): what a file is, from its header. A CA FE BA BE file whose fat header doesn't hold
+	// FASTSIGN: what a file is, from its header. A CA FE BA BE file whose fat header doesn't hold
 	// up (Java class, truncated fat file) is NONE, so it is sealed as a resource instead of crashing zsign.
 	enum Kind { KIND_NONE = 0, KIND_MACHO = 1, KIND_FAT64 = 2 };
 	static Kind Classify(const uint8_t* p, size_t size);
 	static Kind ProbeFile(const char* szPath);
 
 public:
-	string			m_strError;		// FASTSIGN (B40): why Init or Sign failed (no path; the caller adds it)
+	string			m_strError;		// FASTSIGN: why Init or Sign failed (no path; the caller adds it)
 
 private:
 	bool OpenFile(const char* szPath);

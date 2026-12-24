@@ -6,7 +6,7 @@ class Zip
 {
 public:
 	
-	// FASTSIGN: bPayloadOnly (B35) keeps only Payload/ in and out; symlinks (B27) are created on extraction only then.
+	// FASTSIGN: bPayloadOnly keeps only Payload/ in and out; symlinks are created on extraction only then.
 	static bool Archive(const string& strFolder, const string& strZipFile, int nZipLevel, bool bPayloadOnly = false);
 	static bool Extract(const char* zip_file, const char* output_folder, bool bPayloadOnly = false);
 

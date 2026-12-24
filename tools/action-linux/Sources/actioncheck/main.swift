@@ -50,13 +50,12 @@ for order in [-1, 0, 1] {
           "something else is Get, whichever version is higher")
 }
 
-// MARK: Labels and actions agree
+// MARK: Labels
 
-check(PageAction.get.title == "Get" && PageAction.get.startsInstall, "Get starts an install")
-check(PageAction.update.title == "Update" && PageAction.update.startsInstall, "Update starts an install")
-check(PageAction.reinstall.title == "Reinstall" && PageAction.reinstall.startsInstall, "Reinstall starts an install")
-check(PageAction.open.title == "Open" && PageAction.open.opensInstalled && !PageAction.open.startsInstall,
-      "Open launches the installed app")
+check(PageAction.get.title == "Get", "Get keeps its label")
+check(PageAction.update.title == "Update", "Update keeps its label")
+check(PageAction.reinstall.title == "Reinstall", "Reinstall keeps its label")
+check(PageAction.open.title == "Open", "Open keeps its label")
 check(PageAction.reinstall.title != PageAction.open.title, "Reinstall and Open never share a label")
 check(PageAction.get.symbol != nil && PageAction.update.symbol == "arrow.clockwise"
       && PageAction.reinstall.symbol == "arrow.clockwise" && PageAction.open.symbol == nil,

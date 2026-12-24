@@ -80,8 +80,9 @@ Debug builds open on any screen in any state: `-FSLens <name>` as a launch argum
 
 ## Licence
 
-FastSign is [GPL-3.0](LICENSE): use it, change it and share it, but share your changes the same way. The name FastSign,
-its icon and the groundhog aren't part of that, so give your version its own.
+FastSign is [AGPL-3.0](LICENSE): use it, change it and share it, but share your changes the same way, also
+when your version runs on a server. The name FastSign, its icon and the groundhog aren't part of that, so give your
+version its own.
 
 It includes [zsign](https://github.com/zhlynn/zsign) (MIT) with minizip (zlib),
 [OpenSSL](https://github.com/openssl/openssl) (Apache 2.0), [ElleKit](https://github.com/tealbathingsuit/ellekit)

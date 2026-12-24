@@ -10,5 +10,5 @@ For a change:
 - If a real app broke, add a small made-up one that breaks the same way (`tools/corpus-check/gen_synthetic.py`).
 - Talk to us first about anything big, or anything that changes how the app looks or what it says.
 
-Contributions come in under the repository's licence, GPL-3.0. You keep the copyright, and you also let us include your
+Contributions come in under the repository's licence, AGPL-3.0. You keep the copyright, and you also let us include your
 contribution in the builds we publish, which contain our catalogue client. That client isn't in this repository.

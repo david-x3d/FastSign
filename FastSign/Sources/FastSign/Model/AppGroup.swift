@@ -272,12 +272,16 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     }
 
     /// Builds from the user's sources that could be an update for an installed copy, if only it was known what is inside:
-    /// newest first. Any name counts, because the name is what can't be trusted.
+    /// newest first. Any name counts, because the name is what can't be trusted. The ones already looked at count towards
+    /// the limit, or an app with thousands of builds would have every one of them asked about, a few at a time.
     func worthLookingInside(from version: String) -> [CatalogueBuild] {
-        builds.filter { $0.sourceID != nil && $0.facts == nil && $0.peeked == nil && Self.runsHere($0)
-            && VersionOrder.compare($0.version, version) >= 0 }
+        builds.filter { $0.sourceID != nil && $0.facts == nil && Self.runsHere($0) && VersionOrder.compare($0.version, version) >= 0 }
             .sorted { Self.fresher($0, than: $1) }
+            .prefix(Self.mostLookedInside)
+            .filter { $0.peeked == nil }
     }
+
+    static let mostLookedInside = 12
 
     /// The app's real icon, not whatever a repo pasted in: Apple's own artwork (512 px) first, then FastSign's
     /// channel icons, then repo icons, and stock-image sites last. Within a tier, the URL most builds use.

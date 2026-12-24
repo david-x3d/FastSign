@@ -208,7 +208,7 @@ extension CatalogueStore {
             let due = await Task.detached(priority: .utility) {
                 var due: [(key: String, url: URL)] = []
                 for app in installed {
-                    for build in app.group.worthLookingInside(from: app.version).prefix(4) {
+                    for build in app.group.worthLookingInside(from: app.version) {
                         let key = Self.peekKey(build)
                         if peeked[key] == nil, !later.contains(key), !due.contains(where: { $0.key == key }) { due.append((key, build.downloadURL)) }
                     }

@@ -132,6 +132,16 @@ func matchChecks() {
     check(mixed(nil).worthLookingInside(from: "9.1.90").map { short($0) } == ["mine"], "but it is worth a look")
     check(mixed(nil).worthLookingInside(from: "9.3").isEmpty && mixed(glass).worthLookingInside(from: "9.1.90").isEmpty,
           "an older one isn't, nor one already looked at")
+    func crowd(lookedAt: Int) -> AppGroup {
+        var builds = group("com.spotify.client", "Spotify", (1...40).map { Row(id: "b\($0)", title: "Spotify", version: "9.\($0).0", source: "mine") }).builds
+        for (n, i) in builds.indices.sorted(by: { VersionOrder.compare(builds[$0].version, builds[$1].version) > 0 }).enumerated() where n < lookedAt {
+            builds[i].peeked = PeekedFiles()
+        }
+        return Grouping.groups(builds)["com.spotify.client"]!
+    }
+    let most = AppGroup.mostLookedInside
+    check(crowd(lookedAt: 0).worthLookingInside(from: "9.0").count == most, "of many, only the newest are looked at")
+    check(crowd(lookedAt: most).worthLookingInside(from: "9.0").isEmpty, "and once they have been, that's the end of it")
     func closed(_ files: PeekedFiles) -> AppGroup {
         var builds = mixed(nil).builds
         for i in builds.indices where builds[i].sourceID != nil { builds[i].peeked = files }

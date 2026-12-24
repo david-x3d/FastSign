@@ -242,8 +242,9 @@ enum SignPipeline {
     }
 
     /// Cleans, plans and edits the unpacked app in place, ready to sign. `beforePlan` runs once unsignable bundles are
-    /// gone and before anything reads a signature.
-    static func prepare(_ input: Input, app: URL, log: @escaping Log, beforePlan: () throws -> Void = {}) throws -> Prepared {
+    /// gone and before anything reads a signature. `mentions` is TweakFixer's.
+    static func prepare(_ input: Input, app: URL, log: @escaping Log, beforePlan: () throws -> Void = {},
+                        mentions: (URL, [String]) throws -> Bool = TweakFixer.mentions) throws -> Prepared {
         var steps = Steps()
         // Bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
         var notes: [String] = []
@@ -328,7 +329,7 @@ enum SignPipeline {
         steps.mark("plists")
         // Tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
         do {
-            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit)
+            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit, mentions: mentions)
             tweaks.log.forEach(log)
             notes += tweaks.notes
         } catch let refusal as TweakFixer.Refusal {

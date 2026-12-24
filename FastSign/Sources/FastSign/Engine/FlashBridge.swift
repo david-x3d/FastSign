@@ -150,6 +150,14 @@ final class FlashTree {
         var error = zs_error()
         try check(fl_tree_fill(raw, path, &error), error)
     }
+
+    /// Whether the IPA's file at `path` (relative to the folder) has any of these names in it, holes and all.
+    func mentions(_ path: String, _ names: [String]) throws -> Bool {
+        var error = zs_error()
+        var found: Int32 = 0
+        try check(withCStrings(names) { fl_tree_mentions(raw, path, $0, Int32(names.count), &found, &error) }, error)
+        return found != 0
+    }
 }
 
 /// A signed IPA that exists only as its parts. It can be read while it is still being signed: reads wait for the

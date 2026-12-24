@@ -83,6 +83,9 @@ enum FlashSigner {
             let fillClock = Date()
             try fillExecutables(app, tree: tree)
             fillTime = Date().timeIntervalSince(fillClock)
+        }, mentions: { url, names in
+            guard let path = place(url, in: tree) else { return TweakFixer.mentions(url, names) }
+            return try tree.mentions(path, names)
         })
         let planTime = Date().timeIntervalSince(planClock) - fillTime
         for (path, xml) in prepared.entitlements {
@@ -106,15 +109,18 @@ enum FlashSigner {
 
     /// The planner reads the entitlements each app and extension was signed with, which sit after its code.
     private static func fillExecutables(_ app: URL, tree: FlashTree) throws {
-        guard let root = realpath(tree.folder.path, nil).map({ path -> String in defer { free(path) }; return String(cString: path) }) else { return }
         for item in EntitlementPlanner.nestedBundles(app: app) {
             if let top = item.relativePath.split(separator: "/").first, leftOut.contains(String(top)) { continue }
-            guard let file = item.executable, let real = realpath(file.path, nil) else { continue }
-            defer { free(real) }
-            let path = String(cString: real)
-            guard path.hasPrefix(root + "/") else { continue }
-            try tree.fill(String(path.dropFirst(root.count + 1)))
+            guard let file = item.executable, let path = place(file, in: tree) else { continue }
+            try tree.fill(path)
         }
+    }
+
+    /// Where a file of the stand-in really is, relative to its folder. nil outside it.
+    private static func place(_ url: URL, in tree: FlashTree) -> String? {
+        func real(_ url: URL) -> String? { realpath(url.path, nil).map { path in defer { free(path) }; return String(cString: path) } }
+        guard let root = real(tree.folder), let path = real(url), path.hasPrefix(root + "/") else { return nil }
+        return String(path.dropFirst(root.count + 1))
     }
 
     /// zsign's plist reader and Apple's have to agree on what every signed bundle is called and runs.

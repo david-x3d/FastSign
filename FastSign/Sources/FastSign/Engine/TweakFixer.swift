@@ -8,8 +8,9 @@ import Foundation
 ///   4. A non-weak jailbreak load with no copy inside the IPA is refused: dyld would kill the app at launch.
 ///      Cydia Substrate is the exception: FastSign ships ElleKit (BSD-3, ElleKit/README.md), which implements its
 ///      API, and adds it as Frameworks/CydiaSubstrate.framework with the loads pointed at it.
-///   5. The original Cydia Substrate (crashes on iOS 26) is swapped for ElleKit, or, without it, the user gets a
-///      calm note.
+///   5. The original Cydia Substrate (some tweaks crash with it on iOS 26) is swapped for ElleKit, or, without it, the
+///      user gets a calm note. A tweak that patches functions keeps the original: a stock iPhone allows no patching, and
+///      the original gives up where ElleKit leaves the function unusable, which closes the app.
 /// Edits only ever touch load-command tables (MachOEdit); a header without room is refused, naming the file.
 enum TweakFixer {
     struct Refusal: Error, CustomStringConvertible {
@@ -111,9 +112,23 @@ enum TweakFixer {
         !rel.split(separator: "/").dropLast().contains { $0.hasSuffix(".appex") || $0.hasSuffix(".app") }
     }
 
+    /// Substrate's calls that rewrite code in memory. Hooking Objective-C methods (MSHookMessageEx) rewrites none.
+    static let patchCalls = ["MSHookFunction", "MSHookMemory"]
+
+    /// Whether a file has any of these names in it.
+    static func mentions(_ url: URL, _ names: [String]) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return false }
+        return data.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return false }
+            return names.contains { (name: String) in memmem(base, bytes.count, name, name.utf8.count) != nil }
+        }
+    }
+
     // MARK: - Run
 
-    static func run(app: URL, remove: [String], elleKit: URL? = nil) throws -> Report {
+    /// `mentions`: how to look for names in a file, for an app whose files aren't all there (FlashTree).
+    static func run(app: URL, remove: [String], elleKit: URL? = nil,
+                    mentions: (URL, [String]) throws -> Bool = TweakFixer.mentions) throws -> Report {
         var report = Report()
         let removed = { (rel: String) in remove.contains { rel == $0 || rel.hasPrefix($0 + "/") } }
 
@@ -286,10 +301,18 @@ enum TweakFixer {
             let name = (id as NSString).lastPathComponent.lowercased()
             return id.hasPrefix("/") && (name == "cydiasubstrate" || name.hasPrefix("libsubstrate") || name.hasPrefix("libsubstitute"))
         }
+        let patcher = legacy.isEmpty ? nil : try mainScope.first { rel in
+            try visited.contains(rel) && !legacy.contains(rel) && files[rel]?.primary?.loads.contains { isSubstrate($0.name) } == true
+                && mentions(app.appendingPathComponent(rel), patchCalls)
+        }
+        let kept = legacy.filter { rel in patcher != nil && isSubstrate(rel) && files[rel]?.primary?.isArm64 == true }
+        if let patcher {
+            for rel in kept { report.log.append("Tweak check: kept the original Cydia Substrate at \(rel): \(patcher) patches functions.") }
+        }
         var swapped: [String] = []
         if let elleKit, elleKitFile != nil {
             // The framework keeps ElleKit's @rpath name; a libsubstrate.dylib copy is named by where it sits.
-            for rel in legacy where isSubstrate(rel) {
+            for rel in legacy where isSubstrate(rel) && !kept.contains(rel) {
                 let url = app.appendingPathComponent(rel)
                 let name = rel.hasSuffix("CydiaSubstrate.framework/CydiaSubstrate") ? elleKitInstallName : reference(rel)
                 do {
@@ -303,7 +326,7 @@ enum TweakFixer {
                 }
             }
         }
-        let left = legacy.filter { !swapped.contains($0) }
+        let left = legacy.filter { !swapped.contains($0) && !kept.contains($0) }
         if !left.isEmpty {
             report.log.append("Tweak check: original Cydia Substrate or Substitute in " + left.joined(separator: ", "))
             let what = left.allSatisfy { $0.lowercased().contains("substitute") } ? "Substitute" : "Cydia Substrate"

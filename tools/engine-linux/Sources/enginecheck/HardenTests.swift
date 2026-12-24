@@ -201,6 +201,14 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let swapped = MachOEdit.read(b.appendingPathComponent(ellekitFW))
         t.check(r2.notes.isEmpty && swapped?.primary?.installName == TweakFixer.elleKitInstallName && bytes(b, ellekitFW).count == 0x8100,
                 "tweaks: ElleKit swapped in with an @rpath install name", "\(r2.log)")
+        // uYou patches a system function as it loads: with ElleKit the app closes, with the original it opens.
+        let patcher = tweak + Array("\0_MSHookFunction\0".utf8)
+        let d = try app("patcher", ["Syn": mainExe, "Tweak.dylib": patcher, ellekitFW: saurik])
+        let r3 = try TweakFixer.run(app: d, remove: [], elleKit: elle)
+        t.check(bytes(d, ellekitFW) == saurik && r3.changed.isEmpty && r3.notes.isEmpty && r3.log.contains { $0.contains("kept the original") },
+                "tweaks: a tweak that patches functions keeps the original Cydia Substrate", "\(r3.log) \(r3.notes)")
+        let e = try app("hooker", ["Syn": mainExe, "Tweak.dylib": tweak + Array("\0_MSHookMessageEx\0".utf8), "Spare.dylib": patcher, ellekitFW: saurik])
+        t.check(try TweakFixer.run(app: e, remove: [], elleKit: elle).changed == [ellekitFW], "tweaks: hooking methods, or a patcher nothing loads, still gets ElleKit")
         let c = try app("unloaded", ["Syn": mainExe, ellekitFW: saurik])
         t.check(try TweakFixer.run(app: c, remove: []).notes.isEmpty, "tweaks: an unloaded old substrate gets no note")
     }

@@ -82,6 +82,21 @@ def mk_macho(filetype=MH_EXECUTE, text_size=PAGE, text_vmsize=None, lc_pad=0x200
     return body
 
 
+def mk_macho32(encrypted=False, filetype=MH_EXECUTE):
+    """One thin armv7 slice, as old apps carry beside their arm64 one."""
+    def seg(name, vmaddr, vmsize, fileoff, filesize, prot, sects=()):
+        body = b"".join(struct.pack("<16s16sIIIIIIIII", s.encode(), name.encode(), a, z, o, 2, 0, 0, 0, 0, 0) for s, a, z, o in sects)
+        return struct.pack("<II16sIIIIIIII", 0x1, 56 + len(body), name.encode(), vmaddr, vmsize, fileoff, filesize,
+                           prot, prot, len(sects), 0) + body
+    base = 0x4000 if filetype == MH_EXECUTE else 0
+    cmds = [seg("__PAGEZERO", 0, 0x4000, 0, 0, 0)] if filetype == MH_EXECUTE else []
+    cmds += [seg("__TEXT", base, PAGE, 0, PAGE, 5, [("__text", base + 0x1000, PAGE - 0x1000, 0x1000)]),
+             seg("__LINKEDIT", base + PAGE, PAGE, PAGE, 0x100, 1),
+             struct.pack("<IIIII", 0x21, 20, 0x1000, PAGE - 0x1000, 1 if encrypted else 0)]
+    head = struct.pack("<IiIIIII", 0xFEEDFACE, 12, 9, filetype, len(cmds), sum(map(len, cmds)), 0x85) + b"".join(cmds)
+    return head + b"\0" * (PAGE - len(head)) + b"\0" * 0x100
+
+
 def mk_fat(slices):
     """A FAT_MAGIC file of thin slices, each page aligned."""
     out = struct.pack(">II", 0xCAFEBABE, len(slices))
@@ -595,6 +610,25 @@ def c_encappex(p):
     ap = APP + "PlugIns/Share.appex/"
     f[ap + "Info.plist"] = plistlib.dumps(info(BID + ".share", "Share", CFBundlePackageType="XPC!", NSExtension={"NSExtensionPointIdentifier": "com.apple.share-services"}))
     f[ap + "Share"] = mk_macho(MH_EXECUTE, encrypted=True)
+    write(p, f)
+
+
+@case("encrypted_half", "the armv7 slices still encrypted and the arm64 ones not, as many decrypting tools leave old apps")
+def c_enchalf(p):
+    f = base_files()
+    f[APP + "Syn"] = mk_fat([mk_macho32(encrypted=True), mk_macho(MH_EXECUTE)])
+    ap = APP + "PlugIns/Share.appex/"
+    f[ap + "Info.plist"] = plistlib.dumps(info(BID + ".share", "Share", CFBundlePackageType="XPC!", NSExtension={"NSExtensionPointIdentifier": "com.apple.share-services"}))
+    f[ap + "Share"] = mk_fat([mk_macho32(encrypted=True), mk_macho(MH_EXECUTE)])
+    write(p, f)
+
+
+@case("encrypted_app", "the app's own executable and a framework still encrypted")
+def c_encapp(p):
+    f = base_files()
+    f[APP + "Syn"] = mk_macho(MH_EXECUTE, encrypted=True)
+    f[APP + "Frameworks/Kit.framework/Info.plist"] = plistlib.dumps(info(BID + ".kit", "Kit", CFBundlePackageType="FMWK"))
+    f[APP + "Frameworks/Kit.framework/Kit"] = mk_macho(MH_DYLIB, dylib_id="@rpath/Kit.framework/Kit", encrypted=True)
     write(p, f)
 
 

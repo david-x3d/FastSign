@@ -287,6 +287,11 @@ enum SignPipeline {
             log("Still encrypted from the App Store: " + encryptedParts.joined(separator: ", "))
         }
 
+        if let warning = EncryptedPolicy.warning(encryptedParts: encryptedParts) {
+            notes.append(warning)
+            log("Encrypted code in the app itself: " + encryptedParts.filter { EncryptedPolicy.extensionBundle(of: $0) == nil }.joined(separator: ", "))
+        }
+
         steps.mark("code")
         try beforePlan()
         steps.mark(nil)

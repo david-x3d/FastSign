@@ -679,15 +679,19 @@ extern "C" int zs_macho_inspect(const char* path, zs_macho_info* out)
     out->slices = (int)slices.size();
     out->signed_ = 1;
     uint32_t maxMin = 0;
+    // Decrypting tools often leave the 32-bit slice encrypted. No device from iOS 11 on loads it, so it says nothing.
+    bool wide = false, wideEncrypted = false, anyEncrypted = false;
     set<string> dylibs;
     string dylibList;
     for (size_t k = 0; k < slices.size(); k++) {
         SliceInfo si = ParseSlice(slices[k]);
         if (!si.ok) { out->signed_ = 0; continue; }
         if (k == 0) out->file_type = (int)si.filetype;
-        if (si.encrypted) out->encrypted = 1;
+        anyEncrypted |= si.encrypted;
         if (!si.hasCS) out->signed_ = 0;
         if (si.cputype == 0x0100000c) {
+            wide = true;
+            wideEncrypted |= si.encrypted;
             if ((si.cpusubtype & 0x00ffffff) == 2) out->has_arm64e = 1; else out->has_arm64 = 1;
         }
         if (si.minos > maxMin) maxMin = si.minos;
@@ -704,6 +708,7 @@ extern "C" int zs_macho_inspect(const char* path, zs_macho_info* out)
             }
         }
     }
+    out->encrypted = wide ? wideEncrypted : anyEncrypted;
     if (maxMin) snprintf(out->min_os, sizeof(out->min_os), "%s", VersionString(maxMin).c_str());
     if (!dylibList.empty()) out->dylibs = strdup(dylibList.c_str());
     return ZS_OK;
@@ -779,7 +784,6 @@ extern "C" int zs_verify_macho(const char* path, const char* bundle_dir, char** 
         SliceInfo si = ParseSlice(s);
         if (!si.ok) { SetErr(err, "Mach-O load commands are damaged.", path); return ZS_ERR_VERIFY; }
         if (!si.hasCS) { SetErr(err, "Not signed.", path); return ZS_ERR_VERIFY; }
-        if (si.encrypted) { SetErr(err, "Encrypted (App Store) binary.", path); return ZS_ERR_VERIFY; }
         const uint8_t* sb = s.p + si.csOff;
         uint32_t sbLen = si.csSize;
 

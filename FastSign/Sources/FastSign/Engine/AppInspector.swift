@@ -180,6 +180,7 @@ enum AppInspector {
         var minOS = info["MinimumOSVersion"] as? String ?? ""
         var injected: [String] = []
         var arm64: Bool?
+        var builtForOS: String?
 
         func checkMachO(_ path: String, main: Bool) {
             guard let (url, temporary) = try? source.machOFile(path) else { return }
@@ -189,7 +190,8 @@ enum AppInspector {
             if macho.encrypted { encryptedParts.append(path) }
             if main {
                 arm64 = macho.hasArm64 || macho.hasArm64e
-                if !macho.minimumOS.isEmpty, compareVersions(macho.minimumOS, minOS) > 0 { minOS = macho.minimumOS }
+                if minOS.isEmpty { minOS = macho.minimumOS }
+                else if compareVersions(macho.minimumOS, minOS) > 0 { builtForOS = macho.minimumOS }
                 for dylib in macho.dylibs where isTweakLoad(dylib) { injected.append((dylib as NSString).lastPathComponent) }
             }
         }
@@ -223,7 +225,8 @@ enum AppInspector {
             encryptedParts: Array(Set(encryptedParts)).sorted(),
             deviceFamily: deviceFamily(info),
             requiredCapabilities: requiredCapabilities(info),
-            arm64: arm64
+            arm64: arm64,
+            builtForOS: builtForOS
         )
     }
 

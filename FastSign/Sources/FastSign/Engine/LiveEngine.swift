@@ -342,15 +342,15 @@ final class LiveEngine: SigningEngine {
 
         // App
         if let inspection, inspection.encrypted {
-            // EncryptedPolicy holds the rule and the copy (refuse the app, or remove encrypted extensions).
-            switch EncryptedPolicy.decide(encryptedParts: inspection.encryptedParts ?? ["(app)"]) {
+            // EncryptedPolicy holds the rule and the copy.
+            if let warning = inspection.encryptionWarning { add("app.encrypted", "Encryption", "Encrypted", .warning, warning) }
+            switch EncryptedPolicy.decide(encryptedParts: inspection.encryptedParts ?? []) {
             case let .refuse(_, _, _, preflight):
                 add("app.encrypted", "Encryption", "Encrypted", .blocker, preflight)
             case let .remove(_, names, _, preflight):
                 // Calm: nothing to do, the app installs without them (the done screen says it again).
-                add("app.encrypted", "Encryption", names.count == 1 ? "1 extension encrypted" : "\(names.count) extensions encrypted", .info, preflight)
-            case .fine:
-                add("app.encrypted", "Encryption", "Decrypted", .ok)
+                add("app.encryptedExtensions", "Encryption", names.count == 1 ? "1 extension encrypted" : "\(names.count) extensions encrypted", .info, preflight)
+            case .fine: break
             }
         } else if inspection != nil {
             add("app.encrypted", "Encryption", "Decrypted", .ok)
@@ -361,6 +361,8 @@ final class LiveEngine: SigningEngine {
             let device = UIDevice.current.systemVersion
             if AppInspector.compareVersions(minOS, device) > 0 {
                 add("app.minOS", "Needs iOS", minOS, .blocker, "This app needs iOS \(minOS) and this \(Device.name) has \(device). Update iOS or pick an older version.")
+            } else if let built = inspection?.builtForOS, AppInspector.compareVersions(built, device) > 0 {
+                add("app.minOS", "Made for iOS", built, .warning, "This app's code was made for iOS \(built) and this \(Device.name) has \(device), so it may not open.")
             } else {
                 add("app.minOS", "Needs iOS", minOS, .ok)
             }

@@ -34,7 +34,7 @@ public struct AppInspection: Codable, Hashable, Sendable {
     public var bundleID: String
     public var version: String           // CFBundleShortVersionString
     public var build: String             // CFBundleVersion
-    public var minimumOS: String
+    public var minimumOS: String         // the Info.plist's, which is what iOS checks at install
     public var sizeBytes: Int64          // unpacked
     public var encrypted: Bool
     public var injectedLibraries: [String]   // dylib / framework names added by tweaks
@@ -47,6 +47,8 @@ public struct AppInspection: Codable, Hashable, Sendable {
     public var requiredCapabilities: [String]? = nil
     /// The main executable has a 64-bit ARM slice. nil when unknown.
     public var arm64: Bool? = nil
+    /// The iOS its main executable was built for, when that is newer than `minimumOS`. iOS installs it all the same.
+    public var builtForOS: String? = nil
 }
 
 /// One plain-language check shown before installing.

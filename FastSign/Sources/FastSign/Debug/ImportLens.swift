@@ -35,12 +35,8 @@ extension AppModel {
             installWarnLens = [PreflightCheck(id: "cert.none", label: "Certificate", value: "None", level: .blocker,
                                               detail: "There's no certificate to sign with. Add one in Library.")]
         case "encrypted":
-            var detail: String?
-            if case .refuse(_, _, _, let preflight) = EncryptedPolicy.decide(encryptedParts: inspection.encryptedParts ?? []) {
-                detail = preflight
-            }
             installWarnLens = [PreflightCheck(id: "app.encrypted", label: "Encryption", value: "Encrypted",
-                                              level: .blocker, detail: detail)]
+                                              level: .warning, detail: inspection.encryptionWarning)]
         default:
             installWarnLens = []
         }

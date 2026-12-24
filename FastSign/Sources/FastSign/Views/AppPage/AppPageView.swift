@@ -265,16 +265,9 @@ struct AppPageView: View {
         // imported app has the real inspection already.
         var inspection = key.localInspection ?? build.inspection
         if let target = key.targetID { inspection?.bundleID = target }
-        var result = await model.engine.preflight(inspection, sizeBytes: build.size,
+        let result = await model.engine.preflight(inspection, sizeBytes: build.size,
                                                   minimumOS: build.minOS, bundleID: key.targetID ?? build.bundleID,
                                                   certificateID: key.certificate?.id)
-        // Without a certificate the engine stops before the app's own checks, but an encrypted file is worth
-        // saying now: adding a certificate won't make it installable.
-        if let inspection = key.localInspection, inspection.blockedByEncryption,
-           !result.contains(where: { $0.id == "app.encrypted" }) {
-            result.insert(PreflightCheck(id: "app.encrypted", label: "Encrypted", value: "App Store copy",
-                                         level: .blocker, detail: "Only decrypted IPAs can be signed."), at: 0)
-        }
         // A previous edition or certificate can finish checking after the new one.
         guard !Task.isCancelled else { return }
         withAnimation(Theme.smooth) {

@@ -62,6 +62,7 @@ struct FeedRow {
     var sha256: String?
     var unpacked: Int64?
     var encrypted: Bool?
+    var runsEncrypted: Bool? { encrypted }
     var arm64e: Bool?
     var slices: [Slice]?
     var tweaks: [String]?

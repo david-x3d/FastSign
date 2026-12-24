@@ -824,7 +824,7 @@ enum FeedParse {
         let inspected = row.slices != nil
         let known = { (list: [String]?) in list ?? (inspected ? [] : nil) }
         let facts = BuildFacts(
-            build: row.build, ipaBundleID: row.ipaBundleID, sha256: row.sha256, encrypted: row.encrypted, arm64e: row.arm64e,
+            build: row.build, ipaBundleID: row.ipaBundleID, sha256: row.sha256, encrypted: row.runsEncrypted, arm64e: row.arm64e,
             inspected: inspected, injected: known(row.injected), tweaks: row.tweaks, tweakIds: row.tweakIds,
             extensions: known(row.extensions?.compactMap { $0.name ?? $0.bundleID }),
             hasWatchApp: row.watch != nil ? true : (inspected ? false : nil),

@@ -1,19 +1,18 @@
 import Foundation
 
-/// What to do when the app's own code is decrypted but an extension (appex, Watch app, App Clip) is still encrypted
-/// from the App Store, which is common in tweaked IPAs. Other signers sign such apps and they install, but the
-/// encrypted extension can't run, so FastSign removes it, signs the rest and says so in one line on the done screen.
-/// Encrypted code in the app itself (main executable, frameworks, loose dylibs) always refuses. `current` is the
-/// single switch point: preflight (LiveEngine) and the pipeline (SignPipeline) both ask `decide`, and the copy for
-/// both policies lives here.
+/// What to do with code that is still encrypted from the App Store. An extension (appex, Watch app, App Clip) is often
+/// left that way in tweaked IPAs. It can't run, so FastSign removes it, signs the rest and says so in one line on the
+/// done screen. Encrypted code in the app itself (main executable, frameworks, loose dylibs) gets a warning and is
+/// signed all the same, as other signers do: a framework nothing loads does no harm, and only opening the app settles
+/// it. `current` is the single switch point: preflight (LiveEngine) and the pipeline (SignPipeline) both ask `decide`
+/// and `warning`, and the copy lives here.
 ///
-/// The feed's `encrypted` fact covers the main binary only, so feed data still blocks before
-/// download when it is true, and an encrypted extension shows up only after download.
+/// The feed's `encrypted` fact covers the main binary only, so an encrypted extension shows up only
+/// after download.
 enum EncryptedPolicy: Sendable {
     /// Any encrypted binary refuses the whole app.
     case refuseApp
-    /// Remove each encrypted extension, sign the rest and say which extension won't work. Encrypted code in the
-    /// app itself still refuses the app.
+    /// Remove each encrypted extension, sign the rest and say which extension won't work.
     case removeEncryptedExtensions
 
     static let current: EncryptedPolicy = .removeEncryptedExtensions
@@ -164,13 +163,14 @@ enum EncryptedPolicy: Sendable {
         let bundles = encryptedParts.map(extensionBundle(of:))
         let extensions = Array(Set(bundles.compactMap { $0 })).sorted()
         let extensionLabels = labels(extensions, points)
-        if bundles.contains(where: { $0 == nil }) {
+        if policy == .refuseApp, bundles.contains(where: { $0 == nil }) {
             return .refuse(
                 title: "App is encrypted",
                 reason: "This IPA comes from the App Store and is still encrypted, so it can't run when re-signed.",
                 action: "Use a decrypted IPA",
                 preflight: "This IPA comes from the App Store and is still encrypted, so it won't open. Use a decrypted IPA.")
         }
+        guard !extensions.isEmpty else { return .fine }
         let one = extensions.count == 1
         let what = "\(capitalised(phrase(extensionLabels, article: "its"))) \(one ? "is" : "are") still encrypted from the App Store"
         switch policy {
@@ -188,15 +188,23 @@ enum EncryptedPolicy: Sendable {
                 preflight: "\(what), so FastSign removes \(them). The app works without \(them).")
         }
     }
+
+    /// Said before Get and on the done screen when code of the app itself is encrypted. nil when it isn't.
+    static func warning(encryptedParts: [String]) -> String? {
+        let own = encryptedParts.filter { extensionBundle(of: $0) == nil }
+        guard !own.isEmpty else { return nil }
+        // The main executable is the one file of code at the top that isn't a library.
+        if own.contains(where: { !$0.contains("/") && !$0.hasSuffix(".dylib") }) {
+            return "This IPA is still encrypted from the App Store, so it probably won't open. A decrypted IPA will."
+        }
+        return "Part of this app is still encrypted from the App Store, so it may not open."
+    }
 }
 
 extension AppInspection {
-    /// True when encryption stops this app under the current policy. Without the per-file detail (feed or preview
-    /// data) any encryption blocks: the feed's `encrypted` is the main binary's, which refuses under either policy.
-    var blockedByEncryption: Bool {
-        guard encrypted else { return false }
-        guard let parts = encryptedParts else { return true }
-        if case .refuse = EncryptedPolicy.decide(encryptedParts: parts) { return true }
-        return false
+    /// EncryptedPolicy.warning for this app. Without the per-file detail (feed or preview data) `encrypted` is the
+    /// main executable's.
+    var encryptionWarning: String? {
+        encrypted ? EncryptedPolicy.warning(encryptedParts: encryptedParts ?? ["(app)"]) : nil
     }
 }

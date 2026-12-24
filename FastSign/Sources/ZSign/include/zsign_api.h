@@ -106,7 +106,7 @@ typedef struct zs_macho_info {
     int is_macho;
     int slices;
     int file_type;                   // MH_EXECUTE = 2, MH_DYLIB = 6, MH_BUNDLE = 8 (first slice)
-    int encrypted;                   // any slice has cryptid != 0
+    int encrypted;                   // a slice today's devices run has cryptid != 0: 64-bit ones, or any when there are none
     int signed_;                     // every slice has LC_CODE_SIGNATURE
     int has_arm64;
     int has_arm64e;

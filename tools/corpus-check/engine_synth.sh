@@ -28,6 +28,9 @@ CASES=(
   "old_signature|^OK .*|^log: Removed Resources/Code.bundle/CodeResources: left over from an old signature|^FAIL"
   "watch_broken|^OK .*|^OK |^FAIL"
   "plist_link|^OK .*|^OK |^FAIL"
+  "encrypted_half|^OK .*|^log: Verified .*|encrypted extension|^FAIL"
+  "encrypted_app|^OK .*|^log: Encrypted code in the app itself: Frameworks/Kit.framework/Kit, Syn|^FAIL"
+  "encrypted_appex|^OK .*|^log: Removed the share extension: it's still encrypted from the App Store|^FAIL"
   "duplicates|-|^FAILED: Couldn't open the app: The IPA contains the same file twice|REFUSED"
 )
 bad=0

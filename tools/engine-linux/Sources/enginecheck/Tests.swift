@@ -154,12 +154,20 @@ func runTests(work: URL) throws -> Int32 {
     do {
         typealias P = EncryptedPolicy
         t.check(P.decide(encryptedParts: []) == .fine, "encrypted: nothing encrypted is fine")
-        for policy in [P.refuseApp, .removeEncryptedExtensions] {
-            for parts in [["App"], ["Frameworks/F.framework/F", "PlugIns/S.appex/S"], ["libtweak.dylib"]] {
-                if case let .refuse(title, _, _, _) = P.decide(encryptedParts: parts, policy: policy) {
-                    t.check(title == "App is encrypted", "encrypted: \(policy): encrypted app code \(parts) refuses")
-                } else { t.check(false, "encrypted: \(policy): encrypted app code \(parts) refuses") }
-            }
+        for parts in [["App"], ["Frameworks/F.framework/F", "PlugIns/S.appex/S"], ["libtweak.dylib"]] {
+            if case let .refuse(title, _, _, _) = P.decide(encryptedParts: parts, policy: .refuseApp) {
+                t.check(title == "App is encrypted", "encrypted refuseApp: encrypted app code \(parts) refuses")
+            } else { t.check(false, "encrypted refuseApp: encrypted app code \(parts) refuses") }
+        }
+        t.check(P.decide(encryptedParts: ["App", "Frameworks/F.framework/F", "libtweak.dylib"]) == .fine, "encrypted: the app's own code is signed")
+        if case let .remove(bundles, _, _, _) = P.decide(encryptedParts: ["App", "PlugIns/S.appex/S"]) {
+            t.check(bundles == ["PlugIns/S.appex"], "encrypted: the app's own code stays when an extension goes", "\(bundles)")
+        } else { t.check(false, "encrypted: the app's own code stays when an extension goes") }
+        let whole = "This IPA is still encrypted from the App Store, so it probably won't open. A decrypted IPA will."
+        let part = "Part of this app is still encrypted from the App Store, so it may not open."
+        for (parts, want) in [([], nil), (["PlugIns/S.appex/S", "Watch/W.app/W"], nil), (["App", "Frameworks/F.framework/F"], whole),
+                              (["Frameworks/F.framework/F"], part), (["libtweak.dylib", "PlugIns/S.appex/S"], part)] as [([String], String?)] {
+            t.check(P.warning(encryptedParts: parts) == want, "encrypted: warning for \(parts)", P.warning(encryptedParts: parts) ?? "nil")
         }
         if case let .refuse(title, reason, _, _) = P.decide(encryptedParts: ["PlugIns/Share.appex/Share"], policy: .refuseApp) {
             t.check(title == "Extension is encrypted" && reason == "Its share extension is still encrypted from the App Store, so FastSign can't sign this IPA.",
@@ -213,11 +221,51 @@ func runTests(work: URL) throws -> Int32 {
         t.check(P.current == .removeEncryptedExtensions, "encrypted: shipped policy removes encrypted extensions")
         var insp = AppInspection(name: "a", bundleID: "b", version: "", build: "", minimumOS: "", sizeBytes: 0, encrypted: true,
                                  injectedLibraries: [], extensions: [], iconPNG: nil)
-        t.check(insp.blockedByEncryption, "encrypted: feed data (main binary encrypted, no part detail) blocks")
+        t.check(insp.encryptionWarning == whole, "encrypted: feed data (main binary encrypted, no part detail) warns")
         insp.encryptedParts = ["PlugIns/S.appex/S"]
-        t.check(!insp.blockedByEncryption, "encrypted: extension-only doesn't block")
+        t.check(insp.encryptionWarning == nil, "encrypted: extension-only doesn't warn")
         insp.encryptedParts = ["App", "PlugIns/S.appex/S"]
-        t.check(insp.blockedByEncryption, "encrypted: main executable plus extension blocks")
+        t.check(insp.encryptionWarning == whole, "encrypted: main executable plus extension warns")
+    }
+
+    // MARK: AppInspector: which slice's encryption counts, and whose minimum iOS.
+    do {
+        func le(_ values: [UInt32]) -> Data { values.reduce(into: Data()) { d, v in withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } } }
+        func be(_ values: [UInt32]) -> Data { le(values.map(\.byteSwapped)) }
+        func slice(_ cpu: UInt32, crypt: UInt32, minOS: UInt32) -> Data {
+            let wide = cpu == 0x0100_000c
+            let commands = le(wide ? [0x2c, 24, 0x1000, 0x1000, crypt, 0] : [0x21, 20, 0x1000, 0x1000, crypt]) + le([0x32, 24, 2, minOS << 16, 0, 0])
+            let head = le([wide ? 0xfeed_facf : 0xfeed_face, cpu, 0, 2, 2, UInt32(commands.count), 0] + (wide ? [0] : [])) + commands
+            return head + Data(count: 256 - head.count)
+        }
+        func fat(_ slices: [Data]) -> Data {
+            var head = be([0xcafe_babe, UInt32(slices.count)]), body = Data()
+            for s in slices {
+                head += be([s[4..<8].enumerated().reduce(0) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }, 0, UInt32(4096 + body.count), UInt32(s.count), 2])
+                body += s
+            }
+            return head + Data(count: 4096 - head.count) + body
+        }
+        func inspect(_ name: String, _ code: Data, plistOS: String?) throws -> AppInspection {
+            let app = work.appendingPathComponent("slices/\(name)/Old.app")
+            var info: [String: Any] = ["CFBundleIdentifier": "com.fastsign.old", "CFBundleExecutable": "Old"]
+            info["MinimumOSVersion"] = plistOS
+            try writePlist(info, app.appendingPathComponent("Info.plist"), .xml)
+            try code.write(to: app.appendingPathComponent("Old"))
+            t.check(try AppInspector.signingFacts(app: app).encryptedParts == AppInspector.inspect(app: app).encryptedParts ?? [], "slices: \(name): the page and the signer agree")
+            return try AppInspector.inspect(app: app)
+        }
+        let (arm, arm64): (UInt32, UInt32) = (12, 0x0100_000c)
+        let half = try inspect("half", fat([slice(arm, crypt: 1, minOS: 9), slice(arm64, crypt: 0, minOS: 9)]), plistOS: "9.3")
+        t.check(!half.encrypted && half.arm64 == true, "slices: an encrypted 32-bit slice beside a clear 64-bit one isn't encrypted")
+        t.check(half.minimumOS == "9.3" && half.builtForOS == nil, "slices: an older binary says nothing about iOS", half.builtForOS ?? "")
+        t.check(try inspect("both", fat([slice(arm, crypt: 1, minOS: 9), slice(arm64, crypt: 1, minOS: 9)]), plistOS: "9.3").encryptedParts == ["Old"], "slices: both encrypted is encrypted")
+        t.check(try inspect("wide", fat([slice(arm, crypt: 0, minOS: 9), slice(arm64, crypt: 1, minOS: 9)]), plistOS: "9.3").encrypted, "slices: an encrypted 64-bit slice is encrypted")
+        t.check(try inspect("narrow", slice(arm, crypt: 1, minOS: 9), plistOS: "9.3").encrypted, "slices: a 32-bit app that is encrypted says so")
+        let lowered = try inspect("lowered", slice(arm64, crypt: 0, minOS: 18), plistOS: "15.0")
+        t.check(lowered.minimumOS == "15.0" && lowered.builtForOS == "18.0", "minimum iOS: the Info.plist's, with the binary's beside it", "\(lowered.minimumOS) \(lowered.builtForOS ?? "nil")")
+        let unsaid = try inspect("unsaid", slice(arm64, crypt: 0, minOS: 18), plistOS: nil)
+        t.check(unsaid.minimumOS == "18.0" && unsaid.builtForOS == nil, "minimum iOS: the binary's when the Info.plist has none", unsaid.minimumOS)
     }
 
     // MARK: EncryptedPolicy with the planner: which encrypted extensions are worth a note.

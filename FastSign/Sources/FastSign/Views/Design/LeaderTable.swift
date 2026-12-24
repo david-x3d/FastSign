@@ -141,7 +141,6 @@ struct BlockerLine: View {
         case "cert.none": "No certificate yet"
         case "cert.expiry": "Certificate expired"
         case "cert.revoked": "Certificate revoked by Apple"
-        case "app.encrypted": "This IPA is still encrypted"
         case "app.minOS": "Needs iOS \(check.value)"
         case "device.space": "Not enough free space"
         case "server.reachable": check.value == "Offline" ? "You're offline" : "FastSign's install server can't be reached"

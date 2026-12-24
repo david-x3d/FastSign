@@ -24,36 +24,58 @@ final class FieldArt: @unchecked Sendable {
     }
 
     init?(_ source: Source, kit: FieldKit, side: CGFloat, scale: CGFloat) {
-        let k = side / 118
-        let shape = Squircle().path(in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side)).cgPath
-
-        // The icon on its own, flat.
-        let flatSide = Int((side * scale).rounded())
-        guard let flat = Self.context(flatSide, flatSide) else { return nil }
-        flat.scaleBy(x: scale, y: scale)
-        flat.translateBy(x: side / 2, y: side / 2)
-        flat.addPath(shape)
-        flat.clip()
-        flat.setFillColor(CGColor(srgbRed: 44 / 255, green: 44 / 255, blue: 46 / 255, alpha: 1))
-        flat.fill(CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
-        if let image = source.image {
-            if source.wantsPlate {
-                flat.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
-                flat.fill(CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
+        let stage = Stage(side: side, scale: scale)
+        guard let face = stage.face(source),
+              let icon = stage.tile(face).flatMap({ Self.texture($0, kit) }),
+              let plate = stage.glass(source.tint, light: source.light).flatMap({ Self.texture($0, kit) }),
+              let plainPlate = stage.glass(SIMD3(repeating: 0.505), light: source.light).flatMap({ Self.texture($0, kit) }),
+              let points = stage.points(of: face),
+              let rim = Self.rim() else { return nil }
+        func buffer<T: BitwiseCopyable>(_ values: [T]) -> (any MTLBuffer)? {
+            values.withUnsafeBytes { raw in
+                raw.baseAddress.flatMap { kit.device.makeBuffer(bytes: $0, length: raw.count, options: .storageModeShared) }
             }
-            let room = source.wantsPlate ? side * 0.8 : side * (source.preRounded ? 1.07 : 1)
-            let w = CGFloat(image.width), h = CGFloat(image.height)
-            let fit = source.wantsPlate ? min(room / w, room / h) : max(room / w, room / h)
-            Self.draw(image, in: CGRect(x: -w * fit / 2, y: -h * fit / 2, width: w * fit, height: h * fit), on: flat)
         }
-        guard let face = flat.makeImage() else { return nil }
+        guard let cells = buffer(points.all), let edge = buffer(points.edge),
+              let rimLine = buffer(rim.line), let rimLengths = buffer(rim.lengths) else { return nil }
+        self.icon = icon
+        self.plate = plate
+        self.plainPlate = plainPlate
+        self.cells = cells
+        self.edge = edge
+        self.rimLine = rimLine
+        self.rimLengths = rimLengths
+        cellCount = points.all.count
+        edgeCount = points.edge.count
+        rimCount = rim.line.count
+        rimLength = rim.length
+    }
 
-        // The tile: the face, its thickness in the colours of its own edge, and then the light on it.
-        let box = CGSize(width: side * 1.7, height: side * 1.2)
-        let width = Int((box.width * scale).rounded()), height = Int((box.height * scale).rounded())
-        guard let tile = Self.context(width, height) else { return nil }
-        let square = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
-        func onPlane(_ c: CGContext, _ dy: CGFloat, _ body: () -> Void) {
+    // MARK: The sprites
+
+    /// The icon's size and shape, and the tilted plane the sprites are drawn on.
+    private struct Stage {
+        let side: CGFloat, scale: CGFloat
+        let square: CGRect
+        let shape: CGPath
+        /// How big the app page's measures are here: it draws the icon at 118.
+        let k: CGFloat
+        let box: CGSize
+
+        init(side: CGFloat, scale: CGFloat) {
+            self.side = side
+            self.scale = scale
+            square = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
+            shape = Squircle().path(in: square).cgPath
+            k = side / 118
+            box = CGSize(width: side * 1.7, height: side * 1.2)
+        }
+
+        private func sprite() -> CGContext? {
+            FieldArt.context(Int((box.width * scale).rounded()), Int((box.height * scale).rounded()))
+        }
+
+        private func onPlane(_ c: CGContext, _ dy: CGFloat, _ body: () -> Void) {
             c.saveGState()
             c.scaleBy(x: scale, y: scale)
             c.translateBy(x: box.width / 2, y: box.height / 2 + dy)
@@ -61,34 +83,66 @@ final class FieldArt: @unchecked Sendable {
             body()
             c.restoreGState()
         }
-        onPlane(tile, 0) { Self.draw(face, in: square, on: tile) }
-        Self.thicken(tile, by: Int((9 * k * scale).rounded()))
-        onPlane(tile, 0) {
-            tile.saveGState()
-            tile.addPath(shape)
-            tile.clip()
-            Self.gradient(tile, [(0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22)), (1, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0))],
-                          from: CGPoint(x: -side / 2, y: -side / 2), to: .zero)
-            tile.restoreGState()
-            tile.addPath(shape)
-            tile.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.5))
-            tile.setLineWidth(1)
-            tile.strokePath()
+
+        /// The icon on its own, flat.
+        func face(_ source: Source) -> CGImage? {
+            let pixels = Int((side * scale).rounded())
+            guard let c = FieldArt.context(pixels, pixels) else { return nil }
+            c.scaleBy(x: scale, y: scale)
+            c.translateBy(x: side / 2, y: side / 2)
+            c.addPath(shape)
+            c.clip()
+            c.setFillColor(CGColor(srgbRed: 44 / 255, green: 44 / 255, blue: 46 / 255, alpha: 1))
+            c.fill(square)
+            if let image = source.image {
+                if source.wantsPlate {
+                    c.setFillColor(FieldArt.white(1))
+                    c.fill(square)
+                }
+                let room = source.wantsPlate ? side * 0.8 : side * (source.preRounded ? 1.07 : 1)
+                let w = CGFloat(image.width), h = CGFloat(image.height)
+                let fit = source.wantsPlate ? min(room / w, room / h) : max(room / w, room / h)
+                FieldArt.draw(image, in: CGRect(x: -w * fit / 2, y: -h * fit / 2, width: w * fit, height: h * fit), on: c)
+            }
+            return c.makeImage()
         }
 
-        func glass(_ t: SIMD3<Float>) -> CGContext? {
-            guard let c = Self.context(width, height) else { return nil }
-            func colour(_ v: SIMD3<Float>, _ a: CGFloat) -> CGColor { CGColor(srgbRed: CGFloat(v.x), green: CGFloat(v.y), blue: CGFloat(v.z), alpha: a) }
-            func lift(_ a: Float) -> SIMD3<Float> { t + (SIMD3(repeating: 1) - t) * a }
-            func deep(_ a: Float) -> SIMD3<Float> { t * (1 - a) }
+        /// The face, its thickness in the colours of its own edge, and then the light on it.
+        func tile(_ face: CGImage) -> CGContext? {
+            guard let c = sprite() else { return nil }
+            onPlane(c, 0) { FieldArt.draw(face, in: square, on: c) }
+            FieldArt.thicken(c, by: Int((9 * k * scale).rounded()))
+            onPlane(c, 0) {
+                c.saveGState()
+                c.addPath(shape)
+                c.clip()
+                FieldArt.gradient(c, [(0, FieldArt.white(0.22)), (1, FieldArt.white(0))], from: square.origin, to: .zero)
+                c.restoreGState()
+                c.addPath(shape)
+                c.setStrokeColor(FieldArt.white(0.5))
+                c.setLineWidth(1)
+                c.strokePath()
+            }
+            return c
+        }
+
+        /// The sheet of glass under the icon: a lit lower face and a dark upper one, each with a bright rim.
+        func glass(_ tint: SIMD3<Float>, light: Bool) -> CGContext? {
+            guard let c = sprite() else { return nil }
+            func colour(_ v: SIMD3<Float>, _ alpha: CGFloat) -> CGColor {
+                CGColor(srgbRed: CGFloat(v.x), green: CGFloat(v.y), blue: CGFloat(v.z), alpha: alpha)
+            }
+            func lift(_ a: Float) -> SIMD3<Float> { tint + (SIMD3(repeating: 1) - tint) * a }
+            func deep(_ a: Float) -> SIMD3<Float> { tint * (1 - a) }
             func rim(_ alpha: CGFloat, _ line: CGFloat) {
                 c.saveGState()
                 c.addPath(shape)
                 c.setLineWidth(line)
                 c.replacePathWithStrokedPath()
                 c.clip()
-                Self.gradient(c, [(0, colour(lift(0.6), alpha)), (0.35, colour(t, alpha)), (0.7, colour(lift(0.75), alpha)), (1, colour(t, 0.6 * alpha))],
-                              from: CGPoint(x: -side / 2, y: 0), to: CGPoint(x: side / 2, y: 0))
+                FieldArt.gradient(c, [(0, colour(lift(0.6), alpha)), (0.35, colour(tint, alpha)),
+                                      (0.7, colour(lift(0.75), alpha)), (1, colour(tint, 0.6 * alpha))],
+                                  from: CGPoint(x: square.minX, y: 0), to: CGPoint(x: square.maxX, y: 0))
                 c.restoreGState()
             }
             // The sprite's middle is half way between the two, 1.5 k below the glass's own.
@@ -96,89 +150,83 @@ final class FieldArt: @unchecked Sendable {
                 c.saveGState()
                 c.addPath(shape)
                 c.clip()
-                Self.gradient(c, [(0, colour(t, 0.95)), (0.5, colour(deep(0.45), 0.9)), (1, colour(t, 0.85))],
-                              from: CGPoint(x: -side / 2, y: -side / 2), to: CGPoint(x: side / 2, y: side / 2))
+                FieldArt.gradient(c, [(0, colour(tint, 0.95)), (0.5, colour(deep(0.45), 0.9)), (1, colour(tint, 0.85))],
+                                  from: square.origin, to: CGPoint(x: square.maxX, y: square.maxY))
                 c.restoreGState()
                 rim(0.9, 0.8)
             }
             onPlane(c, -1.5 * k) {
                 c.addPath(shape)
-                c.setFillColor(colour(deep(0.8), source.light ? 0.8 : 0.74))
+                c.setFillColor(colour(deep(0.8), light ? 0.8 : 0.74))
                 c.fillPath()
                 rim(1, 1.2)
             }
             return c
         }
-        guard let tinted = glass(source.tint), let plain = glass(SIMD3(repeating: 0.505)),
-              let icon = Self.texture(tile, kit), let plate = Self.texture(tinted, kit), let plainPlate = Self.texture(plain, kit) else { return nil }
-        self.icon = icon
-        self.plate = plate
-        self.plainPlate = plainPlate
 
-        // The points: the icon again, one colour each, in the order they turn up.
-        let n = Self.points
-        guard let small = Self.context(n, n) else { return nil }
-        small.interpolationQuality = .high
-        Self.draw(face, in: CGRect(x: 0, y: 0, width: n, height: n), on: small)
-        guard let pixels = small.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        let row = small.bytesPerRow
-        var seed: UInt64 = 7
-        func random() -> Double { seed = seed &* 16807 % 2_147_483_647; return Double(seed) / 2_147_483_647 }
-        var found: [(cell: FieldCell, key: Double, i: Int, j: Int)] = []
-        for j in 0..<n {
-            for i in 0..<n {
-                let x = (CGFloat(i) + 0.5) / CGFloat(n), y = (CGFloat(j) + 0.5) / CGFloat(n)
-                guard shape.contains(CGPoint(x: (x - 0.5) * side, y: (y - 0.5) * side)) else { continue }
-                let p = pixels + j * row + i * 4
-                let alpha = max(1, Double(p[3]))
-                func part(_ at: Int) -> Double { let v = min(255, Double(p[at]) * 255 / alpha); return v >= 246 ? 255 : v }
-                let c = [part(2), part(1), part(0)]
-                // Dark icons get lighter points, or they'd sink into the glass.
-                let dull = 0.38 * (1 - (c.max() ?? 0) / 255)
-                func pack(_ v: [Double]) -> UInt32 { UInt32(v[0]) | UInt32(v[1]) << 8 | UInt32(v[2]) << 16 | 255 << 24 }
-                let cell = FieldCell(at: .init(Float(x), Float(y), 0, 0), top: pack(c), loose: pack(c.map { $0 + (255 - $0) * dull }))
-                found.append((cell, Double(j) + Double(x) + random() * 1.6, i, j))
+        /// The icon again as points, one colour each, in the order they turn up. `edge`: those at its left and lower side.
+        func points(of face: CGImage) -> (all: [FieldCell], edge: [FieldCell])? {
+            let n = FieldArt.points
+            guard let small = FieldArt.context(n, n) else { return nil }
+            small.interpolationQuality = .high
+            FieldArt.draw(face, in: CGRect(x: 0, y: 0, width: n, height: n), on: small)
+            guard let pixels = small.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            var seed: UInt64 = 7
+            func random() -> Double { seed = seed &* 16807 % 2_147_483_647; return Double(seed) / 2_147_483_647 }
+            var found: [(cell: FieldCell, turn: Double, place: Int)] = []
+            for j in 0..<n {
+                for i in 0..<n {
+                    let x = (CGFloat(i) + 0.5) / CGFloat(n), y = (CGFloat(j) + 0.5) / CGFloat(n)
+                    guard shape.contains(CGPoint(x: (x - 0.5) * side, y: (y - 0.5) * side)) else { continue }
+                    let colours = FieldArt.colours(of: pixels + j * small.bytesPerRow + i * 4)
+                    let cell = FieldCell(at: .init(Float(x), Float(y), 0, 0), top: colours.top, loose: colours.loose)
+                    found.append((cell, Double(j) + Double(x) + random() * 1.6, j * n + i))
+                }
             }
-        }
-        for (turn, at) in found.indices.sorted(by: { found[$0].key < found[$1].key }).enumerated() {
-            found[at].cell.at.z = Float(turn) / Float(found.count)
-        }
-        let has = Set(found.map { $0.j * n + $0.i })
-        let edges = found.filter { $0.i == 0 || !has.contains($0.j * n + $0.i - 1) || !has.contains(($0.j + 1) * n + $0.i) }
-        func buffer<T: BitwiseCopyable>(_ values: [T]) -> (any MTLBuffer)? {
-            values.withUnsafeBytes { raw in
-                raw.baseAddress.flatMap { kit.device.makeBuffer(bytes: $0, length: raw.count, options: .storageModeShared) }
+            for (turn, at) in found.indices.sorted(by: { found[$0].turn < found[$1].turn }).enumerated() {
+                found[at].cell.at.z = Float(turn) / Float(found.count)
             }
+            let taken = Set(found.map(\.place))
+            let edge = found.filter { $0.place % n == 0 || !taken.contains($0.place - 1) || !taken.contains($0.place + n) }
+            return (found.map(\.cell), edge.map(\.cell))
         }
-        guard let cells = buffer(found.map(\.cell)), let edge = buffer(edges.map(\.cell)) else { return nil }
-        self.cells = cells
-        self.edge = edge
-        cellCount = found.count
-        edgeCount = edges.count
+    }
 
-        // The glass's front edge on the screen, left to right, with a little to spare for the round ends.
-        var line: [SIMD4<Float>] = [], lengths: [Float] = []
-        let front = Self.frontEdge(of: Squircle().path(in: CGRect(x: -0.5, y: -0.5, width: 1, height: 1)).cgPath)
+    /// A pixel's colour (premultiplied BGRA) as a point on the icon has it, and as a loose one does: dark icons get
+    /// lighter points, or they'd sink into the glass.
+    private static func colours(of pixel: UnsafePointer<UInt8>) -> (top: UInt32, loose: UInt32) {
+        let alpha = max(1, Double(pixel[3]))
+        let parts = [2, 1, 0].map { at -> Double in
+            let value = min(255, Double(pixel[at]) * 255 / alpha)
+            return value >= 246 ? 255 : value
+        }
+        let dull = 0.38 * (1 - (parts.max() ?? 0) / 255)
+        func pack(_ v: [Double]) -> UInt32 { UInt32(v[0]) | UInt32(v[1]) << 8 | UInt32(v[2]) << 16 | 255 << 24 }
+        return (pack(parts), pack(parts.map { $0 + (255 - $0) * dull }))
+    }
+
+    // MARK: The front edge
+
+    /// The glass's front edge on the screen, left to right: each point with the way out of the glass, and how far along
+    /// it is. A little is added at both ends, for the round ends.
+    private static func rim() -> (line: [SIMD4<Float>], lengths: [Float], length: Float)? {
+        let front = frontEdge(of: Squircle().path(in: CGRect(x: -0.5, y: -0.5, width: 1, height: 1)).cgPath)
         guard front.count > 8 else { return nil }
+        var line: [SIMD4<Float>] = [], lengths: [Float] = []
         var along: Float = 0
         for (i, p) in front.enumerated() {
-            let a = front[max(0, i - 1)], b = front[min(front.count - 1, i + 1)]
-            let way = simd_normalize(b - a)
+            let way = simd_normalize(front[min(front.count - 1, i + 1)] - front[max(0, i - 1)])
             if i > 0 { along += simd_distance(front[i - 1], p) }
             line.append(.init(p.x, p.y, -way.y, way.x))
             lengths.append(along)
         }
-        rimLength = along
         let spare: Float = 0.02
         let head = line[0], tail = line[line.count - 1]
         line.insert(.init(head.x - head.w * spare, head.y + head.z * spare, head.z, head.w), at: 0)
         lengths.insert(-spare, at: 0)
         line.append(.init(tail.x + tail.w * spare, tail.y - tail.z * spare, tail.z, tail.w))
         lengths.append(along + spare)
-        guard let rimLine = buffer(line), let rimLengths = buffer(lengths) else { return nil }
-        self.rimLine = rimLine
-        self.rimLengths = rimLengths
-        rimCount = line.count
+        return (line, lengths, along)
     }
 
     /// `path` on the tilted plane, from its leftmost point along the bottom to its rightmost.
@@ -228,7 +276,10 @@ final class FieldArt: @unchecked Sendable {
         guard let data = c.data?.assumingMemoryBound(to: UInt32.self) else { return }
         let row = c.bytesPerRow / 4, height = c.height
         // 26 % darker at the top to 44 % at the bottom, towards (8, 10, 12).
-        let shades = (0...depth + 1).map { i -> UInt32 in UInt32((1 - 0.26 - 0.18 * Double(i) / Double(depth)) * 256) }
+        let shades = (0...depth + 1).map { i -> UInt32 in
+            let down = Double(i) / Double(depth)
+            return UInt32((0.74 - 0.18 * down) * 256)
+        }
         let width = c.width
         withUnsafeTemporaryAllocation(of: (edge: UInt32, rim: UInt32, since: Int).self, capacity: width) { above in
             above.initialize(repeating: (0, 0, depth + 2))
@@ -252,6 +303,8 @@ final class FieldArt: @unchecked Sendable {
             }
         }
     }
+
+    private static func white(_ alpha: CGFloat) -> CGColor { CGColor(srgbRed: 1, green: 1, blue: 1, alpha: alpha) }
 
     /// Top left origin, BGRA.
     private static func context(_ width: Int, _ height: Int) -> CGContext? {

@@ -569,22 +569,9 @@ final class AppModel {
         }
         var request = request
         let signer = certificate(for: request.options)
-        if let app = request.options.certificateApp {
-            guard let cert = signer, let id = request.options.bundleID,
-                  id == CertificateIDPolicy.target(cert.applicationIdentifier, team: cert.teamID),
-                  (catalogue.group(for: request.bundleID)?.id ?? request.bundleID).lowercased() == app.lowercased()
-            else {
-                certificateIDError = "The signing profile or app changed. Choose the certificate ID again."
-                return
-            }
-            let status = certificateStatus(id: id, app: app, team: cert.teamID)
-            guard !status.blocked else {
-                certificateIDError = "This bundle ID is already in use. Turn off Use certificate ID to install alongside the other app."
-                return
-            }
-            // Library has it on record even if it can't be seen: should it turn out to be there, it's the one to replace.
-            request.options.replacingCertificateApp = status == .existing
-                || certificateRecord(id).map { recordMatchesApp($0, app: app) } == true
+        if request.options.certificateApp != nil {
+            guard let replacing = checkCertificateID(request, signer: signer) else { return }
+            request.options.replacingCertificateApp = replacing
         }
         getTaps += 1
         landingWatch?.cancel()
@@ -594,55 +581,79 @@ final class AppModel {
         showInstallSheet = true
         engine.onSigning = { [weak current] in current?.hear($0) }
         current.hashed = engine.hashed
-        let stream: AsyncStream<InstallStage>
-        if request.isSelfUpdate, let updater = engine as? SelfUpdating {
-            // Signed as the running FastSign; it closes at the end, so no in-flight notice and no record.
-            stream = updater.installSelf(request.source, sha256: request.options.expectedSHA256,
-                                         returningTo: request.returningTo)
-        } else {
-            if request.options.certificateApp != nil {
-                // A certificate-ID install's bundle ID, certificate app and notification override are for that
-                // install only: keep the user's customisation under the app's own ID, never under the certificate ID.
-                var saved = rememberedOptions(for: request.bundleID)
-                saved.certificateApp = nil
-                saveCustomisation(saved, for: request.bundleID)
-            } else {
-                // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
-                saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
-            }
-            stream = engine.install(request.source, title: request.title, options: request.options, certificateID: signer?.id)
-            UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
-        }
+        let stages = stages(of: request, signer: signer)
         current.report = { [engine] in engine.lastAttempt.map(AttemptLog.report) }
         installTask = Task { [weak self] in
             defer { UserDefaults.standard.removeObject(forKey: AppModel.inFlightKey) }
-            var handedOver = false
-            for await stage in stream {
-                guard let self else { return }
-                // Library first: pages look again the moment the install stops running, and must find the app there.
-                if case .done = stage { self.finished(current) }
-                current.receive(stage)
-                switch stage {
-                case .installing, .waitingForIOS, .waitingForClose:
-                    guard !handedOver, !request.isSelfUpdate else { break }
-                    handedOver = true
-                    Disk.save(LateRecords.adding(self.record(of: current), to: self.waitingRecords()), LateRecords.file)
-                case .failed(let failure) where failure.isCancellation: self.closeCancelled(current)
-                case .failed:
-                    self.warnings += 1
-                    if handedOver { self.watchForLateLanding() }
-                default: break
-                }
-            }
-            if let self, current.isRunning {
-                // The stream ended without a final stage: say so plainly rather than spin forever.
-                withAnimation(Theme.smooth) {
-                    current.apply(.failed(InstallFailure(title: "Install stopped", reason: "FastSign lost track of the install.",
-                                                   action: "Try Again", log: "stream ended early")))
-                }
-                self.warnings += 1
+            await self?.follow(current, stages)
+        }
+    }
+
+    /// Whether the app may still be installed under its certificate's own ID, and if so whether it replaces a copy that
+    /// is there already. nil: it may not, and the user has been told.
+    private func checkCertificateID(_ request: InstallRequest, signer: Certificate?) -> Bool? {
+        guard let app = request.options.certificateApp, let cert = signer, let id = request.options.bundleID,
+              id == CertificateIDPolicy.target(cert.applicationIdentifier, team: cert.teamID),
+              (catalogue.group(for: request.bundleID)?.id ?? request.bundleID).lowercased() == app.lowercased()
+        else {
+            certificateIDError = "The signing profile or app changed. Choose the certificate ID again."
+            return nil
+        }
+        let status = certificateStatus(id: id, app: app, team: cert.teamID)
+        guard !status.blocked else {
+            certificateIDError = "This bundle ID is already in use. Turn off Use certificate ID to install alongside the other app."
+            return nil
+        }
+        // Library has it on record even if it can't be seen: should it turn out to be there, it's the one to replace.
+        return status == .existing || certificateRecord(id).map { recordMatchesApp($0, app: app) } == true
+    }
+
+    /// Hands the install to the engine, and remembers the choices made for it.
+    private func stages(of request: InstallRequest, signer: Certificate?) -> AsyncStream<InstallStage> {
+        if request.isSelfUpdate, let updater = engine as? SelfUpdating {
+            // Signed as the running FastSign; it closes at the end, so no in-flight notice and no record.
+            return updater.installSelf(request.source, sha256: request.options.expectedSHA256, returningTo: request.returningTo)
+        }
+        if request.options.certificateApp != nil {
+            // A certificate-ID install's bundle ID, certificate app and notification override are for that
+            // install only: keep the user's customisation under the app's own ID, never under the certificate ID.
+            var saved = rememberedOptions(for: request.bundleID)
+            saved.certificateApp = nil
+            saveCustomisation(saved, for: request.bundleID)
+        } else {
+            // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
+            saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
+        }
+        UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
+        return engine.install(request.source, title: request.title, options: request.options, certificateID: signer?.id)
+    }
+
+    private func follow(_ current: InstallSession, _ stages: AsyncStream<InstallStage>) async {
+        var handedOver = false
+        for await stage in stages {
+            // Library first: pages look again the moment the install stops running, and must find the app there.
+            if case .done = stage { finished(current) }
+            current.receive(stage)
+            switch stage {
+            case .installing, .waitingForIOS, .waitingForClose:
+                guard !handedOver, !current.request.isSelfUpdate else { break }
+                handedOver = true
+                Disk.save(LateRecords.adding(record(of: current), to: waitingRecords()), LateRecords.file)
+            case .failed(let failure) where failure.isCancellation:
+                closeCancelled(current)
+            case .failed:
+                warn()
+                if handedOver { watchForLateLanding() }
+            default: break
             }
         }
+        guard current.isRunning else { return }
+        // The stream ended without a final stage: say so plainly rather than spin forever.
+        withAnimation(Theme.smooth) {
+            current.apply(.failed(InstallFailure(title: "Install stopped", reason: "FastSign lost track of the install.",
+                                                 action: "Try Again", log: "stream ended early")))
+        }
+        warn()
     }
 
     func retry() {

@@ -15,7 +15,7 @@ You can get the app at [app.fastsign.dev](https://app.fastsign.dev), or build it
 
 ## Building
 
-You need Swift 6.4 or Xcode 26.2 or later, and [xtool](https://xtool.sh), which builds iOS apps on Linux and macOS.
+You need Swift 6.4 or Xcode 27, and [xtool](https://xtool.sh), which builds iOS apps on Linux and macOS.
 
     bin/build                # build/FastSign.ipa, unsigned, with the debug screens
     bin/build --release      # the optimised build

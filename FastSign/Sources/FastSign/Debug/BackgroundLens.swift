@@ -92,7 +92,7 @@ final class BackgroundLens {
                 download = "\(Fmt.size(size)) in \(Fmt.seconds(Date().timeIntervalSince(startedAt)))"
                 add("Downloaded \(Fmt.size(size))")
                 if let expected = request.options.expectedSHA256 {
-                    let actual = await Task.detached { InstallRun.sha256Hex(of: file) }.value
+                    let actual = await Task.detached { IPAFile.sha256(file) }.value
                     add(actual == expected ? "sha256 matches the feed" : "sha256 MISMATCH")
                 } else {
                     add("No sha256 in the feed for this build")

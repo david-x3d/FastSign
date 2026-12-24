@@ -517,8 +517,8 @@ final class LiveEngine: SigningEngine {
             importInUse = url.deletingLastPathComponent().lastPathComponent
         }
         run.task = Task {
-            await run.perform(source: source, title: title, options: options, cert: cert, paths: paths, password: password,
-                              selfUpdate: selfUpdate)
+            await run.perform(.init(source: source, title: title, options: options, cert: cert, paths: paths,
+                                    password: password, selfUpdate: selfUpdate))
         }
         return stream
     }

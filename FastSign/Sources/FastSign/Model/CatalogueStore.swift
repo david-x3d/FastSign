@@ -191,7 +191,9 @@ final class CatalogueStore {
             // No store in this build: the sources are the whole catalogue.
             phase = .ready
             fullyLoaded = true
-            return await loadUserSources()
+            await restoreSources()
+            regroup()       // even with none, so that Search knows there's nothing more to come
+            return await refreshSources()
         }
         // Cache first: the last good index and catalogue paint before any request.
         if feedIndex == nil {

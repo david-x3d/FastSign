@@ -260,16 +260,9 @@ enum SignPipeline {
                         mentions: (URL, [String]) throws -> Bool = TweakFixer.mentions) throws -> Prepared {
         var steps = Steps()
         // Bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
-        var notes: [String] = []
-        var removed: [String] = []
-        do {
-            let hygiene = try BundleHygiene.clean(app: app)
-            removed = hygiene.removed
-            hygiene.log.forEach(log)
-            notes += hygiene.notes
-        } catch let refusal as BundleHygiene.Refusal {
-            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
-        }
+        let hygiene = try BundleHygiene.clean(app: app)
+        hygiene.log.forEach(log)
+        var notes = hygiene.notes
         steps.mark("clean-up")
         let facts: AppInspector.SigningFacts
         do { facts = try AppInspector.signingFacts(app: app) } catch {
@@ -341,18 +334,12 @@ enum SignPipeline {
             try BundleHygiene.replaceProfiles(app: app, remove: plan.remove, profile: input.profile.raw).forEach(log)
         } catch let error as InfoPlistEditor.Failure {
             throw fail("Couldn't prepare the app", "\(error.reason): \(error.file).", "Try Again", error.description)
-        } catch let refusal as BundleHygiene.Refusal {
-            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
         }
         steps.mark("plists")
         // Tweak load paths, arm64e.old and missing jailbreak libraries, before anything is signed.
-        do {
-            let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit, mentions: mentions)
-            tweaks.log.forEach(log)
-            notes += tweaks.notes
-        } catch let refusal as TweakFixer.Refusal {
-            throw fail(refusal.title, refusal.reason, refusal.action, refusal.detail)
-        }
+        let tweaks = try TweakFixer.run(app: app, remove: plan.remove, elleKit: input.elleKit, mentions: mentions)
+        tweaks.log.forEach(log)
+        notes += tweaks.notes
         var entitlements: [String: Data] = [:]
         var expected: [String: [String: Any]] = [:]
         for bundle in plan.bundles {

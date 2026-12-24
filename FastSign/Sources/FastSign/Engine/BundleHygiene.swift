@@ -13,14 +13,6 @@ import Foundation
 ///   or _MASReceipt at the top of a code bundle. zsign would seal them, but iOS never counts them, so it reads the seal
 ///   as a deleted file and refuses the app.
 enum BundleHygiene {
-    struct Refusal: Error, CustomStringConvertible {
-        var title: String
-        var reason: String
-        var action: String
-        var detail: String
-        var description: String { detail }
-    }
-
     struct Report {
         var log: [String] = []
         var notes: [String] = []
@@ -63,8 +55,8 @@ enum BundleHygiene {
         let isGone = { (rel: String) in gone.contains { rel == $0 || rel.hasPrefix($0 + "/") } }
         func remove(_ rel: String) throws {
             do { try fm.removeItem(at: app.appendingPathComponent(rel)) } catch {
-                throw Refusal(title: "Couldn't prepare the app", reason: "FastSign couldn't remove \(name(rel)) from the app.",
-                              action: "Try Again", detail: "\(rel): \(error)")
+                throw InstallFailure(title: "Couldn't prepare the app", reason: "FastSign couldn't remove \(name(rel)) from the app.",
+                                     action: "Try Again", log: "\(rel): \(error)")
             }
             gone.append(rel)
             report.removed.append(rel)
@@ -72,8 +64,8 @@ enum BundleHygiene {
 
         // The main executable first: nothing else matters if the app itself has no code.
         if let exe = broken(declaredExecutable(app), in: app) {
-            throw Refusal(title: "This app is damaged", reason: "The app's main code file is empty or isn't an iOS app, so it can't open.",
-                          action: "Choose another file", detail: "main executable \(exe) is empty or not Mach-O")
+            throw InstallFailure(title: "This app is damaged", reason: "The app's main code file is empty or isn't an iOS app, so it can't open.",
+                                 action: "Choose another file", log: "main executable \(exe) is empty or not Mach-O")
         }
 
         // Every bundle that gets a seal of its own. Links aren't followed, so a dangling CodeResources link is found too.
@@ -135,9 +127,9 @@ enum BundleHygiene {
                     // zsign skips resource-only frameworks; one that carries its binary but no Info.plist can't load.
                     let bin = url.appendingPathComponent((bundleName as NSString).deletingPathExtension)
                     if ext == "framework", fm.fileExists(atPath: bin.path), isCode(bin) {
-                        throw Refusal(title: "This app is damaged",
-                                      reason: "\(bundleName) inside the app has no Info.plist, so iOS can't load it. The IPA was put together incorrectly.",
-                                      action: "Choose another file", detail: "\(rel): code without Info.plist")
+                        throw InstallFailure(title: "This app is damaged",
+                                             reason: "\(bundleName) inside the app has no Info.plist, so iOS can't load it. The IPA was put together incorrectly.",
+                                             action: "Choose another file", log: "\(rel): code without Info.plist")
                     }
                 } else if ext == "framework", let exe = broken(declaredExecutable(url), in: url) {
                     try remove(rel)
@@ -163,8 +155,8 @@ enum BundleHygiene {
             let url = app.appendingPathComponent(rel).appendingPathComponent("embedded.mobileprovision")
             guard FileManager.default.fileExists(atPath: url.path), (try? Data(contentsOf: url)) != profile else { continue }
             do { try profile.write(to: url) } catch {
-                throw Refusal(title: "Couldn't prepare the app", reason: "FastSign couldn't replace the old profile in \(name(rel)).",
-                              action: "Try Again", detail: "\(rel): \(error)")
+                throw InstallFailure(title: "Couldn't prepare the app", reason: "FastSign couldn't replace the old profile in \(name(rel)).",
+                                     action: "Try Again", log: "\(rel): \(error)")
             }
             log.append("\(rel): replaced the provisioning profile it came with.")
         }

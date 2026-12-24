@@ -72,8 +72,8 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
     }
     func loads(_ a: URL, _ rel: String) -> [String] { MachOEdit.read(a.appendingPathComponent(rel))?.primary?.loads.map(\.name) ?? ["<unreadable>"] }
     func bytes(_ a: URL, _ rel: String) -> [UInt8] { (try? [UInt8](Data(contentsOf: a.appendingPathComponent(rel)))) ?? [] }
-    func refusal(_ body: () throws -> TweakFixer.Report) -> TweakFixer.Refusal? {
-        do { _ = try body(); return nil } catch let r as TweakFixer.Refusal { return r } catch { return nil }
+    func refusal(_ body: () throws -> TweakFixer.Report) -> InstallFailure? {
+        do { _ = try body(); return nil } catch let r as InstallFailure { return r } catch { return nil }
     }
     let substrateJB = "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
     let ellekitFW = "Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
@@ -280,7 +280,7 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let a = try app("add-other", ["Syn": synthMachO(loads: ["@executable_path/Tweak.dylib"]), "Tweak.dylib": tweak])
         let r = refusal { try TweakFixer.run(app: a, remove: [], elleKit: elleSynth) }
         t.check(r?.title == "This app needs a jailbreak" && r?.reason.contains("Tweak needs librocketbootstrap") == true
-                && r?.detail.contains("CydiaSubstrate") == false,
+                && r?.log.contains("CydiaSubstrate") == false,
                 "ElleKit: a missing non-substrate library is still refused", "\(String(describing: r))")
         t.check(bytes(a, "Tweak.dylib") == tweak && !fm.fileExists(atPath: a.appendingPathComponent("Frameworks").path),
                 "ElleKit: refused app left untouched, no ElleKit added")
@@ -406,12 +406,12 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         t.check(r.notes.contains { $0.contains("NoPlist.appex") && $0.contains("no Info.plist") }, "hygiene: plist-less extension named")
 
         let b = try app("hygiene-main", ["Syn": []])
-        let rb: BundleHygiene.Refusal?
-        do { _ = try BundleHygiene.clean(app: b); rb = nil } catch let e as BundleHygiene.Refusal { rb = e }
+        let rb: InstallFailure?
+        do { _ = try BundleHygiene.clean(app: b); rb = nil } catch let e as InstallFailure { rb = e }
         t.check(rb?.title == "This app is damaged" && rb?.reason.contains("main code file") == true, "hygiene: empty main executable refused", "\(String(describing: rb))")
         let c = try app("hygiene-fw", ["Syn": mainExe, "Frameworks/Bare.framework/Bare": dylib])
-        let rc: BundleHygiene.Refusal?
-        do { _ = try BundleHygiene.clean(app: c); rc = nil } catch let e as BundleHygiene.Refusal { rc = e }
+        let rc: InstallFailure?
+        do { _ = try BundleHygiene.clean(app: c); rc = nil } catch let e as InstallFailure { rc = e }
         t.check(rc?.reason.contains("Bare.framework") == true && rc?.reason.contains("no Info.plist") == true, "hygiene: framework code without Info.plist refused by name", "\(String(describing: rc))")
     }
 

@@ -116,8 +116,8 @@ if args.count >= 3, args[1] == "tweakfix" {   // enginecheck tweakfix APPDIR...:
             result.log.forEach { print("log: \($0)") }
             result.notes.forEach { print("note: \($0)") }
             print("changed: \(result.changed.joined(separator: ", "))")
-        } catch let refusal as TweakFixer.Refusal {
-            print("REFUSED: \(refusal.title): \(refusal.reason) [\(refusal.detail)]"); status = 1
+        } catch let refusal as InstallFailure {
+            print("REFUSED: \(refusal.title): \(refusal.reason) [\(refusal.log)]"); status = 1
         }
     }
     exit(status)

@@ -13,14 +13,6 @@ import Foundation
 ///      the original gives up where ElleKit leaves the function unusable, which closes the app.
 /// Edits only ever touch load-command tables (MachOEdit); a header without room is refused, naming the file.
 enum TweakFixer {
-    struct Refusal: Error, CustomStringConvertible {
-        var title: String
-        var reason: String
-        var action: String
-        var detail: String
-        var description: String { detail }
-    }
-
     struct Report {
         var log: [String] = []
         var notes: [String] = []
@@ -169,11 +161,11 @@ enum TweakFixer {
         func reference(_ rel: String) -> String {
             rel.hasPrefix("Frameworks/") ? "@rpath/" + rel.dropFirst("Frameworks/".count) : "@executable_path/" + rel
         }
-        func refuseRoom(_ rel: String, _ error: Error) -> Refusal {
+        func refuseRoom(_ rel: String, _ error: Error) -> InstallFailure {
             let name = (rel as NSString).lastPathComponent
-            return Refusal(title: "Couldn't prepare the app",
-                           reason: "\(name) needs a small fix to run on a stock device, but there's no room inside it for the change. The tweak needs rebuilding.",
-                           action: "Choose another file", detail: "\(rel): \(error)")
+            return InstallFailure(title: "Couldn't prepare the app",
+                                  reason: "\(name) needs a small fix to run on a stock device, but there's no room inside it for the change. The tweak needs rebuilding.",
+                                  action: "Choose another file", log: "\(rel): \(error)")
         }
 
         // 2. Jailbreak paths that the IPA can satisfy.
@@ -266,10 +258,10 @@ enum TweakFixer {
             let lib = ((first.path as NSString).lastPathComponent as NSString).deletingPathExtension
             let loader = ((first.loader as NSString).lastPathComponent as NSString).deletingPathExtension
             let who = first.loader == exe ? "This app" : loader
-            throw Refusal(title: "This app needs a jailbreak",
-                          reason: "\(who) needs \(lib), which only exists on jailbroken devices and isn't inside this IPA, so the app would close as soon as it opens.",
-                          action: "Choose another file",
-                          detail: missing.map { "\($0.loader) -> \($0.path)" }.joined(separator: "; "))
+            throw InstallFailure(title: "This app needs a jailbreak",
+                                 reason: "\(who) needs \(lib), which only exists on jailbroken devices and isn't inside this IPA, so the app would close as soon as it opens.",
+                                 action: "Choose another file",
+                                 log: missing.map { "\($0.loader) -> \($0.path)" }.joined(separator: "; "))
         }
 
         // 4b. Cydia Substrate loads nothing in the IPA satisfies point at Frameworks/CydiaSubstrate.framework, where
@@ -279,8 +271,8 @@ enum TweakFixer {
             if files[elleKitBinary] == nil {
                 // Its header must take the @rpath name; checked now so a refusal still leaves the app untouched.
                 do { try MachOEdit.setInstallName(&elleKitCopy, to: elleKitInstallName) } catch {
-                    throw Refusal(title: "Couldn't prepare the app", reason: "FastSign's copy of ElleKit couldn't be prepared for this app.",
-                                  action: "Choose another file", detail: "ElleKit: \(error)")
+                    throw InstallFailure(title: "Couldn't prepare the app", reason: "FastSign's copy of ElleKit couldn't be prepared for this app.",
+                                         action: "Choose another file", log: "ElleKit: \(error)")
                 }
                 addElleKit = true
             }
@@ -321,8 +313,8 @@ enum TweakFixer {
                     swapped.append(rel)
                     report.log.append("Tweak fix: replaced the original Cydia Substrate at \(rel) with ElleKit (iOS 26).")
                 } catch {
-                    throw Refusal(title: "Couldn't prepare the app", reason: "Swapping in ElleKit failed. Your storage may be full.",
-                                  action: "Try Again", detail: "\(rel): \(error)")
+                    throw InstallFailure(title: "Couldn't prepare the app", reason: "Swapping in ElleKit failed. Your storage may be full.",
+                                         action: "Try Again", log: "\(rel): \(error)")
                 }
             }
         }
@@ -345,8 +337,8 @@ enum TweakFixer {
                     try PropertyListSerialization.data(fromPropertyList: elleKitInfo, format: .xml, options: 0).write(to: plist, options: .atomic)
                 }
             } catch {
-                throw Refusal(title: "Couldn't prepare the app", reason: "Adding ElleKit failed. Your storage may be full.",
-                              action: "Free up space", detail: "\(elleKitBinary): \(error)")
+                throw InstallFailure(title: "Couldn't prepare the app", reason: "Adding ElleKit failed. Your storage may be full.",
+                                     action: "Free up space", log: "\(elleKitBinary): \(error)")
             }
             report.log.append("Tweak fix: added ElleKit as \(elleKitBinary) for " + Set(substrate.map(\.loader)).sorted().joined(separator: ", ") + ".")
             report.notes.append(elleKitNote)
@@ -356,8 +348,8 @@ enum TweakFixer {
         for rel in rels where !swapped.contains(rel) {
             guard let file = files[rel], file.dirty else { continue }
             do { try MachOEdit.write(file, to: app.appendingPathComponent(rel)) } catch {
-                throw Refusal(title: "Couldn't prepare the app", reason: "Writing a fix into \((rel as NSString).lastPathComponent) failed. Your storage may be full.",
-                              action: "Free up space", detail: "\(rel): \(error)")
+                throw InstallFailure(title: "Couldn't prepare the app", reason: "Writing a fix into \((rel as NSString).lastPathComponent) failed. Your storage may be full.",
+                                     action: "Free up space", log: "\(rel): \(error)")
             }
             report.changed.append(rel)
         }

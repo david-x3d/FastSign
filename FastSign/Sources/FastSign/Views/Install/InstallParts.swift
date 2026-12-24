@@ -3,15 +3,6 @@ import UIKit
 
 // What both install screens share: the state, the wording, the buttons and the list of steps.
 
-/// The screen this install was given when it started.
-struct InstallScreen: View {
-    let session: InstallSession
-
-    var body: some View {
-        if session.usesSigningScreen { SigningScreen(session: session) } else { InstallSheet(session: session) }
-    }
-}
-
 // MARK: - Phase
 
 enum InstallPhase: Equatable {

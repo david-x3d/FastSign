@@ -1,7 +1,7 @@
 # Install screen spec
 
 There are two install screens. An install that starts with Settings > Faster signing on gets **the signing screen**
-(below, `Views/Install/Signing/`); with it off it gets **the ring** (the rest of this file, `InstallSheet.swift`). It's
+(below, `Views/Install/Signing/`); with it off it gets **the ring** (the rest of this file, `RingScreen.swift`). It's
 decided once, when the session starts (`InstallSession.usesSigningScreen`), so the switch never swaps a screen that is up.
 What both use (buttons, wording, the Steps sheet) is in `InstallParts.swift`.
 
@@ -97,7 +97,7 @@ button says the same thing. Words that don't fit (large text, long reasons) scro
 Two styles: "Ring" is the default, "Full colour" the alternative, chosen under Library > Appearance > Install screen.
 
 Numbers are points on iPhone 17 Pro Max (440 x 956, safe area 62 to 922, toolbar row ending at 116) unless a formula
-says otherwise. The code (`InstallMetrics` in `Views/Install/InstallSheet.swift`) computes every position from these
+says otherwise. The code (`RingMetrics` in `Views/Install/RingScreen.swift`) computes every position from these
 formulas, so other iPhones keep the same relationships.
 
 ## Grid

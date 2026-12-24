@@ -1,47 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// The full-screen install surface for apps Burrow signs: the app as a field of points that signing lifts into its icon,
-/// and one sentence under it that says how that went. docs/INSTALL-SPEC.md, "The signing screen".
-struct SigningScreen: View {
-    @Environment(AppModel.self) private var model
-    let session: InstallSession
-    @ViewState private var showSteps = false
-
-    var body: some View {
-        let phase = session.phase
-        NavigationStack {
-            SigningView(session: session, showSteps: $showSteps)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if phase.isLive {
-                            CloseButton(systemImage: "chevron.down", label: "Hide") { model.showInstallSheet = false }
-                        } else {
-                            CloseButton { model.dismissSession() }
-                        }
-                    }
-                    if phase.isLive, session.canCancel {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Cancel") { model.cancel() }
-                        }
-                    }
-                }
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .navigationBarTitleDisplayMode(.inline)
-                .sheet(isPresented: $showSteps) { InstallStepsSheet(session: session).padSheet() }
-        }
-        .statusBarHidden(false)
-        #if DEBUG
-        .onAppear {
-            let defaults = UserDefaults.standard
-            if defaults.string(forKey: "FSLens") == "install-steps" || defaults.bool(forKey: "FSSteps") { showSteps = true }
-        }
-        #endif
-    }
-}
-
-// MARK: - Metrics
-
 /// Where everything goes, from the space there is. Apple centres its prompt in the window, which on iPad isn't the middle
 /// of our sheet, so the prompt's place comes from the window.
 struct SigningMetrics {
@@ -83,16 +42,14 @@ struct SigningMetrics {
 
 // MARK: - The screen
 
-private struct SigningView: View {
-    @Environment(AppModel.self) private var model
+/// The install screen for apps Burrow signs: the app as a field of points that signing lifts into its icon, and one
+/// sentence under it that says how that went. docs/INSTALL-SPEC.md, "The signing screen".
+struct SigningScreen: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: InstallSession
     @Binding var showSteps: Bool
-    @ViewState private var promptHint = false
-    @ViewState private var copied = false
-    /// Nothing has moved for a while: Copy Log without waiting for a failure.
-    @ViewState private var stuck = false
+    @ViewState private var nudge = InstallNudge()
     /// Signing has taken long enough to say so. Most are over before the words could be read.
     @ViewState private var saysSigning = false
     @ViewState private var wordsHeight: CGFloat = 0
@@ -133,7 +90,7 @@ private struct SigningView: View {
                 } }
 
                 VStack(spacing: metrics.buttonGap) {
-                    buttons(phase: phase)
+                    buttons
                 }
                 .padding(.horizontal, Theme.margin)
                 .frame(maxWidth: 560)
@@ -147,22 +104,7 @@ private struct SigningView: View {
         .background(Theme.canvas.ignoresSafeArea())
         // The proof arriving, felt once.
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.7), trigger: session.signed != nil) { _, now in now }
-        .task(id: session.phase == .waiting) {
-            // iOS 27 can't tell us if the alert was dismissed, so offer it again after a beat.
-            promptHint = false
-            guard session.phase == .waiting else { return }
-            try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled else { return }
-            withAnimation(Theme.smooth) { promptHint = true }
-        }
-        .task(id: session.stage) {
-            if stuck { withAnimation(Theme.smooth) { stuck = false } }
-            copied = false
-            guard session.isRunning else { return }
-            try? await Task.sleep(for: .seconds(20))
-            guard !Task.isCancelled else { return }
-            withAnimation(Theme.smooth) { stuck = true }
-        }
+        .nudging(session, $nudge)
         .task(id: session.isSigning) {
             guard session.isSigning, !saysSigning else { return }
             try? await Task.sleep(for: .milliseconds(600))
@@ -194,14 +136,14 @@ private struct SigningView: View {
     /// The words may use everything down to whatever is under them, and scroll if that isn't enough.
     private func wordsRoom(_ m: SigningMetrics, from top: CGFloat, over: Bool) -> CGFloat {
         if over { return m.buttonsTop - 12 - top }
-        if promptHint, stuck { return m.buttonsTop - 4 - top }
-        let under = promptHint || stuck ? InstallButton.height : footnote != nil ? max(InstallButton.height, footnoteHeight + 8) : 0
+        if nudge.promptAgain, nudge.stuck { return m.buttonsTop - 4 - top }
+        let under = nudge.promptAgain || nudge.stuck ? InstallButton.height : footnote != nil ? max(InstallButton.height, footnoteHeight + 8) : 0
         return m.bottom - 8 - top - under
     }
 
     /// With both buttons up while Apple's prompt is, the last line only says what the first button does.
     private func hasFootRoom(_ m: SigningMetrics) -> Bool {
-        !(session.phase == .waiting && promptHint && stuck) || m.wordsTop + 3 * m.line + 50 < m.buttonsTop
+        !(session.phase == .waiting && nudge.promptAgain && nudge.stuck) || m.wordsTop + 3 * m.line + 50 < m.buttonsTop
     }
 
     // MARK: The picture
@@ -274,57 +216,30 @@ private struct SigningView: View {
         switch session.phase {
         case .waiting:
             // Both buttons leave no room for it between them and the sentence.
-            if session.request.isSelfUpdate { return promptHint && stuck ? nil : InstallCopy.selfUpdate }
-            return session.isFirstInstall && !promptHint && !stuck ? InstallCopy.firstInstall : nil
+            if session.request.isSelfUpdate { return nudge.promptAgain && nudge.stuck ? nil : InstallCopy.selfUpdate }
+            return session.isFirstInstall && !nudge.promptAgain && !nudge.stuck ? InstallCopy.firstInstall : nil
         case .running:
             if session.request.isSelfUpdate { return InstallCopy.selfUpdate }
             // Big jobs survive leaving FastSign, so say so rather than make people wait here.
-            return session.mayLeaveHint && !stuck ? InstallCopy.leave : nil
+            return session.mayLeaveHint && !nudge.stuck ? InstallCopy.leave : nil
         default: return nil
         }
     }
 
-    @ViewBuilder private func buttons(phase: InstallPhase) -> some View {
-        Group {
-            if let footnote {
-                Text(footnote)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    // It shares what's under Apple's prompt with the sentence, so it can't take all of it.
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .frame(maxWidth: 320, minHeight: 44)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footnoteHeight = $0 }
-                    .id(footnote)
-            }
-            switch phase {
-            case .done:
-                InstallButton(title: "Open", prominent: true) {
-                    model.open(session.request.options.bundleID ?? session.request.bundleID)
-                    model.dismissSession()
-                }
-                InstallButton(title: "Done", prominent: false) { model.dismissSession() }
-            case .failed:
-                InstallButton(title: "Try Again", prominent: true) { model.retry() }
-                copyLog
-            case .waiting:
-                if promptHint {
-                    InstallButton(title: "Show Apple's Prompt Again", prominent: false) { model.engine.reopenPrompt() }
-                }
-                if stuck { copyLog }
-            case .running:
-                if stuck { copyLog }
-            }
+    @ViewBuilder private var buttons: some View {
+        if let footnote {
+            Text(footnote)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                // It shares what's under Apple's prompt with the sentence, so it can't take all of it.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .frame(maxWidth: 320, minHeight: 44)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footnoteHeight = $0 }
+                .id(footnote)
+                .transition(.installButton(reduceMotion: reduceMotion))
         }
-        .transition(reduceMotion ? .opacity : .offset(y: 16).combined(with: .opacity))
-    }
-
-    private var copyLog: some View {
-        InstallButton(title: copied ? "Copied" : "Copy Log", prominent: false) {
-            UIPasteboard.general.string = session.fullLog
-            copied = true
-        }
-        .sensoryFeedback(.success, trigger: copied)
+        InstallButtons(session: session, nudge: $nudge)
     }
 }
 

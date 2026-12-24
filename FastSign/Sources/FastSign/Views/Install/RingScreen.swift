@@ -1,60 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The full-screen install surface. Every size, gap and position comes from docs/INSTALL-SPEC.md through
-/// `InstallMetrics`; nothing here is eyeballed.
-struct InstallSheet: View {
-    @Environment(AppModel.self) private var model
-    let session: InstallSession
-    @ViewState private var showSteps = false
-
-    /// Library > Appearance > Install screen. DEBUG builds also take `-FSInstallStyle fullColour|ring`.
-    private var style: Preferences.InstallStyle {
-        #if DEBUG
-        if let raw = UserDefaults.standard.string(forKey: "FSInstallStyle"),
-           let forced = Preferences.InstallStyle(rawValue: raw) {
-            return forced
-        }
-        #endif
-        return model.prefs.installStyle
-    }
-
-    var body: some View {
-        let phase = session.phase
-        NavigationStack {
-            RingInstallView(session: session, style: style, showSteps: $showSteps)
-                // System bar buttons: Liquid Glass on iOS 26, plain bar items before.
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if phase.isLive {
-                            CloseButton(systemImage: "chevron.down", label: "Hide") { model.showInstallSheet = false }
-                        } else {
-                            CloseButton { model.dismissSession() }
-                        }
-                    }
-                    if phase.isLive, session.canCancel {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Cancel") { model.cancel() }
-                        }
-                    }
-                }
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .navigationBarTitleDisplayMode(.inline)
-                .sheet(isPresented: $showSteps) { InstallStepsSheet(session: session).padSheet() }
-        }
-        .statusBarHidden(false)
-        #if DEBUG
-        .onAppear {
-            let defaults = UserDefaults.standard
-            if defaults.string(forKey: "FSLens") == "install-steps" || defaults.bool(forKey: "FSSteps") { showSteps = true }
-        }
-        #endif
-    }
-}
-
-// MARK: - Metrics (INSTALL-SPEC.md "Fixed landmarks" and "Vertical rhythm")
-
-struct InstallMetrics {
+/// Where everything goes. The numbers are docs/INSTALL-SPEC.md's, "Fixed landmarks" and "Vertical rhythm".
+struct RingMetrics {
     /// Full screen size.
     let size: CGSize
     /// Content insets: top is the toolbar row's bottom edge, bottom the home indicator.
@@ -104,18 +52,27 @@ struct InstallMetrics {
     private func round8(_ v: CGFloat) -> CGFloat { (v / 8).rounded() * 8 }
 }
 
-// MARK: - Install view
+// MARK: - The screen
 
-private struct RingInstallView: View {
+/// The app's icon inside a progress ring.
+struct RingScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: InstallSession
-    let style: Preferences.InstallStyle
     @Binding var showSteps: Bool
-    @ViewState private var promptHint = false
-    @ViewState private var copied = false
-    /// Nothing has moved for a while: Copy Log without waiting for a failure.
-    @ViewState private var stuck = false
+    @ViewState private var nudge = InstallNudge()
+
+    /// Library > Appearance > Install screen. DEBUG builds also take `-FSInstallStyle fullColour|ring`.
+    private var style: Preferences.InstallStyle {
+        #if DEBUG
+        if let raw = UserDefaults.standard.string(forKey: "FSInstallStyle"),
+           let forced = Preferences.InstallStyle(rawValue: raw) {
+            return forced
+        }
+        #endif
+        return model.prefs.installStyle
+    }
 
     /// Full colour puts the app's colour behind everything, so lime never appears on it: the ring and Open turn
     /// white. A failure drains the field to graphite, where lime is fine again.
@@ -127,7 +84,7 @@ private struct RingInstallView: View {
             let screen = CGSize(width: geo.size.width + ins.leading + ins.trailing,
                                 height: geo.size.height + ins.top + ins.bottom)
             let top = WindowInsets.top
-            let metrics = InstallMetrics(size: screen, insets: ins, windowTop: top > 0 ? top : max(0, ins.top - 44))
+            let metrics = RingMetrics(size: screen, insets: ins, windowTop: top > 0 ? top : max(0, ins.top - 44))
             let phase = session.phase
             let waiting = phase == .waiting
             let scale = waiting ? metrics.waitScale : metrics.homeScale
@@ -144,7 +101,7 @@ private struct RingInstallView: View {
                 }
 
                 hero(scale: scale, waiting: waiting, phase: phase, width: metrics.textWidth)
-                    .offset(y: centre - InstallMetrics.ring * scale / 2)
+                    .offset(y: centre - RingMetrics.ring * scale / 2)
 
                 if waiting, session.isFirstInstall || session.request.isSelfUpdate {
                     Text(session.request.isSelfUpdate ? InstallCopy.selfUpdate : InstallCopy.firstInstall)
@@ -157,8 +114,8 @@ private struct RingInstallView: View {
                         .transition(.opacity.animation(.easeOut(duration: 0.3).delay(0.3)))
                 }
 
-                buttons(phase: phase)
-                    .padding(.horizontal, InstallMetrics.margin)
+                buttons
+                    .padding(.horizontal, RingMetrics.margin)
                     .frame(width: screen.width, height: screen.height - ins.bottom - 8, alignment: .bottom)
             }
             .frame(width: screen.width, height: screen.height, alignment: .top)
@@ -169,22 +126,7 @@ private struct RingInstallView: View {
         .background(Theme.canvas.ignoresSafeArea())
         // White type on the colour field in either appearance.
         .environment(\.colorScheme, fullColour ? .dark : scheme)
-        .task(id: session.phase == .waiting) {
-            // iOS 27 can't tell us if the alert was dismissed, so offer it again after a beat.
-            promptHint = false
-            guard session.phase == .waiting else { return }
-            try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled else { return }
-            withAnimation(Theme.smooth) { promptHint = true }
-        }
-        .task(id: session.stage) {
-            if stuck { withAnimation(Theme.smooth) { stuck = false } }
-            copied = false
-            guard session.isRunning else { return }
-            try? await Task.sleep(for: .seconds(20))
-            guard !Task.isCancelled else { return }
-            withAnimation(Theme.smooth) { stuck = true }
-        }
+        .nudging(session, $nudge)
     }
 
     // MARK: Hero
@@ -192,9 +134,9 @@ private struct RingInstallView: View {
     private func hero(scale: CGFloat, waiting: Bool, phase: InstallPhase, width: CGFloat) -> some View {
         VStack(spacing: 0) {
             ring
-                .frame(width: InstallMetrics.ring, height: InstallMetrics.ring)
+                .frame(width: RingMetrics.ring, height: RingMetrics.ring)
                 .scaleEffect(scale)
-                .frame(width: InstallMetrics.ring * scale, height: InstallMetrics.ring * scale)
+                .frame(width: RingMetrics.ring * scale, height: RingMetrics.ring * scale)
 
             Text(title(phase))
                 .font(.title.bold())
@@ -251,8 +193,8 @@ private struct RingInstallView: View {
                      arc: failed ? Color.primary.opacity(0.28)
                          : fullColour ? Color.white : (scheme == .dark ? Theme.lime : Theme.limeText),
                      track: Color.primary.opacity(fullColour ? 0.2 : 0.1),
-                     lineWidth: InstallMetrics.stroke)
-            AppIcon(url: session.request.iconURL, data: session.request.iconPNG, size: InstallMetrics.icon)
+                     lineWidth: RingMetrics.stroke)
+            AppIcon(url: session.request.iconURL, data: session.request.iconPNG, size: RingMetrics.icon)
                 .saturation(failed ? 0 : 1)
                 .opacity(failed ? 0.55 : 1)
                 .animation(.easeOut(duration: 0.4), value: failed)
@@ -320,46 +262,21 @@ private struct RingInstallView: View {
         .accessibilityHint("Shows every step with its time")
     }
 
-    // MARK: Buttons (same width, same height)
+    // MARK: Buttons
 
-    @ViewBuilder private func buttons(phase: InstallPhase) -> some View {
-        VStack(spacing: InstallMetrics.buttonGap) {
-            Group {
-                switch phase {
-                case .done:
-                    InstallButton(title: "Open", prominent: true, fill: fullColour ? .white : Theme.lime) {
-                        model.open(session.request.options.bundleID ?? session.request.bundleID)
-                        model.dismissSession()
-                    }
-                    InstallButton(title: "Done", prominent: false) { model.dismissSession() }
-                case .failed:
-                    InstallButton(title: "Try Again", prominent: true) { model.retry() }
-                    copyLog
-                case .waiting:
-                    if promptHint {
-                        InstallButton(title: "Show Apple's Prompt Again", prominent: false) { model.engine.reopenPrompt() }
-                    }
-                    if stuck { copyLog }
-                case .running:
-                    if session.request.isSelfUpdate {
-                        footnote(InstallCopy.selfUpdate)
-                    } else if session.mayLeaveHint {
-                        // Big jobs survive leaving FastSign, so say so rather than make people wait here.
-                        footnote(InstallCopy.leave)
-                    }
-                    if stuck { copyLog }
-                }
+    private var buttons: some View {
+        VStack(spacing: RingMetrics.buttonGap) {
+            if session.phase == .running, let hint {
+                footnote(hint).transition(.installButton(reduceMotion: reduceMotion))
             }
-            .transition(.offset(y: 16).combined(with: .opacity))
+            InstallButtons(session: session, nudge: $nudge, openFill: fullColour ? .white : Theme.lime)
         }
     }
 
-    private var copyLog: some View {
-        InstallButton(title: copied ? "Copied" : "Copy Log", prominent: false) {
-            UIPasteboard.general.string = session.fullLog
-            copied = true
-        }
-        .sensoryFeedback(.success, trigger: copied)
+    private var hint: String? {
+        if session.request.isSelfUpdate { return InstallCopy.selfUpdate }
+        // Big jobs survive leaving FastSign, so say so rather than make people wait here.
+        return session.mayLeaveHint ? InstallCopy.leave : nil
     }
 
     /// A quiet centred line where the buttons go while the install runs.

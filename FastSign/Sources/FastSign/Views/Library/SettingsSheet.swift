@@ -147,15 +147,12 @@ struct SettingsSheet: View {
         }
     }
 
-    /// Close this first, then do it. The next one can't open on top.
+    /// Close this first, then do it. Wait until it's really gone: the install screen loses its words if it opens while
+    /// this is still closing.
     private func afterDismissing(_ action: @escaping @MainActor () -> Void) {
+        model.afterSettings = action
         dismiss()
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
-            action()
-        }
     }
-
 }
 
 struct AboutView: View {

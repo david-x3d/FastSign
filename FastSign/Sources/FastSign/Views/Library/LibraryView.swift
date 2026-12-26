@@ -64,7 +64,11 @@ struct LibraryView: View {
             }
             .onAppear { model.refreshEngine() }
             .onChange(of: model.landing) { _, landing in land(landing) }
-            .sheet(isPresented: $model.showSettings) { SettingsSheet().padSheet() }
+            .sheet(isPresented: $model.showSettings, onDismiss: {
+                let next = model.afterSettings
+                model.afterSettings = nil
+                next?()
+            }) { SettingsSheet().padSheet() }
             // For iPhone and small windows. On iPad the dialog's on the row.
             .removeFromLibraryDialog($confirmForget, shows: confirmForget != nil && !layout.regular)
         }

@@ -61,6 +61,8 @@ final class AppModel {
     var inbound: Inbound?
     var showCertificateSheet = false
     var showSettings = false
+    /// What to do once Settings has closed.
+    @ObservationIgnored var afterSettings: (@MainActor () -> Void)?
     var showOnboarding = false
     /// The early access note, for people who don't see the welcome screen.
     var showEarlyAccess = false

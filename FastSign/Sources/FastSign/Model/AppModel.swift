@@ -243,7 +243,7 @@ final class AppModel {
         for attempt in landed.reversed() {
             if let updated = LateRecords.landed(attempt, waiting: waitingRecords(), library: library) {
                 library = updated
-                Disk.save(library, "library.json")
+                saveLibrary()
                 installedBundles.insert(attempt.bundleID)
             }
             forgetLanding(attempt.bundleID)
@@ -313,11 +313,12 @@ final class AppModel {
         Set((library + waitingRecords()).compactMap { $0.importedIPA?.split(separator: "/").first.map(String.init) })
     }
 
+    /// Always save it with this. The engine has to know which imports are still needed, or it deletes them.
     private func saveLibrary() {
-        engine.keepImports(keptImportFolders)
         #if DEBUG
         if lensFixture { return }
         #endif
+        engine.keepImports(keptImportFolders)
         Disk.save(library, "library.json")
     }
 
@@ -480,10 +481,7 @@ final class AppModel {
 
     func removeRecord(_ app: InstalledApp) {
         library.removeAll { $0.id == app.id }
-        #if DEBUG
-        if lensFixture { return }
-        #endif
-        Disk.save(library, "library.json")
+        saveLibrary()
     }
 
     func open(_ app: InstalledApp) {
@@ -619,6 +617,7 @@ final class AppModel {
                 guard !handedOver, !current.request.isSelfUpdate else { break }
                 handedOver = true
                 Disk.save(LateRecords.adding(record(of: current), to: waitingRecords()), LateRecords.file)
+                engine.keepImports(keptImportFolders)
             case .failed(let failure) where failure.isCancellation:
                 closeCancelled(current)
             case .failed:
@@ -716,13 +715,16 @@ final class AppModel {
         guard !done.request.isSelfUpdate else { return }
         let record = record(of: done)
         let installedID = record.installedBundleID
-        library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
+        // On a copy: every change to `library` makes the index and Spotlight start over.
+        var updated = library
+        updated.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
         // Nobody had this scheme when we started. So if another record has it, that app's been deleted.
         if let scheme = record.checkScheme {
-            for i in library.indices where library[i].checkScheme == scheme { library[i].checkScheme = nil }
+            for i in updated.indices where updated[i].checkScheme == scheme { updated[i].checkScheme = nil }
         }
-        library.insert(record, at: 0)
-        Disk.save(library, "library.json")
+        updated.insert(record, at: 0)
+        library = updated
+        saveLibrary()
         forgetLanding(installedID)
         installedBundles.insert(installedID)
     }

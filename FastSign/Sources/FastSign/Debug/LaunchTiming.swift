@@ -1,9 +1,8 @@
 import Foundation
 import os
 
-/// Milliseconds since launch at each step of loading Discover, in the device log as "FSTiming". DEBUG only.
-/// `-FSStalls YES`: also every time the main thread was busy for more than 50 ms (a dropped frame or more), and how much
-/// memory FastSign uses.
+/// How long each step of loading Discover takes, in the log as "FSTiming". `-FSStalls YES` also says when the main
+/// thread was stuck for over 50 ms, and how much memory we're using.
 nonisolated enum LaunchTiming {
     #if DEBUG
     nonisolated(unsafe) private static let start = Date()

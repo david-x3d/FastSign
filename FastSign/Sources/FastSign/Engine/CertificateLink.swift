@@ -2,15 +2,14 @@ import Foundation
 
 /// A link that carries a certificate.
 enum CertificateLink: Sendable, Equatable {
-    /// fastsign://import-certificate or feather://import-certificate, ?p12=<b64>&mobileprovision=<b64>&password=<b64>
-    /// (Feather's parameters). Everything is in the link itself: nothing is fetched.
+    /// fastsign:// or feather://import-certificate, with everything in base64 like Feather does it. The files are in
+    /// the link, so we don't download anything.
     case inline(p12: Data, profile: Data, password: String)
 
-    /// The schemes whose import-certificate links are read. Only fastsign is claimed in Info.plist; feather links
-    /// arrive by paste.
+    /// We only open fastsign:// links ourselves. You can paste the feather:// ones.
     static let schemes: Set<String> = ["fastsign", "feather"]
 
-    /// Longest link read: the largest .p12 and profile the intake accepts, in base64, plus room for the rest.
+    /// As long as the biggest .p12 and profile we take, in base64, and a bit more.
     static let maxLinkBytes = (CertificateIntake.maxIdentityBytes + CertificateIntake.maxProfileBytes) / 3 * 4 + 8_192
 
     static func parse(_ url: URL) -> CertificateLink? {

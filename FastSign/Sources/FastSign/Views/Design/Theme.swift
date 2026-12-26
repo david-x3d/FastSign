@@ -2,9 +2,8 @@ import SwiftUI
 import UIKit
 import CoreText
 
-/// FastSign design tokens. Midnight base: native components on #0a0a0a, lime only on the primary action
-/// and live progress, black text on lime, Plex Mono only for machine data.
-/// The accent in use, observed so every view that reads Theme.lime redraws when Settings changes it.
+/// The app's colours, fonts and shared bits. Lime only goes on the one thing you're meant to tap. The accent is in here
+/// so everything redraws when you change it.
 @MainActor @Observable
 final class AccentState {
     static let shared = AccentState()
@@ -12,7 +11,7 @@ final class AccentState {
 }
 
 extension Preferences.Accent {
-    // Fills stay light enough for black text (all over 11:1); deep shades are the light-mode text colour.
+    // The bright ones all work with black text. The dark ones are for text in light mode.
     var fillUI: UIColor {
         switch self {
         case .lime: UIColor(red: 196 / 255, green: 245 / 255, blue: 66 / 255, alpha: 1)
@@ -37,12 +36,10 @@ extension Preferences.Accent {
 }
 
 enum Theme {
-    /// The accent fill: brand lime unless the person picked another in Settings. Fill only (black text on it).
-    /// Never as text on light backgrounds. Views reading it redraw when the accent changes (AccentState).
+    /// The accent, lime unless you've picked something else. Only behind black text, you can't read it on white.
     @MainActor static var lime: Color { AccentState.shared.accent.fill }
 
-    /// The accent as a foreground (ticks, small accents): the fill in dark, a deep shade in light (4.5:1 or
-    /// more on white).
+    /// The accent for text and ticks. Darker in light mode, so you can read it.
     @MainActor static var limeText: Color {
         let accent = AccentState.shared.accent
         return adaptive(dark: accent.fillUI, light: accent.deepUI)
@@ -64,10 +61,10 @@ enum Theme {
         adaptive(dark: UIColor(white: 20 / 255, alpha: 1), light: .secondarySystemGroupedBackground)
     }
 
-    /// Sheets (settings, certificates): grouped background, which iOS lifts to #1c1c1e in a dark sheet.
+    /// The background of a sheet. iOS makes it a bit lighter in dark mode.
     static var sheet: Color { Color(UIColor.systemGroupedBackground) }
 
-    /// Cards inside a sheet: white in light, a step above the sheet in dark, where Theme.card would vanish.
+    /// Cards in a sheet. Theme.card would be invisible there.
     static var sheetCard: Color { Color(UIColor.secondarySystemGroupedBackground) }
 
     /// Raised controls on cards (#2c2c2e).
@@ -82,8 +79,7 @@ enum Theme {
 
     /// iOS system red (dark), #FF453A.
     static let failure = Color(red: 1, green: 69 / 255, blue: 58 / 255)
-    /// A warm amber for "worth knowing before you go on": stands apart from failure red and the lime action.
-    /// Deepened in light mode, where the bright amber is unreadable on white (#B45309, 5:1).
+    /// Amber, for things you should know but that aren't wrong. Darker in light mode.
     static var caution: Color {
         adaptive(dark: UIColor(red: 1, green: 200 / 255, blue: 60 / 255, alpha: 1),
                  light: UIColor(red: 180 / 255, green: 83 / 255, blue: 9 / 255, alpha: 1))
@@ -166,8 +162,7 @@ struct RowSeparator: View {
 
 // MARK: - Buttons
 
-/// The one lime action per screen: full-width capsule, 17 semibold, black text.
-/// iOS 26: the system's prominent glass button tinted lime. 17 to 25: a solid lime capsule.
+/// The big button. One per screen.
 struct PrimaryButton: View {
     let title: String
     var enabled = true
@@ -223,9 +218,9 @@ struct LimeCapsuleStyle: ButtonStyle {
     }
 }
 
-/// Row Get: 30pt capsule, about 74pt wide, 15 semibold, neutral fill (lime is reserved for the screen's primary).
+/// The small Get button in a row. Grey, because lime is for the big one.
 struct RowButtonStyle: ButtonStyle {
-    /// On a tinted surface (a category cover) the capsule is 13 % white, so it takes the tint instead of greying it.
+    /// On a coloured background it's see-through white, or it'd look dirty.
     var onTint = false
     /// The screen's one lime fill (Library's first Update, or Replace): solid lime, black text.
     var lime = false
@@ -321,10 +316,8 @@ struct CloseButton: View {
 
 // MARK: - Headers
 
-/// Tab root header: the large title and the + share one row, so there's no empty bar above the title.
-/// `extra` sits before the + as another 44 pt glass circle (Library's settings gear), 8 pt apart. With `side`
-/// the title is Discover's switch between its two halves instead. On Search, a glass X takes the +'s place and
-/// leaves search for the last other tab.
+/// The top of each tab: a big title with the + next to it. `extra` goes before the +. With `side`, the title switches
+/// between Discover's two halves. In Search there's an X instead of the +.
 struct PageHeader<Extra: View>: View {
     let title: String
     var side: Binding<DiscoverSide>? = nil
@@ -374,17 +367,15 @@ extension PageHeader where Extra == EmptyView {
     }
 }
 
-/// "FastSign  Sources": the bold word is the half on show, the regular grey one is a tap away. Weight carries the
-/// state, so the grey word reads as somewhere to go rather than a disabled title. No swipe, so it never
-/// fights the page's own sideways gestures. The start page chosen in Settings is named first.
+/// "FastSign  Sources". The bold one is where you are, tap the grey one to go there. No swiping, that would get in the
+/// way of everything else.
 struct TitleSwitch: View {
     @Binding var side: DiscoverSide
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // Stacked in reading order from the accessibility sizes (or whenever one line won't fit beside the +), so
-        // the order and meaning never change.
+        // With really big text they go under each other. The order stays the same.
         if typeSize.isAccessibilitySize {
             stacked
         } else {
@@ -453,7 +444,7 @@ struct HeaderCircleButton: View {
 struct SectionHeader: View {
     let title: String
     var chevron = false
-    /// A quiet line on the right, on the title's baseline: what the section is, when the title alone doesn't say.
+    /// Says a bit more about the section, on the right.
     var detail: String? = nil
     @Environment(\.pageLayout) private var layout
 

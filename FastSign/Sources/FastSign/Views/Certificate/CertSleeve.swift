@@ -1,9 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The sleeve the blank pass sits in on the empty Add Certificate sheet. Top left, both ways in at equal weight
-/// (".p12 and .mobileprovision", "or", ".zip with both inside"); the headline at the foot. A thumb notch cut from
-/// the top centre lets the pass show through. At least a pass tall, growing with the text so nothing clips.
+/// The sleeve around the empty pass. Says what you need: a .p12 and a .mobileprovision, or a .zip with both. Grows with
+/// the text.
 struct CertSleeve: View {
     /// Files are being dragged over the sheet.
     var targeted = false
@@ -74,10 +73,8 @@ struct SleeveShape: Shape {
 }
 
 extension FileTypes {
-    /// Add Certificate's one picker: anything a seller sends, loose or zipped, and password notes.
-    /// `.data` keeps every file pickable (a profile saved without its extension, .esigncert); the named types are
-    /// listed so Files never greys them out. Files only: the picker runs in copy mode (FilePicker), which takes
-    /// files, not folders.
+    /// What you can pick. Everything, really, because some people save profiles without the ending. The others are in
+    /// here so Files doesn't grey them out. No folders though, the picker can't copy those.
     static var certificatePicker: [UTType] {
         var types: [UTType] = [.zip, .pkcs12, mobileProvision, .x509Certificate, .plainText]
         for ext in ["pfx", "pem", "cer", "der", "esigncert"] {
@@ -87,8 +84,8 @@ extension FileTypes {
     }
 }
 
-/// Certificate links in pasted text: anything with a scheme (feather://, fastsign://, https://), trimmed of the
-/// brackets and quotes chat apps wrap them in. The engine decides which are certificates.
+/// Finds links in pasted text, without the brackets and quotes some chat apps put around them. The engine works out
+/// what they are.
 enum CertLinks {
     static func find(in text: String) -> [URL] {
         var links: [URL] = []

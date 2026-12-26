@@ -28,8 +28,8 @@ extension AppModel {
                                   isSomethingElse: group?.isSomethingElse(build, than: app.version, variant: app.variant, tweak: app.tweak) == true)
     }
 
-    /// The Library's record of the app this build installs. An ID that may be another app's only counts when the record
-    /// is of the app the build is filed under.
+    /// The Library record for what this build installs. If the ID could be another app's, the record has to be for the
+    /// right one.
     func record(for build: CatalogueBuild) -> InstalledApp? {
         guard let app = record(for: build.bundleID) else { return nil }
         if build.bundleIDInDoubt {
@@ -40,8 +40,8 @@ extension AppModel {
         return app
     }
 
-    /// Whether the active certificate-ID copy was signed with different choices than the ones remembered now.
-    /// Certificate-ID installs force bundle ID, certificate app and notifications, so ignore those overrides.
+    /// Whether something's changed since you signed the copy with the certificate's ID. That always changes a few
+    /// things by itself, so ignore those.
     private func needsReapply(_ app: InstalledApp, choice: CertificateIDChoice, build: CatalogueBuild) -> Bool {
         var signed = app.options ?? SignOptions()
         var remembered = customisation(for: build.bundleID)
@@ -70,9 +70,7 @@ extension AppModel {
         }
     }
 
-    /// The installed build as the catalogue knows it, when the record's link still matches one of the group's
-    /// builds. That recovers a tweak variant an old record did not save and the stable feed id; otherwise the
-    /// record's own fields are used, and a missing variant stays uncertain.
+    /// The build you have installed, if the store still has it. Fills in what older records didn't save.
     private func installedIdentity(for app: InstalledApp, in group: AppGroup?) -> PageBuildIdentity {
         if let group, let url = app.downloadURL {
             let location = PageBuildIdentity.location(of: url)

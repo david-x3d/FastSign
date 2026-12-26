@@ -1,20 +1,18 @@
 import Foundation
 
-/// Which tweak a build is for, judged by the files inside it rather than by its title: titles leave the tweak out, name
-/// two, or name another. Two builds are the same thing to a person when they carry the same main tweaks.
+/// Which tweak a build is about. Goes by the files inside, because the titles are wrong all the time.
 enum TweakLine {
-    /// The main tweaks inside, "" when there are none. Small add-ons that travel with a main tweak don't count
-    /// ("YTVideoOverlay" is in nearly every YouTube build, whatever it is for), unless there is nothing else.
+    /// The main tweaks, or "" if there aren't any. Small add-ons don't count, "YTVideoOverlay" is in nearly every
+    /// YouTube build. Unless there's nothing else.
     ///
-    /// Runs for every build each time the catalogue is put together, so it looks names up by itself rather than asking
-    /// TweakLibrary for tiles. Both have to know the same names (checked in sources-linux).
+    /// This runs for every build, so it has its own quick way to look up names instead of asking TweakLibrary.
     static func of(tweaks: [String]? = nil, injected: [String]?, tweakIds: [String: String]? = nil, title: String? = nil) -> String {
         var main: [String] = [], addOn: TweakInfo?
         func add(_ name: String, isFile: Bool) {
             let key = Self.key(name)
             if let forks = TweakLibrary.forkIDsByFilename[key] {
-                // Forks that share a file name are told apart by the server. Without its word, by which of them the title
-                // names, and else by the file alone.
+                // Some forks have the same file name. The store knows which one it is. If it doesn't say, check the
+                // title.
                 let fork = tweakIds?[key].flatMap { forks.contains($0) ? $0 : nil } ?? named(in: title, of: forks) ?? "file:" + key
                 if isFile || injected == nil, !main.contains(fork) { main.append(fork) }
             } else if let info = TweakLibrary.byKey[key] ?? TweakLibrary.byID[key] {
@@ -37,7 +35,7 @@ enum TweakLine {
         return found.count == 1 ? found.first : nil
     }
 
-    /// TweakLibrary.key of a path's last part without ".dylib" or ".framework", without building strings on the way.
+    /// The name at the end of a path, without ".dylib" or ".framework". Written like this because it has to be fast.
     private static func key(_ path: String) -> String {
         var name = path.utf8[...]
         if let slash = name.lastIndex(of: UInt8(ascii: "/")) { name = name[name.index(after: slash)...] }
@@ -58,7 +56,7 @@ enum TweakLine {
         }
     }
 
-    /// The files worth recording, from every path inside an app: libraries, and frameworks that are a known tweak.
+    /// What's worth remembering from all the files in an app: libraries, and frameworks we know.
     static func names(in paths: some Sequence<String>) -> [String] {
         var out = Set<String>()
         for path in paths {
@@ -75,8 +73,7 @@ enum TweakLine {
         return out.sorted()
     }
 
-    /// `source` is where the tweak itself is published: the repository TweakLibrary links to, or its author's own
-    /// source. What is posted there is what the tweak is made for.
+    /// The tweak's own source. Whatever's on there is what it's made for.
     static func isHome(_ source: URL?, of tweak: String) -> Bool {
         guard let source, let host = source.host()?.lowercased() else { return false }
         if homes[tweak] == host { return true }

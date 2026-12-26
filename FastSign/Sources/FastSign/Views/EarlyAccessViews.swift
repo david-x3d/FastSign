@@ -76,7 +76,7 @@ struct BetaToggle: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // The app's tint is .primary (white in dark), which would make an on switch a white pill with a white knob.
+        // The app's tint is white in dark mode, and then so is the switch. Knob and all.
         .tint(.green)
     }
 }

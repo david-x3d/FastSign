@@ -1,6 +1,6 @@
-// race: signs two app folders at the same time from two threads in one process, many rounds, to show what zsign
-// state concurrent signing would share (signing sibling bundles in parallel amounts to this). Run by tsan.sh.
-//   race P12 PASSWORD PROFILE DIR_A DIR_B ROUNDS
+// Signs two apps at the same time in two threads, many times, to see what zsign shares between them. Run it with
+// tsan.sh.
+// race P12 PASSWORD PROFILE DIR_A DIR_B ROUNDS
 #include "zsign_api.h"
 #include <cstdio>
 #include <cstring>

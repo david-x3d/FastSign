@@ -1,7 +1,6 @@
 import Foundation
 
-// Install-path decisions (InstallDiagnosis.swift, EntitlementPlanner's blocklist, InfoPlistEditor's title fix).
-// Called from runTests; one line per check.
+// Why an install failed, which entitlements we leave out, and fixing the title. Called from runTests.
 
 func runInstallTests(_ t: TestRun, work: URL) throws {
     // MARK: The install title is never empty.
@@ -185,7 +184,7 @@ func runInstallTests(_ t: TestRun, work: URL) throws {
         t.check(unknown.cause == .unexplained && unknown.action.contains("developer.apple.com") && unknown.action.contains("agreement"),
                 "diagnosis: unexplained refusal lists accepting Apple's agreement", unknown.action)
 
-        // Certificate ID conflicts: only with the explicit-ID install and a copy already using that ID.
+        // A conflict over the certificate's ID. Only if you're installing with that ID and another copy already has it.
         var idFacts = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "AAAAAAAAAA",
                         replacing: true, kind: .adHoc, developerModeOn: true, usesCertificateID: true)
         let idConflict = InstallDiagnosis.verdict(idFacts)

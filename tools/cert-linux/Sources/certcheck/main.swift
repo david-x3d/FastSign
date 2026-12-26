@@ -1,8 +1,9 @@
 import Foundation
 
 // certcheck FIXTURES [--real DIR]
-// Runs every intake case against fixtures from gen-fixtures.py. --real DIR runs one real pair (cert.p12,
-// cert.mobileprovision, password.txt) and prints only pass/fail facts, never names, passwords or keys.
+//
+// Tries every way of adding a certificate, with the files from gen-fixtures.py. --real tries a real one (cert.p12,
+// cert.mobileprovision, password.txt) and only prints what passed. Never a name, password or key.
 
 let args = CommandLine.arguments
 guard args.count >= 2 else { print("usage: certcheck FIXTURES [--real DIR]"); exit(2) }
@@ -65,7 +66,7 @@ func expectReady(_ name: String, _ run: Run, cn: String? = nil, profile: String?
     if let noNote, notes.contains(where: { $0.kind == noNote }) { ok = false }
     if let includes, here.includes(pair.profile.profile) != includes { ok = false }
     check(ok, name, describe(run.decision))
-    // Every opened identity re-exports to a p12 the export password opens (modern encryption, no RC2).
+    // We save every certificate again with our own password and modern encryption. Can we open that?
     if case .opened = CertCrypto.open(pair.identity.p12, password: "export-test", exportPassword: "x") {} else {
         check(false, name + " re-export opens")
     }
@@ -77,7 +78,7 @@ func expectProblem(_ name: String, _ run: Run, _ kind: CertificateImportProblem.
     guard case .problem(let problem) = run.decision else { check(false, name, describe(run.decision)); return }
     var ok = problem.kind == kind
     if let canSkip, problem.canSkip != canSkip { ok = false }
-    // The pair the problem is about, so the blank pass can show the holder (nil = no pair known).
+    // The one the problem is about, so the empty pass can show a name. nil if we don't know.
     if let hasCandidate, (problem.candidate != nil) != hasCandidate { ok = false }
     if let holder, problem.candidate?.name != holder { ok = false }
     if let contains, !(problem.message + " " + problem.fix).contains(contains) { ok = false }
@@ -184,7 +185,7 @@ if case .choose(let candidates, _) = two.decision {
     check(candidates.count == 2 && candidates.filter(\.recommended).count == 1, "two sellers: choose", describe(two.decision))
     let other = candidates.first { !$0.recommended }!
     expectReady("two sellers: pick the other", intake(["two_sellers.zip"], choice: other.id), cn: other.commonName)
-    // Multi-certificate ZIPs: the live engine takes the recommended one and saves the other as an extra.
+    // A ZIP with several certificates: use the best one, and keep the other as an extra.
     let context = CertificateIntake.Context(now: Date(), device: here, revocation: [:])
     let rec = candidates.first { $0.recommended }!
     if case .ready(let pair, _, _, _) = intake(["two_sellers.zip"], choice: rec.id).decision {
@@ -225,8 +226,8 @@ do {
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url)
     }
-    // A seller's folder: the locked .p12 under "Pass zq9-unknown/", its profile, a note, junk, a photo, a hidden
-    // file, a symlink out, and a copy too deep to count.
+    // What people really get sent: a locked .p12 in a folder called "Pass zq9-unknown", its profile, a note, a photo,
+    // some junk, a hidden file, a symlink out of there, and a copy that's too deep to count.
     try put("Alex certs/Pass zq9-unknown/dist.p12", load("distA_locked.p12"))
     try put("Alex certs/adhoc.mobileprovision", load("adhocA.mobileprovision"))
     try put("Alex certs/readme.txt", Data("Thanks for your order".utf8))
@@ -245,14 +246,14 @@ do {
     expectReady("folder: password from its folder name", intake([], extra: seller), cn: "Test Seller A",
                 password: .file, kind: .adHoc)
 
-    // A folder with just the profile, the loose locked .p12 and a password note, all picked at once.
+    // A folder with only the profile, plus the locked .p12 and the password note, all picked at once.
     try put("Profile only/adhoc.mobileprovision", load("adhocA.mobileprovision"))
     let mixed = IntakeFolder.read(tmp.appendingPathComponent("Profile only"))
         + [IntakeFile(path: "dist.p12", data: load("distA_locked.p12")),
            IntakeFile(path: "password.txt", data: Data("Password: zq9-unknown\n".utf8))]
     expectReady("folder + loose .p12 + password note", intake([], extra: mixed), password: .file)
 
-    // Folder + a ZIP (seller.zip has its own pair and note): one request, the ZIP's pairs win or tie.
+    // A folder and a ZIP together. The ZIP has its own certificate and note.
     let withZip = IntakeFolder.read(tmp.appendingPathComponent("Profile only"))
         + [IntakeFile(path: "seller.zip", data: load("seller.zip"))]
     expectReady("folder + ZIP", intake([], extra: withZip), password: .file)
@@ -280,7 +281,7 @@ do {
     check(DeviceContext(ownDevices: [thisUDID, "X2"]).includes(profile) == nil, "own list partial overlap")
     check(DeviceContext(ownDevices: [thisUDID.lowercased()]).includes(profile) == true, "case-insensitive")
     check(DeviceContext.unknown.includes(profile) == nil, "unknown device")
-    // Installs narrow the candidates: own list of three, one install with a profile listing two, then one.
+    // Which iPhones it could be: three on its own list, then two from an install, then one.
     let own = [thisUDID, other, "00008101-00000000000000AA"]
     let first = DeviceContext.resolve(own: own, confirmed: [[thisUDID, other]])
     check(first.udid == nil && first.ownDevices?.count == 2 && first.includes(profile) == true, "install narrows to two")
@@ -374,8 +375,7 @@ do {
     check(parse("ocsp_no_next.der") == 0, "OCSP: no nextUpdate is still current")
     check(ZS.ocspParse(load("ocsp_good.der"), leaf: leaf, issuer: load("distB.cer")) == nil, "OCSP: wrong issuer given is unknown")
 
-    // Fuzz: bit flips, overwrites, cuts and inserts on a good and a revoked answer, plus noise. Whatever comes back
-    // must never turn good into revoked or revoked into good; most become unknown.
+    // Break a good and a revoked answer in random ways. Good must never turn into revoked, or the other way around.
     var seed: UInt64 = 0x5EED_0C5F
     func next() -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(truncatingIfNeeded: seed >> 33) }
     var flipped = 0, survived = 0, total = 0

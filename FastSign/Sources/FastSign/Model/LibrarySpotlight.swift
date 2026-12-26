@@ -2,14 +2,12 @@ import CoreSpotlight
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Library in Spotlight: each app FastSign installed, by name, build line, version and bundle ID, so searching
-/// an app's name offers it "in FastSign" next to the app itself. On this device only; Spotlight never sends it
-/// anywhere. Tapping it opens the app's page in Library (AppModel.openFromSpotlight).
+/// Puts your Library in Spotlight, so searching for an app also finds it in FastSign. Never leaves the phone.
 enum LibrarySpotlight {
     static let domain = "dev.fastsign.library"
 
     static func index(_ apps: [InstalledApp]) {
-        // Replace the lot: removed apps go, renamed ones update. A library is tens of rows, so this is cheap.
+        // Just replace all of it. There are only ever a few dozen.
         CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in
             let items = apps.map(item)
             guard !items.isEmpty else { return }
@@ -30,8 +28,7 @@ enum LibrarySpotlight {
 }
 
 extension AppModel {
-    /// A Spotlight result tapped: the app's page from Library (an import's from its kept file), or the manage list for
-    /// an app no source carries.
+    /// They tapped one in Spotlight, so open its page. If no source has it, open the list.
     func openFromSpotlight(_ activity: NSUserActivity) {
         guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
               let app = library.first(where: { $0.installedBundleID == id }) else { return }

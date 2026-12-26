@@ -1,17 +1,16 @@
 import Foundation
 
-/// The app's builds as people think of them: flavours (the tweak line, or the plain app), each with editions
-/// told apart by what the uploader changed ("Bonus Tweaks · Drifty", "iOS 15+", "Not patched"), then by app
-/// version and source when the names say nothing.
+/// An app's builds the way people think about them: first which tweak, then which edition ("Bonus Tweaks · Drifty",
+/// "iOS 15+", "Not patched"). If the names don't help, the version and source have to.
 struct ConfigureChoices {
     struct Edition: Identifiable {
-        /// The exact build the row installs: the selected upload when it belongs here, else a safe default.
+        /// What this row installs. The build you tapped if it's in here, otherwise a good one.
         let build: CatalogueBuild
         var label: String
         let detail: String
         /// Cleaned name and tweak version, kept for catalogue version ordering.
         let nameLabel: NameCleaner.Label?
-        /// Every upload in this row. More than one only when their full SHA-256 is valid and identical.
+        /// Every upload of this. More than one only if it's exactly the same file.
         let builds: [CatalogueBuild]
         var id: String { build.id }
         /// True when this row contains the exact upload FastSign marks as its pick.
@@ -19,12 +18,12 @@ struct ConfigureChoices {
     }
     struct Flavour: Identifiable {
         let id: String
-        /// The name on the card: "YTKACE" and "1.2.2" (nil when editions differ), or the app itself for the plain line.
+        /// What's on the card: "YTKACE" and "1.2.2", or just the app. No version if they're not all the same.
         let name: String
         let version: String?
         var editions: [Edition]
         let detail: String
-        /// FastSign's hand-picked build for this app lives in this flavour (keeps picked flavours first).
+        /// The one we'd pick is in here, so it goes first.
         var isPick: Bool = false
         /// FastSign's exact recommended edition in this flavour, if it has one.
         var recommended: Edition? { newest(editions.filter(\.isPick)) }
@@ -38,7 +37,7 @@ struct ConfigureChoices {
             if versions == 1, editions.count > 1 { return "\(editions.count) copies" }
             return versions == 1 ? "1 version" : "\(versions) versions"
         }
-        /// The hand-picked edition when it runs here, else the newest runnable edition by catalogue version order.
+        /// The one we'd pick, if it runs here. Otherwise the newest that does.
         var best: Edition {
             let runnable = editions.filter { AppGroup.runsHere($0.build) }
             if let pick = newest(runnable.filter(\.isPick)) { return pick }
@@ -154,7 +153,7 @@ struct ConfigureChoices {
         for line in order {
             let builds = lines[line] ?? []
             let label = names[line] ?? nil
-            // One tweak version across the flavour: it goes in the flavour's name. Several: each edition says its own.
+            // If they all have the same version it goes in the name. If not, each one says its own.
             let versions = Set(builds.map { NameCleaner.label(rawName: $0.rawName, groupName: group.name, source: $0.sourceName)?.version ?? "" })
             let sharedVersion = versions.count == 1 ? label?.version : nil
             var grouped: [[CatalogueBuild]] = []
@@ -179,8 +178,8 @@ struct ConfigureChoices {
                 return Edition(build: build, label: parts.isEmpty ? "Standard" : parts.joined(separator: " · "),
                                detail: detail, nameLabel: own, builds: members)
             }
-            // Same name twice: app version, source, iOS, date and build number tell them apart.
-            // Distinct build IDs are never dropped, only given a unique label.
+            // Two with the same name? Add the version, source, iOS, date or build number until they're different. Never
+            // drop one.
             let extras: [(CatalogueBuild) -> String] = [
                 { $0.version },
                 { Self.source($0) },
@@ -227,7 +226,7 @@ struct ConfigureChoices {
         }
     }
 
-    /// The edition the picker shows and picks for a card: the selected edition on the current flavour, else its recommended default.
+    /// The edition on the card: the one you picked, or our suggestion.
     func displayedEdition(for flavour: Flavour) -> Edition {
         if flavour.id == currentFlavour?.id, let currentEdition { return currentEdition }
         return flavour.best
@@ -239,7 +238,7 @@ struct ConfigureChoices {
         return currentFlavour.isRecommended(currentEdition)
     }
 
-    /// A full, valid SHA-256 is the only proof two uploads are the same file. Anything else stays separate.
+    /// Only a real hash proves that two uploads are the same file.
     static func validSHA256(_ build: CatalogueBuild) -> String? {
         guard let raw = build.facts?.sha256, raw.count == 64 else { return nil }
         let hex = Set("0123456789abcdefABCDEF")
@@ -247,7 +246,7 @@ struct ConfigureChoices {
         return raw.lowercased()
     }
 
-    /// The exact selected upload wins, then a runnable pick, then any runnable copy, then the pick, then the first.
+    /// The one you tapped first, then our pick if it runs, then anything that runs.
     static func representative(_ members: [CatalogueBuild], selectedID: String) -> CatalogueBuild {
         if let chosen = members.first(where: { $0.id == selectedID }) { return chosen }
         if let pick = members.first(where: { $0.pickNote != nil && AppGroup.runsHere($0) }) { return pick }
@@ -323,8 +322,8 @@ struct ConfigureChoices {
         }
     }
 
-    /// One clean row per version group: app version and size first, then tweak version, marks, source only when
-    /// it tells rows apart, and age. Compatible OS requirements stay hidden; only an incompatible one shows.
+    /// One row for each version: the app's version and size, then the tweak, and the source if that's what's different.
+    /// Only says which iOS it needs if yours is too old.
     func versionRows(for flavour: Flavour) -> [VersionRow] {
         var drafts: [Draft] = flavour.editions.map { edition in
             let build = edition.build
@@ -412,7 +411,7 @@ struct ConfigureChoices {
         }
     }
 
-    /// One app version in the list: the copy to install, and any others by how they differ from it.
+    /// One version of the app: the copy to install, and how the others are different.
     struct VersionGroup: Identifiable {
         struct Copy: Identifiable {
             let row: VersionRow
@@ -429,7 +428,7 @@ struct ConfigureChoices {
         var copiesLabel: String { copies.count == 1 ? "1 other copy" : "\(copies.count) other copies" }
     }
 
-    /// The versions, newest app version first, each led by the copy the picker would choose of it.
+    /// Newest version first, each with the copy we'd take.
     func versionGroups(for flavour: Flavour) -> [VersionGroup] {
         var order: [String] = []
         var byVersion: [String: [VersionRow]] = [:]
@@ -465,7 +464,7 @@ struct ConfigureChoices {
                 if let age = row.age, age != lead.age { rest.append(age) }
                 return .init(row: row, title: title, detail: rest.joined(separator: " \u{00B7} "))
             }
-            // Two that still read alike get what versionRows found to tell them apart (a build number, a host).
+            // If two still look the same, use whatever else we can find.
             func alike() -> [[Int]] {
                 Dictionary(grouping: copies.indices) { "\(copies[$0].title)\t\(copies[$0].detail)\t\(copies[$0].row.size)" }
                     .values.filter { $0.count > 1 }
@@ -482,7 +481,7 @@ struct ConfigureChoices {
         }
     }
 
-    /// What sets a copy apart from the one listed above it, most telling first. Empty when nothing known does.
+    /// How this one is different from the one above it. Empty if we don't know.
     static func differences(_ edition: Edition, from lead: Edition, tweak: String) -> [String] {
         let build = edition.build, other = lead.build
         var parts: [String] = []
@@ -509,7 +508,7 @@ struct ConfigureChoices {
             if mark == "Bonus Tweaks", build.facts?.tweaks != nil, other.facts?.tweaks != nil { continue }
             parts.append(mark == "Patched" || mark == "Not patched" || mark == "Bonus Tweaks" ? mark.lowercased() : mark)
         }
-        // Its lowest iOS, when that's all there is to go on: a lower one doesn't mean it was made for it.
+        // All we know is the lowest iOS. That doesn't mean it was made for it.
         if parts.count < 2, system == nil, let mine = minimum(build), let theirs = minimum(other), mine != theirs {
             parts.append("works from iOS \(mine)")
         }
@@ -540,8 +539,8 @@ struct ConfigureChoices {
         build.rawName.range(of: #"(?i)(?<![a-z])no[ ._-]?(?:plugins?|extensions?)(?![a-z])"#, options: .regularExpression) != nil
     }
 
-    /// FastSign's pick first, then the freshest few (anything from the last week, four to six of them, and the
-    /// current one always); the rest wait behind "Show older builds".
+    /// Our pick, then the newest few: anything from the last week, four to six of them, and always the one you have.
+    /// The rest is behind "Show older builds".
     func split(now: Date = .now, calendar: Calendar = .current) -> (recent: [Flavour], older: [Flavour]) {
         let pick = flavours.filter(\.isPick)
         let rest = flavours.filter { !$0.isPick }

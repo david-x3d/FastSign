@@ -1,7 +1,6 @@
 import Foundation
 
-// The engine suite builds without swift-crypto; BundledCertificates needs SHA-256 for its folder fingerprint.
-// Test-only: the app uses CryptoKit.
+// SHA-256 without swift-crypto, only for these tests. The app uses CryptoKit.
 #if !canImport(CryptoKit) && !canImport(Crypto)
 struct SHA256 {
     private var input: [UInt8] = []

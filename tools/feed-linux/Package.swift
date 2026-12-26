@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// The catalogue: rows into builds and groups, versions, search. App sources are symlinked in (Sources/feedcheck).
+// Tests for the catalogue: builds, groups, versions and search. Sources/feedcheck links to the app's own code.
 import PackageDescription
 
 let package = Package(

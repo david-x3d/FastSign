@@ -1,6 +1,6 @@
 import Foundation
 
-/// A certificate picked for one app: who signs, and when an installed copy asks to be signed again.
+/// You picked a certificate for one app. Who signs it, and when does it have to be signed again?
 func certificateChecks() {
     func cert(_ id: String, _ team: String, days: Double = 100, revoked: Bool? = false, profile: String? = nil) -> Certificate {
         Certificate(id: id, name: id, teamID: team, teamName: "Holder \(team)", kind: .adHoc, applicationIdentifier: "\(team).*",

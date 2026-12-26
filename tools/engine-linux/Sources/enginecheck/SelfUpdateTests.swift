@@ -1,6 +1,6 @@
 import Foundation
 
-// FastSign updating itself (Engine/SelfUpdate.swift). Pure decisions plus the Info.plist step on a fake app.
+// FastSign updating itself: what it decides, and the Info.plist of a made-up app.
 
 func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
     typealias V = SelfUpdate.Version
@@ -61,8 +61,8 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
 
     // MARK: rewriteInfo
     do {
-        // A build re-signed by zsign -b elsewhere: bundle ID changed, BGTask not; a stale check scheme; no fastsign
-        // scheme; half the check queries.
+        // Somebody signed it with zsign -b. The bundle ID changed but BGTask didn't, the check scheme's old, there's no
+        // fastsign scheme, and only half of the checks are there.
         var info: [String: Any] = [
             "CFBundleExecutable": "FastSign", "CFBundleIdentifier": "app.prev.id",
             "BGTaskSchedulerPermittedIdentifiers": ["dev.fastsign.app.install.*"],
@@ -103,7 +103,8 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
         let main = plan.bundles.first { $0.relativePath == "/" }
         let kc = main?.entitlements["keychain-access-groups"] as? [String] ?? []
         t.check(kc == ["TEAM123456.shared", "TEAM123456." + running, "TEAM123456.*"], "self-update pin: running keychain groups exactly, in order, wildcard kept, other teams out", "\(kc)")
-        // The device case: zsign signed FastSign with [TEAM.*, com.apple.token]; the update must sign the same list.
+        // This happened on my iPhone: zsign signed FastSign with [TEAM.*, com.apple.token]. The update has to have the
+        // same list.
         var dev = EntitlementPlanner.plan(app: app, profile: try profile(running, ["keychain-access-groups": ["TEAM123456.*", "com.apple.token"]]), options: opts)
         var devTarget = target; devTarget.keychainGroups = ["TEAM123456.*", "com.apple.token"]
         SelfUpdate.pinEntitlements(&dev, target: devTarget, profile: try profile(running, ["keychain-access-groups": ["TEAM123456.*", "com.apple.token"]]))
@@ -122,7 +123,7 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
         t.check((got["LSApplicationQueriesSchemes"] as? [String])?.count == 20, "self-update editor: the 20 check queries kept")
         t.check(got["CFBundleShortVersionString"] as? String == "1.0" && got["CFBundleVersion"] as? String == "2", "self-update editor: the version is the update's own", "\(log)")
 
-        // Feather signs with the profile's own application-identifier, wildcard and all. The update has to match it.
+        // Feather uses the profile's application-identifier as it is, even with a *. The update has to match that.
         for (pattern, label) in [("com.*", "TEAM.com.*"), ("*", "TEAM.*")] {
             let literal = "TEAM123456." + pattern
             let theirs = try profile(pattern, ["keychain-access-groups": [literal, "com.apple.token"]])
@@ -165,7 +166,7 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
             "self-update pick: the one FastSign is signed with, profile UUID breaking a tie")
     t.check(SelfUpdate.pickCertificate(certs, signerIDs: ["bb", "cc"], ownProfileUUID: nil, activeID: "aa")! == ("bb", .installedWith),
             "self-update pick: first signer when the profile is unknown")
-    // Two profiles for one certificate, FastSign's own profile not among them: the one iOS would accept wins.
+    // Two profiles for the same certificate, and neither is the one FastSign has. Take the one iOS would accept.
     let pair = [C(id: "bb.1", profileUUID: "p8", usable: true, fits: false), C(id: "bb", profileUUID: "p9", usable: true)]
     t.check(SelfUpdate.pickCertificate(pair, signerIDs: ["BB"], ownProfileUUID: "gone", activeID: "bb.1")! == ("bb", .installedWith),
             "self-update pick: of two profiles for the signer, the one that fits")
@@ -237,7 +238,7 @@ func runSelfUpdateTests(_ t: TestRun, work: URL) throws {
     t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: nil, snooze: nil, now: pNow), "self-update prompt: newer version asks")
     t.check(!SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.3 (9)", snooze: nil, now: pNow), "self-update prompt: skipped version stays quiet")
     t.check(SelfUpdate.shouldPrompt(newer, running: run, skipped: "1.2 (8)", snooze: nil, now: pNow), "self-update prompt: a later version than the skipped one asks")
-    // Later quiets everything for a day; Update quiets only that version; an update that lands ends either.
+    // Later means nothing for a day. Update only hides that version. Once it's updated, both are over.
     let later = SelfUpdate.Snooze(at: pNow, running: run, only: nil)
     let nextBuild = SelfUpdate.Offer(version: V(short: "1.3", build: "10"), location: newer.location, sizeBytes: nil, sha256: nil)
     func asks(_ offer: SelfUpdate.Offer, _ snooze: SelfUpdate.Snooze, after: TimeInterval, running: V = run) -> Bool {

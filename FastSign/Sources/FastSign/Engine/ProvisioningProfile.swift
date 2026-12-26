@@ -46,11 +46,11 @@ struct ProvisioningProfile: @unchecked Sendable {
         return data.subdata(in: start.lowerBound..<end.upperBound)
     }
 
-    /// Lists devices (development or ad hoc), so apps signed with it run only with Developer Mode on.
+    /// Development or ad hoc, so its apps only run with Developer Mode on.
     var needsDeveloperMode: Bool { !provisionsAllDevices && !devices.isEmpty }
 
-    /// ProvisionsAllDevices = enterprise; devices + get-task-allow = development; devices only = ad hoc;
-    /// neither = App Store.
+    /// For every device is enterprise. A list of devices is development or ad hoc, depending on get-task-allow. Neither
+    /// is the App Store.
     func kind(leafCommonName commonName: String) -> Certificate.Kind {
         if provisionsAllDevices { return .enterprise }
         if !devices.isEmpty {
@@ -88,11 +88,10 @@ struct ProvisioningProfile: @unchecked Sendable {
     var isForIOS: Bool { platforms.isEmpty || platforms.contains("iOS") }
 }
 
-/// What FastSign knows about this iPhone's UDID without private APIs. Injectable for tests.
+/// Works out this iPhone's UDID without private APIs.
 ///
-/// iOS ran FastSign, so this iPhone is in FastSign's own embedded profile; and installd checks the device list at
-/// install time, so it is also in every profile that has installed an app here. The intersection of those lists
-/// holds this iPhone's UDID; when it is down to one, that's the UDID.
+/// FastSign runs here, so the UDID is in its profile. Every other app that installed fine has it in there too. If
+/// there's only one that's in all of them, that's us.
 struct DeviceContext: Sendable, Equatable {
     /// UDIDs this iPhone could be (upper case), nil when nothing is known.
     var ownDevices: [String]?
@@ -103,8 +102,7 @@ struct DeviceContext: Sendable, Equatable {
     }
     static let unknown = DeviceContext(ownDevices: nil)
 
-    /// Intersects FastSign's own list with the lists of profiles that installed apps. A list that would leave nothing
-    /// (a wrong record) is ignored.
+    /// What all the lists have in common. If one leaves us with nothing it must be wrong, so skip it.
     static func resolve(own: [String]?, confirmed: [[String]]) -> DeviceContext {
         var candidates: Set<String>? = own.map { Set($0.map { $0.uppercased() }) }
         for list in confirmed where !list.isEmpty {
@@ -119,8 +117,7 @@ struct DeviceContext: Sendable, Equatable {
     /// The UDID when it is certain (one candidate). Only then can the UI offer "Copy iPhone ID".
     var udid: String? { ownDevices?.count == 1 ? ownDevices?[0] : nil }
 
-    /// true / false when we can tell, nil when we can't. UDIDs compare case-insensitively (old 40-hex ones are
-    /// lower case in profiles).
+    /// nil if we can't tell. Old UDIDs are lower case in some profiles, so that doesn't matter here.
     func includes(_ profile: ProvisioningProfile) -> Bool? {
         if profile.provisionsAllDevices { return true }
         guard let own = ownDevices, !own.isEmpty else { return nil }
@@ -141,8 +138,7 @@ struct DeviceContext: Sendable, Equatable {
         UserDefaults.standard.array(forKey: confirmedKey) as? [[String]] ?? []
     }
 
-    /// Call when iOS has confirmed an install (the app answers, or its version changed), never on an assumed one.
-    /// Profiles for all devices teach nothing.
+    /// Only call this when an install definitely worked. Profiles for every device don't tell us anything.
     static func recordInstall(with profile: ProvisioningProfile) {
         guard !profile.provisionsAllDevices, !profile.devices.isEmpty else { return }
         let list = profile.devices.map { $0.uppercased() }.sorted()

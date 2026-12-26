@@ -25,9 +25,7 @@ enum NotificationBlock: Equatable {
 extension AppModel {
     // MARK: Remembered customisations
 
-    /// The customisation for the app installed as `installedID` (the original's bundle ID for Customise, a copy's own
-    /// for a copy). Entries an older build wrote for a copy under the original's key don't count as customisation
-    /// of the original.
+    /// What was picked for the app with this ID. Very old versions saved copies under the original's ID, so skip those.
     func customisation(for installedID: String) -> SignOptions {
         var options = rememberedOptions(for: installedID)
         if let id = options.bundleID, id.caseInsensitiveCompare(installedID) != .orderedSame {
@@ -71,8 +69,8 @@ extension AppModel {
 
     // MARK: Install a Copy
 
-    /// "YouTube 2" as "<id>.2", or the next free number. A copy remembered but never installed comes back
-    /// with its settings.
+    /// "YouTube 2" with "<id>.2", or the next free number. If you made one before but never installed it, you get its
+    /// settings back.
     func newCopy(of originalID: String, name: String) -> (bundleID: String, name: String, remembered: SignOptions?) {
         var taken = Set(library.map { $0.installedBundleID.lowercased() })
         if let own = Bundle.main.bundleIdentifier { taken.insert(own.lowercased()) }
@@ -124,16 +122,14 @@ extension AppModel {
         }
     }
 
-    /// A draft under the app's own bundle ID builds on the app's saved settings, however it got there: a duplicate's
-    /// must not replace them.
+    /// If it ends up with the app's own ID, start from the app's saved settings, not the copy's.
     func settle(_ draft: inout CustomiseDraft) {
         guard !draft.isCopy else { return }
         let saved = customisation(for: draft.originalID)
         draft.adopt(saved, name: saved.displayName ?? draft.originalName)
     }
 
-    /// Done or Get in the editor: remember the draft under the bundle ID it installs as. A copy's settings live
-    /// under its own ID and leave the original's customisation alone.
+    /// Saves it under the ID it installs as, so a copy never changes the original.
     @discardableResult
     func commit(_ draft: CustomiseDraft) -> SignOptions {
         var draft = draft
@@ -149,7 +145,7 @@ extension AppModel {
         start(request(for: build, options: commit(draft)))
     }
 
-    /// The installed copy was signed with different choices than the ones remembered now: Get re-signs it.
+    /// You've changed something since it was signed, so Get signs it again.
     func needsReapply(_ originalID: String) -> Bool {
         guard let app = record(for: originalID) else { return false }
         var signed = app.options ?? SignOptions()
@@ -164,7 +160,7 @@ extension AppModel {
     }
 }
 
-/// Writes a picked image as the loose PNGs CustomIcon lists (square, opaque, centre-cropped). Off the main actor.
+/// Turns a picked image into the PNGs an app needs. Not on the main actor.
 enum CustomIconWriter {
     enum Failure: Error { case unreadable, couldNotSave }
 
@@ -189,7 +185,7 @@ enum CustomIconWriter {
         }.value
     }
 
-    /// Aspect-fill into a square, black behind (iOS shows transparency as black anyway), no alpha channel.
+    /// Fills a square, with black behind it because iOS does that anyway.
     static func render(_ image: UIImage, pixels: Int) -> Data? {
         let side = CGFloat(pixels)
         let format = UIGraphicsImageRendererFormat()
@@ -208,12 +204,8 @@ enum CustomIconWriter {
 }
 
 #if DEBUG
-/// DEBUG lenses: `-FSLens customise` (the editor in place on YouTube's page), `customise-more` (scrolled to the end:
-/// Use certificate ID and the extensions), `customise-copy` (Install a Copy: Duplicate on, Get a Copy),
-/// `customise-notifs-off` (a copy scrolled to its settings, so Notifications is greyed out), `customise-certificate`
-/// (the app already installed with the certificate's ID, so its switch works). A fake ad hoc certificate with push and an
-/// ID of its own, in memory only: nothing installs or saves while a lens runs.
-/// `-FSLensApp <bundle ID>` picks another app.
+/// For screenshots: `-FSLens customise`, `customise-more` (scrolled down), `customise-copy`, `customise-notifs-off` and
+/// `customise-certificate`. The certificate is fake and nothing gets saved. `-FSLensApp <bundle ID>` picks another app.
 extension AppModel {
     func openCustomiseLens(_ name: String) async {
         showOnboarding = false

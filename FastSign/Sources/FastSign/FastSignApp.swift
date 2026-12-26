@@ -19,8 +19,8 @@ struct FastSignApp: App {
             RootView()
                 .environment(model)
                 .preferredColorScheme(model.prefs.appearance.scheme)
-                // UIKit pieces (the refresh spinner, Files, menus) take the window's style, not SwiftUI's: without
-                // this, Dark on a Light iPhone draws a dark spinner on the dark page.
+                // UIKit things like the spinner follow the window, not SwiftUI. Without this, Dark
+                // on a light iPhone gets you a dark spinner on a dark page.
                 .onChange(of: model.prefs.appearance, initial: true) { _, appearance in
                     let style: UIUserInterfaceStyle = switch appearance { case .dark: .dark; case .light: .light; case .system: .unspecified }
                     for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
@@ -28,7 +28,7 @@ struct FastSignApp: App {
                     }
                 }
                 .tint(.primary)
-                // No scroll bars anywhere: every page is short enough to read at a glance, and the bar is noise.
+                // No scroll bars, they're just noise.
                 .scrollIndicators(.never)
                 .onOpenURL { url in model.handle(url: url) }
                 .onContinueUserActivity(CSSearchableItemActionType) { model.openFromSpotlight($0) }
@@ -36,7 +36,7 @@ struct FastSignApp: App {
     }
 }
 
-/// Background downloads (iOS relaunches FastSign when a transfer ends) and taps on FastSign's notifications.
+/// Finished background downloads, and taps on our notifications.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         DownloadTest.startIfAsked()
         #endif
         BackgroundDownloads.shared.orphanFinished = { title in
-            // FastSign was closed mid-download; the file waits in Caches for the next Get of the same app.
+            // FastSign got closed while downloading. The file waits in Caches until the next Get.
             Notify.post(title.isEmpty ? "Download finished" : "\(title) downloaded", "Tap Get in FastSign to install.")
         }
         BackgroundDownloads.shared.reconnect()

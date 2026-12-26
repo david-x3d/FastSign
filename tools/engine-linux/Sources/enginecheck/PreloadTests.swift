@@ -1,6 +1,6 @@
 import Foundation
 
-/// Pre-loaded setup.json (Engine/PreloadedSetup.swift) and its signing-assets folder (Engine/BundledCertificates.swift).
+/// Builds that come with a setup.json and certificates in signing-assets.
 func runPreloadTests(_ t: TestRun, work: URL) throws {
     let fm = FileManager.default
 

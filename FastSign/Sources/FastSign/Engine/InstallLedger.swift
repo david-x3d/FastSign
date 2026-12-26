@@ -1,11 +1,8 @@
 import Foundation
 import UIKit
 
-/// What FastSign installed, per bundle ID: the check scheme injected into that build, the team and the profile's
-/// App ID. LSApplicationProxy can say "not installed" on iOS 27, but the scheme of a build we
-/// installed answers canOpenURL for as long as that build is on the iPhone, so the ledger can still tell whether
-/// it's there and whose it is. Small (a few dozen entries), kept in UserDefaults, written only on a confirmed
-/// install.
+/// Remembers what we installed: the scheme we gave it, the team and the App ID. Some iOS 27 builds say nothing's
+/// installed, but the app still answers its scheme, so we can tell anyway. Only written when an install really worked.
 enum InstallLedger {
     struct Entry: Codable, Equatable, Sendable {
         var scheme: String
@@ -33,8 +30,7 @@ enum InstallLedger {
 
     static func entry(_ bundleID: String) -> Entry? { all()[bundleID.lowercased()] }
 
-    /// A confirmed install. The scheme now belongs to this build only: any other bundle ID that had it is
-    /// forgotten (that app was deleted, or the scheme wouldn't have been free).
+    /// It worked. If another app had this scheme, that one's gone, because otherwise it wouldn't have been free.
     static func record(bundleID: String, scheme: String, teamID: String, appID: String, version: String? = nil, build: String? = nil,
                        certificateID: String? = nil, profileID: String? = nil) {
         var map = all().filter { $0.value.scheme != scheme }
@@ -48,8 +44,7 @@ enum InstallLedger {
         save(map)
     }
 
-    /// true when the build FastSign installed still answers its scheme, false when it doesn't (deleted, or
-    /// replaced by a copy FastSign didn't sign), nil when FastSign never installed this bundle ID.
+    /// true if it still answers, false if it's been deleted or replaced, nil if we never installed it.
     @MainActor static func answers(_ bundleID: String) -> Bool? {
         guard let recorded = entry(bundleID), let url = URL(string: "\(recorded.scheme)://") else { return nil }
         return UIApplication.shared.canOpenURL(url)
@@ -57,8 +52,8 @@ enum InstallLedger {
 }
 
 extension InstallLedger {
-    /// The copy FastSign installed is still there, and was signed under another App ID than `cert` would give it.
-    /// `known`: the ledger, for a caller asking about many apps.
+    /// Our copy is still there, and `cert` would give it another App ID. Pass `known` if you're asking about lots of
+    /// apps.
     @MainActor static func changesAppID(_ bundleID: String, to cert: Certificate, known: [String: Entry]? = nil) -> Bool {
         guard let entry = (known ?? all())[bundleID.lowercased()],
               InstallAttempt.changesAppID(profile: entry.appID, team: entry.teamID, to: cert, bundleID: bundleID) else { return false }
@@ -67,15 +62,14 @@ extension InstallLedger {
 }
 
 extension Workspace {
-    /// LSApplicationProxy works on this iOS when it can see FastSign itself, installed and not a placeholder.
-    /// On some iOS 27 builds it reports every app as not installed; then "not installed" proves nothing.
+    /// If it can't even see FastSign, it's broken. Some iOS 27 builds are like that.
     static let proxyReliable: Bool = {
         guard let own = Bundle.main.bundleIdentifier, let fastSign = installed(own) else { return false }
         return !fastSign.isPlaceholder
     }()
 
-    /// Is a copy of this bundle ID on the iPhone, and whose? Ledger first (it answers on every iOS), then the proxy
-    /// where it works. `installed` nil means FastSign can't tell.
+    /// Is this app on the phone, and whose is it? Asks our own list first, that works on every iOS. nil means we can't
+    /// tell.
     @MainActor static func copy(_ bundleID: String) -> (installed: Bool?, teamID: String?, version: String?) {
         let ledger = InstallLedger.entry(bundleID)
         if InstallLedger.answers(bundleID) == true {

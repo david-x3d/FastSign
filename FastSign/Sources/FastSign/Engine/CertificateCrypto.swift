@@ -1,4 +1,4 @@
-// Swift wrappers over Sources/ZSign/include/fs_cert.h (certificate intake). Thread-safe, no zsign state.
+// Reading certificates, on top of fs_cert.h. Doesn't touch zsign, so any thread is fine.
 
 import Foundation
 import ZSign
@@ -16,7 +16,7 @@ enum CertCrypto {
         var spkiSHA256: String
     }
 
-    /// Opens a DER .p12, a PEM bundle or a base64 .p12, and re-exports it under `exportPassword`.
+    /// Opens a .p12, a PEM or a base64 .p12, and saves it again with `exportPassword`.
     static func open(_ data: Data, password: String, exportPassword: String) -> OpenResult {
         var id = fs_identity()
         var reason = [CChar](repeating: 0, count: 256)

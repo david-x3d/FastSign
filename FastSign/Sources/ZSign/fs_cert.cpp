@@ -1,4 +1,4 @@
-// FastSign certificate intake helpers. See include/fs_cert.h. OpenSSL 3 + zlib only; no zsign state.
+// Reads certificates and profiles. See include/fs_cert.h. Only uses OpenSSL and zlib, nothing from zsign.
 
 #include "fs_cert.h"
 
@@ -104,7 +104,7 @@ void Providers()
 {
     static std::once_flag once;
     std::call_once(once, [] {
-        // Built into the static libcrypto (no-module): legacy covers RC2-40 and the other Keychain-era p12s.
+        // Built into our libcrypto. Certificates exported from Keychain still use RC2-40 and other old stuff.
         OSSL_PROVIDER_load(NULL, "default");
         OSSL_PROVIDER_load(NULL, "legacy");
     });
@@ -317,7 +317,7 @@ int OpenP12(const unsigned char* d, size_t n, const char* password, const char* 
         std::string why = OpenSSLError();
         PKCS12_free(p12);
         if (macOK) {
-            // The password was right (the MAC said so), so the bags use something this build can't decrypt.
+            // The password was right, so there's something in here this build can't decrypt.
             Reason(reason, cap, "Unsupported encryption (" + why + ").");
             return FS_UNSUPPORTED;
         }

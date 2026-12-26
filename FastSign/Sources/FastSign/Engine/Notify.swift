@@ -1,8 +1,8 @@
 import Foundation
 import UserNotifications
 
-/// Local notifications for a Get that ends while FastSign is in the background. One at a time: a newer one replaces
-/// the last. Permission is asked at the first Get, not at launch.
+/// Notifications for when a Get ends while you're somewhere else. Only ever one, the newest. We ask for permission with
+/// the first Get, not when you open the app.
 enum Notify {
     static let id = "install"
 

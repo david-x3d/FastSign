@@ -1,8 +1,10 @@
 // featherref OUT_DIR SAMPLE_FILE...
-//   Decodes each sample with Feather's own AltSourceKit model (ASRepository.swift at a pinned commit, fetched by
-//   tools/sources-linux/run real, never committed) exactly as Feather does: JSONDecoder().decode(ASRepository.self).
-//   Writes OUT_DIR/<file>.feather: line 1 is "ok <apps>" or "fail <reason>", then one line per app Feather lists:
-//   its download link (versions.first, else the top-level downloadURL; "-" when it has none). Prints counts only.
+//
+// Reads each source with Feather's own code, the way Feather does it. `run real` downloads that code, it's not in this
+// repo.
+//
+// Writes OUT_DIR/<file>.feather. The first line is "ok <apps>" or "fail <reason>", then there's a download link for
+// each app, or "-" if it doesn't have one.
 
 import Foundation
 
@@ -11,7 +13,7 @@ guard args.count >= 3 else { print("usage: featherref OUT_DIR FILE..."); exit(2)
 let out = URL(fileURLWithPath: args[1])
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-/// Where a decode failed, by keys and indexes only (never values): "apps[12].iconURL: missing".
+/// Where it went wrong, without what's in there: "apps[12].iconURL: missing".
 func describe(_ error: Error) -> String {
     func path(_ p: [CodingKey]) -> String {
         p.map { $0.intValue.map { "[\($0)]" } ?? ".\($0.stringValue)" }.joined().trimmingCharacters(in: CharacterSet(charactersIn: "."))

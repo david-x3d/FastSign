@@ -11,8 +11,8 @@ import Foundation
 // MARK: - The install title
 
 enum InstallTitle {
-    /// The first candidate with something in it once trimmed. Apple's prompt with an empty title fails the install,
-    /// so the last resort is the bundle ID's last part, then "App".
+    /// The first one that isn't empty. Apple's prompt fails without a title, so if there's nothing else we use the end
+    /// of the bundle ID, or "App".
     static func pick(_ candidates: [String?], bundleID: String = "") -> String {
         for candidate in candidates {
             let trimmed = (candidate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,13 +31,12 @@ enum InstallTitle {
 
 // MARK: - Watching iOS install the app
 
-/// After iOS has every byte, decides between "landed", "refused" and "still going" from what FastSign can see.
+/// iOS has the whole app. Did it land, did iOS say no, or is it still going? Nobody tells us, so we have to work it
+/// out.
 ///
-/// Trust order: the check scheme injected into the signed app answering is proof; LSApplicationProxy showing the new
-/// build is proof only where the proxy works for FastSign itself (it doesn't on some iOS 27 builds).
-/// "Unable to Install" has no direct signal, so it's inferred, and only from evidence that can't come from a
-/// successful install: iOS's progress for the app appeared and then vanished without the app landing, or FastSign
-/// went inactive (iOS's alert), came back and nothing is installing or landing.
+/// If the app answers our scheme, it's there. LSApplicationProxy is good too, but it's broken on some iOS 27 builds.
+/// iOS never tells us about "Unable to Install". So we look for things that don't happen when it works: the progress
+/// was there and then it's gone, or iOS showed an alert and now nothing's moving.
 struct InstallWatch {
     enum Verdict: Equatable {
         case waiting
@@ -60,8 +59,8 @@ struct InstallWatch {
     var proxyReliable: Bool
     var limit: TimeInterval
     var workingLimit: TimeInterval
-    /// Seconds with no progress after it was seen before calling it refused. A landed app answers its scheme
-    /// within a second or two of progress ending; 12 s leaves room for a slow LaunchServices update.
+    /// How long to wait after the progress disappears. An app that worked answers within a second or two, but give it a
+    /// bit more.
     var vanishGrace: TimeInterval = 12
     /// Seconds back in FastSign, after going inactive mid-install, with nothing happening.
     var alertGrace: TimeInterval = 8
@@ -76,17 +75,17 @@ struct InstallWatch {
         self.workingLimit = max(limit, workingLimit)
     }
 
-    /// How long iOS may take to install an app of `bytes` when it reports nothing meanwhile: 2 minutes plus 3 per GB.
-    /// Giving up early is the worse mistake: it calls an install that is about to land a failure.
+    /// How long iOS can take when it doesn't tell us anything: 2 minutes, plus 3 for each GB. Better to wait too long
+    /// than to say it failed right before it lands.
     static func limit(bytes: Int64) -> TimeInterval { 120 + 180 * gigabytes(bytes) }
 
-    /// The same while iOS still reports the app as installing: 10 minutes plus 10 per GB. It can sit on one figure for
-    /// minutes and then land (a 2 GB app on an iPhone 15 took over three), so this only ends one that is truly stuck.
+    /// Same, but iOS says it's still working: 10 minutes, plus 10 for each GB. It really can sit there for minutes. A 2
+    /// GB app on an iPhone 15 took over three.
     static func workingLimit(bytes: Int64) -> TimeInterval { 600 + 600 * gigabytes(bytes) }
 
     private static func gigabytes(_ bytes: Int64) -> Double { Double(max(0, bytes)) / 1_000_000_000 }
 
-    /// An update iOS holds until the old copy closes: the user needs time to read the screen and close it.
+    /// The old copy has to be closed first, so leave time to read that and do it.
     static func updateLimit(bytes: Int64) -> TimeInterval { 300 + limit(bytes: bytes) }
 
     mutating func step(_ tick: Tick) -> Verdict {
@@ -105,8 +104,8 @@ struct InstallWatch {
                 return .refused("iOS's progress ended and the app didn't land")
             }
         }
-        // Back from iOS's alert: only when progress reporting works on this iOS, so a long install with no
-        // progress API isn't called refused just because the user looked away.
+        // They came back from iOS's alert. Only counts if this iOS shows us progress, or we'd say it failed just
+        // because someone looked away.
         if sawProgress, tick.progress == nil, let back = tick.sinceActiveAgain, back >= alertGrace {
             return .refused("back in FastSign and nothing is installing")
         }
@@ -115,9 +114,8 @@ struct InstallWatch {
     }
 }
 
-/// iOS installs a few apps at a time and keeps the rest waiting, App Store updates included. It asks how big an app is
-/// (HEAD) straight away, but only fetches it (GET) when its turn comes. Giving up in between takes the app away just
-/// before iOS wants it, and iOS then won't try again for five minutes.
+/// iOS only installs a few apps at once, App Store updates included. It asks how big our app is straight away, but only
+/// gets it when it's its turn. If we give up too early, iOS won't try again for five minutes.
 enum QueueWatch {
     /// iOS starts fetching within a second when nothing is ahead.
     static let quiet: TimeInterval = 8
@@ -131,12 +129,13 @@ enum QueueWatch {
     }
 }
 
-/// iOS 26 and later keep an update to an open app waiting until that app closes, and say nothing. FastSign can't see
-/// whether the app is open, so this only spots the symptom: an update iOS has in full that has stopped moving.
+/// From iOS 26 on, an app doesn't update while it's open, and iOS doesn't say so. We can't see if it's open either. All
+/// we know is that iOS has everything and nothing's happening.
 struct HoldWatch {
     /// Replacing a copy iOS would accept an update to, on an iOS that holds updates.
     var possible: Bool
-    /// Seconds without movement: 8, and more for big apps, which iOS checks for a while without reporting anything.
+    /// How long nothing has to happen. Longer for big apps, because iOS checks those for a while without saying
+    /// anything.
     var quiet: TimeInterval
 
     private var lastProgress: Double?
@@ -186,10 +185,10 @@ enum InstallDiagnosis {
         var signingTeam = ""
         var installedTeam: String?           // the copy on this iPhone before we started, when known
         var replacing = false                // a copy with this bundle ID was there before we started
-        /// No copy was seen, on an iOS that hides other apps from FastSign, so there may still be one.
+        /// We didn't see another copy, but this iOS hides apps from us, so there might be one.
         var copyMayBeHidden = false
         var kind: Certificate.Kind = .unknown
-        /// FastSign itself runs from a device-listed profile, which needs Developer Mode, so it is on.
+        /// FastSign itself only runs with Developer Mode on, so it must be on.
         var developerModeOn = false
         var freeBytes: Int64?
         var appBytes: Int64 = 0              // the signed app, about what installd unpacks
@@ -197,14 +196,14 @@ enum InstallDiagnosis {
         var iOS = ""                         // "27.2"
         /// This install used the profile's explicit ID through Use certificate ID.
         var usesCertificateID = false
-        /// The certificate ID was authorised to replace the user's own same-team copy, not an unknown one.
+        /// They said it's fine to replace this copy.
         var replacingCertificateApp = false
         /// The whole App IDs of the copy that was there and of this build, when known.
         var installedAppID: String?
         var signingAppID: String?
         /// The update sat still with the old copy possibly open (HoldWatch).
         var held = false
-        /// iOS still reported the app as installing when FastSign stopped waiting, so it hasn't refused anything.
+        /// iOS was still busy with it when we stopped waiting, so it hasn't said no.
         var stillInstalling = false
         var appName = ""
 
@@ -220,8 +219,8 @@ enum InstallDiagnosis {
         var others: [Cause]                  // the other causes that fit, most likely first (log only)
     }
 
-    /// Every cause that fits, most likely first. Certain facts (revoked, expired, not in the profile, another
-    /// team's copy) beat likely ones; "unexplained" always fits, so there is always one answer.
+    /// Everything it could be, best guess first. Things we know for sure come before things that are likely. There's
+    /// always at least "unexplained".
     static func rank(_ facts: Facts) -> [Cause] {
         var causes: [Cause] = []
         if facts.moment != .notFetched {
@@ -241,20 +240,20 @@ enum InstallDiagnosis {
             if facts.replacing && (facts.installedTeam ?? "").isEmpty && !facts.replacingCertificateApp {
                 causes.append(.maybeOtherTeam)
             }
-            // Only when a copy was already seen using this ID: never blame the ID without that evidence.
+            // Only if we actually saw a copy with this ID.
             if certificateIDConflict(facts), !causes.contains(.otherTeam), !causes.contains(.maybeOtherTeam) {
                 causes.append(.certificateIDInUse)
             }
             if facts.moment == .tooLong, facts.stillInstalling { causes.append(.stillInstalling) }
-            // The certificate's own ID is never an App Store app's, so an unseen copy says nothing there.
+            // No App Store app has the certificate's ID, so this doesn't tell us anything.
             if facts.copyMayBeHidden, !facts.replacing, !facts.usesCertificateID { causes.append(.unseenCopy) }
         } else {
             if version(facts.iOS, is: 27, 0) { causes.append(.iOS270) }
             if atLeast(facts.iOS, 27, 2) { causes.append(.iOS272) }
         }
         causes.append(.unexplained)
-        // After "unexplained", so it's only ever in the log: FastSign can't tell that Developer Mode is off, only
-        // that it can't prove it's on.
+        // Comes last, so it only ends up in the log. We can't tell that Developer Mode is off, only that we don't know
+        // if it's on.
         if facts.moment != .notFetched, facts.kind == .development || facts.kind == .adHoc, !facts.developerModeOn {
             causes.append(.developerMode)
         }
@@ -339,8 +338,8 @@ enum InstallDiagnosis {
             + (others.isEmpty ? [] : ["Also possible: " + others.map(\.rawValue).joined(separator: ", ")])
     }
 
-    /// A certificate-ID conflict needs both the explicit-ID install and a copy already seen with that ID.
-    /// An authorised replacement of the user's own same-team copy is not a conflict unless a different team shows up.
+    /// Only a problem if we saw a copy with this ID and it isn't the one they agreed to replace. Unless it's from
+    /// another team.
     private static func certificateIDConflict(_ facts: Facts) -> Bool {
         guard facts.usesCertificateID else { return false }
         let installed = facts.installedTeam ?? ""

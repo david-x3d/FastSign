@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A search field inside a page, for what is on that page. Search has its own tab for everything.
+/// Searches just this page. The Search tab is for everything.
 struct SourceSearchField: View {
     @Binding var text: String
     let prompt: String
@@ -39,7 +39,7 @@ struct SourceSearchField: View {
     }
 }
 
-/// What the user's sources have for `query`: sources with that name, then apps, each saying which source it's from.
+/// What your sources have: the sources themselves first, then their apps.
 struct SourceSearchResults: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -110,8 +110,7 @@ struct SourceSearchResults: View {
     }
 }
 
-/// Searching what the user's sources list. The rows are made once per change to the sources, not for every letter:
-/// folding thousands of names takes a moment.
+/// Searches your sources. The list gets made once and not for every letter, because that takes a moment.
 @MainActor
 final class SourceQuery {
     struct Key: Equatable {
@@ -121,7 +120,7 @@ final class SourceQuery {
     private var rows: [SourceSearch.Source] = []
     private var version: Int?
 
-    /// nil when a newer letter came first. `source`: just this one, with no limit on what's found.
+    /// nil if you've typed something else since. `source` only searches that one, without a limit.
     func run(_ query: String, in catalogue: CatalogueStore, source: String? = nil) async -> [CatalogueBuild]? {
         let wanted = catalogue.sourceRowsVersion
         if version != wanted {

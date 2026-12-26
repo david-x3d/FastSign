@@ -9,8 +9,8 @@ struct EngineError: LocalizedError, Sendable {
     var errorDescription: String? { message }
 }
 
-/// The real engine: everything happens on this iPhone. The only network calls are the catalogue download (when the
-/// source is remote), the OCSP check to Apple and the manifest echo that iOS itself fetches.
+/// The real engine, all on this iPhone. It only goes online to download the app, to ask Apple about the certificate,
+/// and for the manifest.
 @MainActor
 @Observable
 final class LiveEngine: SigningEngine {
@@ -33,7 +33,7 @@ final class LiveEngine: SigningEngine {
     var lastAttempt: InstallAttempt? { lastRun?.attempt }
     /// The Imports/<uuid> folder the current Get reads, kept when newer imports clear old ones.
     @ObservationIgnored private var importInUse: String?
-    /// Imports Library records point at (ImportedIPA): kept so Reinstall can sign them again. nil until the app says.
+    /// Imports that Library still needs for Reinstall. nil until the app tells us.
     @ObservationIgnored private var keptImports: Set<String>?
     @ObservationIgnored private static let activeKey = "engine.activeCertificate"
 
@@ -48,8 +48,8 @@ final class LiveEngine: SigningEngine {
 
     // MARK: - Certificates
 
-    /// The import: read files and links, unlock and pair (CertificateIntake), check revocation for every
-    /// candidate, decide, save. Never throws; every outcome is a result the sheet can act on.
+    /// The whole import: read the files, find the pairs, ask Apple about them, pick one and save it. Doesn't throw, the
+    /// sheet gets a result either way.
     func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult {
         let store = self.store
         let existing = certificates
@@ -66,8 +66,8 @@ final class LiveEngine: SigningEngine {
         var files = picked.files
         var linkPasswords = request.passwords
 
-        // 2. Links: Feather's inline form only, so a link never makes FastSign fetch anything. The
-        //    decoded .p12 and profile meet the same size and type checks as files (CertificateIntake.gather).
+        // 2. Links. The files have to be in the link itself, so a link can never make us download something. Same
+        //    limits as for files.
         for (index, url) in request.links.enumerated() {
             switch CertificateLink.parse(url) {
             case .inline(let p12, let profile, let password):
@@ -85,14 +85,14 @@ final class LiveEngine: SigningEngine {
                                       typed: request.password, exportPassword: storePassword)
         }.value
 
-        // 4. Revocation for every candidate certificate, before choosing (a revoked one never wins).
+        // 4. Ask Apple about all of them before picking one, because a revoked one should never win.
         var seen = Set<String>()
         let leaves = analysis.pairs.map(\.identity).filter { seen.insert($0.info.sha256).inserted }
             .map { (sha256: $0.info.sha256, leaf: $0.leafDER, issuer: $0.issuerDER) }
         let revocation = leaves.isEmpty ? [:] : await RevocationCheck.check(leaves)
         let context = CertificateIntake.Context(now: Date(), device: device, revocation: revocation)
 
-        // 5. Decide and save. Several equally good certificates are all added, the recommended one first.
+        // 5. Pick and save. If several are just as good, add them all, the best one first.
         var decision = CertificateIntake.decide(analysis, context, choice: request.choice, skipLocked: request.skipLocked)
         if case .choose(let candidates, _) = decision, let pick = candidates.first(where: \.recommended) ?? candidates.first {
             decision = CertificateIntake.decide(analysis, context, choice: pick.id, skipLocked: request.skipLocked)
@@ -118,8 +118,7 @@ final class LiveEngine: SigningEngine {
             case .alreadyAdded(let existing): (existing, .alreadyAdded)
             case .profileUpdated(let updated): (updated, .profileUpdated)
             }
-            // Cancelled during the save: a certificate that's new is taken out again. (One that was already
-            // there stays; a newer profile for it is kept, as the user meant to add exactly that.)
+            // They cancelled while it was saving. Take it out again if it's new. If it was already there, leave it.
             if Task.isCancelled, outcome == .added {
                 store.remove(final.id)
                 return problem(.couldNotSave)
@@ -138,8 +137,8 @@ final class LiveEngine: SigningEngine {
         }
     }
 
-    /// The rest of a multi-certificate ZIP: saved as well, never made active. One that fails to save is skipped quietly;
-    /// the chosen certificate is what the sheet reports on.
+    /// The others from the same zip. They get saved but not used. If one doesn't save, never mind, this is about the
+    /// one that got picked.
     private func addExtras(_ pairs: [CertificateIntake.Pair], _ context: CertificateIntake.Context, storePassword: String) async -> [Certificate] {
         let store = self.store
         var added: [Certificate] = []
@@ -159,7 +158,7 @@ final class LiveEngine: SigningEngine {
         return added
     }
 
-    /// Lists a saved certificate, in place of its older self, and asks Apple about it if nobody has.
+    /// Adds it to the list, or replaces the old one, and asks Apple about it if we haven't yet.
     private func keep(_ certificate: Certificate) {
         certificates.removeAll { $0.id == certificate.id }
         certificates.append(certificate)
@@ -377,7 +376,7 @@ final class LiveEngine: SigningEngine {
             add("app.device", "Made for", fit.value, fit.blocker ? .blocker : .warning, fit.detail)
         }
 
-        // Explicit App ID profiles keep each app's own bundle ID (only application-identifier is pinned).
+        // With a profile for one App ID, the app still keeps its own bundle ID.
         let finalID = inspection?.bundleID ?? bundleID
         add("app.bundleID", "Bundle ID", finalID, .ok)
 
@@ -390,7 +389,7 @@ final class LiveEngine: SigningEngine {
                 "Includes \(injected.prefix(3).joined(separator: ", "))\(injected.count > 3 ? " and more" : "").")
         }
 
-        // Installed copy: the ledger's check scheme first, so iOS 27's proxy can't hide another team's copy.
+        // Our own list first, because iOS 27 might not tell us about another team's copy.
         let copy = Workspace.copy(finalID)
         switch copy.installed {
         case true?:
@@ -405,8 +404,8 @@ final class LiveEngine: SigningEngine {
         case nil: break   // can't tell on this iOS; the UI adds what Library knows (AppModel.libraryChecks)
         }
 
-        // Space. Callers pass the catalogue's IPA size (download, deleted after unzip) or, for a local
-        // import, the inspection's unpacked size (the IPA is kept). SignPipeline rechecks with the exact plan.
+        // Is there enough space? `sizeBytes` is the IPA's size from the store. For an imported file we know the real
+        // size. SignPipeline checks again later, with exact numbers.
         let local = inspection != nil && sizeBytes == inspection?.sizeBytes
         let plan = local ? SpacePlan.estimate(ipaBytes: nil, unpackedBytes: inspection?.sizeBytes, keepsIPA: true)
             : SpacePlan.estimate(ipaBytes: sizeBytes, unpackedBytes: inspection?.sizeBytes, keepsIPA: false)
@@ -432,7 +431,7 @@ final class LiveEngine: SigningEngine {
     /// Said before Install when another developer's copy is on the iPhone.
     static let otherTeamDetail = "A copy from another developer is installed, and iOS won't replace it. Delete the old copy first; that clears its data. Or install a second copy."
 
-    /// Said before Install when the copy on the iPhone was signed under another App ID (InstallDiagnosis.otherAppID).
+    /// For when the copy on your phone has another App ID (InstallDiagnosis.otherAppID).
     static let otherAppIDDetail = "The copy on this iPhone was signed under a different App ID, and iOS won't replace it. Use the certificate and profile it was installed with, or delete the old copy first; that clears its data."
 
     /// Either manifest host answering is enough: the install picks whichever works.
@@ -443,7 +442,7 @@ final class LiveEngine: SigningEngine {
         for host in [ManifestEndpoint.reachabilityProbe, ManifestEndpoint.fallback] {
             var request = URLRequest(url: host, timeoutInterval: 4)
             request.httpMethod = "HEAD"
-            // Any HTTP answer proves the host is reachable; the static asset avoids invoking the manifest Worker.
+            // Any answer at all means we can reach it. It's a plain file, so the Worker doesn't have to run.
             do {
                 if try await URLSession.shared.data(for: request).1 is HTTPURLResponse { return .ok }
                 offline = false
@@ -461,8 +460,8 @@ final class LiveEngine: SigningEngine {
 
     // MARK: - Install
 
-    /// Signs an app that is on screen before anyone taps Install, with the options the tap would use. Best effort and
-    /// silent: the tap signs whatever isn't ready, or has changed.
+    /// Signs the app you're looking at before you tap. If it isn't done in time, or you change something, the tap does
+    /// it.
     func signAhead(_ ipa: URL, options: SignOptions, certificateID: String?) async {
         guard BurrowSigner.enabled, current == nil, let cert = certificate(certificateID), options.certificateApp == nil,
               let profile = storedProfile(cert), let password = Keychain.get(account: cert.id) else { return }
@@ -492,8 +491,8 @@ final class LiveEngine: SigningEngine {
         lastReceipt = nil
         run.onSigning = { [weak self, weak run] news in if let run, self?.current === run { self?.onSigning?(news) } }
         run.onSigned = { [weak self] receipt in self?.lastReceipt = receipt }
-        // perform() returns once Apple's prompt is open; the run lives on (prompt, transfer, installd) until it
-        // finishes, and Show Apple's Prompt Again and Cancel need it until then.
+        // This comes back once the prompt is open, but the install's still going. Show Apple's Prompt Again and Cancel
+        // need it until the end.
         run.onFinished = { [weak self, weak run] in if let run, self?.current === run { self?.current = nil } }
         continuation.onTermination = { reason in
             if case .cancelled = reason { Task { @MainActor in run.cancel() } }
@@ -533,8 +532,7 @@ final class LiveEngine: SigningEngine {
 
     func reopenPrompt() { current?.reopenPrompt() }
 
-    /// Installs that ended without the app and have landed since: the ledger learns them, so the copy on the phone
-    /// is known again.
+    /// Installs we gave up on that worked in the end. Now we know about that copy again.
     func lateLandings() -> [InstallAttempt] {
         let landed = AttemptLog.store.noteLateLandings { scheme in
             URL(string: "\(scheme)://").map(UIApplication.shared.canOpenURL) ?? false
@@ -569,8 +567,7 @@ final class LiveEngine: SigningEngine {
     func keepImports(_ folders: Set<String>) {
         let first = keptImports == nil
         keptImports = folders
-        // At launch only imports a Library record still points at survive (an open app page and the Get live in
-        // memory). Waits for the app's list, so a kept IPA is never cleared before Library has loaded.
+        // At launch, only keep the imports Library needs. Wait for Library to load first, or we'd delete all of them.
         if first {
             let dir = Self.importsDir
             Task.detached(priority: .utility) { LibraryStorage.pruneImports(dir, keeping: folders) }
@@ -581,7 +578,8 @@ final class LiveEngine: SigningEngine {
 // MARK: - Self-update
 
 extension LiveEngine: SelfUpdating {
-    /// The certificate FastSign is signed with when it's one of yours, else the active one; and what iOS would say.
+    /// The certificate FastSign is signed with if you have it here, otherwise the active one. And what iOS would think
+    /// of that.
     func selfUpdateReadiness() -> SelfUpdateReadiness {
         let target = SelfUpdateLive.target()
         let candidates = certificates.map {

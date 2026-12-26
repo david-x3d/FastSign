@@ -1,4 +1,4 @@
-// How the feed's rows become builds and groups, and everything the catalogue does with them.
+// How the feed's rows turn into builds and groups, and everything we do with them.
 
 import Foundation
 
@@ -22,7 +22,7 @@ struct FeedCheck {
             if ok { passed += 1 } else { failed += 1; print("FAIL: \(what())") }
         }
 
-        // Mapping into the app's builds: hosted links, names, facts, pre-flight inspection, grouping.
+        // From a row to a build: links, names, details, checks, groups.
         let (base, rows) = (fixture.hostedBase, fixture.rows)
         let builds = rows.compactMap { FeedParse.build(from: $0, hostedBase: base) }
         check(builds.count == rows.count, "every row maps")
@@ -53,7 +53,7 @@ struct FeedCheck {
         check(groups["com.example.app2"]?.name == "App 2", "feed names the group")
         check(NameCleaner.variant(b1, groupName: "App 1") == "Tweak 1", "variant is the tweak")
 
-        // Build labels: the build's own name and version, uploader noise gone, plain builds nil (real feed names).
+        // The name we show for a build, without the uploader's junk. nil if it's just the app. These are all real.
         let labels: [(String, String, String, String?)] = [
             ("YTKACE (1.2.2) - Bonus Tweaks (mrdrvt99) iOS 16+", "YouTube", "TubeVault", "YTKACE 1.2.2"),
             ("YouMod + Bonus Tweaks (2.1.0-BETA) - IPAVault - Patched", "YouTube", "TubeVault", "YouMod 2.1.0 beta"),
@@ -111,9 +111,8 @@ struct FeedCheck {
         check(yt.distinctBuilds(excluding: yt.builds[1]).count == 2, "current build's duplicates are left out")
         check(yt.iconURL?.host() == "is1-ssl.mzstatic.com", "Apple's artwork beats stock images: \(yt.iconURL?.absoluteString ?? "-")")
 
-        // Stale trending build: Trending named ipavault's WQ Files 0.9.71 (the upload with
-        // this week's downloads) while the developer's own source had posted 0.9.72. Search, the app page and Get
-        // must resolve to 0.9.72, with the update check's rule, and never cross onto another build line.
+        // Trending had an old build. Everyone was downloading WQ Files 0.9.71, but the developer already had 0.9.72.
+        // Search, the app page and Get should all give you 0.9.72, and never another tweak.
         let wqRepo = """
         {"name": "kolbicz", "apps": [{"name": "WQ Files", "bundleIdentifier": "cz.kolbi.wqfiles", "developerName": "kolbicz",
           "versions": [{"version": "0.9.72", "date": "2026-12-15", "downloadURL": "https://kolbi.cz/wq-0.9.72.ipa", "size": 4100000}]}]}
@@ -147,14 +146,14 @@ struct FeedCheck {
         check(wq?.update(from: "0.9.60", variant: wq?.variant(of: tweakBuild))?.id == tweakBuild.id, "tweak update stays on its line")
         check(wq?.update(from: "0.9.72", variant: nil) == nil, "no update when already newest")
         check(Grouping.current(resolved, in: wqGroups).id == resolved.id, "the newest resolves to itself")
-        // Same version re-uploaded later by someone else: the named build (say a Best Pick) is kept.
+        // Someone else uploads the same version again later. Keep the one that was asked for, it might be one of our
+        // picks.
         let reup = wqSource[0]
         var later = reup; later.downloadURL = URL(string: "https://mirror.example/wq.ipa")!; later.date = "2026-12-17"; later.sourceName = "mirror"
         check(Grouping.current(reup, in: Grouping.groups(wqSource + [later])).id == reup.id, "a same-version re-upload doesn't replace it")
 
-        // A tweak line goes by the tweak's version, not the base app's, and a release beats a pre-release
-        // (real rows, 16 Dec 2026): the Taurus 0.60.6 pick on Spotify 9.1.90 was swapped for "Taurus (v0.60.5-BETA2)"
-        // because that one carried Spotify 9.2.0.
+        // For tweaks the tweak's version counts, not the app's, and a release beats a beta. This really happened:
+        // Taurus 0.60.6 got swapped for 0.60.5-BETA2, because that one had a newer Spotify.
         func spotRow(_ id: String, _ version: String, _ tweak: String, pick: String? = nil) throws -> FeedRow {
             var row: [String: Any] = ["id": id, "displayName": "Spotify", "bundleID": "com.spotify.client", "version": version,
                                       "date": "2026-12-09", "dev": "@ipavault", "ipa": "https://ipavault.example/\(id).ipa",
@@ -180,8 +179,8 @@ struct FeedCheck {
               "update check: a newer Taurus is offered even though its Spotify is older")
         check(withNewer?.update(from: "9.1.80", variant: "Taurus 0.60.7") == nil, "update check: already on the newest Taurus")
 
-        // Per device, as Feather does: repos keep older builds for older iOS on the same line. Get and
-        // the update check take the newest build this device can run, else the newest of all.
+        // Repos keep older builds for older iOS versions. Get takes the newest one your phone can run. If there isn't
+        // one, just the newest.
         let osRepo = """
         {"name": "r", "apps": [
           {"name": "Tube", "bundleIdentifier": "x.tube", "versions": [{"version": "2.0", "date": "2026-12-10", "downloadURL": "https://r.example/t2.ipa", "minOSVersion": "17.0"}]},
@@ -216,7 +215,8 @@ struct FeedCheck {
         check(VersionOrder.compare(version: "1.1", build: "1", date: "2020-01-01", version: "1.0", build: "99", date: "2026-01-01") == 1,
               "version first")
 
-        // Search (one row per app, accent- and case-insensitive, name, developer, tweak and bundle ID, typos).
+        // Search: one row for each app. Accents and capitals don't matter, and it finds names, developers, tweaks,
+        // bundle IDs and typos.
         func sb(_ raw: String, _ bundle: String, dev: String = "", version: String = "1.0", tweaks: [String]? = nil) -> CatalogueBuild {
             var b = CatalogueBuild(rawName: raw, bundleID: bundle, developer: dev, version: version, date: "2026-12-10",
                                    size: nil, minOS: nil, iconURL: nil,

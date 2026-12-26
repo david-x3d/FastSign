@@ -7,8 +7,7 @@ struct CertificateIDCard: View {
 
     var body: some View {
         CertificateIDToggle(choice: choice, selection: $selection)
-            // Rich green tint keeps strong white-thumb-on-track contrast independent of the app's lime accent,
-            // while Theme.raised adapts cleanly to light and dark mode alongside the build card above.
+            // This green works with a white knob in light and dark. The lime doesn't.
             .tint(Self.onTint)
             .padding(ConfigurePrint.inset)
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: ConfigurePrint.radius, style: .continuous))
@@ -17,8 +16,7 @@ struct CertificateIDCard: View {
     private static let onTint = Color(red: 40 / 255, green: 167 / 255, blue: 69 / 255)
 }
 
-/// "Use certificate ID" and its live status, on the app page and in Customise. Where it sits (padding, surface, tint)
-/// is up to the page.
+/// "Use certificate ID", on the app page and in Customise.
 struct CertificateIDToggle: View {
     let choice: CertificateIDChoice
     @Binding var selection: CertificateIDChoice?
@@ -52,7 +50,7 @@ struct CertificateIDToggle: View {
     private func refresh() {
         let result = model.certificateStatus(id: choice.id, app: choice.app, team: choice.team)
         status = result
-        // The app being installed can be on the iPhone before Library has it, and then looks like someone else's.
+        // The app can be on your phone before Library knows about it, and then it looks like it's someone else's.
         if result.blocked, !model.isBusy { selection = nil }
     }
 

@@ -1,11 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// Discover's pull to refresh. iOS 26 hangs the system refresh control off the navigation bar, which Discover hides,
-/// so its spinner never shows. Pull from the top and a ring draws in the gap; let go past the line and the page
-/// settles a little open, with the ring spinning in the gap while FastSign checks, then stretching into a pill that
-/// says what it found before the page closes. A pull only counts when the touch began with the page at its top, so
-/// the bounce after a fling never refreshes.
+/// Our own pull to refresh. iOS 26 puts its spinner in the navigation bar, and Discover hides that, so you'd never see
+/// it.
+///
+/// Pull down and a ring draws itself. Let go and it spins, then turns into a pill that says what's new. Only counts if
+/// you started at the top, so scrolling up fast doesn't set it off.
 @MainActor
 @Observable
 final class PullState {
@@ -16,10 +16,9 @@ final class PullState {
     /// How far the page stays open while checking.
     static let held: CGFloat = 64
 
-    /// The gap above the page's content, every frame of a pull: only the indicator reads it, so the page itself
-    /// never re-renders mid-pull.
+    /// The gap above the page. Only the spinner reads this, so the page doesn't redraw while you pull.
     var gap: CGFloat = 0
-    /// How far the page sits from its top, unclamped: negative once scrolled down. Read when a touch begins.
+    /// How far the page is from the top. Negative once you've scrolled down.
     @ObservationIgnored var offset: CGFloat = 0
     /// The current touch began with the page at its top.
     var fromTop = false
@@ -38,7 +37,7 @@ final class PullState {
     var armed: Bool { dragging && fromTop && gap >= Self.threshold }
 }
 
-/// One pull's outcome. A fresh id each time, so pulling twice in a row shows (and feels) twice.
+/// What a refresh found. A new ID every time, so it also shows if it says the same thing twice.
 struct RefreshNote: Equatable, Identifiable {
     let id = UUID()
     let result: CatalogueStore.RefreshResult
@@ -81,9 +80,8 @@ private struct PullToRefresh: ViewModifier {
                     // A fling that started down the page must never animate the refresh overlay.
                     guard state.stage != .idle || (state.dragging && state.fromTop) else { return }
                     state.gap = max(0, pulled + state.hold)
-                    // iOS's bounce into the held room stalls a few points short, then jumps the rest when it ends.
-                    // Once it has all but stopped, take up what's left as extra room, which doesn't move the page,
-                    // so there's nothing left to jump.
+                    // iOS stops a few points too early and then jumps the rest. Once it's nearly still, add what's
+                    // missing to the gap, so there's nothing left to jump.
                     if state.settling, !state.dragging, pulled > 0 {
                         let step = previous - pulled
                         if pulled < 5, step >= 0, step < 0.5 {
@@ -133,7 +131,7 @@ private struct PullToRefresh: ViewModifier {
 
     private func start() {
         guard state.stage == .idle else { return }
-        // Not animated: a bigger inset doesn't move the page, it only gives iOS's bounce a new place to settle.
+        // Don't animate this. It doesn't move the page, it only tells iOS where to stop.
         state.hold = PullState.held
         state.settling = true
         withAnimation(.easeOut(duration: 0.2)) { state.stage = .refreshing }
@@ -152,8 +150,7 @@ private struct PullToRefresh: ViewModifier {
         state.stage = .idle
     }
 
-    /// Winds the held room away once per screen refresh. SwiftUI doesn't animate scroll insets, so removing it in
-    /// one go snaps the page shut; shrinking it on the display's own clock brings the page home on an even curve.
+    /// Closes the gap a bit with every frame. SwiftUI can't animate this, so it would just snap shut.
     private func close() async {
         let duration = 0.5
         let from = state.hold
@@ -165,8 +162,7 @@ private struct PullToRefresh: ViewModifier {
                 start = began
                 let t = min((now - began) / duration, 1)
                 state.hold = from * pow(1 - t, 3)
-                // The page sits still against the shrinking room, so the scroll callback goes quiet: keep the
-                // indicator's gap in step here.
+                // The page isn't scrolling now, so nobody tells us about the gap. Work it out here.
                 state.gap = max(0, state.offset + state.hold)
                 if t >= 1 { done.resume(); return false }
                 return true
@@ -175,9 +171,8 @@ private struct PullToRefresh: ViewModifier {
     }
 }
 
-/// What sits in the gap a pull opens, centred in it: one glass pill throughout. A ring drawing as you pull (the arrow
-/// flipping past the line), spinning while FastSign checks, then stretching sideways to say what it found while the
-/// tick draws itself. Keeping one glass view means the change is a size animation; swapping glass views pops.
+/// The pill in the gap. It's the ring first, then it gets wider for the text. Has to be one piece of glass the whole
+/// time, swapping it makes it pop.
 private struct PullIndicator: View {
     let state: PullState
 
@@ -188,8 +183,7 @@ private struct PullIndicator: View {
 
     var body: some View {
         let pulling = state.stage == .idle
-        // While the page closes the pill has to be gone before the title reaches it, so it fades over the first
-        // part of the glide rather than tracking the whole gap.
+        // Has to be gone before the title gets there, so fade it out early.
         let leaving = min(max((state.gap - 38) / 22, 0), 1)
         let opacity = pulling
             ? (state.dragging && state.fromTop ? min(max((state.gap - 16) / 36, 0), 1) : 0)
@@ -207,7 +201,7 @@ private struct PullIndicator: View {
         .padding(.leading, 9)
         .padding(.trailing, note == nil ? 9 : 16)
         .frame(height: 40)
-        // The glass grows to make room and the text is revealed inside it, never drawn past its edge.
+        // The text shows up as the pill grows, and never sticks out.
         .clipShape(.capsule)
         .glassCapsule(interactive: false)
         .scaleEffect(pulling ? 0.6 + 0.4 * state.progress : 0.85 + 0.15 * leaving)
@@ -244,8 +238,7 @@ private struct PullIndicator: View {
             }
             .opacity(stage == .idle ? 1 : 0)
 
-            // Checking. Stays in place (paused when idle) so it keeps turning while it fades under the result; a
-            // removed view stops updating and would freeze mid-turn.
+            // Keep this around even when you can't see it, or it stops halfway through a turn.
             TimelineView(.animation(minimumInterval: nil, paused: stage == .idle)) { context in
                 let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
                 ZStack {
@@ -301,7 +294,7 @@ private struct Tick: Shape {
     }
 }
 
-/// Calls back once per screen refresh with the time that frame will show, until the callback returns false.
+/// Runs once for every frame until you return false.
 @MainActor
 final class FrameTicker: NSObject {
     private var link: CADisplayLink?

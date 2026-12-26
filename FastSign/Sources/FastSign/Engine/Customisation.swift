@@ -1,11 +1,10 @@
 import Foundation
 
-// Customise and Install a Copy: the engine pieces that need no UI. Pure where possible, so tools/engine-linux checks
-// them without a certificate.
+// The engine's half of Customise and Install a Copy.
 
 /// Bundle ID and version rules for the Customise editor.
 enum CustomiseRules {
-    /// Apple's rule for CFBundleIdentifier: letters, numbers, hyphens and dots, at least two parts, no empty part.
+    /// Apple's rules: letters, numbers, hyphens and dots, at least two parts, none of them empty.
     static func isValidBundleID(_ id: String) -> Bool {
         guard !id.isEmpty, id.count <= 155, !id.hasPrefix("."), !id.hasSuffix("."), !id.contains("..") else { return false }
         let parts = id.split(separator: ".", omittingEmptySubsequences: false)
@@ -23,14 +22,13 @@ enum CustomiseRules {
 
 /// Install a Copy: a distinct name and a bundle ID nobody else uses.
 enum CopyNaming {
-    /// The name to sign a reinstall with, nil for the app's own. A remembered name wins. Without one, the name the
-    /// installed copy goes by is kept when it differs from `original`, what the app is called uncustomised.
+    /// The name to use when reinstalling, or nil for the app's own. One you picked wins. Otherwise keep what the
+    /// installed copy is called, if that's different from `original`.
     static func reinstall(remembered: String?, installed: String, original: String?) -> String? {
         remembered ?? (installed == original ? nil : installed)
     }
 
-    /// The first free "<id>.N" / "<name> N" pair, N from 2. `taken` holds bundle IDs already in use (any case):
-    /// library records, installed apps, FastSign itself.
+    /// The first free number for a copy, from 2. `taken` is every bundle ID in use.
     static func next(bundleID: String, name: String, taken: Set<String>) -> (bundleID: String, name: String) {
         let used = Set(taken.map { $0.lowercased() })
         for n in 2...99 {
@@ -42,10 +40,9 @@ enum CopyNaming {
     }
 }
 
-/// A picked icon, saved by Customise as loose PNGs (no asset catalogue needed). InfoPlistEditor copies these into
-/// the app and points CFBundleIcons / CFBundleIcons~ipad at them.
+/// An icon someone picked, as plain PNGs. InfoPlistEditor puts them in the app.
 enum CustomIcon {
-    /// File name, pixel size. iPhone 60 pt @2x and @3x; iPad 76 pt @2x and 83.5 pt @2x (iPad Pro).
+    /// File name and size. The last two are for iPads.
     static let files: [(name: String, pixels: Int)] = [
         ("FSIcon60x60@2x.png", 120),
         ("FSIcon60x60@3x.png", 180),
@@ -71,11 +68,10 @@ enum CustomIcon {
     }
 }
 
-/// Which of the profile's App Groups each app owns, per team, persistent, so two apps (or an app and its copy) never
-/// end up sharing a container by accident. Each final bundle ID keeps the groups it was given, a new app takes free
-/// ones, and a copy is never handed its original's.
+/// Which app has which App Group, for each team. Two apps with the same group would share their data, and nobody wants
+/// that. An app keeps the ones it had, a new app gets free ones, and a copy never gets the original's.
 struct AppGroupLedger: Codable, Equatable, Sendable {
-    /// team -> final bundle ID (lower-cased) -> the app's own group -> the profile group it was given.
+    /// team > bundle ID (lower case) > the app's own group > the one it got.
     var teams: [String: [String: [String: String]]] = [:]
 
     init() {}
@@ -110,12 +106,12 @@ struct AppGroupLedger: Codable, Equatable, Sendable {
         var dropped: [String] = []
     }
 
-    /// Gives `appGroups` (the app's own IDs, its main group first) profile groups for `finalID`, and records them.
-    /// - groups the profile grants as they are (its own team's app) keep their ID;
-    /// - groups this bundle ID was given before keep that profile group, so an update still finds its data;
-    /// - the rest all go to one group of its own: a profile has a handful, and one app can ask for four. It is the
-    ///   app's first one from before, else the first nobody owns, in the profile's order;
-    /// - when there is none, the least shared group, though never the one a copy's original has; else dropped.
+    /// Picks groups for an app and remembers them.
+    ///
+    /// - If the profile has the app's own group, it keeps that.
+    /// - If it had one before, it gets that again, so its data is still there after an update.
+    /// - Everything else goes into one group. A profile only has a few, and some apps want four.
+    /// - If they're all taken, it gets the one with the fewest apps in it. Never the original's, if this is a copy.
     mutating func allocate(appGroups: [String], profileGroups: [String], team: String, finalID: String,
                            originalID: String) -> Allocation {
         var result = Allocation()
@@ -164,8 +160,7 @@ struct AppGroupLedger: Codable, Equatable, Sendable {
     }
 }
 
-/// The localised names. Every `*.lproj/InfoPlist.strings` (and an `InfoPlist.loctable`) that names the app gets
-/// CFBundleDisplayName set to the new name, in its own format, so non-English phones show the rename too.
+/// The name in other languages. Without this, a renamed app still has its old name on a French phone.
 enum LocalizedNames {
     @discardableResult
     static func rename(app: URL, to name: String) throws -> [String] {
@@ -207,8 +202,7 @@ enum LocalizedNames {
         }.map { $0! }
     }
 
-    /// One strings file: binary and XML plists stay what they are; the text format is written back as text in its
-    /// own encoding (UTF-16 with a BOM, or UTF-8). Files that don't name the app are left alone.
+    /// One of those files. Stays the same format it was. If it doesn't have the name in it, it's left alone.
     static func renameStrings(_ url: URL, file: String, name: String) throws -> Bool {
         let data: Data
         do { data = try Data(contentsOf: url) } catch {

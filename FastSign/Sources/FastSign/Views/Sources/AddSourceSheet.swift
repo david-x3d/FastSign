@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Paste or type a link, or several, FastSign checks them, then shows what it found before anything is added.
+/// Paste one link or lots of them. You see what's in there before you add it.
 struct AddSourceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -83,7 +83,7 @@ struct AddSourceSheet: View {
                     .frame(minHeight: 44)
                     .accessibilityLabel("Source link")
                 if text.isEmpty && clipboardHasText {
-                    // The system paste control reads the clipboard only when tapped, so iOS never asks to allow it.
+                    // iOS's own Paste button, so it never asks for permission.
                     PasteButton(payloadType: String.self) { strings in
                         guard let pasted = strings.first else { return }
                         Task { @MainActor in
@@ -218,7 +218,7 @@ struct AddSourceSheet: View {
 
                 VStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, build in
-                        // Clean names as rows show them ("Stremio-2.0.7" -> Stremio), the tweak or version under it.
+                        // The clean name, with the tweak or version under it.
                         let title = model.catalogue.displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName))
                         AppRow(iconURL: build.iconURL, title: title,
                                subtitle: NameCleaner.variant(build, groupName: title) ?? build.version,
@@ -235,7 +235,7 @@ struct AddSourceSheet: View {
                             .padding(.top, 12).padding(.bottom, 8)
                     }
                 }
-                // Rows leave 8 pt above their icons; 6 more makes it 14, matching the gap under the last line.
+                // The rows already have 8 at the top, so 6 more makes it even.
                 .padding(.vertical, 6)
                 .quietCard(margin: 0)
 
@@ -267,8 +267,7 @@ struct AddSourceSheet: View {
         }
     }
 
-    /// Adds them and lands on Discover's Sources side, where the new shelf is on top: that teaches where sources
-    /// live the moment it matters.
+    /// Adds them and takes you to Sources, so you know where they went.
     private func add(_ candidates: [SourceCandidate]) {
         guard !candidates.isEmpty else { return dismiss() }
         model.catalogue.addSources(candidates)
@@ -281,7 +280,7 @@ struct AddSourceSheet: View {
     }
 }
 
-/// A quiet line under the list with a symbol in a fixed column, so separate notes read as separate.
+/// A small note under the list, with a symbol.
 struct PreviewNote: View {
     let symbol: String
     let text: String

@@ -1,7 +1,6 @@
 import Foundation
 
-/// Loads a bounded batch of upcoming Latest icons into IconStore. Each chunk runs at most
-/// LatestTimeline.maxPrefetchConcurrency tasks, so scrolling quickly never queues the whole catalogue.
+/// Loads the next few icons before you get to them. Only a few at a time, or scrolling fast would load thousands.
 @MainActor
 enum LatestIconPrefetch {
     static func run(_ urls: [URL]) async {

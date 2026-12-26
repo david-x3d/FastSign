@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
-// Linux harness: FastSign's certificate intake (Engine/CertificateIntake.swift) against generated fixtures.
-//   scripts/build-openssl.sh --host   (once)
-//   tools/cert-linux/run   (generates fixtures, builds, runs every case)
+// Tests for adding a certificate, with ones made up on the spot.
+// scripts/build-openssl.sh --host   (once)
+// tools/cert-linux/run
 import PackageDescription
 
 let ossl = Context.packageDirectory + "/../../.ios-cache/openssl-host/out"

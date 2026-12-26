@@ -12,20 +12,19 @@ struct FieldScene: Equatable, Sendable {
         case resting
         /// Burrow is at work: the wave stands where its hashing is.
         case burrow
-        /// The classic signer is. It says which step it is on, not how far through, so the wave stands at `from` and
-        /// moves on towards `to` ever more slowly, at a pace the app's size suggests.
+        /// zsign only tells us which step it's on. So move from `from` to `to`, slower and slower, depending on how big
+        /// the app is.
         case classic(from: Double, to: Double, seconds: Double)
         case over
     }
 
     var place = Place(side: 284, y: 392)
-    /// Where the picture goes once the wave is over, or at once when `hurry` (Apple's prompt is about to cover it).
+    /// Where the picture goes after the wave. Right away with `hurry`, because Apple's prompt is about to cover it.
     var next: Place?
     var hurry = false
     var filled = 0.0
     var wave = Wave.resting
-    /// When the wave may set off: once the page has slid into place, or it would be over before anyone could see it. Only
-    /// the picture waits. Signing and Apple's prompt don't.
+    /// When the wave can start. It waits for the page to slide in, or you'd miss it. Signing doesn't wait.
     var opens = 0.0
     /// Signed before the page opened, so there is no wave to show.
     var missed = false
@@ -95,7 +94,7 @@ final class FieldKit: @unchecked Sendable {
     }
 }
 
-/// Draws the picture on a thread of its own, so nothing SwiftUI does can make it stutter. It sleeps whenever nothing moves.
+/// Draws on its own thread, so it never stutters. Sleeps when nothing's moving.
 final class FieldRenderer: NSObject, @unchecked Sendable {
     private let kit: FieldKit
     private var layer: CAMetalLayer?              // set once, before the thread starts
@@ -373,7 +372,7 @@ final class FieldRenderer: NSObject, @unchecked Sendable {
     }
 }
 
-/// The icon's size and height on the screen, on one spring, so a new goal is taken up at the speed it has.
+/// The icon's size and position. A spring, so it can change its mind halfway without stopping.
 private struct Spring2 {
     private(set) var side = 284.0, y = 392.0
     private var vSide = 0.0, vY = 0.0

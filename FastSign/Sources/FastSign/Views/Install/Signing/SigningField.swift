@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The picture on the signing screen: the app as a field of points on the glass, lifted into its icon as it is signed.
-/// Until the picture is ready, and on a device that can't draw it, the plain icon stands in.
+/// The animation: dots on glass that turn into the app's icon while it's being signed. If it isn't ready or your phone
+/// can't do it, you get the plain icon.
 struct SigningField: View {
     let url: URL?
     let data: Data?
@@ -49,7 +49,7 @@ struct SigningField: View {
         source.light = scene.light
         source.wantsPlate = palette?.wantsPlate ?? false
         source.preRounded = palette?.isPreRounded ?? false
-        // What the app page has already loaded first, so there is something to see at once, then the icon at full size.
+        // Start with the icon we already have, then load the big one.
         let small = data.flatMap { IconStore.shared.cached(data: $0) } ?? url.flatMap { IconStore.shared.cached($0) }
         source.image = small?.cgImage
         if small != nil || url == nil && data == nil || art == nil { await bake(source, kit) }

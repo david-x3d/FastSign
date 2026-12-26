@@ -1,5 +1,5 @@
-// Stand-in for SwiftUI's Color, which Linux lacks. Feather decodes tintColor as a hex string (Color+Codable.swift):
-// any string is accepted and anything else fails the decode, which is all that matters for parity.
+// There's no SwiftUI on Linux, so this stands in for Color. Feather takes any text as a colour and fails on anything
+// else, and that's all we need.
 import Foundation
 
 public struct Color: Decodable, Hashable, Sendable {

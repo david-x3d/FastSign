@@ -1,8 +1,7 @@
-/// The signing screen's picture in Metal. Compiled on the phone when it's first needed, because the Linux toolchain
-/// has no Metal compiler. `FieldUniforms` and `FieldCell` in FieldRenderer.swift mirror the two structs here.
+/// The Metal code for the signing animation. It's a string because I build on Linux, and there's no Metal compiler
+/// there, so your phone compiles it. The two structs have to match the ones in FieldRenderer.swift.
 ///
-/// Everything is drawn in points on the app page's tilted plane, and "up" is straight up the screen, so lifting a point
-/// is only a shift of its y.
+/// Everything's in points on the tilted icon. Up is straight up on the screen, so lifting a dot just changes its y.
 enum FieldShader {
     static let source = """
     #include <metal_stdlib>

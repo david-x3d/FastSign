@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// Library's "Needs you": each app that needs something done, as a full row with the reason in words and one
-/// action. Everything else is one summary line and the manage list (LibraryManage.swift).
-/// 72 pt rows, more with large text or a two-line reason.
+/// "Needs you": the apps that need something, why, and one button. All the others are just one line.
 struct NeedsYouCard: View {
     let needs: [LibraryTriage.Need]
-    /// The screen's one lime fill: the first update that keeps data, unless the pass's Replace has it.
+    /// The one that gets the green button. Only one per screen.
     let limeID: String?
     @Binding var confirmForget: InstalledApp?
 
@@ -129,7 +127,7 @@ struct LibraryAppMenu: View {
     }
 }
 
-/// Regular iPad: "Remove from Library?" points at the row it's about. Compact width uses the page's own dialog.
+/// On iPad the dialog points at the row. On iPhone the page shows it.
 private struct TileRemoveDialog: ViewModifier {
     @Environment(\.pageLayout) private var layout
     let app: InstalledApp

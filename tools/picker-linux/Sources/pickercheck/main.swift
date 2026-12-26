@@ -274,7 +274,7 @@ check(mergePickChoices.currentEdition?.build.id == "merge-pick", "selecting the 
 check(mergePickRow?.isRecommended == true && mergePickRow?.isCurrent == true, "selecting the pick shows both star and tick")
 check(mergePickRow?.sources.first?.build.id == "merge-pick", "selected pick is first in source choices")
 
-// A verified alternate selected through long press resolves to that exact upload after rebuilding.
+// You held a card and picked another copy. It has to stay that exact one when the list is made again.
 let alternatePick = mergeSources.first { !$0.isCurrent }!.build
 let afterAlternate = ConfigureChoices(ctx: AppPageContext(group: mergeGroup, build: alternatePick), now: now)
 let afterAlternateRow = afterAlternate.versionRows(for: afterAlternate.currentFlavour!).first { $0.isCurrent }

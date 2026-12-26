@@ -36,8 +36,7 @@ struct PassCheck: Identifiable {
     static func unknown(_ label: String) -> PassCheck { .init(label: label, word: "Unknown", state: .unknown) }
 }
 
-/// The unprinted Library pass: #121214, a 14 % rim, guilloche at half ink, the seal in outline.
-/// Same footprint and insets as CertificatePass, so the print can swap one for the other without a jump.
+/// The empty pass. Exactly the same size as the real one, so nothing jumps when they swap.
 struct BlankPass<Foot: View>: View {
     /// nil: "Your certificate" in tertiary, a pass nobody has filled in yet.
     var title: String?
@@ -103,8 +102,7 @@ struct PassFieldRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // Whole names side by side; else side by side truncated in the middle; at accessibility sizes, stacked
-        // and wrapped so nothing is cut.
+        // Side by side if they fit, then cut off in the middle. With really big text they go under each other.
         ViewThatFits(in: .horizontal) {
             columns(fixed: true)
             if typeSize.isAccessibilitySize {
@@ -115,7 +113,7 @@ struct PassFieldRow: View {
                 columns(fixed: false)
             }
         }
-        // Each field carries 8 pt of padding for its well, so the text still sits on the pass's 16 pt inset.
+        // The fields have 8 pt of their own, so take that off again here.
         .padding(-8)
     }
 
@@ -173,7 +171,7 @@ struct PassFieldRow: View {
     }
 }
 
-/// The four checks as Wallet-style fields: four columns, then two by two, then a list at the largest sizes.
+/// The four checks. In a row, two by two, or a list, depending on how big the text is.
 struct PassCheckRow: View {
     let checks: [PassCheck]
 
@@ -309,7 +307,7 @@ struct ImportErrorLine: View {
     }
 }
 
-/// Another certificate in the choose deck: an 88 pt strip whose top 64 shows above the pass in front.
+/// Another certificate you could pick. You see the top of it behind the one in front.
 struct CandidateStrip: View {
     let candidate: CertificateCandidate
 

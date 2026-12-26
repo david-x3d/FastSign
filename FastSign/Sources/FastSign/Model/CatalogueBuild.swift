@@ -1,8 +1,7 @@
 import Foundation
 
-/// One downloadable build from any source (FastSign catalogue or an AltStore-format repo). Its fields live in one shared
-/// object, copied when a copy is changed: the same builds sit in many lists at once (a source, its page, their groups,
-/// search), and a big source has hundreds of thousands of them.
+/// One build you can download. The same one is in lots of lists, and a big source has hundreds of thousands, so they
+/// all share one object. Changing one makes a copy.
 struct CatalogueBuild: Hashable, Identifiable, Sendable {
     struct Fields: Codable, Hashable, Sendable {
         var rawName: String
@@ -43,11 +42,11 @@ struct CatalogueBuild: Hashable, Identifiable, Sendable {
         if !isKnownUniquelyReferenced(&box) { box = Box(box.fields, box.words) }
     }
 
-    /// The feed's stable build id when known, else the download URL (hosted feed links rotate daily).
+    /// The store's ID if there is one, otherwise the link. Our own links change every day.
     var id: String { box.fields.feedID ?? box.fields.downloadURL.absoluteString }
     var rawName: String { get { box.fields.rawName } set { own(); box.fields.rawName = newValue } }
-    /// The ID inside the IPA when the feed knows it, else the listing's. It's what the build installs as, so what is
-    /// installed, customised or copied goes by this one.
+    /// The ID inside the IPA if we know it, otherwise what the source says. This is what gets installed, so use this
+    /// one.
     var bundleID: String { get { box.fields.bundleID } set { own(); box.fields.bundleID = newValue } }
     var developer: String { get { box.fields.developer } set { own(); box.fields.developer = newValue } }
     var version: String { get { box.fields.version } set { own(); box.fields.version = newValue } }
@@ -69,21 +68,19 @@ struct CatalogueBuild: Hashable, Identifiable, Sendable {
     var displayName: String? { get { box.fields.displayName } set { own(); box.fields.displayName = newValue } }
     /// from the IPA itself, before download
     var facts: BuildFacts? { get { box.fields.facts } set { own(); box.fields.facts = newValue } }
-    /// The user-added source this build came from (SourceRecord.id); nil for FastSign's own catalogue.
+    /// Which source it's from. nil is our own store.
     var sourceID: String? { get { box.fields.sourceID } set { own(); box.fields.sourceID = newValue } }
-    /// Canonical app bundle ID from catalogue identity, when it differs from the listed bundleID.
+    /// The app it really is, if the source says something else.
     var canonicalAppID: String? { get { box.fields.canonicalAppID } set { own(); box.fields.canonicalAppID = newValue } }
-    /// The listing's bundle ID when the IPA has another. Repos list some builds under a different app's ID.
+    /// What the source said, if the IPA has another ID. That happens.
     var listedBundleID: String? { get { box.fields.listedBundleID } set { own(); box.fields.listedBundleID = newValue } }
-    /// What this build adds, in its uploader's words (cleaned): the feed's `desc`, a source version's notes. A source's
-    /// are read from its file when something asks (SourceWords).
+    /// What the uploader says about it, cleaned up. For sources we read this from the file when it's needed.
     var note: String? { get { box.fields.note ?? box.words?.note } set { own(); box.fields.note = newValue } }
-    /// Optional unified FastSign overview for this build (replaces About + This build when set by the feed).
+    /// One text of our own, instead of About and This build.
     var overview: String? { get { box.fields.overview } set { own(); box.fields.overview = newValue } }
-    /// What the app is, as a user-added source describes it (its subtitle or the opening of its description).
-    /// FastSign's own catalogue keeps this per app instead (the app list, AppAbout).
+    /// What the app is, in the source's words. For our own store that's in the app list instead (AppAbout).
     var about: String? { get { box.fields.about ?? box.words?.about } set { own(); box.fields.about = newValue } }
-    /// What is inside a build from a user-added source, from a look at the file's listing. nil until then.
+    /// What's inside, once we've looked. nil until then.
     var peeked: PeekedFiles? { get { box.fields.peeked } set { own(); box.fields.peeked = newValue } }
 
     init(rawName: String, bundleID: String, developer: String, version: String, date: String, size: Int64? = nil,
@@ -108,15 +105,13 @@ struct CatalogueBuild: Hashable, Identifiable, Sendable {
     var groupKey: String { (canonicalAppID ?? listedID).lowercased() }
     var listedID: String { listedBundleID ?? bundleID }
 
-    /// The feed files this build under another app than its listing names, and hasn't seen the IPA's own ID yet:
-    /// `bundleID` can be a different app's, or a fork's own.
+    /// It's listed under another app and nobody's looked inside yet, so `bundleID` could be wrong.
     var bundleIDInDoubt: Bool {
         guard let canonicalAppID, facts?.ipaBundleID == nil, facts?.inspected != true else { return false }
         return canonicalAppID.caseInsensitiveCompare(bundleID) != .orderedSame
     }
 
-    /// Pre-flight input from feed facts, so checks run before the download. nil until the server has looked
-    /// inside the IPA. The engine inspects the real file again after download.
+    /// Lets us check the app before downloading it, with what the store knows. The engine checks the real file later.
     var inspection: AppInspection? {
         guard let facts, let encrypted = facts.encrypted else { return nil }
         return AppInspection(name: displayName ?? rawName, bundleID: facts.ipaBundleID ?? bundleID, version: version,
@@ -154,7 +149,7 @@ extension CatalogueBuild {
         return peeked?.names.map { TweakLine.of(injected: $0, title: rawName) }
     }
 
-    /// From one of the user's sources, and its host wouldn't show what is inside: only its title says what it is.
+    /// We couldn't look inside, so all we have is the title.
     var isUnchecked: Bool { sourceID != nil && facts == nil && peeked.map { $0.names == nil && !$0.isGone } == true }
 }
 
@@ -178,11 +173,11 @@ struct BuildFacts: Codable, Hashable, Sendable {
     var capabilities: [String]?
     var suggestCertificateID: Bool? = nil
 
-    /// Everything injected, as an installed copy's record keeps it (InstalledApp.inside). nil when not known.
+    /// Everything that was added to the app. nil if we don't know.
     var inside: [String]? {
         guard inspected || tweaks != nil || injected != nil else { return nil }
         guard let injected else { return tweaks ?? [] }
-        // A file name that several forks share only counts as a file: as a tweak's name it says nothing (TweakLine.of).
+        // If several forks have this file, the name doesn't say which one it is.
         return injected + (tweaks ?? []).filter { TweakLibrary.forkIDsByFilename[TweakLibrary.key($0)] == nil }
     }
 }

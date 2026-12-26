@@ -1,7 +1,6 @@
 import Foundation
 
-/// One search result: an app (its group, every source and build line in one), and the build line the query
-/// named when it matched a tweak rather than the app ("taurus" finds YouTube on its Taurus line).
+/// An app that search found, and which tweak you meant if you searched for one ("taurus" finds YouTube).
 struct SearchHit: Identifiable, Hashable, Sendable {
     var group: AppGroup
     /// The matched build line ("taurus"), or nil when the app itself matched.
@@ -10,10 +9,8 @@ struct SearchHit: Identifiable, Hashable, Sendable {
     var id: String { group.id }
 }
 
-/// Search over the catalogue, built off the main actor with the groups. Every text is lower-cased and
-/// diacritic-folded once ("Pokémon" matches "pokemon"), and split into words, so a keystroke does plain prefix
-/// and substring checks, with a small typo allowance ("spotfy", "youtueb") only when nothing matched exactly.
-/// Matches the app's name, its developers, its tweak and build names and its bundle ID.
+/// Search. All the text is made lower case with no accents once ("Pokémon" is "pokemon"), so typing stays fast. Typos
+/// only count if nothing else fits.
 struct SearchIndex: Sendable {
     struct Entry: Sendable {
         var name: String             // folded group name
@@ -21,7 +18,7 @@ struct SearchIndex: Sendable {
         var developers: [String]     // folded, unique
         /// Folded raw build names and tweak names, unique, each with the build line it belongs to.
         var raws: [(text: String, line: String)]
-        /// Words of the developers, tweaks and build names (not the app name), unique, for word and typo matches.
+        /// Words from the developers, tweaks and build names. Not from the app's name.
         var otherWords: [(word: String, line: String?)]
         /// UTF-8 of nameWords and otherWords, made once for the typo check.
         var nameBytes: [[UInt8]]
@@ -31,15 +28,14 @@ struct SearchIndex: Sendable {
     }
     var entries: [Entry] = []
 
-    /// Words kept per app beyond its name: a bundle ID with hundreds of different build names shouldn't make
-    /// every keystroke slow or match everything.
+    /// Some bundle IDs have hundreds of builds with different names. Without a limit those would match everything.
     static let maxWordsPerApp = 96
 
     static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
-    /// Letters and digits only, split at everything else: "YTKACE (1.2.2) - Bonus" -> ["ytkace", "1", "2", "2", "bonus"].
+    /// Letters and numbers only: "YTKACE (1.2.2) - Bonus" is "ytkace", "1", "2", "2" and "bonus".
     static func words(_ folded: String) -> [String] {
         folded.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
     }
@@ -84,10 +80,9 @@ struct SearchIndex: Sendable {
                      bundleID: group.id, group: group)
     }
 
-    /// Tiers, best first: the name exactly, the name's start, a word in the name starting with the query, the name
-    /// anywhere, every query word starting a word of the app (name, tweak, developer), a tweak or build name, a
-    /// developer, the bundle ID, then near misses (one typo in 4 to 7 letters, two from 8). Apps with more builds
-    /// rank higher within a tier. Stops early when the task is cancelled (a newer keystroke).
+    /// Best match first: the exact name, the start of it, a word in it, anywhere in it, then tweaks, developers and the
+    /// bundle ID. Typos come last: one in 4 to 7 letters, two from 8. If two are just as good, the one with more builds
+    /// wins. Stops as soon as you type something else.
     func search(_ query: String, limit: Int) -> [SearchHit] {
         let folded = Self.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !folded.isEmpty else { return [] }
@@ -130,13 +125,13 @@ struct SearchIndex: Sendable {
         if let raw = entry.raws.first(where: { $0.text.contains(query) }) { return (500, nonPlain(raw.line)) }
         if entry.developers.contains(where: { $0.contains(query) }) { return (450, nil) }
         if query.count >= 4, entry.bundleID.contains(query) { return (query.contains(".") ? 550 : 400, nil) }
-        // Near misses: each query word of 4+ letters within its allowance of the start of some word.
+        // Typos. Only for words with 4 letters or more.
         var fuzzyLine: String?
         var inName = true
         for (word, bytes) in zip(queryWords, queryBytes) {
             let allowance = bytes.count >= 8 ? 2 : bytes.count >= 4 ? 1 : 0
             if allowance == 0 {
-                // Short words must match exactly (a prefix), or every three letters would match half the catalogue.
+                // Short words have to match exactly, or three letters would find half the store.
                 if entry.nameWords.contains(where: { $0.hasPrefix(word) }) { continue }
                 inName = false
                 guard let hit = entry.otherWords.first(where: { $0.word.hasPrefix(word) }) else { return nil }
@@ -158,12 +153,11 @@ struct SearchIndex: Sendable {
     }
 }
 
-/// Typo tolerance for search: optimal string alignment distance (insert, delete, substitute, swap two
-/// neighbours) between a query word and the start of a word, so "spotfy" is 1 from "spotify" and "yuotube" 1
-/// from "youtube". Bytes, not Characters: folded catalogue names are almost all ASCII and this runs per keystroke.
+/// Counts typos: a letter too many, one missing, a wrong one, or two swapped. "spotfy" is 1 away from "spotify", and so
+/// is "yuotube" from "youtube". Works on bytes, because it runs every time you type.
 enum Fuzzy {
-    /// Within `limit` of the word's start. A cheap first-letter check skips most words before any table is
-    /// built: a typo in the very first letter is rare, a swap of the first two is allowed.
+    /// If the first letter's wrong it's probably another word, so stop there. That skips most of them. The first two
+    /// can be swapped though.
     static func near(_ query: [UInt8], _ word: [UInt8], limit: Int) -> Bool {
         guard let queryFirst = query.first, let wordFirst = word.first else { return false }
         let firstFits = queryFirst == wordFirst
@@ -171,8 +165,7 @@ enum Fuzzy {
         return firstFits && prefixDistance(query, word, limit: limit) <= limit
     }
 
-    /// The smallest distance from `query` to any prefix of `word` that is at least `query.count - limit` long.
-    /// Returns `limit + 1` as soon as every alignment is over the limit.
+    /// The fewest typos between `query` and the start of `word`. Gives up as soon as it's too many.
     static func prefixDistance(_ query: [UInt8], _ word: [UInt8], limit: Int) -> Int {
         let n = query.count
         let m = min(word.count, n + limit)

@@ -1,6 +1,7 @@
 import Foundation
 
-// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper] [--ellekit DYLIB]
+// enginecheck IPA P12 PASSWORD PROFILE WORKDIR [--expect-id ID] [--id ID] [--name NAME] [--copy] [--vzip] [--tamper]
+// [--ellekit DYLIB]
 // enginecheck tests WORKDIR
 let args = CommandLine.arguments
 func runManifestAndDiagnosisTests() -> Int32 {
@@ -23,7 +24,7 @@ func runManifestAndDiagnosisTests() -> Int32 {
     t.check(M.sanitiseManifestVersion(String(repeating: "9", count: 65)) == "1.0",
             "manifest version: over 64 characters falls back to 1.0")
 
-    // Manifest title sanitising: drops control/format/bidi, maps newlines and tabs to spaces, clamps to 64.
+    // Titles for iOS: no invisible characters, no line breaks, 64 characters at most.
     t.check(M.sanitiseManifestTitle("YouTube") == "YouTube", "manifest title: normal kept")
     t.check(M.sanitiseManifestTitle("Caf\u{E9} \u{1F680}") == "Caf\u{E9} \u{1F680}", "manifest title: letters and emoji kept")
     t.check(M.sanitiseManifestTitle("  Line\nBreak\tTab  ") == "Line Break Tab", "manifest title: newlines and tabs become spaces")
@@ -39,7 +40,7 @@ func runManifestAndDiagnosisTests() -> Int32 {
     t.check(!cleaned.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format },
             "manifest title: output has no control or format characters", cleaned)
 
-    // InstallDiagnosis: authorised same-team certificate-ID replacement is not blamed on a certificate ID conflict.
+    // You replaced your own app on the certificate's ID, and iOS allows that. So don't blame the ID.
     typealias F = InstallDiagnosis.Facts
     func top(_ f: F) -> InstallDiagnosis.Cause { InstallDiagnosis.verdict(f).cause }
     let authorisedSameTeam = F(moment: .refused, signingTeam: "AAAAAAAAAA", installedTeam: "AAAAAAAAAA",
@@ -76,7 +77,7 @@ func runManifestAndDiagnosisTests() -> Int32 {
                      replacing: true, kind: .adHoc, developerModeOn: true)
     t.check(top(ordinary) == .unexplained, "diagnosis: ordinary same-team replace stays unexplained")
 
-    // How long signing took: hashing before it counts, the pause between the two doesn't, an overlap counts once.
+    // How long signing took. Hashing before it counts, waiting in between doesn't, and nothing counts twice.
     let zero = Date(timeIntervalSince1970: 1000)
     func took(_ hashing: (Double, Double), _ signing: (Double, Double)) -> Double {
         SignTime.seconds(hashing: .init(from: zero + hashing.0, to: zero + hashing.1), signing: .init(from: zero + signing.0, to: zero + signing.1))
@@ -224,7 +225,7 @@ do {
     print("inspect: \(insp.name) \(insp.bundleID) min \(insp.minimumOS) encrypted=\(insp.encrypted) ext=\(insp.extensions) injected=\(insp.injectedLibraries) icon=\(insp.iconPNG?.count ?? 0)B")
     try SignPipeline.verify(app: app, expected: [:], profile: profile, log: { print("reverify: \($0)") })
     if tamper {
-        // A changed resource, then an unsealed extra file, must each fail; restored, the app verifies again.
+        // Change a file, then add one. Both have to fail. Put it back and it's fine again.
         let fm = FileManager.default
         var resource: URL?
         if let files = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) {

@@ -1,4 +1,4 @@
-// A source's own descriptions: subtitle or description becomes the app's about, a version's notes the build note.
+// The text a source comes with. What's about the app goes to the app, what's about a version stays with that build.
 
 import Foundation
 

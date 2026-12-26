@@ -1,8 +1,7 @@
 import Foundation
 
-/// A tweak label for display: only the basename, without a trailing injected module suffix.
-/// Removing one known suffix keeps dotted versions and project names such as `InstaOLEDv1.5` or
-/// `unity.framework` intact.
+/// A nicer name for a tweak. Only removes one ending we know, so `InstaOLEDv1.5` and `unity.framework` stay in one
+/// piece.
 enum TweakDisplayName {
     private static let moduleSuffixes = [".dylib", ".framework", ".bundle", ".so"]
 

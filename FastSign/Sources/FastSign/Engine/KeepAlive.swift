@@ -1,8 +1,8 @@
 import AVFoundation
 import UIKit
 
-/// Keeps FastSign running from the Install tap until the outcome: silent audio (.playback +
-/// .mixWithOthers, needs UIBackgroundModes audio) plus a background task renewed every 20 s.
+/// Keeps FastSign running in the background until the install's done, by playing silence. There's also a background
+/// task that gets renewed every 20 s.
 @MainActor
 final class KeepAlive {
     private var player: AVAudioPlayer?

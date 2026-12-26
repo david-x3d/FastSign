@@ -15,7 +15,7 @@ extension AppModel {
         var state = String(name.dropFirst("library-".count))
         let light = state.hasSuffix("-light")
         if light { state = String(state.dropLast("-light".count)) }
-        // groupsComplete, not fullyLoaded: the apps lenses read groups, which land a moment after the builds.
+        // The groups come a moment after the builds, and these need the groups.
         for _ in 0..<300 where !catalogue.groupsComplete { try? await Task.sleep(for: .milliseconds(100)) }
         if state.hasPrefix("apps-") { return openLibraryAppsLens(state) }   // LibraryAppsLens.swift
         if ["summary", "manage"].contains(state) || state.hasPrefix("reinstall-") || state == "after-revoke" {
@@ -67,7 +67,7 @@ extension AppModel {
             for (index, group) in groups.enumerated() {
                 let newest = group.builds.max { VersionOrder.compare($0.version, $1.version) < 0 } ?? group.newest
                 var build = newest
-                // One app (the first with an older build in the feed) sits a version behind, so it has an update.
+                // One app is a version behind, so there's an update to show.
                 if !madeUpdate,
                    let older = group.builds.first(where: { VersionOrder.newer(newest.version, than: $0.version) }) {
                     build = older

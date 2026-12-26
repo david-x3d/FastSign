@@ -30,7 +30,7 @@ struct WelcomeView: View {
                     ScrollView { page }.scrollBounceBehavior(.basedOnSize)
                 }
                 .frame(maxHeight: .infinity)
-                // A certificate link or file opened before any certificate: straight to Add Certificate, which takes it.
+                // They opened a certificate before they had any, so skip straight to adding it.
                 .onChange(of: model.incomingCertificateLinks, initial: true) { _, links in
                     if !links.isEmpty { withAnimation(Theme.smooth) { importing = true } }
                 }
@@ -75,8 +75,7 @@ struct WelcomeView: View {
     }
 }
 
-/// iPad: the welcome keeps a phone-like 560 pt column, centred, instead of a title and a lime button stretched
-/// across the whole screen. iPhone: nothing.
+/// On iPad, keep this narrow. A button as wide as the screen looks silly.
 private struct PadReadableWidth: ViewModifier {
     func body(content: Content) -> some View {
         if Device.isPad {

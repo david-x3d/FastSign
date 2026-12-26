@@ -5,8 +5,7 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
     var id: String { installedBundleID }
     var installedBundleID: String
     var originalBundleID: String
-    /// Canonical app identity (CatalogueBuild.groupKey) when it differs from the listed bundle ID.
-    /// Optional, so records written before this field decode unchanged; ownership also checks the catalogue group.
+    /// The app it really is, if the listing said something else. Optional, because older records don't have it.
     var canonicalBundleID: String? = nil
     var name: String
     var variant: String?
@@ -19,24 +18,19 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
     var teamID: String?
     var secondCopy: Bool
     var installedAt: Date
-    /// The signing certificate (leaf SHA-256), its holder and its end, saved at install.
-    /// Optional, so records written before these fields decode unchanged; those fall back to the team
-    /// (AppModel.signer(for:)). The holder and end are cached so an app still groups and dates correctly after
-    /// its certificate is removed from FastSign.
+    /// The certificate it was signed with, whose it was and when it ends. Saved here so we still know after you remove
+    /// the certificate. Older records don't have it, and then we go by the team.
     var certificateID: String? = nil
     var signerName: String? = nil
     var signerExpires: Date? = nil
-    /// What it was signed with, so the page can tell when a Customise hasn't been applied yet. nil before.
+    /// What was picked when it was signed, so we can tell if you've changed something since.
     var options: SignOptions? = nil
     var iconID: String? { options?.iconID }
-    /// The private URL scheme the engine added (fsck00 to fsck19, InstallReceipt). While it answers canOpenURL,
-    /// this copy is on the phone. nil for records from before it was saved.
+    /// The scheme we gave it (fsck00 to fsck19). If it answers, the app's still there. nil for old records.
     var checkScheme: String? = nil
-    /// An app installed from a file: the kept IPA under Library/Imports ("<folder>/<name>.ipa"), so Reinstall can
-    /// sign it again. nil for catalogue apps and when the file wasn't kept.
+    /// Where its file is, if it came from one, so Reinstall still works.
     var importedIPA: String? = nil
-    /// The libraries the app came with (TweakLine.names), so its updates are the same tweak whatever they're called.
-    /// nil for records from before it was saved.
+    /// The libraries it came with, so we find the right updates whatever they're called. nil for old records.
     var inside: [String]? = nil
     /// Which fork a shared file name is, where the catalogue knew (BuildFacts.tweakIds).
     var insideIDs: [String: String]? = nil
@@ -46,12 +40,10 @@ struct InstalledApp: Codable, Hashable, Identifiable, Sendable {
 }
 
 extension InstalledApp {
-    /// Down as a copy only because the listing's bundle ID wasn't the IPA's: nobody chose another ID for it, so the
-    /// installed one is its own.
+    /// It only looks like a copy because the source had the wrong ID. Nobody picked another one.
     var mislisted: Bool { secondCopy && options.map { $0.bundleID == nil } == true }
 
-    /// Library's records by the bundle ID they stand for, lower-cased, the first in library order. Copies stand for
-    /// themselves only, so they're left out.
+    /// Records by bundle ID, lower case, the first one wins. Not for copies.
     static func index(_ library: [InstalledApp]) -> [String: InstalledApp] {
         var index: [String: InstalledApp] = [:]
         for app in library where !app.secondCopy || app.mislisted {
@@ -61,13 +53,12 @@ extension InstalledApp {
         return index
     }
 
-    /// Whose app an install that landed as `installedID` is. `bundleID` is what was asked for, `app` the catalogue's
-    /// app the build is filed under.
+    /// Whose app this turned out to be. `bundleID` is what we asked for, `app` is where the store has it.
     static func identity(bundleID: String, app: String?, options: SignOptions, installedID: String,
                          groupFor: (String) -> AppGroup?) -> (original: String, canonical: String, isCopy: Bool) {
         let filed = app ?? bundleID
         let canonical = groupFor(filed)?.id ?? options.certificateApp ?? filed
-        // Filed under another app than its ID names, and signed under the ID it came with: what landed is that ID.
+        // It's listed under another app and was signed with the ID it came with, so go with that.
         let doubted = filed.caseInsensitiveCompare(bundleID) != .orderedSame && options.bundleID == nil
         let original = doubted ? installedID : bundleID
         // A copy is any install under another bundle ID: Library shows it as its own app.
@@ -75,23 +66,23 @@ extension InstalledApp {
         return (original, canonical.lowercased(), isCopy)
     }
 
-    /// The catalogue's app this copy came from, so where its updates are. The app its build was filed under comes first:
-    /// a bundle ID alone can lead to another app.
+    /// The app it came from, for updates. Go by where the build was listed first, because the bundle ID alone can be
+    /// another app's.
     func group(_ groupFor: (String) -> AppGroup?) -> AppGroup? {
         let filed = canonicalBundleID.flatMap(groupFor) ?? groupFor(originalBundleID)
         guard mislisted, let own = groupFor(installedBundleID) else { return filed }
-        // The listing may since have been filed under the app it really is. Its build line shows which one has it now.
+        // The store might have moved it since. Its tweak tells us who has it now.
         if let filed, filed.newest(onLine: filed.line(ofVariant: variant)) != nil { return filed }
         return own
     }
 }
 
-/// Library records of installs iOS has been handed and not finished. iOS can finish one after FastSign gave up on it or
-/// was closed, and a first install has nothing in Library yet for the landing to correct.
+/// Installs iOS took but hasn't finished. It might still do it after we've given up. If it's a new app, there's nothing
+/// in Library to correct yet.
 enum LateRecords {
     static let file = "landing.json"
 
-    /// The ones that may still land. An imported app's file is kept while its record waits, so none wait for ever.
+    /// The ones that could still turn up. We keep an imported file as long as one's waiting, so don't wait forever.
     static func current(_ waiting: [InstalledApp], now: Date = Date()) -> [InstalledApp] {
         waiting.filter { now.timeIntervalSince($0.installedAt) < InstallAttempt.landingWindow }
     }
@@ -105,14 +96,14 @@ enum LateRecords {
         waiting.filter { !same($0.installedBundleID, bundleID) }
     }
 
-    /// Library once `attempt` has landed: its waiting record, else the record of the copy it replaced, corrected.
-    /// nil when Library has nothing to say about it.
+    /// Library after an install turned up late. Uses the waiting record, or corrects the old copy's. nil if there's
+    /// nothing to do.
     static func landed(_ attempt: InstallAttempt, waiting: [InstalledApp], library: [InstalledApp]) -> [InstalledApp]? {
         guard let scheme = attempt.checkScheme else { return nil }
         let old = library.firstIndex { same($0.installedBundleID, attempt.bundleID) }
         let own = waiting.first { $0.checkScheme == scheme && same($0.installedBundleID, attempt.bundleID) }
         guard var record = own ?? old.map({ library[$0] }) else { return nil }
-        // The old copy's record, brought up to date: what was inside that copy says nothing about this one.
+        // Update the old record. What was inside the old copy doesn't count any more.
         if own == nil { record.inside = nil; record.insideIDs = nil }
         record.checkScheme = scheme
         if let version = attempt.new.version { record.version = version }
@@ -120,7 +111,7 @@ enum LateRecords {
         record.installedAt = attempt.landedAt ?? .now
         var library = library
         if let old { library[old] = record } else { library.insert(record, at: 0) }
-        // The scheme was free when this install began, so another record holding it is of an app deleted since.
+        // The scheme was free when we started, so whoever else has it was deleted.
         for i in library.indices where library[i].checkScheme == scheme && !same(library[i].installedBundleID, attempt.bundleID) {
             library[i].checkScheme = nil
         }

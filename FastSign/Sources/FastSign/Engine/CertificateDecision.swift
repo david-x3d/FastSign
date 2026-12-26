@@ -30,7 +30,7 @@ extension CertificateIntake {
         var rank: Rank
     }
 
-    /// How good a pair is. Each property only matters when the ones above it are equal; higher is better.
+    /// How good a pair is. Goes down the list, and the first difference decides.
     struct Rank: Comparable, Sendable {
         var usable: Bool
         var live: Bool
@@ -155,8 +155,8 @@ extension CertificateIntake {
             return problem(.notACertificate, file: analysis.inputs.seen.first)
         }
 
-        /// A locked .p12 may be the better certificate: there's a distribution profile nothing matched yet, or nothing
-        /// is usable without it. nil when there's no need to ask.
+        /// The locked .p12 might be the better one: there's a profile with no certificate yet, or nothing else works.
+        /// nil if we don't have to ask.
         private mutating func askAboutLocked(best: Evaluated?) -> Decision? {
             guard !analysis.locked.isEmpty else { return nil }
             let paired = Set(analysis.pairs.map(\.profile.profile.uuid))
@@ -223,10 +223,9 @@ extension CertificateIntake {
         }
     }
 
-    /// The stored certificate `cert` is a newer (or edited) copy of, nil when it belongs beside what's there.
-    /// Apple gives a profile a new UUID every time it's renewed or edited, so the UUID alone can't tell. The same
-    /// type and App ID with either the same name or the same permissions is the same profile. Anything else is
-    /// kept: a pass too many is easily removed, a replaced one is gone.
+    /// The certificate this one replaces, or nil if you should have both. A renewed profile gets a new UUID, so that
+    /// doesn't tell us anything. If the type and App ID are the same, and the name or the permissions too, it's the
+    /// same one. When in doubt we keep both, because removing one is easy and getting it back isn't.
     static func stored(_ cert: Certificate, in existing: [Certificate]) -> Certificate? {
         let same = existing.filter { $0.leafID == cert.leafID }
         if let uuid = cert.profileUUID, !uuid.isEmpty, let exact = same.first(where: { $0.profileUUID == uuid }) { return exact }
@@ -239,9 +238,8 @@ extension CertificateIntake {
         }
     }
 
-    /// Every other usable pair in the files that would be stored beside the chosen one, best first, so one ZIP
-    /// holding several .p12s, or several profiles for one, adds them all. Blocked pairs and older copies of the same
-    /// profile are left out.
+    /// All the other good ones in the same files, best first, so a zip with five certificates adds five. No broken
+    /// ones, no older copies.
     static func extras(_ analysis: Analysis, _ ctx: Context, besides chosen: Pair) -> [Pair] {
         var kept = [certificate(chosen, ctx: ctx)]
         return analysis.pairs.map { evaluate($0, ctx) }.sorted(by: better).filter(\.blockers.isEmpty).map(\.pair)
@@ -253,7 +251,7 @@ extension CertificateIntake {
             }
     }
 
-    /// The line for certificates added alongside the chosen one; it replaces "Also found N other pairs".
+    /// What to say about the others we added.
     static func alsoAddedNote(_ count: Int) -> CertificateImportNote {
         .init(kind: .alsoAdded, text: "Also added \(count) more \(count == 1 ? "certificate" : "certificates") from these files.")
     }

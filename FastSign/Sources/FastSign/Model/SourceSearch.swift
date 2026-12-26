@@ -1,6 +1,6 @@
 import Foundation
 
-/// Search inside the user's own sources. Search has the whole catalogue; this answers "is it in what I added?".
+/// Searches only the sources you added.
 enum SourceSearch {
     struct Row: Identifiable, Sendable {
         let build: CatalogueBuild
@@ -18,8 +18,8 @@ enum SourceSearch {
         }
     }
 
-    /// Rows with every word of the query in them: the name first (from its start, then from a word's start, then
-    /// anywhere), then those matched by developer, tweak, bundle ID or source. Rows that match alike keep their order.
+    /// Rows that have every word in them. If it's in the name it comes first, then everything else. Otherwise the order
+    /// stays the same.
     static func find(_ query: String, in rows: [Row], limit: Int = 200) -> [Row] {
         find(query, in: [Source(name: "", rows: rows)], limit: limit)
     }

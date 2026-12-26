@@ -1,7 +1,7 @@
 import UIKit
 
-/// The early access note: FastSign is still being built, where to say so, and Beta updates. New copies read it on the
-/// welcome screen; copies already set up get it once as a sheet.
+/// The note that says FastSign isn't finished, where to complain, and about betas. New people see it on the welcome
+/// screen, everyone else gets it once.
 extension AppModel {
     /// FastSign's own Discord. The invite never expires.
     static let discordURL = URL(string: "https://discord.gg/nGcyEWYf3Z")!
@@ -11,8 +11,7 @@ extension AppModel {
 
     func markEarlyAccessSeen() { UserDefaults.standard.set(true, forKey: Self.earlyAccessKey) }
 
-    /// Still to be shown as a sheet. A copy the welcome screen is for (or is waiting on pre-loaded certificates to
-    /// decide) reads it there instead.
+    /// Whether they still have to see it. If they're getting the welcome screen, it's on there.
     var earlyAccessDue: Bool {
         #if DEBUG
         let defaults = UserDefaults.standard
@@ -21,14 +20,14 @@ extension AppModel {
         return !hasSeenEarlyAccess && !showOnboarding && !(certificates.isEmpty && !prefs.skippedCertificate)
     }
 
-    /// Shows the note when nothing else is up. Otherwise it waits for the next time FastSign is opened.
+    /// Shows it if nothing else is up. Otherwise next time.
     func offerEarlyAccess() {
         guard earlyAccessDue, nothingUp else { return }
         showEarlyAccess = true
     }
 
-    /// The one-time offer of Faster signing, when nothing else is up and FastSign is really on screen: iOS also starts
-    /// it in the background. Otherwise it waits for the next time FastSign is opened.
+    /// Asks about Faster signing, once. Only if nothing else is up and FastSign is really on screen, because iOS also
+    /// opens it in the background.
     func offerFasterSigning() {
         #if DEBUG
         let defaults = UserDefaults.standard

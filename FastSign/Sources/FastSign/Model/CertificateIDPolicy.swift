@@ -23,8 +23,8 @@ enum CertificateIDPolicy {
         var blocked: Bool { self == .occupied || self == .own }
     }
 
-    /// `seen`: Library's own check finds the copy it has on record. iOS often can't say (`installed` nil), and a record
-    /// alone doesn't mean the app is still there.
+    /// `seen`: Library found the copy it knows about. iOS often can't tell us, and a record alone doesn't mean it's
+    /// still there.
     static func status(id: String, ownID: String?, installed: Bool?, knownOwner: Bool?,
                        sameTeam: Bool, seen: Bool = true) -> Status {
         if id.lowercased() == ownID?.lowercased() { return .own }

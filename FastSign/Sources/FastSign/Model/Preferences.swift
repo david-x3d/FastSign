@@ -46,7 +46,7 @@ struct Preferences: Codable, Sendable {
 
     init() {}
 
-    /// Every key is optional, so a field added later never resets the rest of someone's preferences.
+    /// Everything's optional, so adding a setting never resets the others.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hasInstalledOnce = try container.decodeIfPresent(Bool.self, forKey: .hasInstalledOnce) ?? false

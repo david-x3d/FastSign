@@ -2,13 +2,12 @@ import Foundation
 
 /// Builds into apps.
 enum Grouping {
-    /// One file once: by build id, and by download link, since the feed carries other repos' builds under its own
-    /// ids (a source's copy of a file the catalogue has adds nothing). Earlier builds win, so callers put the
-    /// catalogue's first.
+    /// Every file once. Our store has lots of builds from other sources too, so go by the link as well. The first one
+    /// wins, so put our own first.
     static func groups(_ builds: [CatalogueBuild]) -> [String: AppGroup] { pass(builds).groups }
 
-    /// The groups, with the builds each was made from: the next pass keeps every group whose builds are the same, so a
-    /// change in one source doesn't work out every other app again.
+    /// The groups and what they were made from. If an app's builds are the same as last time, keep its group and save
+    /// the work.
     struct Pass: Sendable {
         var groups: [String: AppGroup] = [:]
         fileprivate var builds: [String: [CatalogueBuild]] = [:]
@@ -36,8 +35,7 @@ enum Grouping {
         return Pass(groups: groups, builds: byKey)
     }
 
-    /// Listed bundle IDs that lead to another app's group, for the builds the feed files under that app. An ID that has
-    /// a group of its own keeps it.
+    /// Bundle IDs that belong to another app. Unless there's really an app with that ID.
     static func aliases(_ builds: [CatalogueBuild], groups: [String: AppGroup]) -> [String: String] {
         var out: [String: String] = [:]
         for build in builds where build.canonicalAppID != nil {
@@ -48,9 +46,8 @@ enum Grouping {
         return out
     }
 
-    // FastSign signs with the person's own certificate, so builds cut down for Apple ID signers only crowd the
-    // list: "no plugins" or "no extensions" editions (a free account's app ID limit), and copies with SideStore
-    // bundled in. A cut is dropped only when the full build is there too, so no tweak or app disappears.
+    // "No plugins", "no extensions" and SideStore builds are for people without a certificate. You have one, so they
+    // only get in the way. They stay if there's no full build.
     private static let cutDown = try! NSRegularExpression(pattern: #"(?i)(?<![a-z])no[ ._-]?(?:plugins?|extensions?)(?![a-z])"#)
     private static let sideStore = try! NSRegularExpression(pattern: #"(?i)side ?store"#)
 
@@ -58,7 +55,7 @@ enum Grouping {
         func has(_ pattern: NSRegularExpression, _ text: String) -> Bool {
             pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
         }
-        /// Neither word is in it, so there's no need to look closer. A letter in a link can also be written as its code.
+        /// Neither word is in there, so don't bother looking closer. In links, letters can be written as codes.
         func cannotBeCut(_ text: String, link: Bool = false) -> Bool {
             guard let plain = PlainText(text) else { return false }
             return !plain.contains("plugin") && !plain.contains("extension") && !(link && plain.hasLetterCode)
@@ -83,7 +80,7 @@ enum Grouping {
         return kept.isEmpty ? builds : kept
     }
 
-    /// `build` as a Get should install it (AppGroup.freshest(like:)): the same rule as the update check.
+    /// What Get would install for this build. Same rule as for updates.
     static func current(_ build: CatalogueBuild, in groups: [String: AppGroup]) -> CatalogueBuild {
         groups[build.groupKey]?.freshest(like: build) ?? build
     }

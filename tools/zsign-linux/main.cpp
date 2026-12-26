@@ -1,5 +1,4 @@
-// fszsign: exercises FastSign's zsign C API on Linux, same pipeline as the app's engine:
-// unzip -> sign (strict, per-bundle entitlements) -> verify every Mach-O -> zip (STORE).
+// fszsign: runs our zsign API on Linux in the same order as the app. Unzip, sign, check every Mach-O, zip.
 #include "zsign_api.h"
 #include <chrono>
 #include <cstdio>
@@ -75,7 +74,7 @@ int main(int argc, char** argv) {
             if (!mach) continue;
             string dir = f.substr(0, f.rfind('/'));
             string base = f.substr(f.rfind('/') + 1), folder = dir.substr(dir.rfind('/') + 1);
-            // A bundle's main executable shares the bundle folder's name minus its extension (close enough here).
+            // The main executable usually has the same name as the folder. Good enough here.
             bool mainExe = folder.substr(0, folder.rfind('.')) == base;
             rc = zs_verify_macho(f.c_str(), mainExe ? dir.c_str() : NULL, NULL, &e); if (rc) return fail("verify", rc, e);
             n++;

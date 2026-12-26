@@ -2,9 +2,9 @@ import CryptoKit
 import Foundation
 import UIKit
 
-/// One HTTPS download with progress on the app's background URLSession: it keeps going while FastSign is suspended,
-/// and a drop is resumed from resume data up to twice. If iOS's download service can't hand a finished file over
-/// (it has failed that way on some installs every time), FastSign fetches it again itself, and keeps doing so.
+/// Downloads one file, even while FastSign is in the background. Picks up where it left off up to twice. On some phones
+/// iOS downloads the file and then can't give it to us, every single time. In that case we download it ourselves from
+/// then on.
 final class Downloader: @unchecked Sendable {
     enum DownloadError: Error { case http(Int), cancelled }
 
@@ -25,8 +25,7 @@ final class Downloader: @unchecked Sendable {
     }
 
     func run(_ url: URL) async throws -> URL {
-        // A copy that finished after FastSign was closed (if it's still the file the server describes), or a
-        // transfer still running from that time.
+        // Maybe it's already finished while FastSign was closed, or it's still going.
         if await BackgroundDownloads.shared.takeFinished(url, to: destination) {
             let size = BackgroundDownloads.size(destination)
             progress(size, size)
@@ -43,8 +42,8 @@ final class Downloader: @unchecked Sendable {
                     try await once(url, adopting: adopting)
                 } onCancel: { self.cancel() }
             } catch {
-                // The whole file arrived but iOS's download service couldn't write it into FastSign's storage, and
-                // leaves nothing to resume from. Downloads inside FastSign write there themselves.
+                // iOS has the whole file but can't write it to our folder, and there's nothing to resume. We can write
+                // there ourselves.
                 if (error as? URLError)?.code == .cannotCreateFile, !Task.isCancelled, !lock.withLock({ cancelled }) {
                     FSLog.engine.notice("Download: iOS couldn't hand the file over; downloading inside FastSign from now on")
                     Self.inProcess = true
@@ -65,7 +64,7 @@ final class Downloader: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: "downloads.inProcess") }
     }
 
-    /// The download in FastSign's own process. It keeps going in the background only as long as FastSign does.
+    /// Downloads inside FastSign itself. In the background it only runs as long as we do.
     private func direct(_ url: URL) async throws -> URL {
         try await DirectDownload(destination: destination, progress: progress).run(url)
     }
@@ -179,9 +178,8 @@ private final class DirectDownload: NSObject, URLSessionDownloadDelegate, @unche
     }
 }
 
-/// The app's one background URLSession. Transfers continue in iOS's download daemon while FastSign is
-/// suspended; iOS relaunches FastSign when they end (`handleEvents`). A transfer that ends with nobody waiting
-/// (FastSign was closed by the system) is kept in Caches/Downloads for a day, and the next Get of that URL uses it.
+/// Our one background session. iOS keeps downloading while we're suspended, and wakes us when it's done. If nobody's
+/// waiting for it any more, it stays in Caches/Downloads for a day.
 final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = BackgroundDownloads()
 
@@ -191,7 +189,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     private var moveErrors: [Int: Error] = [:]
     private var eventsDone: (() -> Void)?
     private var eventsFinishedEarly = false
-    /// Set by the app: called on the main actor when a transfer finished for a Get that no longer exists.
+    /// Called when a download finishes but the Get it was for is gone.
     var orphanFinished: (@MainActor @Sendable (_ title: String) -> Void)?
 
     static var identifier: String { (Bundle.main.bundleIdentifier ?? "dev.fastsign.app") + ".downloads" }
@@ -211,7 +209,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         DispatchQueue.global(qos: .utility).async { Self.pruneFinished() }
     }
 
-    /// Reconnects to the session (iOS replays delegate events for transfers that ended while FastSign was closed).
+    /// Connect again, and iOS tells us about everything that finished while we were closed.
     func reconnect() { _ = session }
 
     /// From `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.
@@ -231,7 +229,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         lock.withLock { waiting[task.taskIdentifier] = downloader }
     }
 
-    /// A transfer of this URL still running from before FastSign was last closed, with nobody waiting on it.
+    /// A download from last time that's still going, with nobody waiting for it.
     func orphan(for url: URL) async -> URLSessionDownloadTask? {
         let tasks = await session.allTasks
         let owned = lock.withLock { Set(waiting.keys) }
@@ -241,8 +239,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         }
     }
 
-    /// Moves a finished orphan of this URL to `destination`. False when there is none, or when the server now
-    /// describes a different file (DownloadCheck.reuse); a stale copy is deleted.
+    /// Moves a finished download to `destination`. false if there isn't one, or if the server has a different file by
+    /// now.
     func takeFinished(_ url: URL, to destination: URL) async -> Bool {
         let finished = Self.finishedFile(for: url)
         guard FileManager.default.fileExists(atPath: finished.path) else { return false }

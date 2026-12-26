@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// "Choose a build": every flavour as a small print, stacked so each tucks under the next. Only facts every build has:
-/// its name and version, the tweaks it carries (or the app version and date when it has none), how many versions exist,
-/// and whether this iPhone can run it. Tapping a print picks it at once; Versions opens that flavour's uploads.
+/// "Choose a build". A stack of cards, one for each tweak. Tap one and that's the one you get. Versions shows the older
+/// ones.
 struct ConfigurePicker: View {
     let ctx: AppPageContext
     let choices: ConfigureChoices
     let tint: Color
-    /// Called just before the sheet dismisses itself, so the page can bring its card back during the slide down.
+    /// Called just before the sheet closes, so the card can come back in time.
     var leaving: () -> Void = {}
     @ViewState private var path: [String] = []
     @ViewState private var older = false
@@ -87,8 +86,7 @@ struct ConfigurePicker: View {
             }
         }
         #endif
-        // Full height like Settings and Add Certificate: on iOS 26 only a full-height sheet sits flush to the screen
-        // edges; partial heights float inset.
+        // Has to be full height, or iOS 26 leaves a gap around it.
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground { ConfigureSheetBackground(tint: tint) }
@@ -362,8 +360,7 @@ private struct ConfigureVersions: View {
             .contextMenu { detailsMenu(row) }
     }
 
-    /// Two quiet lines: the version (or how a copy differs), optional pick star, size right; then what else it is and
-    /// the tick.
+    /// The version on the left and the size on the right, and below that whatever else there is.
     private func versionRow(_ row: ConfigureChoices.VersionRow, title: String, detail: String, isVersion: Bool) -> some View {
         let runs = row.incompatibleOS == nil
         let hasSecondLine = !detail.isEmpty || row.incompatibleOS != nil || row.isCurrent
@@ -423,7 +420,7 @@ private struct ConfigureVersions: View {
         .opacity(runs ? 1 : 0.72)
     }
 
-    /// A long press exposes the exact file facts and lets someone choose an alternate verified copy.
+    /// Hold it to see the details, or to pick another copy of the same file.
     @ViewBuilder private func detailsMenu(_ row: ConfigureChoices.VersionRow) -> some View {
         Section("Technical details") {
             ForEach(row.technical) { item in
@@ -444,7 +441,7 @@ private struct ConfigureVersions: View {
     }
 }
 
-/// The sheet's canvas: near black in dark, grouped background in light, lit from the top by the icon's colour.
+/// The background, with a bit of the icon's colour at the top.
 private struct ConfigureSheetBackground: View {
     let tint: Color
     @Environment(\.tintedCard) private var card

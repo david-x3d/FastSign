@@ -86,7 +86,7 @@ void SetErr(zs_error* err, const string& reason, const string& file = "")
     snprintf(err->file, sizeof(err->file), "%s", file.c_str());
 }
 
-// A full disk is its own error, whatever failed first, so the app can say "free up space" and not "damaged".
+// If the disk's full, say that. Otherwise the app says the file is damaged.
 bool NoSpace(zs_error* err, const LogCapture& cap)
 {
     if (!cap.noSpace) return false;
@@ -318,7 +318,7 @@ string VersionString(uint32_t v)
     return buf;
 }
 
-// Blob lookup inside the code signature SuperBlob. Returns pointer + length of the blob (including its header).
+// Finds a blob in the signature. The pointer and length include its header.
 bool FindBlob(const uint8_t* sb, uint32_t sbLen, uint32_t type, const uint8_t** blob, uint32_t* blobLen)
 {
     if (sbLen < 12 || RdBE32(sb) != 0xfade0cc0) return false;
@@ -385,8 +385,8 @@ extern "C" int zs_sign(const zs_sign_request* req, zs_error* err)
         return ZS_ERR_IDENTITY;
     }
 
-    // zsign's plist writer corrupts binary Info.plists (CESU-8 emoji, dates shifted 8 h,
-    // CFBundleName overwritten). Every Info.plist edit happens in Swift (InfoPlistEditor) before signing.
+    // Don't let zsign write a binary Info.plist. It breaks emoji, moves dates by 8 hours and overwrites CFBundleName.
+    // We edit them in Swift before signing.
     if ((req->bundle_id && *req->bundle_id) || (req->display_name && *req->display_name) || (req->bundle_version && *req->bundle_version)) {
         SetErr(err, "Info.plist changes go through InfoPlistEditor, not zs_sign.");
         return ZS_ERR_INPUT;
@@ -638,9 +638,8 @@ extern "C" int zs_ocsp_parse(const void* resp, size_t resp_len, const void* leaf
             OCSP_CERTID* id = OCSP_cert_to_id(EVP_sha1(), l, i);
             int st = 0, reason = 0;
             ASN1_GENERALIZEDTIME *rev = NULL, *thisupd = NULL, *nextupd = NULL;
-            // Believe the answer only when the issuer signed it (directly, or through a responder
-            // certificate it issued for OCSP signing) and it is current, so a network can't forge "good" or
-            // "revoked", or replay an old "good". Anything else stays unknown.
+            // Only believe the answer if Apple really signed it and it's not an old one. Otherwise anyone on your Wi-Fi
+            // could say a certificate is fine, or revoked. If in doubt it's unknown.
             X509_STORE* store = X509_STORE_new();
             STACK_OF(X509)* extra = sk_X509_new_null();
             bool trusted = false;
@@ -679,7 +678,7 @@ extern "C" int zs_macho_inspect(const char* path, zs_macho_info* out)
     out->slices = (int)slices.size();
     out->signed_ = 1;
     uint32_t maxMin = 0;
-    // Decrypting tools often leave the 32-bit slice encrypted. No device from iOS 11 on loads it, so it says nothing.
+    // Decrypted apps often still have an encrypted 32-bit part. Nothing since iOS 11 loads that, so ignore it.
     bool wide = false, wideEncrypted = false, anyEncrypted = false;
     set<string> dylibs;
     string dylibList;

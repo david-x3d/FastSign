@@ -1,7 +1,6 @@
 import UIKit
 
-/// Each copy FastSign signed answers one of the check schemes (`SelfUpdate.checkSchemes`), all listed in FastSign's
-/// LSApplicationQueriesSchemes so canOpenURL may ask about them.
+/// Every app we sign answers to one of these. They have to be in our Info.plist, or iOS won't let us ask.
 enum CheckScheme {
     @MainActor static func answers(_ scheme: String) -> Bool {
         guard SelfUpdate.checkSchemes.contains(scheme), let url = URL(string: scheme + "://") else { return false }
@@ -9,9 +8,8 @@ enum CheckScheme {
     }
 }
 
-/// IPAs opened from Files are copied to Library/Imports/<folder>/<name>.ipa and kept (LiveEngine.importIPA), so an
-/// imported app can be signed again later. Records keep the path relative to that folder: the container's own path
-/// changes when FastSign is reinstalled.
+/// We keep a copy of apps you open from a file, so you can sign them again. Only save the path from that folder on,
+/// because the rest changes when FastSign gets reinstalled.
 enum ImportedIPA {
     static var root: URL {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Imports", isDirectory: true)

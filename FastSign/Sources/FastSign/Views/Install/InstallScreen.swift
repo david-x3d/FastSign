@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The full-screen install surface: the bar, the Steps sheet, and the screen this install was given when it started.
+/// The install screen: the bar, the steps, and one of two looks.
 struct InstallScreen: View {
     @Environment(AppModel.self) private var model
     let session: InstallSession

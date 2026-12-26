@@ -1,6 +1,6 @@
 import Foundation
 
-// Install reports (InstallAttempt.swift, AttemptReport.swift) and the held-update watch. Called from runTests.
+// What Copy Log says about an install, and noticing when iOS holds an update back.
 func runAttemptTests(_ t: TestRun, work: URL) throws {
     let fm = FileManager.default
     let start = Date(timeIntervalSince1970: 1_798_000_000)

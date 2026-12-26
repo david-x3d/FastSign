@@ -3,8 +3,7 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One picked, dropped or shared file, copied into our own temporary folder so later passes (password, choice)
-/// can read it again: the engine removes Inbox copies once read, and picker URLs can go stale.
+/// A file someone picked. We make our own copy, because iOS takes the original away again.
 struct StagedFile: Hashable, Sendable {
     var url: URL
     var name: String
@@ -22,10 +21,9 @@ enum CertStaging {
         FileManager.default.temporaryDirectory.appending(path: "CertificateImport", directoryHint: .isDirectory)
     }
 
-    /// Copies each file under its own name (names can carry the password: "pass 1234.p12"). A file we can't copy,
-    /// or one too large to be a certificate, is passed through so the engine names the problem. A folder is copied
-    /// as just its wanted files, structure kept ("Pass 1234/cert.p12"), while its security scope is open: the
-    /// picker's scope covers everything inside it and ends here, so nothing reads the original again.
+    /// Copies the files under their own names, because sometimes the password is in there ("pass 1234.p12"). If we
+    /// can't copy one, pass it on anyway so we can say what's wrong with it. From a folder we only take what we need.
+    /// This is our only chance to read it.
     nonisolated static func stage(_ urls: [URL]) -> [StagedFile] {
         var out: [StagedFile] = []
         for url in urls {
@@ -61,7 +59,7 @@ enum CertStaging {
         } catch { return nil }
     }
 
-    /// The folder's wanted files (IntakeFolder.entries) under root/<uuid>/<name>/, nil when none could be copied.
+    /// Copies what we need from a folder. nil if that didn't work.
     nonisolated private static func copyFolder(_ url: URL, name: String) -> URL? {
         let entries = IntakeFolder.entries(url)
         let dest = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -76,7 +74,7 @@ enum CertStaging {
         return dest
     }
 
-    /// Files dragged onto the sheet: the provider's file is only valid inside its callback, so copy it there.
+    /// A dropped file. Only there while this runs, so copy it.
     nonisolated static func stage(_ provider: NSItemProvider, then done: @escaping @Sendable (StagedFile?) -> Void) {
         let types = provider.registeredTypeIdentifiers
         let type = types.first { UTType($0)?.conforms(to: .data) == true } ?? UTType.data.identifier
@@ -91,7 +89,7 @@ enum CertStaging {
         }
     }
 
-    /// Stages every dragged file, then hands over the ones that copied, once, when the last provider answers.
+    /// Waits for all the dropped files, then hands over whatever worked.
     nonisolated static func stage(_ providers: [NSItemProvider], then done: @escaping @Sendable ([StagedFile]) -> Void) {
         let collector = StagedFileCollector(expected: providers.count, done: done)
         for provider in providers { stage(provider) { collector.add($0) } }
@@ -132,8 +130,7 @@ private final class StagedFileCollector: @unchecked Sendable {
     }
 }
 
-/// The Add Certificate sheet's state. The engine answers in one call, so the four checks are shown running while
-/// it works and resolve from its answer; nothing here pretends to know more than the engine said.
+/// What Add Certificate is showing. The engine gives one answer at the end, so the four checks spin until then.
 @MainActor
 @Observable
 final class CertImportFlow {
@@ -151,7 +148,7 @@ final class CertImportFlow {
     /// Bumps on every problem shown, so a repeated wrong password still buzzes.
     private(set) var problemCount = 0
     private(set) var files: [StagedFile] = []
-    /// Certificate links pasted on the empty sheet. Sent with the files.
+    /// Pasted certificate links. Go along with the files.
     private(set) var links: [URL] = []
     /// The engine asked for a password at least once, so it's sent from now on.
     private(set) var passwordAsked = false
@@ -163,11 +160,11 @@ final class CertImportFlow {
     /// The candidate in front of the choose deck.
     var selected: String?
     private(set) var choice: String?
-    /// The candidate picked from the deck, so its name stays on the pass while the engine saves it.
+    /// The one you picked, so its name stays there while we save it.
     private(set) var chosen: CertificateCandidate?
     private(set) var skipLocked = false
 
-    /// Whose answers we use. The live sheet sets AppModel.importCertificate; lenses set a script.
+    /// Who does the work: the real thing, or a script for screenshots.
     var importer: Importer?
     #if DEBUG
     /// Lens fixtures: no engine, no files on disk, never a real certificate.
@@ -225,7 +222,7 @@ final class CertImportFlow {
 
     // MARK: Actions
 
-    /// New files join what's already picked (a .p12 now, its profile later), then the engine looks again.
+    /// Adds to what's there already (the .p12 now, the profile later), then checks again.
     func add(_ new: [StagedFile]) async {
         guard !new.isEmpty else { return }
         await addInput {
@@ -250,7 +247,7 @@ final class CertImportFlow {
         await run()
     }
 
-    /// A problem found before the engine is asked (nothing to paste). Buzzes like the engine's own.
+    /// Something's wrong before we've even started, like nothing to paste.
     func show(_ problem: CertificateImportProblem) {
         generation += 1
         unlocking = false
@@ -278,7 +275,7 @@ final class CertImportFlow {
 
     func retry() async { await run() }
 
-    /// The sheet no longer wants the running import. The engine stops before saving, or undoes a new save.
+    /// The sheet closed. Stop, or undo it if it was just saved.
     func abandon() {
         importTask?.cancel()
         importTask = nil
@@ -379,7 +376,7 @@ extension Certificate.Kind {
 }
 
 extension CertificateCandidate {
-    /// The team name, or the certificate's name when there's none (as `Pass.holder` does for a Certificate).
+    /// The team's name, or the certificate's if there isn't one.
     var holder: String { teamName.isEmpty ? name : teamName }
 
     /// A Certificate to show this candidate on a pass. Nothing is saved.

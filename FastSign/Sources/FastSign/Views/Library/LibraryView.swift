@@ -5,7 +5,7 @@ struct LibraryView: View {
     @Environment(\.pageLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var confirmForget: InstalledApp?
-    /// A new certificate landing from Add Certificate: its pass starts where the sheet's pass was.
+    /// Where a new certificate starts when it flies over from the sheet.
     @ViewState private var passOffset: CGFloat = 0
     @ViewState private var stackTop: CGFloat = 0
     @ViewState private var fanOpen = false
@@ -45,8 +45,8 @@ struct LibraryView: View {
             }
             .background(Theme.canvas)
             .navigationTitle("Library")
-            // Inline even though the bar is hidden: a large title makes UIKit bounce an overscroll back to a spot
-            // 54pt short of the top, then jump the rest of the way.
+            // Has to be inline even though you can't see the bar. With a large title iOS stops 54 pt too early when you
+            // pull, and then jumps.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { AppPageView(route: $0) }
@@ -65,12 +65,12 @@ struct LibraryView: View {
             .onAppear { model.refreshEngine() }
             .onChange(of: model.landing) { _, landing in land(landing) }
             .sheet(isPresented: $model.showSettings) { SettingsSheet().padSheet() }
-            // Phone and compact iPad: a page-level dialog. Regular iPad: it hangs off the row (TileRemoveDialog).
+            // For iPhone and small windows. On iPad the dialog's on the row.
             .removeFromLibraryDialog($confirmForget, shows: confirmForget != nil && !layout.regular)
         }
     }
 
-    /// No certificate, or one that needs doing something about: Replace may take the screen's one lime.
+    /// There's something wrong with the certificate, so it gets the green button.
     private var certificateNeedsAction: Bool {
         guard let certificate = model.activeCertificate else { return true }
         return PassStatus(certificate).isProblem
@@ -106,8 +106,7 @@ struct LibraryView: View {
         }
     }
 
-    /// The sheet slides away and the pass flies up onto the stack; the old pass becomes the stack's edges.
-    /// Reduce Motion keeps the plain cross-fade.
+    /// The sheet goes away and the new certificate flies onto the stack. With Reduce Motion it just fades.
     private func land(_ landing: AppModel.Landing?) {
         guard let from = landing?.from, !reduceMotion, from.height > 0 else { return }
         let edges = CertificateFan.edgeCount(model.certificates.count)
@@ -132,14 +131,14 @@ struct LibraryView: View {
 
     // MARK: Apps
 
-    /// Reinstall all is up (an offer or a run): it holds the screen's lime, so Replace and Needs you go without.
+    /// Reinstall all has the green button, so nobody else gets one.
     private var reinstallHoldsLime: Bool {
         if let run = model.reinstallRun { return run.isActive || run.paused != nil }
         return model.reinstallOffer() != nil
     }
 
-    /// Reinstall all when it applies, Needs you only when something does, then one summary line that opens the
-    /// manage list. `margin` is the page's, or 0 inside the iPad's right column.
+    /// Reinstall all if it makes sense, then what needs doing, then the one line for the rest. `margin` is 0 in the
+    /// right column on iPad.
     @ViewBuilder private func apps(margin: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: Theme.groupGap) {
             if let run = model.reinstallRun {
@@ -157,8 +156,7 @@ struct LibraryView: View {
             } else {
                 let triage = model.libraryTriage()
                 if !triage.needs.isEmpty {
-                    // At most one lime fill per screen: the first update that keeps data, unless Replace or
-                    // Reinstall all has it.
+                    // One green button per screen.
                     let limeID = certificateNeedsAction || reinstallHoldsLime
                         ? nil : triage.needs.first { $0.isUpdateKeepingData }?.id
                     VStack(alignment: .leading, spacing: 16) {
@@ -175,7 +173,7 @@ struct LibraryView: View {
     }
 }
 
-/// "Remove from Library?" for `target`, shown while `shows` is true. Dismissing it clears `target`.
+/// "Remove from Library?", while `shows` is true.
 private struct RemoveFromLibraryDialog: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var target: InstalledApp?
@@ -186,7 +184,7 @@ private struct RemoveFromLibraryDialog: ViewModifier {
                                    isPresented: Binding(get: { shows }, set: { if !$0 { target = nil } }),
                                    titleVisibility: .visible, presenting: target) { app in
             Button("Remove", role: .destructive) {
-                // Once the dialog has gone: on Your Apps it hangs off the row this removes (see CertificateFan).
+                // Wait until the dialog's gone, see CertificateFan.
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(450))
                     model.removeRecord(app)

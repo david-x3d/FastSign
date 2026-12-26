@@ -1,7 +1,6 @@
 import SwiftUI
 
-// Library's status and recovery parts under Needs you: one summary line that opens the manage list, and Reinstall
-// all, which moves every affected app to a healthy certificate in one go.
+// The line that says how your apps are doing, and Reinstall all.
 
 enum LibraryRoute: Hashable {
     case manage
@@ -9,7 +8,7 @@ enum LibraryRoute: Hashable {
 
 // MARK: - Summary
 
-/// "8 apps, all working until 15 Jul 2027", then a line per other certificate that carries apps. Opens the manage list.
+/// "8 apps, all working until 15 Jul 2027", and a line for each other certificate. Opens the list.
 struct LibrarySummary: View {
     @Environment(AppModel.self) private var model
     let triage: LibraryTriage
@@ -39,7 +38,7 @@ struct LibrarySummary: View {
         .accessibilityHint("Shows all your apps")
     }
 
-    /// The active certificate's apps first, then the others, soonest end first (the triage's order).
+    /// The active certificate first, then whichever ends first.
     private var lines: [Text] {
         let activeID = model.activeCertificate?.id
         let groups = triage.groups.sorted { a, b in (a.signer.key == activeID) && (b.signer.key != activeID) }
@@ -71,7 +70,7 @@ struct LibrarySummary: View {
 
 // MARK: - Reinstall all
 
-/// The offer under the pass: why, in one or two sentences, and one button. The screen's lime while it's up.
+/// Offers to reinstall everything, and says why.
 struct ReinstallOfferCard: View {
     @Environment(AppModel.self) private var model
     let offer: ReinstallOffer
@@ -154,8 +153,7 @@ struct ReinstallOfferCard: View {
     }
 }
 
-/// Reinstall all under way: "Reinstalling 3 of 8", a bar, and a way to stop after the one in flight. Then what
-/// happened, and Carry on if it stopped early.
+/// "Reinstalling 3 of 8", with a way to stop. If it stopped early you can carry on.
 struct ReinstallProgressCard: View {
     @Environment(AppModel.self) private var model
     let run: ReinstallRun
@@ -235,8 +233,7 @@ struct ReinstallProgressCard: View {
 
 // MARK: - Manage
 
-/// Every app FastSign installed: name, version, who signed it and until when. Swipe or hold for Reinstall and
-/// Remove from Library; tap for its page.
+/// Every app you've installed. Swipe or hold to reinstall or remove one.
 struct LibraryManageView: View {
     @Environment(AppModel.self) private var model
     @ViewState private var confirmRemove: InstalledApp?

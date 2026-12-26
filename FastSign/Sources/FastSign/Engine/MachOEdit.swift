@@ -5,13 +5,11 @@ import Glibc
 import Darwin
 #endif
 
-/// Load-command reading and editing for the tweak fixes. Pure Foundation, so it runs in tools/engine-linux.
+/// Changes what an app loads, for the tweak fixes.
 ///
-/// Only headers are read and written (a 200 MB executable costs a few KB). An edit rebuilds a slice's load-command
-/// table in place: commands may move within the table (nothing points at a load command by offset), the table may
-/// grow only into free space before the first section or segment data that reads as zeros on disk, and 16 bytes stay
-/// free for LC_CODE_SIGNATURE when the slice has none yet (zsign adds it). Anything that doesn't fit throws; nothing
-/// is ever written past the free space.
+/// Only reads and writes the headers, so a 200 MB file is no problem. There's a bit of empty space after the headers,
+/// and we only grow into that, and only if it's really empty. We also leave 16 bytes for zsign, which has to add one
+/// more command. If it doesn't fit, it throws.
 enum MachOEdit {
     struct Failure: Error, CustomStringConvertible {
         var reason: String
@@ -122,7 +120,7 @@ enum MachOEdit {
         return magic == 0xFEED_FACF || magic == 0xFEED_FACE || u32be(head, 0) == 0xCAFE_BABE
     }
 
-    /// Parses the headers of a thin or fat (FAT_MAGIC) Mach-O. nil when it isn't one or any header doesn't hold up.
+    /// Reads the headers. nil if it isn't code, or something in there doesn't add up.
     static func read(_ url: URL) -> File? {
         let total = fileSize(url)
         guard total >= 28, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
@@ -179,7 +177,7 @@ enum MachOEdit {
                     guard section + sectionSize <= body.count else { return nil }
                     let sectionOffset = Int(u32(body, section + offsetAt))
                     let type = u32(body, section + flagsAt) & 0xFF
-                    // Zero-fill sections (S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL) have no file data.
+                    // These kinds of sections have nothing in the file.
                     if sectionOffset > 0, type != 0x1, type != 0xC, type != 0x12 { limit = min(limit, sectionOffset) }
                 }
             }
@@ -188,7 +186,7 @@ enum MachOEdit {
         }
         let tableEnd = headerSize + sizeofcmds
         guard limit >= tableEnd else { return nil }
-        // The free space only counts while it reads as zeros: anything else there is data we don't understand.
+        // Only counts as free if it's all zeros. If not, there's something in there we don't know about.
         let gap = min(limit - tableEnd, 64 << 10)
         limit = tableEnd + gap
         if gap > 0 {
@@ -199,8 +197,7 @@ enum MachOEdit {
                      filetype: u32(header, 12), commands: commands, tableEnd: tableEnd, limit: limit)
     }
 
-    /// A dylib or rpath command carrying `string`, padded to the slice's alignment, timestamps and versions copied
-    /// from `like`.
+    /// Makes a load command for `string`. The versions come from `like`.
     static func command(_ cmd: UInt32, string: String, like: Command?, is64: Bool) -> Command {
         let align = is64 ? 8 : 4
         let header = cmd == LC_RPATH ? 12 : 24
@@ -218,8 +215,8 @@ enum MachOEdit {
         return Command(cmd: cmd, bytes: bytes)
     }
 
-    /// Sets a slice's new load-command table. Throws when it doesn't fit in front of the first section (keeping 16
-    /// bytes for LC_CODE_SIGNATURE when the slice has none).
+    /// Swaps the load commands. Throws if they don't fit in front of the code. Leaves 16 bytes for the signature
+    /// command if there isn't one yet.
     static func replaceCommands(_ file: inout File, slice index: Int, with commands: [Command]) throws {
         var slice = file.slices[index]
         let size = commands.reduce(0) { $0 + $1.bytes.count }
@@ -267,7 +264,7 @@ enum MachOEdit {
         }
     }
 
-    /// Adds an LC_RPATH to every slice that lacks it, after the last existing one (else at the end).
+    /// Adds a search path where it's missing, after the last one.
     static func addRpath(_ file: inout File, _ path: String) throws {
         for i in file.slices.indices {
             let slice = file.slices[i]
@@ -279,8 +276,8 @@ enum MachOEdit {
         }
     }
 
-    /// LiveContainer's and Feather's iOS 26 fix: a fat arm64e slice without the pointer-auth ABI bit
-    /// (`arm64e.old`) gets CPU_SUBTYPE_PTRAUTH_ABI in its fat entry and its own header. Returns whether anything changed.
+    /// LiveContainer and Feather do this too: iOS 26 doesn't load old arm64e code unless this one bit is set. Tells you
+    /// if anything changed.
     static func fixLegacyArm64e(_ file: inout File) -> Bool {
         var changed = false
         for i in file.fat.indices where file.fat[i].cputype == CPU_TYPE_ARM64 && file.fat[i].cpusubtype == CPU_SUBTYPE_ARM64E {
@@ -294,7 +291,7 @@ enum MachOEdit {
         return changed
     }
 
-    /// Writes the changed headers back. Only the fat table and each dirty slice's header and table are touched.
+    /// Writes the headers back, and only the ones that changed.
     static func write(_ file: File, to url: URL) throws {
         guard file.dirty else { return }
         let handle = try FileHandle(forUpdating: url)
@@ -306,7 +303,7 @@ enum MachOEdit {
             }
         }
         for slice in file.slices where slice.dirty {
-            // magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds; flags and reserved stay as they are.
+            // The first six fields. The rest stays the way it was.
             let header = le(slice.is64 ? 0xFEED_FACF : 0xFEED_FACE) + le(slice.cputype) + le(slice.cpusubtype)
                 + le(slice.filetype) + le(UInt32(slice.commands.count)) + le(UInt32(slice.tableEnd - slice.headerSize))
             var table = slice.commands.flatMap(\.bytes)

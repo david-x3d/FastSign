@@ -1,10 +1,8 @@
 #if DEBUG
 import Foundation
 
-/// DEBUG lens: `-FSLens import-<state>` shows an imported IPA's app page without the Files picker, pushed on
-/// Library. A fake inspection with FastSign's own icon stands in for the file, and the certificate and library are
-/// fake and in memory only (AppModel.lensFixture), so Get never installs anything.
-/// States: loading (the skeleton, never filling in), ready, no-certificate, encrypted, after-install (Open).
+/// `-FSLens import-<state>` opens an imported app's page without picking a file. The app, certificate and library
+/// are all made up, so Get doesn't do anything. States: loading, ready, no-certificate, encrypted, after-install.
 extension AppModel {
     func openImportLens(_ name: String) async {
         showOnboarding = false
@@ -29,7 +27,7 @@ extension AppModel {
         let noCertificate = state == "no-certificate"
         applyLibraryFixture(certificates: noCertificate ? [] : [cert], active: noCertificate ? nil : cert, library: library)
 
-        // The engine reads the phone's real certificate, so the lens says what each state's checks come to.
+        // The engine would look at the real certificate, so we say what the checks found.
         switch state {
         case "no-certificate":
             installWarnLens = [PreflightCheck(id: "cert.none", label: "Certificate", value: "None", level: .blocker,

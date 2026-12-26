@@ -1,16 +1,14 @@
 import SwiftUI
 
-/// The iPad's tab view: the phone's three tabs plus a sidebar-only Categories section. `.sidebarAdaptable` turns it
-/// into a sidebar in a regular window and back into the phone's bottom tab bar in a compact one (the sidebar-only
-/// categories then hide). It's one TabView whatever the width, so a resize keeps every tab's state.
+/// The tabs on iPad, which can also be a sidebar with the categories in it. It's the same view at every size, so you
+/// keep your place when you resize.
 @available(iOS 18, *)
 struct PadTabView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// The tab bar is showing as the sidebar (reported by the tab content, which is where SwiftUI says it).
+    /// Whether the sidebar's showing. Only what's inside the tabs can tell.
     @ViewState private var sidebarShown = false
-    /// The sidebar category last open in a regular window. Kept apart from the selection because the TabView may
-    /// move its own selection off a sidebar-only tab as it turns compact, before onChange(of: sizeClass) runs.
+    /// The category you had open. Kept here because iOS switches away from it before we hear about the resize.
     @ViewState private var openCategory: String?
 
     var body: some View {
@@ -64,8 +62,8 @@ struct PadTabView: View {
         }
     }
 
-    /// Narrowed to compact with a sidebar category open: the phone has no sidebar, so the category's page and the
-    /// app pages above it go on top of Discover's stack, and the tab bar shows Discover. Widening leaves them there.
+    /// The window got too small for a sidebar and you were in a category. Move that page over to Discover, so it
+    /// doesn't just disappear.
     private func foldCategoryIntoBrowse() {
         guard let slug = openCategory else { return }
         openCategory = nil
@@ -76,7 +74,7 @@ struct PadTabView: View {
     }
 }
 
-/// One tab's content on iPad: measures its PageLayout and reports whether the tab bar is the sidebar.
+/// A tab's contents on iPad. Measures the space, and says if there's a sidebar.
 @available(iOS 18, *)
 private struct PadTabContent: ViewModifier {
     @Environment(\.tabBarPlacement) private var placement
@@ -89,8 +87,7 @@ private struct PadTabContent: ViewModifier {
     }
 }
 
-/// On iPad, the search field only lives in the tab bar when the adaptable tab view has collapsed to a bottom bar
-/// (compact Split View / Slide Over). In a regular window (sidebar or top bar), SearchView shows its own nav bar.
+/// In a small window the search field is in the tab bar. In a big one the page has its own.
 @available(iOS 18, *)
 private struct PadSearchTab: View {
     @Environment(\.tabBarPlacement) private var placement
@@ -109,8 +106,7 @@ private struct CategoryTab: View {
         NavigationStack(path: Binding(get: { model.categoryPaths[slug] ?? [] },
                                       set: { model.categoryPaths[slug] = $0 })) {
             CategoryPageView(slug: slug) { next in
-                // Up next: the next category's own sidebar row, or Discover when it's one of the few beyond seven
-                // that only Discover's menu reaches.
+                // The next category in the sidebar, or Discover if it isn't in there.
                 if model.catalogue.tabShelves.contains(where: { $0.id == next }) {
                     model.tab = .category(next)
                 } else {
@@ -123,7 +119,7 @@ private struct CategoryTab: View {
     }
 }
 
-/// iPad, regular window: the install as a centred form sheet. iPhone: nothing (the full-screen cover stays).
+/// In a big iPad window the install is a sheet, not the whole screen.
 struct PadInstallSheet: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var isPresented: Bool

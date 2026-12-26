@@ -3,10 +3,9 @@ import UIKit
 import UniformTypeIdentifiers
 
 extension View {
-    /// Files in copy mode, in place of SwiftUI's `fileImporter`. The importer opens files in place: Files hands the
-    /// app a bookmark to resolve, and a re-signed copy of FastSign can be refused it (NSCocoaErrorDomain 257), after
-    /// which Files' Open button does nothing at all. In copy mode Files puts a copy inside FastSign's own container,
-    /// which every signature can read. `onPick` gets at least one URL; cancelling calls nothing.
+    /// Use this and not SwiftUI's `fileImporter`. That one opens the original file, and if FastSign's been signed by
+    /// someone else iOS doesn't allow that. The Open button just does nothing. This one gets a copy, which always
+    /// works.
     func filePicker(isPresented: Binding<Bool>, types: [UTType], multiple: Bool = false,
                     onPick: @escaping ([URL]) -> Void) -> some View {
         modifier(FilePicker(isPresented: isPresented, types: types, multiple: multiple, onPick: onPick))
@@ -33,8 +32,7 @@ private struct FilePicker: ViewModifier {
 
 @MainActor
 private enum FilePickerPresenter {
-    /// Presents from whatever is on top (a sheet, a full-screen cover), as `fileImporter` would. False when there's
-    /// nothing to present from.
+    /// Opens on top of whatever's there. false if that isn't possible.
     static func present(types: [UTType], multiple: Bool, done: @escaping ([URL]) -> Void) -> Bool {
         guard let top = topController() else { return false }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Unzip -> plan -> sign -> verify -> zip, off the main actor. Throws InstallFailure. BurrowSigner goes first and does it
-/// without unpacking; the steps here are the classic way, for everything it leaves alone.
+/// Unzip, plan, sign, check, zip. Burrow has a go first and doesn't need most of this. What's in here is for everything
+/// it doesn't want.
 enum SignPipeline {
     struct Input: Sendable {
         var ipa: URL
@@ -18,9 +18,9 @@ enum SignPipeline {
         var icon: URL? = nil
         /// App Groups already handed out on this device; the plan adds this app's.
         var groupLedger = AppGroupLedger()
-        /// FastSign signing a newer FastSign over itself (SelfUpdate.swift). nil for every other app.
+        /// Set when we're signing a newer FastSign. nil for every other app.
         var selfUpdate: SelfUpdate.Target? = nil
-        /// The ElleKit build for tweaks that need Cydia Substrate (FastSign's bundled copy; the harness passes one).
+        /// ElleKit, for tweaks that need Cydia Substrate.
         var elleKit: URL? = TweakFixer.bundledElleKit()
         /// Try Burrow first. Whatever it leaves alone is signed the classic way.
         var burrow = BurrowSigner.enabled
@@ -28,8 +28,7 @@ enum SignPipeline {
         var onClassic: (@Sendable () -> Void)? = nil
     }
 
-    /// The signed app: a STORE zip on disk, the signed folder (holding Payload/) to serve as a virtual zip, or the
-    /// Burrow's IPA, which is served from its parts while they are still being signed and checked.
+    /// The signed app. Either a zip, a folder that we serve as a zip, or Burrow's IPA that isn't even finished yet.
     enum Signed: Sendable { case zip(URL), folder(URL), burrow(BurrowApp) }
 
     struct Output: Sendable {
@@ -39,7 +38,7 @@ enum SignPipeline {
         var version: String          // CFBundleShortVersionString
         var build: String            // CFBundleVersion
         var name: String
-        var sizeBytes: Int64         // about what iOS writes: the zip on disk; Burrow: the app unpacked; virtual zip: SpacePlan's Z (within 2% on the corpus)
+        var sizeBytes: Int64   // roughly what iOS writes: the zip, or for Burrow the unpacked app
         var signSeconds: Double
         /// How many files the app's own seal lists.
         var files = 0
@@ -49,7 +48,7 @@ enum SignPipeline {
         var inside: [String] = []
         /// The ledger with this app's App Groups recorded, for the caller to save.
         var groupLedger = AppGroupLedger()
-        /// Blocklisted entitlements kept because the profile grants them (a refusal may point at them).
+        /// Permissions that might get it turned down, even though the profile has them.
         var riskyEntitlements: [String] = []
     }
 
@@ -60,7 +59,7 @@ enum SignPipeline {
         InstallFailure(title: title, reason: reason, action: action, log: detail)
     }
 
-    /// The disk filled up part way (zsign says so with ZS_ERR_NOSPACE). Never "damaged" or "try again".
+    /// The disk is full. Don't call that "damaged" or tell people to try again.
     private static func outOfSpace(_ doing: String, _ space: SpacePlan, _ work: URL, _ error: ZSignFailure) -> InstallFailure {
         let free = freeSpace(work).map { " \(SpacePlan.format($0)) is free now." } ?? ""
         return fail("Not enough space", "The device ran out of storage while FastSign was \(doing) the app. It needs about \(SpacePlan.format(space.needFree(onDisk: space.ipa))) free.\(free)",
@@ -72,11 +71,11 @@ enum SignPipeline {
             report(.preparing)
             let there = FileManager.default.fileExists(atPath: input.work.path)
             if let output = BurrowSigner.sign(input, report: report, log: log) { return output }
-            // Cancelled: the work folder was deleted under it. The classic path would make it again and unpack the app.
+            // They cancelled and the folder's gone. If we carry on, the normal way would unpack it all over again.
             if there, !FileManager.default.fileExists(atPath: input.work.path) {
                 throw fail("Signing failed", "Something unexpected went wrong.", "Try Again", "the work folder is gone")
             }
-            // The space plan counts on what deleting the IPA gives back, and it gives nothing while it is open.
+            // We're counting on the space from deleting the IPA, but there won't be any as long as it's open.
             if input.deleteIPAAfterUnzip { BurrowDesk.shared.close(input.ipa) }
         }
         return try classic(input, report: report, log: log)
@@ -235,7 +234,7 @@ enum SignPipeline {
         }
     }
 
-    /// Zips the signed app, stored rather than compressed, and deletes the unpacked copy. Returns the zip's size.
+    /// Zips the signed app without compressing it, and deletes the folder. Returns the zip's size.
     private static func pack(_ root: URL, to out: URL, input: Input, space: SpacePlan, log: Log) throws -> Int64 {
         let fm = FileManager.default
         if let free = freeSpace(input.work), free < space.needBeforePackaging {
@@ -252,12 +251,12 @@ enum SignPipeline {
         }
     }
 
-    /// Cleans, plans and edits the unpacked app in place, ready to sign. `beforePlan` runs once unsignable bundles are
-    /// gone and before anything reads a signature. `mentions` is TweakFixer's.
+    /// Does everything to the unpacked app that has to happen before signing. `beforePlan` runs once the broken bundles
+    /// are gone.
     static func prepare(_ input: Input, app: URL, log: @escaping Log, beforePlan: () throws -> Void = {},
                         mentions: (URL, [String]) throws -> Bool = TweakFixer.mentions) throws -> Prepared {
         var steps = Steps()
-        // Bundles zsign can't sign are removed (and listed) or refused before anything looks at them.
+        // Get rid of what zsign can't sign, before anything else looks at it.
         let hygiene = try BundleHygiene.clean(app: app)
         hygiene.log.forEach(log)
         var notes = hygiene.notes
@@ -269,7 +268,8 @@ enum SignPipeline {
         }
 
         var options = input.options
-        // Self-update: only a newer FastSign (or the Stable that Return to Stable named), signed as the running one with nothing customised.
+        // If this is FastSign itself, it has to be newer (or the Stable you're going back to), and nothing gets
+        // customised.
         if let target = input.selfUpdate {
             let info = (try? InfoPlistEditor.readDict(app.appendingPathComponent("Info.plist"))) ?? [:]
             if let refusal = SelfUpdate.refusal(info: info, target: target) {
@@ -296,8 +296,8 @@ enum SignPipeline {
                                     fillMissing: input.selfUpdate == nil)
         }
         var plan = planned()
-        // Watch apps and App Clips go anyway, so only the encrypted extensions the plan would have kept are added, planned
-        // again and told to the user.
+        // Watch apps and App Clips go anyway. If there are other encrypted extensions, take those out too, plan again
+        // and tell people.
         let extra = EncryptedCode.keptBy(planRemoving: plan.remove, removeEncrypted)
         if !extra.isEmpty {
             options.removeExtensions += extra
@@ -374,9 +374,8 @@ enum SignPipeline {
         func increment() -> Int { lock.withLock { count += 1; return count } }
     }
 
-    /// A folder zsign signs as a bundle: .app, .appex and .xpc always; .framework, .xctest and .bundle when their
-    /// Info.plist names an executable (a resource-only framework is sealed by its parent). A .bundle is code only when
-    /// that name is an existing regular Mach-O file; otherwise it is resources sealed by its parent. App first.
+    /// Folders zsign signs on their own: every .app, .appex and .xpc, and the others if they really have code in them.
+    /// If not, they're just files. The app comes first.
     private struct CodeBundle {
         var dir: URL
         var rel: String              // "/" = the app, else relative to it
@@ -410,9 +409,8 @@ enum SignPipeline {
         return bundles
     }
 
-    /// Signature of every Mach-O, entitlements as planned, embedded profile present, and every bundle's
-    /// files on disk match its CodeResources files2 (hash, symlink target, nothing unsealed, nothing missing).
-    /// Gives how many files the app's own seal lists.
+    /// Checks everything we signed: every signature, every permission, and every file against the seal. Returns how
+    /// many files are in the app's seal.
     @discardableResult
     static func verify(app: URL, expected: [String: [String: Any]], profile: ProvisioningProfile, log: Log) throws -> Int {
         let bundles = codeBundles(app)
@@ -464,8 +462,8 @@ enum SignPipeline {
         return own
     }
 
-    /// A bundle executable followed through symlinks to a regular file inside the bundle, or nil when the chain is
-    /// absolute, escapes the bundle, loops or ends on anything but a file. Mirrors zsign's ResolveBundleExecutable.
+    /// The real executable, if it's a link. nil if the link goes outside the bundle, round in circles, or nowhere.
+    /// zsign does the same.
     private static func resolveExecutable(_ exe: String, dirPath: String, kinds: [String: FileTree.Kind]) -> String? {
         let fm = FileManager.default
         guard !exe.hasPrefix("/") else { return nil }
@@ -497,9 +495,8 @@ enum SignPipeline {
         return done.isEmpty ? nil : done.joined(separator: "/")
     }
 
-    /// files2 of one bundle against the disk. Files are hashed once per run (`hashes`), however deeply nested.
-    /// zsign seals a nested bundle's files in the parent too, its executable and CodeResources by hash, which binds
-    /// the nested code directory. An Apple-style entry with a cdhash covers its folder, which must carry its own seal.
+    /// Compares a bundle's seal with what's on disk. `hashes` remembers what we've hashed, because files in nested
+    /// bundles come up more than once. If a folder has a hash of its own in there, it needs its own seal.
     private static func checkSeal(_ bundle: CodeBundle, bundles: [CodeBundle], hashes: inout [String: Data]) throws -> Int {
         let fm = FileManager.default
         let name = bundle.rel == "/" ? "the app" : bundle.rel

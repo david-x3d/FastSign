@@ -72,8 +72,8 @@ extension AppModel {
                    problem: SourceProblem.unreachable.message, skipped: []),
     ]
 
-    /// Catalogue apps with clean names and Apple's artwork, most builds first.
-    /// Falls back to any short name with an icon when too few have Apple's artwork, so the shelves never go blank.
+    /// Real apps with nice names and icons. If there aren't enough, anything with a short name and an icon will
+    /// do.
     private static func lensGroups(_ catalogue: CatalogueStore, skip: Int, count: Int) -> [AppGroup] {
         let sorted = catalogue.groups.values
             .sorted { $0.builds.count != $1.builds.count ? $0.builds.count > $1.builds.count : $0.id < $1.id }
@@ -132,7 +132,7 @@ extension AppModel {
         return build
     }
 
-    /// What Add Source found at a pasted link: a source not yet added, with one app it can't read.
+    /// What Add Source found: a new source, with one app it can't read.
     static func sourcesLensCandidate(_ catalogue: CatalogueStore) -> SourceCandidate {
         let url = URL(string: "https://apps.harbourlight.example/source.json")!
         let builds: [CatalogueBuild] = lensGroups(catalogue, skip: 60, count: 9).map { group in

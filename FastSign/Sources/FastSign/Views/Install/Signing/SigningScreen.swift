@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Where everything goes, from the space there is. Apple centres its prompt in the window, which on iPad isn't the middle
-/// of our sheet, so the prompt's place comes from the window.
+/// Where everything goes. Apple's prompt is in the middle of the window, and on iPad that's not the middle of our
+/// sheet, so ask the window.
 struct SigningMetrics {
     let size: CGSize
     /// The toolbar row's bottom edge, and the room under the buttons.
@@ -13,7 +13,7 @@ struct SigningMetrics {
     static let boardSide: CGFloat = 284
     /// The smallest iPhones have no room to spare.
     private var tight: Bool { size.height < 700 }
-    /// Apple's prompt reaches this far from its middle: 96 with a four-line title, 74 with the usual two.
+    /// How far Apple's prompt reaches from its middle: 74 usually, 96 if the title's long.
     var keepOut: CGFloat { tight ? 84 : 96 }
     var buttonGap: CGFloat { tight ? 8 : 16 }
     /// The picture reaches this far above and below the glass's middle, for a side of 1.
@@ -42,8 +42,8 @@ struct SigningMetrics {
 
 // MARK: - The screen
 
-/// The install screen for apps Burrow signs: the app as a field of points that signing lifts into its icon, and one
-/// sentence under it that says how that went. docs/INSTALL-SPEC.md, "The signing screen".
+/// The install screen for apps Burrow signs. Dots turn into the icon, with one sentence under it. See
+/// docs/INSTALL-SPEC.md.
 struct SigningScreen: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -133,7 +133,7 @@ struct SigningScreen: View {
                               prompt: middle - (geo.frame(in: .global).minY - insets.top))
     }
 
-    /// The words may use everything down to whatever is under them, and scroll if that isn't enough.
+    /// The text can use everything that's free, and scrolls if that's not enough.
     private func wordsRoom(_ m: SigningMetrics, from top: CGFloat, over: Bool) -> CGFloat {
         if over { return m.buttonsTop - 12 - top }
         if nudge.promptAgain, nudge.stuck { return m.buttonsTop - 4 - top }
@@ -141,7 +141,7 @@ struct SigningScreen: View {
         return m.bottom - 8 - top - under
     }
 
-    /// With both buttons up while Apple's prompt is, the last line only says what the first button does.
+    /// If there are two buttons, the line at the bottom only explains the first one.
     private func hasFootRoom(_ m: SigningMetrics) -> Bool {
         !(session.phase == .waiting && nudge.promptAgain && nudge.stuck) || m.wordsTop + 3 * m.line + 50 < m.buttonsTop
     }
@@ -248,7 +248,7 @@ private struct WordsHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// The app's colour over the top of the screen, as on its page but fuller, gone before the words. A failure drains it.
+/// The app's colour at the top, gone before the text starts. Goes away if it fails.
 private struct SigningWash: View {
     let tint: Color
     let drained: Bool
@@ -299,8 +299,7 @@ private struct SigningWash: View {
 
 #if DEBUG
 extension SigningMetrics {
-    /// `-FSSize 375,667,20,0`: laid out for another screen (width, height, safe area top and bottom) in the corner of this
-    /// one. The bar's buttons stay where they are.
+    /// `-FSSize 375,667,20,0` shows what it looks like on another phone (width, height, top, bottom).
     static var lens: SigningMetrics? {
         guard let parts = UserDefaults.standard.string(forKey: "FSSize")?.split(separator: ",").compactMap({ Double($0) }), parts.count == 4 else { return nil }
         return SigningMetrics(size: CGSize(width: parts[0], height: parts[1]), top: parts[2] + 54, bottom: parts[1] - parts[3], prompt: (parts[2] + parts[1] - parts[3]) / 2)

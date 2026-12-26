@@ -1,6 +1,5 @@
-// Quick looks at a name's bytes before a regular expression goes over it. Names are cleaned by the hundred thousand when
-// a big source is added, almost all of them are plain ASCII, and most patterns can't match most names. Each check only
-// says "this pattern can't match"; when in doubt, or outside ASCII, the pattern runs.
+// A quick look at a name before using a regular expression on it. A big source has hundreds of thousands of names, and
+// most of them have nothing in them to clean up. If we're not sure, the expression runs anyway.
 
 import Foundation
 

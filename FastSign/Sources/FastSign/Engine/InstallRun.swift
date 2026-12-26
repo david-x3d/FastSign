@@ -1,21 +1,17 @@
 import Foundation
 import UIKit
 
-/// One Get, from the tap to .done / .failed.
+/// One Get, from the tap until it's done or it failed.
 ///
-/// Watchdog, after iOS has been asked to open the itms-services link:
-///   opened      -> no resign-active and no request in 20 s: the prompt never appeared (DNS, VPN, endpoint down)
-///   prompt      -> back to active with no request within 5 s: the user tapped Cancel; 180 s with no answer: timed out
-///   transfer    -> asked for its size only: QueueWatch waits for iOS's turn, up to ten minutes; no bytes for 60 s
-///                  after iOS began: stalled
-///   installing  -> InstallWatch decides: the check scheme answering is done; progress that vanished or a
-///                  return from iOS's alert with nothing landing is a refusal, explained by InstallDiagnosis;
-///                  60 s + 60 s per GB after the last byte: didn't finish. Replacing a copy: HoldWatch asks the
-///                  user to close the old one, and there are five more minutes to do it
+/// iOS doesn't tell us much, so this is mostly timers:
+/// - No prompt after 20 s: it never showed up (DNS, VPN, our server's down).
+/// - Back in FastSign and nothing for 5 s: they tapped Cancel. 180 s without an answer: give up.
+/// - iOS only asked for the size: it's busy with other apps, so wait up to ten minutes. No bytes for 60 s after it
+///   started: stuck.
+/// - iOS has everything: InstallWatch takes over. If there's an old copy, HoldWatch asks you to close it.
 ///
-/// Self-update: no check scheme and no InstallWatch, since success is the new build running after FastSign
-/// closes. A pending record is written before Apple's prompt; once iOS has every byte FastSign hands off
-/// (SelfUpdate.HandOff: Home Screen, then exit); the next launch compares versions (AppModel).
+/// Updating FastSign itself is different, because it has to close for that. We write down what we were doing, wait
+/// until iOS has everything, go to the Home Screen and quit. The next launch checks if it worked.
 @MainActor
 final class InstallRun {
     /// What to install, and with what.
@@ -69,8 +65,7 @@ final class InstallRun {
     private var diagnosing = false
     private var enteredBackgroundFromPrompt = false
     private var itmsURL: URL?
-    /// The install link again with a new nonce, so each Show Apple's Prompt Again is a fresh request to iOS
-    /// rather than a repeat of the link it already answered.
+    /// Makes the link again with something new in it, or iOS thinks it already answered that one.
     private var freshItmsURL: (() -> URL)?
     private var promptResigned = false   // the alert made us inactive (pre-27 behaviour)
     private var cancelNoted = false
@@ -84,8 +79,7 @@ final class InstallRun {
     /// A copy was on the iPhone before this install, from the ledger and the proxy.
     private var replacing = false
     private var installedTeam: String?
-    /// The App Groups handed out with this app's, when it was given any. Saved once iOS has the app, so installs that
-    /// never happen don't use them up.
+    /// The App Groups this app got. Saved once iOS has the app, so a failed install doesn't use them up.
     private var groupLedger: AppGroupLedger?
     private var notes: [String] = []      // SignPipeline.Output.notes, said on the done screen
     private var signedBytes: Int64 = 0
@@ -136,7 +130,7 @@ final class InstallRun {
 
     private func reach(_ stage: InstallStage) { recorder.reach(stage, sent: phase == .installing) }
 
-    /// After every wait: throws when the run has ended meanwhile, by Cancel or a failure that has already been said.
+    /// Call this after every wait. Throws if it's been cancelled or has already failed.
     private func stillRunning() throws {
         if Task.isCancelled || phase == .finished { throw CancellationError() }
     }
@@ -193,7 +187,7 @@ final class InstallRun {
 
     // MARK: - From the tap to Apple's prompt
 
-    /// Returns once Apple's prompt is open; the run goes on until iOS has the app or something stops it.
+    /// Comes back once the prompt is open. The rest keeps going by itself.
     func perform(_ job: Job) async {
         self.job = job
         appTitle = job.title
@@ -203,7 +197,7 @@ final class InstallRun {
             let work = try makeWorkFolder()
             let ipa = try await fetch(job, into: work)
             try checkCertificateID(job, profile)
-            // Never for FastSign itself: it would answer its own check scheme and hold one of the 20 for good.
+            // Not for FastSign itself, or it would answer its own scheme and use up one of the 20.
             checkScheme = job.selfUpdate != nil ? nil : Self.freeCheckScheme()
             attempt.checkScheme = checkScheme
 
@@ -235,7 +229,7 @@ final class InstallRun {
 
     private func begin(_ job: Job) {
         emit(.queued)
-        // Keep FastSign alive from the tap so a download and sign survive leaving the app without a Live Activity.
+        // Keep FastSign running from the tap, so you can leave while it downloads.
         keepAlive.start()
         askForNotifications()
         note("FastSign engine \(SelfUpdateLive.runningVersion), iOS \(UIDevice.current.systemVersion)")
@@ -247,8 +241,7 @@ final class InstallRun {
         }
     }
 
-    /// Notification permission ("ready to install" while away) once the Get is visibly underway, not on the tap
-    /// itself, so the system prompt never lands mid-animation. Asked once per install of FastSign.
+    /// Ask about notifications once it's going, not in the middle of an animation. Only ever asked once.
     private func askForNotifications() {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
@@ -335,7 +328,7 @@ final class InstallRun {
         }
     }
 
-    /// `expected`: the catalogue's hash, when it gave one. A file that isn't the one it lists is never signed.
+    /// `expected` is the store's hash. If the file's different, we don't sign it.
     private func checkDownload(_ ipa: URL, from url: URL, expected: String) async throws {
         if !expected.isEmpty {
             let actual = await Task.detached(priority: .userInitiated) { IPAFile.sha256(ipa) }.value
@@ -356,7 +349,7 @@ final class InstallRun {
         }
     }
 
-    /// Signing as the certificate's own app ID is agreed before the download, which may have taken minutes.
+    /// We agreed on the certificate's ID before downloading, which might have been minutes ago. Check again.
     private func checkCertificateID(_ job: Job, _ profile: ProvisioningProfile) throws {
         try stillRunning()
         guard job.options.certificateApp != nil else { return }
@@ -386,7 +379,7 @@ final class InstallRun {
         }
     }
 
-    /// Everything the watchdog and a failure's diagnosis need to know about the signed app and the copy it replaces.
+    /// What we need to know about the new app and the old one, for later.
     private func prepareWatch(_ app: SignPipeline.Output, title: String, profile: ProvisioningProfile) {
         bundleID = app.bundleID
         buildVersion = app.build
@@ -415,8 +408,7 @@ final class InstallRun {
         onSigned?(InstallReceipt(bundleID: bundleID, checkScheme: checkScheme, notes: notes, inside: app.inside))
     }
 
-    /// Apple's prompt only opens with FastSign in the foreground, so if the user is away, stop keeping FastSign awake,
-    /// ask them back with a notification, and wait (suspended) until they open it.
+    /// The prompt only opens when you're in FastSign. If you're not, send a notification and wait.
     private func waitUntilActive(title: String) async throws {
         if UIApplication.shared.applicationState != .active {
             keepAlive.stop()
@@ -495,8 +487,8 @@ final class InstallRun {
         return link
     }
 
-    /// Burrow's app is checked while the prompt is prepared. One that has failed by now is signed again the classic
-    /// way, and nobody notices; a later failure stops the transfer before iOS has the whole app.
+    /// Burrow checks its work while we get the prompt ready. If it's already failed, sign it again with zsign and
+    /// nobody will notice. If it fails later, we stop before iOS has all of it.
     private func signAgainIfNeeded(_ input: SignPipeline.Input, server: LocalServer) async throws {
         let why: String
         switch burrow?.checked {
@@ -519,7 +511,7 @@ final class InstallRun {
     }
 
     private func openPrompt(_ link: URL) async {
-        // From here FastSign may be closed by iOS at any moment, so the next launch must know what to check.
+        // iOS can close us at any point from here, so write down what to check next time.
         if selfUpdate != nil { savePending(.prompt) }
         attempt.linkOpenedAt = Date()
         recorder.save(now: true)
@@ -530,8 +522,7 @@ final class InstallRun {
             return
         }
         note("Opened the install link")
-        // iOS 27 shows Apple's alert over FastSign without making it inactive, so resign can't be the signal.
-        // Opening succeeded: treat the prompt as up (or about to be) and wait for iOS to ask for the app.
+        // On iOS 27 the alert doesn't make us inactive, so we can't see it. If the link opened, assume it's there.
         activeAgainAt = nil
         if phase == .opened { setPhase(.prompt) }
         ticker = Task { [weak self] in
@@ -543,7 +534,7 @@ final class InstallRun {
     }
 
 
-    /// What a Get signs with. The sign-ahead for an app on screen builds the same, or it would be for nothing.
+    /// What we sign with. Signing ahead has to use exactly the same, or it was for nothing.
     static func signInput(ipa: URL, deleteAfterUnzip: Bool, work: URL, cert: Certificate, paths: CertificateStore.Paths,
                           password: String, profile: ProvisioningProfile, options: SignOptions, checkScheme: String?) -> SignPipeline.Input {
         var input = SignPipeline.Input(ipa: ipa, deleteIPAAfterUnzip: deleteAfterUnzip, work: work, certificate: cert,
@@ -554,7 +545,7 @@ final class InstallRun {
         return input
     }
 
-    /// One from our pool that no installed app answers yet, nor an unfinished install could still land with.
+    /// A scheme that no installed app has, and no unfinished install could still use.
     static func freeCheckScheme() -> String? {
         AttemptStore.freeScheme(SelfUpdate.checkSchemes, reserved: AttemptLog.store.reservedSchemes(),
                                 answers: { UIApplication.shared.canOpenURL(URL(string: "\($0)://")!) })
@@ -615,7 +606,7 @@ final class InstallRun {
             attempt.old.teamID = installedTeam
             attempt.old.version = copy.version ?? before?.shortVersion
             attempt.old.build = before?.version
-            // The ledger only speaks for the copy FastSign installed, which is there while its scheme answers.
+            // This only knows about our copy, and that one's there as long as it answers.
             if InstallLedger.answers(out.bundleID) == true, let entry = InstallLedger.entry(out.bundleID) {
                 attempt.old.appID = InstallAttempt.appID(profile: entry.appID, team: entry.teamID, bundleID: out.bundleID)
                 attempt.old.version = attempt.old.version ?? entry.version
@@ -630,7 +621,7 @@ final class InstallRun {
 
     // MARK: - Watchdog
 
-    /// The user dismissed or missed Apple's alert: show it again. Only before iOS starts fetching.
+    /// They closed the prompt or missed it, so show it again. Only works before iOS starts downloading.
     func reopenPrompt() {
         guard phase == .prompt || phase == .opened, !requested, let link = freshItmsURL?() ?? itmsURL else { return }
         note("Showing Apple's prompt again")
@@ -690,8 +681,7 @@ final class InstallRun {
         }
     }
 
-    /// Before iOS 27, tapping Install can send FastSign to the Home Screen before the first request arrives
-    /// (as the ForgeSign README notes). That's Install, not Cancel, so the cancel rule below must not fire.
+    /// Before iOS 27, tapping Install can send you to the Home Screen first. That isn't Cancel.
     private func enteredBackground() {
         attempt.timesAway += 1
         if selfUpdate == nil { note("Left FastSign") }
@@ -773,14 +763,13 @@ final class InstallRun {
         let inPhase = Date().timeIntervalSince(phaseSince)
         switch phase {
         case .opened:
-            // open() hasn't returned. Since iOS 27 the alert doesn't resign FastSign, so the prompt phase starts as
-            // soon as open() succeeds; this only fires when iOS never answers the open call.
+            // The link still hasn't opened. This only happens when iOS doesn't answer at all.
             if inPhase > 20 {
                 fail("Install didn't start", "iOS didn't show Apple's install prompt.",
                      "Check your connection, VPN or DNS filter, then Try Again", detail: "open() never returned")
             }
         case .prompt:
-            // iOS working on FastSign with no request yet is Install, not Cancel (it may wait for FastSign to leave).
+            // iOS is already working on it, so they tapped Install.
             if selfUpdate == nil || !selfUpdatePromptTick(inPhase: inPhase) { promptTick(inPhase: inPhase) }
         case .transfer:
             // The end of the app waits for its check, which isn't iOS standing still.
@@ -793,9 +782,8 @@ final class InstallRun {
         }
     }
 
-    /// Before iOS 27 the alert makes FastSign inactive; back with no request and no trip to the Home Screen is most
-    /// likely Cancel. The sheet stays open so Show Apple's Prompt Again is still there for a Cancel tapped by mistake;
-    /// it closes when they close it, or here after five minutes. Only noted for the log.
+    /// Before iOS 27 we go inactive for the alert. If we're back and nothing's happened, that's probably Cancel. Keep
+    /// the screen open though, maybe it was a mistake.
     private func promptTick(inPhase: TimeInterval) {
         if promptResigned, !enteredBackgroundFromPrompt, !cancelNoted, let back = activeAgainAt,
            Date().timeIntervalSince(back) > 15, !requested {
@@ -831,7 +819,7 @@ final class InstallRun {
         fail("Install stalled", "iOS stopped fetching the app.", "Keep FastSign open and Try Again", detail: "Sent \(sent)")
     }
 
-    /// iOS says nothing when it runs out of space, it just stops. Ends the run when that's why; false when there's room.
+    /// iOS doesn't say when there's no space left, it just stops. false if there's enough, so it's something else.
     private func failForSpace(_ what: String) -> Bool {
         let facts = InstallDiagnosis.Facts(moment: .refused, freeBytes: LiveEngine.freeSpace(), appBytes: signedBytes)
         guard let free = facts.freeBytes, Double(free) < facts.spaceNeeded else { return false }
@@ -842,7 +830,7 @@ final class InstallRun {
 
     // MARK: - Self-update
 
-    /// The record the next launch reads. Saved at each stage with the log so far (Copy Log after the relaunch).
+    /// What the next launch reads. Saved at every step, with the log so far.
     private func savePending(_ stage: SelfUpdate.Pending.Stage?) {
         guard let target = selfUpdate else { return }
         if pending == nil, let to = updateVersion {
@@ -855,7 +843,7 @@ final class InstallRun {
         do { try SelfUpdateLive.store.save(record) } catch { note("Couldn't save the update record: \(error)") }
     }
 
-    /// iOS's own progress for FastSign (private API, best effort), logged to explain how the hand-off went.
+    /// iOS's own progress for FastSign. Private API, so it might not work. Only for the log.
     private func noteInstalldProgress() {
         guard let progress = Workspace.installProgress(bundleID) else { return }
         if installdSeenAt == nil { installdSeenAt = Date() }
@@ -869,8 +857,8 @@ final class InstallRun {
         }
     }
 
-    /// Bytes still missing and none for a while: iOS may be holding the download until FastSign leaves. Go to the
-    /// Home Screen (never exit: the server has to keep serving) and keep watching; `.finished` hands off as usual.
+    /// It stopped halfway. Maybe iOS is waiting for us to leave, so go to the Home Screen. Don't quit, we're still
+    /// serving the file.
     private func selfUpdateTransferTick() {
         noteInstalldProgress()
         guard !suspendedForStall, requested, handOff.action != .stay,
@@ -882,9 +870,8 @@ final class InstallRun {
         SelfUpdateLive.suspendToHomeScreen()
     }
 
-    /// Apple's prompt is up or answered and iOS hasn't asked for the file. If iOS shows progress for FastSign, Install
-    /// was tapped: hold off the Cancel rule and, after a while, go to the Home Screen (still serving) in case iOS waits
-    /// for FastSign to leave before it fetches. True = handled, skip the normal prompt rules.
+    /// iOS hasn't asked for the file yet. If there's progress they did tap Install, so don't treat it as Cancel. After
+    /// a while go to the Home Screen, in case iOS is waiting for that. true if we dealt with it here.
     private func selfUpdatePromptTick(inPhase: TimeInterval) -> Bool {
         noteInstalldProgress()
         guard !requested, let seen = installdSeenAt, inPhase < 300 else { return false }
@@ -906,8 +893,7 @@ final class InstallRun {
         }
     }
 
-    /// FastSign gets out of the way so iOS applies the update (it holds an update to a running app on iOS 26+).
-    /// What happens is SelfUpdate.HandOff's to decide; change it there, or with the DEBUG launch arguments.
+    /// Get out of the way so iOS can update us. SelfUpdate.HandOff decides how.
     private func scheduleHandOff(_ why: String) {
         guard selfUpdate != nil, !handedOff, phase != .finished else { return }
         handedOff = true
@@ -944,15 +930,15 @@ final class InstallRun {
         note("Closing FastSign so iOS can finish the update")
         savePending(nil)
         UserDefaults.standard.synchronize()
-        // Not exit(): it tears down OpenSSL and C++ statics under threads that may still be hashing or checking an app.
+        // exit() cleans up OpenSSL while other threads are still using it, and then we crash.
         _exit(0)
     }
 
-    /// A confirmed install proves this iPhone is in the profile. Never called on the assumed path.
+    /// It worked, so this iPhone is in the profile. Don't call this if we're only guessing.
     private func learnDevice() {
         guard let profile = signedProfile else { return }
         DeviceContext.recordInstall(with: profile)
-        // Remember this build's check scheme, so "is it installed, and whose" works where the proxy doesn't.
+        // Remember the scheme, so we can still find the app when iOS won't tell us.
         if let scheme = checkScheme {
             InstallLedger.record(bundleID: bundleID, scheme: scheme, teamID: profile.teamID, appID: profile.applicationIdentifier,
                                  version: attempt.new.version, build: attempt.new.build,
@@ -1011,8 +997,8 @@ final class InstallRun {
         }
     }
 
-    /// Works out the most likely reason, asking Apple about the certificate again first (revocations land
-    /// between pre-flight and install), then end on one plain sentence and what to do.
+    /// Works out what went wrong. Asks Apple about the certificate again first, because it could have been revoked a
+    /// minute ago.
     private func diagnoseAndFail(_ moment: InstallDiagnosis.Moment) {
         guard !diagnosing, phase != .finished else { return }
         diagnosing = true
@@ -1059,7 +1045,7 @@ final class InstallRun {
         }
     }
 
-    /// iOS never asked for the app: InstallDiagnosis's reason when it has one, else the given copy.
+    /// iOS never asked for the app. Say why if we know, otherwise use these words.
     private func failNotFetched(title: String, reason: String, action: String) {
         let verdict = InstallDiagnosis.verdict(.init(moment: .notFetched, iOS: UIDevice.current.systemVersion))
         if verdict.cause == .unexplained {
@@ -1069,8 +1055,7 @@ final class InstallRun {
         }
     }
 
-    /// The download's size is known from its first bytes; stop early if the whole job can't fit, rather
-    /// than after minutes of downloading.
+    /// Now we know how big it is, so stop early if it won't fit.
     private func checkDownloadSpace(total: Int64) {
         guard !downloadSpaceChecked, phase == .preparing else { return }
         downloadSpaceChecked = true

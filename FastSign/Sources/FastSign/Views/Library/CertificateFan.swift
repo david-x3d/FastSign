@@ -1,8 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The fan's three springs in one place, kept only just bouncy.
-/// DEBUG: `-FSFanBounce <scale>` multiplies all three bounces (1 = these defaults).
+/// How bouncy the fan is. Only a little. `-FSFanBounce <scale>` for trying other values.
 enum FanMotion {
     static let openDuration = 0.55, openBounce = 0.08
     static let swapDuration = 0.45, swapBounce = 0.06
@@ -25,12 +24,8 @@ enum FanMotion {
     }()
 }
 
-/// Library's certificates as a stack you can fan out, like Wallet.
-/// Closed: the active pass, with the real cards behind it showing as edges (none for one certificate, one for
-/// two, two for three or more). Tap: the cards spring out above the pass, usable ones nearest the thumb,
-/// revoked and ended ones dimmed at the back. Tap a card to make it active, the front card or anywhere else to
-/// close. Long-press any card for Check with Apple, Copy Team ID and Remove.
-/// Size-agnostic: it takes the width it's given and grows downwards.
+/// Your certificates as a stack, like in Wallet. Tap to fan them out, tap one to use it, tap anywhere else to close.
+/// Hold one for the menu. The ones that don't work are at the back, greyed out.
 struct CertificateFan: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -81,7 +76,7 @@ struct CertificateFan: View {
             }
         }
         .animation(openAnimation, value: open)
-        // Tapping anywhere outside the fan closes it (the page's apps stop taking touches while it's open).
+        // Tap anywhere else and it closes.
         .background(alignment: .top) {
             if open {
                 Color.clear
@@ -92,8 +87,8 @@ struct CertificateFan: View {
                     .accessibilityHidden(true)
             }
         }
-        // Scrolling the page clears the line under the pass and closes the fan. The fan takes a real scroll
-        // (120), so a long fan can still be scrolled to reach Add Certificate.
+        // Scrolling closes it, but only if you scroll a good bit. With lots of certificates you have to scroll to reach
+        // the button.
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { y in
             scroll.y = y
             guard let base = scroll.base, abs(y - base) > (open ? 120 : 12) else { return }
@@ -110,9 +105,8 @@ struct CertificateFan: View {
                                                                             set: { if !$0 { confirmRemove = nil } }),
                             titleVisibility: .visible, presenting: confirmRemove) { c in
             Button("Remove", role: .destructive) {
-                // Once the dialog has gone: removing the last certificate swaps this fan for the empty pass, and a
-                // dialog whose view leaves mid-dismissal leaves SwiftUI thinking it's still up, so no sheet opens
-                // again until FastSign restarts.
+                // Wait until the dialog's really gone. If its view disappears too early, SwiftUI thinks it's still open
+                // and no sheet works until you restart.
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(450))
                     remove(c)
@@ -144,7 +138,7 @@ struct CertificateFan: View {
         return s != .revoked && s != .ended
     }
 
-    /// Back to front: unusable at the very back, then usable by days left (fewest at the back), then the active pass.
+    /// From the back: the ones that don't work, then the ones with the fewest days left, and the active one in front.
     private var order: [Certificate] {
         guard let front = model.activeCertificate else { return model.certificates }
         let others = model.certificates.filter { $0.id != front.id }
@@ -170,9 +164,8 @@ struct CertificateFan: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
-    /// `behind`: places behind the front (0 is the front). Closed, card 1 sits 8 up at 384/408 wide under a
-    /// #232326 fold, card 2 16 up at 360/408 under #2e2e32, deeper cards hide behind card 2.
-    /// Open, slot i (0 at the back) sits `step` x i down.
+    /// `behind` is how far back it is, 0 is the front. Closed, you see the edge of the next two. Open, each one's
+    /// `step` lower than the last.
     @ViewBuilder private func card(_ c: Certificate, behind k: Int, slot i: Int, edges: CGFloat) -> some View {
         let front = k == 0
         let depth = CGFloat(min(k, 2))
@@ -206,7 +199,7 @@ struct CertificateFan: View {
             .modifier(CardActions(fan: self, certificate: c, front: front))
     }
 
-    /// The front keeps its seal; cards behind show days left in Mono where the seal was, crossfading on a switch.
+    /// The front one has the seal, the others show their days left.
     @ViewBuilder private func face(_ c: Certificate, front: Bool) -> some View {
         if Self.usable(c) || front {
             CertificatePass(certificate: c, showsSeal: front, kindLine: kindLine(c))
@@ -233,7 +226,7 @@ struct CertificateFan: View {
         return count == 0 ? "no apps" : ReinstallOffer.apps(count)
     }
 
-    /// Closed, the cards behind read as flat edges. The tint clears early in the open (by about 0.6 of the way).
+    /// When it's closed you only see plain edges. That fades as it opens.
     private func fold(depth k: Int) -> some View {
         Pass.shape
             .fill(k >= 2 ? Color(red: 46 / 255, green: 46 / 255, blue: 50 / 255)
@@ -306,7 +299,7 @@ struct CertificateFan: View {
         }
     }
 
-    /// The holder, plus the type when another certificate has the same holder ("Alex Morgan, Development").
+    /// The name, and the type if two have the same name.
     private func name(_ c: Certificate) -> String {
         let holder = Pass.holder(c)
         let twin = model.certificates.contains { $0.id != c.id && Pass.holder($0) == holder }
@@ -315,8 +308,7 @@ struct CertificateFan: View {
 
     // MARK: Actions
 
-    /// Closed, any part of the stack (the front or an edge) opens it. A lone certificate has nothing to fan out,
-    /// so a tap is just the press; its actions live in the touch-and-hold menu.
+    /// Tap anywhere on the stack to open it. If there's only one, it just presses.
     private func tap(_ c: Certificate, front: Bool) {
         if !open && model.certificates.count <= 1 { pressTicks += 1; return }
         if !open { openFan(); return }
@@ -415,8 +407,7 @@ struct CertificateFan: View {
     fileprivate func askRemove(_ c: Certificate) { confirmRemove = c }
 
     private func remove(_ c: Certificate) {
-        // The last certificate going, or the front one with nothing to take over: the page shows the empty pass,
-        // so the fan must not stay open behind it.
+        // If that was the last one, the page changes, so close the fan first.
         if model.certificates.count <= 1 { open = false }
         if case .switched(let from, let to) = line, from.id == c.id || to.id == c.id { clearLine() }
         withAnimation(Theme.smooth) { model.remove(c) }
@@ -467,7 +458,7 @@ struct CertificateFan: View {
     // MARK: Lens
 
     #if DEBUG
-    /// `-FSLens library-fan-open`: the fan opens by itself once the lens's fake certificates are in.
+    /// `-FSLens library-fan-open` opens it by itself.
     private func openForLens() async {
         let lens = UserDefaults.standard.string(forKey: "FSLens")
         guard lens == "library-fan-open" || lens == "library-apps-fan" else { return }
@@ -485,14 +476,13 @@ private enum FanLine: Equatable {
     case message(String)
 }
 
-/// The fan's last scroll position, kept out of SwiftUI's state so scrolling doesn't redraw the fan.
+/// Where it was scrolled to. Not in SwiftUI's state, so scrolling doesn't redraw everything.
 @MainActor private final class FanScroll {
     var y: CGFloat = 0
     var base: CGFloat?
 }
 
-/// Usable cards are buttons. Unusable ones only take the tap (opening a closed stack, otherwise nothing), so an
-/// open fan's dead card neither selects nor closes.
+/// Tap a good one to use it. Tapping a dead one does nothing, so it doesn't close the fan by accident.
 private struct CardTap: ViewModifier {
     let enabled: Bool
     let action: () -> Void
@@ -505,8 +495,7 @@ private struct CardTap: ViewModifier {
     }
 }
 
-/// VoiceOver's way round the gestures: the context menu's three actions on every card, and on the closed pass
-/// "Switch certificate" plus a direct "Use ..." for each usable certificate.
+/// The same actions for VoiceOver, without the gestures.
 private struct CardActions: ViewModifier {
     let fan: CertificateFan
     let certificate: Certificate
@@ -551,8 +540,7 @@ private struct FanDays: View {
     }
 }
 
-/// A revoked or ended certificate: flat #111113, a 7 % rim, the guilloche at 2.2 %, no glow, holder and type
-/// at 45 %, no seal, and what happened in words. It can't sign, so it can't be chosen.
+/// A certificate that doesn't work any more. Grey, and says why. You can't pick it.
 private struct FanDeadCard: View {
     let certificate: Certificate
     var kindLine: String? = nil
@@ -603,8 +591,7 @@ private struct FanDeadCard: View {
     }
 }
 
-/// The page's content under the fan (Library's apps): slides down and fades while the fan is open, and takes no
-/// touches. Reduce Motion: it only fades.
+/// The apps under the fan. They slide away while it's open.
 private struct CertificateFanFollower: ViewModifier {
     let open: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

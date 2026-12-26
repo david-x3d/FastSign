@@ -1,7 +1,6 @@
 import Foundation
 
-/// The Customise editor's working copy. One editor for both intents:
-/// Customise keeps the bundle ID (installs over the same app, Get stays Get); Install a Copy changes it (Get a Copy).
+/// What you're changing in Customise. Install a Copy uses it too, just with another bundle ID.
 struct CustomiseDraft: Equatable {
     var originalID: String
     var originalName: String
@@ -10,10 +9,10 @@ struct CustomiseDraft: Equatable {
     var bundleID: String
     var version: String
     var iconID: String?
-    /// The switches; its bundleID, displayName, version and iconID are ignored (the fields above win).
+    /// The switches. The name, bundle ID and icon in here don't count, the fields above do.
     var options: SignOptions
-    /// What the fields held before anyone touched them, so a switch between the app and a duplicate brings the other's
-    /// saved settings and keeps only real edits.
+    /// What was in the fields before you touched them. If you switch between the app and a copy, we keep what you typed
+    /// and swap the rest.
     private var untouched: Untouched
     /// Icons picked while this editor is open. Whichever isn't saved in the end is deleted.
     var pickedIcons: [String] = []
@@ -61,13 +60,13 @@ struct CustomiseDraft: Equatable {
         untouched = start
     }
 
-    /// A name FastSign gave the duplicate, which goes again with the duplicate unless it's edited.
+    /// A name we made up for the copy. Goes away with the copy, unless you changed it.
     mutating func suggestName(_ suggestion: String) {
         name = suggestion
         untouched.name = suggestion
     }
 
-    /// What gets remembered and signed. Untouched fields stay nil, so the app's own values pass through.
+    /// What gets saved and signed. If you didn't touch it, it's nil and the app keeps its own.
     func signOptions() -> SignOptions {
         var signed = options
         let newName = name.trimmed, newVersion = version.trimmed
@@ -90,8 +89,8 @@ extension String {
 }
 
 extension CustomiseDraft {
-    /// Only an edited version has to be numbers and dots. The default is the catalogue's text ("1.1.0-beta.8"),
-    /// which isn't written to the app unless it changes, so it must never block a save.
+    /// Only check the version if you changed it. The one from the store can be "1.1.0-beta.8", and that shouldn't stop
+    /// you from saving.
     var versionOK: Bool {
         let edited = version.trimmingCharacters(in: .whitespacesAndNewlines)
         return edited == originalVersion || CustomiseRules.isValidVersion(edited)

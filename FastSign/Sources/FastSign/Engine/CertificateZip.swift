@@ -1,6 +1,6 @@
 import Foundation
 
-/// The certificate files in a small zip, read in memory: nothing in it is ever written to disk by its path.
+/// Gets the certificate files out of a small zip. All in memory, nothing gets written.
 enum CertificateZip {
     struct Entry { var name: String; var data: Data }
 

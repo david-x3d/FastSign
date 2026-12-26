@@ -35,7 +35,7 @@ struct ProgressRing: View {
     }
 }
 
-/// ProgressRing for a running session. The only view that reads the session's progress, so ticks redraw it alone.
+/// The progress ring. The only thing that reads the progress, so nothing else redraws.
 struct LiveRing: View {
     let session: InstallSession
     var size: CGFloat = 30
@@ -87,7 +87,7 @@ struct AppRow<Trailing: View>: View {
     let iconURL: URL?
     var iconData: Data? = nil
     let title: String
-    /// The build's own name and version (or the app's version) in SF: Plex Mono is for fact strips and tables only.
+    /// The build's name and version. Not in Plex Mono, that's only for facts and tables.
     var subtitle: String? = nil
     var rank: Int? = nil
     var showsSeparator = true
@@ -116,13 +116,12 @@ struct AppRow<Trailing: View>: View {
                             .truncationMode(.tail)
                     }
                 }
-                // Compensate for SF Pro's top ascender room so the two lines sit optically centred beside the 48 pt icon.
+                // SF has more space above than below, so move the text up a bit.
                 .padding(.bottom, 4)
                 Spacer(minLength: 8)
                 trailing()
             }
-            // 64 pt at the default size, the cover rows' grid; grows with Dynamic Type instead of clipping. The
-            // separator follows.
+            // 64 pt normally, more with big text.
             .padding(.vertical, 8)
             .frame(minHeight: ThumbMetrics.rowHeight)
             .overlay(alignment: .bottom) {
@@ -133,7 +132,7 @@ struct AppRow<Trailing: View>: View {
     }
 }
 
-/// A catalogue build as an AppRow that opens its app page, named the way every list names it.
+/// A row for a build. Opens its page.
 struct BuildRow<Trailing: View>: View {
     @Environment(AppModel.self) private var model
     let build: CatalogueBuild
@@ -198,7 +197,7 @@ struct SkeletonRow: View {
     }
 }
 
-/// Discover while the first feed is on its way: the index block, two pick tiles and a few rows in the real layout.
+/// What Discover looks like while it's loading.
 struct DiscoverSkeleton: View {
     @Environment(\.pageLayout) private var layout
     var body: some View {

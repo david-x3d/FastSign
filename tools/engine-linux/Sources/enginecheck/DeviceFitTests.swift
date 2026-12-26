@@ -1,6 +1,6 @@
 import Foundation
 
-/// An app that can't install on this kind of device is caught before signing (AppInspector.deviceFit).
+/// If an app can't run on this kind of device, say so before signing it.
 func runDeviceFitTests(_ t: TestRun, work: URL) throws {
     typealias A = AppInspector
     // Reading the keys, in every shape seen in real Info.plists.

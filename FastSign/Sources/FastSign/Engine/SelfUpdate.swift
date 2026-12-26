@@ -1,18 +1,15 @@
 import Foundation
 
-/// FastSign updating itself (docs/SELF-UPDATE.md): a newer FastSign IPA is signed with the user's certificate
-/// and installed over the running copy, keeping its bundle ID, team, keychain and App Groups so the data stays.
+/// How FastSign updates itself, see docs/SELF-UPDATE.md. We sign the new version with your certificate and install it
+/// over this one. Everything has to match, or you'd lose your data.
 ///
-/// Everything here is pure (Foundation only) so tools/engine-linux checks it. The iOS side lives in
-/// SelfUpdateLive.swift (which certificate, the running build's entitlements, the update source) and InstallRun
-/// (serve, hand off, the pending record).
+/// This half only decides things, so it can be tested. SelfUpdateLive.swift and InstallRun do the work.
 enum SelfUpdate {
     /// The bundle ID FastSign is built with (FastSign/xtool.yml). Signers usually change it.
     static let builtBundleID = "dev.fastsign.app"
-    /// FastSign's own URL scheme(s): links like fastsign://source?url= must keep working after an update.
+    /// fastsign:// links have to keep working after an update.
     static let ownSchemes = ["fastsign"]
-    /// The check schemes FastSign asks about. An update must keep them in LSApplicationQueriesSchemes, or
-    /// canOpenURL always says no and the Library loses track of every app.
+    /// The schemes our apps have. The new version needs all of them too, or Library can't find anything any more.
     static let checkSchemes = (0..<20).map { String(format: "fsck%02d", $0) }
     /// CFBundleURLName of the check-scheme entry InfoPlistEditor adds to apps it installs.
     static let checkURLName = "dev.fastsign.check"
@@ -26,7 +23,7 @@ enum SelfUpdate {
     struct Version: Codable, Hashable, Sendable, CustomStringConvertible {
         var short: String     // CFBundleShortVersionString
         var build: String     // CFBundleVersion
-        /// A Beta updates build. Optional so records written without it still read. Never part of the order.
+        /// A beta. Optional, because older records don't have it.
         var beta: Bool?
         var isBeta: Bool { beta == true }
         init(short: String, build: String, beta: Bool = false) {
@@ -48,7 +45,7 @@ enum SelfUpdate {
 
     enum Order: Equatable, Sendable { case older, same, newer }
 
-    /// `candidate` against `running`: the marketing version first, then the build number, both dotted numbers.
+    /// Compares the version first, then the build.
     static func order(_ candidate: Version, against running: Version) -> Order {
         var result = AppInspector.compareVersions(candidate.short, running.short)
         if result == 0 { result = AppInspector.compareVersions(candidate.build, running.build) }
@@ -57,7 +54,7 @@ enum SelfUpdate {
 
     // MARK: - Who FastSign is now
 
-    /// The running FastSign, as the new build has to match it. Built on the iPhone by SelfUpdateLive.
+    /// The FastSign that's running now, which the new one has to match.
     struct Target: Sendable, Equatable {
         var bundleID: String                  // Bundle.main.bundleIdentifier
         var running: Version
@@ -71,8 +68,7 @@ enum SelfUpdate {
         var returningTo: Version?
     }
 
-    /// Is this Info.plist FastSign's? The executable name is fixed by the build, and every FastSign build has the
-    /// URL scheme or the check schemes.
+    /// Is this FastSign? It always has the same executable name, and either our URL scheme or the check schemes.
     static func isFastSign(_ info: [String: Any]) -> Bool {
         guard info["CFBundleExecutable"] as? String == "FastSign" else { return false }
         let queries = info["LSApplicationQueriesSchemes"] as? [String] ?? []
@@ -83,8 +79,7 @@ enum SelfUpdate {
         (info["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
     }
 
-    /// The options a self-update signs with, whatever was remembered: FastSign's bundle ID, its links, nothing
-    /// customised. `expectedSHA256` is the only thing carried over.
+    /// The options for signing ourselves: nothing customised. Only the hash is kept.
     static func signOptions(_ base: SignOptions, target: Target) -> SignOptions {
         var options = SignOptions()
         options.bundleID = target.bundleID
@@ -93,8 +88,7 @@ enum SelfUpdate {
         return options
     }
 
-    /// Refuses a build that isn't FastSign, or isn't newer than the running one (Return to Stable aside).
-    /// nil = go ahead.
+    /// Why we won't do this: it isn't FastSign, or it isn't newer (unless you're going back to Stable). nil is fine.
     static func refusal(info: [String: Any], target: Target) -> (title: String, reason: String)? {
         guard isFastSign(info) else {
             return ("That isn't FastSign", "The update file is another app, so it wasn't signed.")
@@ -116,7 +110,7 @@ enum SelfUpdate {
     enum Problem: Equatable, Sendable {
         /// The certificate is from another team: iOS refuses to update across teams.
         case otherTeam(running: String, signing: String)
-        /// The new application-identifier differs from the installed one: installd refuses the upgrade.
+        /// The App ID would change, and iOS won't have that.
         case appID(running: String, new: String)
 
         var title: String { "Can't update FastSign with this certificate" }
@@ -130,16 +124,15 @@ enum SelfUpdate {
         }
     }
 
-    /// The application-identifier the update is signed with: the running one while the profile covers it, since installd
-    /// compares the two as text. Some signers copy the profile's in as it stands ("TEAM.com.*"), and then the update
-    /// needs exactly that.
+    /// The App ID for the update. Keep the one we have if the profile allows it, because iOS compares them letter by
+    /// letter. Some signers leave it as "TEAM.com.*", and then we need exactly that.
     static func appID(target: Target, profileTeam: String, profileAppID: String) -> String {
         if let running = target.applicationIdentifier, !running.isEmpty,
            Entitlements.matches(pattern: profileAppID, value: running) { return running }
         return InstallAttempt.appID(profile: profileAppID, team: profileTeam, bundleID: target.bundleID)
     }
 
-    /// What iOS would say about this certificate updating the running FastSign. Empty = it should take it.
+    /// What iOS would complain about. Empty means it should be fine.
     static func problems(target: Target, profileTeam: String, profileAppID: String) -> [Problem] {
         var problems: [Problem] = []
         if let team = target.teamID, !team.isEmpty, !profileTeam.isEmpty, team != profileTeam {
@@ -163,8 +156,8 @@ enum SelfUpdate {
 
     enum PickReason: Equatable, Sendable { case installedWith, active }
 
-    /// The certificate FastSign is signed with when it's one of the user's (same leaf, and the same profile when
-    /// two match), else the active one. `signerIDs`: the leaf hashes in FastSign's embedded profile (SelfSigner).
+    /// The certificate FastSign was signed with if you have it, otherwise the active one. `signerIDs` come from
+    /// FastSign's own profile.
     static func pickCertificate(_ certs: [Candidate], signerIDs: [String], ownProfileUUID: String?,
                                 activeID: String?) -> (id: String, reason: PickReason)? {
         let signers = Set(signerIDs.map { $0.lowercased() })
@@ -177,12 +170,9 @@ enum SelfUpdate {
 
     // MARK: - Info.plist
 
-    /// The main app's Info.plist changes for a self-update, made inside InfoPlistEditor.apply after the bundle ID
-    /// rename. `originalID` is the IPA's own CFBundleIdentifier. Returns one log line per change.
-    /// - CFBundleIdentifier is the running FastSign's.
-    /// - BGTaskSchedulerPermittedIdentifiers start with it, whatever prefix the IPA came with.
-    /// - No check-scheme entry (an earlier signer's fsckNN would make FastSign answer its own check).
-    /// - fastsign:// and the fsck00 to fsck19 queries are there.
+    /// Changes the new version's Info.plist so it fits over this one: our bundle ID, our background tasks, our links.
+    /// Schemes from an earlier signing go, or FastSign would answer its own check. Returns a line for the log for each
+    /// change.
     static func rewriteInfo(_ info: inout [String: Any], target: Target, originalID: String, rel: String = "Info.plist") -> [String] {
         var log: [String] = []
         let id = target.bundleID
@@ -222,7 +212,7 @@ enum SelfUpdate {
         return log
     }
 
-    /// A background task identifier under `bundleID`: a known prefix swapped, else FastSign's `.install.*` tail kept.
+    /// The same background task, but under `bundleID`.
     static func retarget(_ task: String, to bundleID: String, from prefixes: [String]) -> String {
         guard !bundleID.isEmpty, !task.hasPrefix(bundleID + ".") else { return task }
         for prefix in prefixes where !prefix.isEmpty && task.hasPrefix(prefix + ".") { return bundleID + task.dropFirst(prefix.count) }
@@ -232,8 +222,8 @@ enum SelfUpdate {
 
     // MARK: - Entitlements
 
-    /// The main bundle keeps the running FastSign's keychain groups (in order: the first is where Keychain items
-    /// go by default) and App Groups, where the profile allows them. Anything it can't keep is logged.
+    /// Keeps the keychain and App Groups this FastSign has, as far as the profile allows it. The first keychain group
+    /// matters, that's where new things go. Anything we lose is in the log.
     static func pinEntitlements(_ plan: inout SigningPlan, target: Target, profile: ProvisioningProfile) {
         guard let main = plan.bundles.firstIndex(where: { $0.relativePath == "/" }) else { return }
         var entitlements = plan.bundles[main].entitlements
@@ -243,9 +233,8 @@ enum SelfUpdate {
             plan.log.append("Self-update: application-identifier \(appID), as installed")
         }
         let allowedKeychain = profile.entitlements["keychain-access-groups"] as? [String] ?? ["\(profile.teamID).*"]
-        // The running copy's groups exactly, wildcards and order included. The Keychain items (certificate
-        // passwords) were saved under its default group, so changing the first group or dropping TEAM.* loses them.
-        // Unlike ordinary apps, FastSign must match its own previous signature.
+        // Exactly the same groups in the same order. The certificate passwords are in the first one, so if that changes
+        // they're gone.
         let keepKeychain = target.keychainGroups
         if !keepKeychain.isEmpty {
             let kept = keepKeychain.filter { group in allowedKeychain.contains { Entitlements.matches(pattern: $0, value: group) } }
@@ -277,8 +266,8 @@ enum SelfUpdate {
 
     // MARK: - The pending record
 
-    /// Written before Apple's prompt opens and kept until the next launch, because the update ends with FastSign
-    /// closing (handed off on iOS 26+, killed by iOS before). The next launch compares versions.
+    /// Written before the prompt opens. FastSign has to close for the update, so the next launch reads this to see how
+    /// it went.
     struct Pending: Codable, Equatable, Sendable {
         enum Stage: String, Codable, Sendable {
             case prompt       // Apple's prompt is open
@@ -322,7 +311,7 @@ enum SelfUpdate {
         }
     }
 
-    /// One JSON file, written atomically, so a kill straight after a save still leaves a whole record.
+    /// One small file, written in one go, so it's never half there.
     struct PendingStore: Sendable {
         var url: URL
         func load() -> Pending? {
@@ -344,8 +333,8 @@ enum SelfUpdate {
 
     // MARK: - Which iOS can do it
 
-    /// Before iOS 26, iOS closes FastSign as it starts updating it. FastSign is what serves the update, so the install
-    /// ends in "Unable to Install". There the update comes from the website instead, installed over this copy.
+    /// Before iOS 26, iOS closes FastSign as soon as it starts updating. But FastSign is the one serving the file, so
+    /// that can't work. You have to use the website there.
     static func updatesItself(iOSMajor: Int) -> Bool { iOSMajor >= 26 }
 
     static func browserSteps(iOSMajor: Int) -> String {
@@ -354,9 +343,9 @@ enum SelfUpdate {
 
     // MARK: - Hand-off
 
-    /// How FastSign gets out of the way once iOS has the whole update. iOS 26+ stages an update to a running app
-    /// until it exits; before 26 iOS may kill FastSign by itself. Tune with the defaults here, or
-    /// `-FSSelfUpdateHandOff`, `-FSSelfUpdateSettle` and `-FSSelfUpdateExitDelay` in DEBUG builds.
+    /// How to get out of the way once iOS has everything. iOS 26 waits until FastSign is closed. Before that it might
+    /// close us itself. `-FSSelfUpdateHandOff`, `-FSSelfUpdateSettle` and `-FSSelfUpdateExitDelay` change this for
+    /// testing.
     struct HandOff: Equatable, Sendable {
         enum Action: String, Sendable, CaseIterable {
             case suspendThenExit = "suspend-exit"   // to the Home Screen, then exit
@@ -369,8 +358,8 @@ enum SelfUpdate {
         var settle: TimeInterval = 1.5
         /// suspendThenExit: from the Home Screen to exit.
         var exitDelay: TimeInterval = 1.0
-        /// Bytes still missing and none for this long after iOS asked for the app: iOS may be waiting for FastSign
-        /// to leave before it fetches. Suspend (never exit: the server has to keep serving) and keep watching.
+        /// iOS started downloading but stopped for this long. It might be waiting for us to leave, so go to the Home
+        /// Screen. Don't quit, we're the server.
         var stallBeforeSuspend: TimeInterval = 8
 
         static func standard(iOSMajor: Int) -> HandOff {
@@ -391,8 +380,7 @@ enum SelfUpdate {
 
     // MARK: - Where updates come from
 
-    /// One newer build. `version` is nil for a bare IPA link (known after the download; the pipeline still refuses
-    /// anything not newer).
+    /// A newer version. `version` is nil if it's just a link to an IPA. We check that after downloading.
     struct Offer: Equatable, Sendable {
         var version: Version?
         var location: Location
@@ -410,8 +398,8 @@ enum SelfUpdate {
         case returnToStable(Offer)
     }
 
-    /// Beta updates on: the newest of both feeds, so a beta user also gets a Stable that overtakes the beta. Off:
-    /// Stable only. An offer without a version (a DEBUG IPA link) always goes ahead; the pipeline checks it.
+    /// With betas on, whichever is newest, because sometimes Stable is ahead. Otherwise just Stable. A plain IPA link
+    /// always goes through and gets checked later.
     static func choose(stable: Offer?, beta: Offer?, wantsBeta: Bool, running: Version, allowSame: Bool = false) -> Choice? {
         var best = stable
         if wantsBeta, let beta, let version = beta.version {
@@ -430,13 +418,12 @@ enum SelfUpdate {
         }
     }
 
-    /// Why the launch alert keeps quiet for a day. It belongs to the version that was running, so an update that
-    /// lands ends it and the next build is offered straight away.
+    /// Why we're not asking about updates today. Tied to the version you have, so once you update it starts over.
     struct Snooze: Codable, Equatable, Sendable {
         var at: Date
         var running: Version
-        /// Update was tapped for this version: only it stays quiet (a cancelled update isn't offered again each time
-        /// FastSign opens). nil: Later was tapped, so everything does.
+        /// You tapped Update for this version, so don't ask about it again. nil means you tapped Later, so don't ask
+        /// about any.
         var only: Version?
 
         static let length: TimeInterval = 86_400
@@ -448,8 +435,7 @@ enum SelfUpdate {
         }
     }
 
-    /// The launch check's alert ("FastSign 1.3 is available"): only for a real, newer version the user hasn't
-    /// skipped or snoozed (Later waits a day; Skip This Version waits for the next one).
+    /// Whether to show "FastSign 1.3 is available". Not if you skipped it, and not for a day after Later.
     static func shouldPrompt(_ offer: Offer, running: Version, skipped: String?, snooze: Snooze?, now: Date) -> Bool {
         guard let version = offer.version, order(version, against: running) == .newer else { return false }
         if let skipped, skipped == version.description { return false }
@@ -461,16 +447,16 @@ enum SelfUpdate {
         case file(URL)        // an IPA inside FastSign's container
     }
 
-    /// Where to look: a feed (JSON describing the latest build), an IPA link, or a file in the container.
+    /// Where to look: a feed, a link to an IPA, or a file.
     enum Source: Equatable, Sendable {
         case feed(URL)
         case ipa(URL)
         case file(URL)
     }
 
-    /// The feed's JSON: {"version": "1.2", "build": "7", "url": "FastSign-1.2.ipa", "size": 123, "sha256": "…",
-    /// "notes": "What's new, a line or two"}, plus "channel": "beta" in the beta feed.
-    /// `url` may be relative to the feed. https only (http only for a local network test feed, `allowHTTP`).
+    /// Reads the feed: {"version": "1.2", "build": "7", "url": "FastSign-1.2.ipa", "size": 123, "sha256": "…", "notes":
+    /// "What's new, a line or two"}, and "channel": "beta" for betas. `url` can be relative. Only https, unless
+    /// `allowHTTP` is on for testing.
     static func parseFeed(_ data: Data, feedURL: URL, allowHTTP: Bool = false) -> Offer? {
         guard let feed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let short = (feed["version"] as? String)?.trimmingCharacters(in: .whitespaces), !short.isEmpty,
@@ -486,8 +472,8 @@ enum SelfUpdate {
                      notes: notes.flatMap { $0.isEmpty ? nil : String($0.prefix(400)) })
     }
 
-    /// The DEBUG `-FSSelfUpdate` value: an http(s) link to an IPA or a .json feed, a file URL, or a path relative to
-    /// the container (`Documents/FastSign.ipa`). Files must be inside `home` (the app container).
+    /// What `-FSSelfUpdate` can be: a link to an IPA or a .json, a file link, or something like
+    /// `Documents/FastSign.ipa`. Files have to be in our own folder.
     static func source(fromArgument raw: String, home: String) -> Source? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }

@@ -1,9 +1,9 @@
 import Foundation
 
-/// The certificate that signed an installed app, as far as FastSign can tell.
-/// Every app stops opening when its own signer ends or is revoked, whichever certificate is active now.
+/// Who signed an app, as far as we know. Apps stop opening when their own certificate ends, not the one you're using
+/// now.
 struct AppSigner: Hashable {
-    /// The certificate's id, or "unknown" when nothing fits (a legacy record whose team matches no certificate).
+    /// The certificate's ID, or "unknown".
     var key: String
     /// The live certificate when FastSign still has it (revocation is only known then).
     var certificate: Certificate?
@@ -48,7 +48,7 @@ struct AppSigner: Hashable {
     }
 }
 
-/// Library's apps sorted into what needs you and the calm grid, grouped by the day they stop opening.
+/// Library sorted into apps that need something and apps that don't, by when they stop working.
 struct LibraryTriage {
     struct Need: Identifiable {
         enum Kind: Int, Comparable {
@@ -69,8 +69,8 @@ struct LibraryTriage {
             if case .update(_, true) = action { return true }
             return false
         }
-        /// The action replaces a copy from another team (or one whose team is unknown): iOS won't install over it,
-        /// so it has to be deleted first, data and all. Such an action is never the lime one.
+        /// The old copy's from another team, so you'd have to delete it first and lose its data. Never make that the
+        /// green button.
         var clearsData: Bool {
             switch action {
             case .update(_, let keeps): !keeps
@@ -90,24 +90,22 @@ struct LibraryTriage {
 
     var needs: [Need] = []
     var groups: [Group] = []
-    /// Records whose app isn't on this device any more (deleted from the Home Screen): counted apart, never "working".
+    /// Apps that aren't on the phone any more. Counted separately.
     var gone: [InstalledApp] = []
-    /// Apps per signing certificate id, every app (Needs you included), for the fan's "Ad hoc, 5 apps".
+    /// How many apps each certificate signed.
     var counts: [String: Int] = [:]
-    /// Lower-cased display names held by more than one app: those tiles add their version as a second line.
+    /// Names that more than one app has. Those show the version too.
     var sharedNames: Set<String> = []
-    /// Headers only when they tell you something: more than one group, or one not signed by the active pass.
+    /// Only show headers if they say something.
     var showsGroupHeaders = false
 
     var isEmpty: Bool { needs.isEmpty && groups.isEmpty && gone.isEmpty }
 }
 
 extension AppModel {
-    /// Who signed `app`: its saved certificate (live if FastSign still has it, else the cached holder and end),
-    /// else, for records from before certificateID, the best certificate of its team. Among several of one team,
-    /// the fit is one that was still valid at install, preferring a usable one (no false "stopped opening" for an
-    /// app that was really signed by the healthy one), the active one first, else the one ending soonest after
-    /// the install. Nothing of its team: unknown.
+    /// Works out who signed an app. If we saved it, easy. For older records, look at the certificates from the same
+    /// team, and take one that worked back then. If several did, the active one, or whichever ends first. Otherwise we
+    /// don't know.
     func signer(for app: InstalledApp) -> AppSigner {
         if let id = app.certificateID {
             if let certificate = certificates.first(where: { $0.id == id }) { return AppSigner(certificate) }
@@ -136,9 +134,8 @@ extension AppModel {
         activeCertificate.map(CertificateFan.usable) ?? false
     }
 
-    /// The whole Library, triaged. Needs you, in order: updates that keep data, updates that don't,
-    /// revoked, ended, then ending within two weeks; those apps leave the grid. The rest group by signer,
-    /// soonest end first; two certificates ending the same day stay separate.
+    /// Sorts all of Library. First what needs something: updates that keep your data, updates that don't, revoked,
+    /// expired, and ending within two weeks. The rest goes by certificate, whichever ends first.
     func libraryTriage(now: Date = .now) -> LibraryTriage {
         var triage = LibraryTriage()
         let active = activeCertificate
@@ -210,8 +207,8 @@ extension AppModel {
         return triage
     }
 
-    /// A dead app: Update when there is one (it re-signs with the active certificate and brings the newer
-    /// build), else Reinstall. Nothing when its certificate can't sign or is the one that died.
+    /// The app's dead. Offer Update if there's one, since that signs it again anyway, otherwise Reinstall. Nothing if
+    /// we don't have a certificate that works.
     private func deadAction(_ app: InstalledApp, update: CatalogueBuild?, keeps: Bool,
                             signer: AppSigner) -> LibraryTriage.Need.Action? {
         guard canSign(app), certificate(for: app)?.id != signer.key else { return nil }
@@ -219,14 +216,13 @@ extension AppModel {
         return canReinstall(app) ? .reinstall : nil
     }
 
-    /// The other-team Update row's honesty for any action that replaces another team's copy: iOS refuses to
-    /// install over it, so say it must be deleted first and that this clears its data.
+    /// The old copy is from another team, so say it has to be deleted first and that its data goes with it.
     static func withTeamNote(_ reason: String, _ action: LibraryTriage.Need.Action?, _ keeps: Bool) -> String {
         guard action != nil, !keeps else { return reason }
         return reason + ". Delete it first; that clears its data"
     }
 
-    /// "Stops opening today", "tomorrow", "in 6 days" (calendar days, so 11 pm tomorrow is still tomorrow).
+    /// "Stops opening today", "tomorrow" or "in 6 days". Goes by the calendar, so 11 pm tomorrow is still tomorrow.
     static func stopsOpening(_ end: Date, now: Date = .now) -> String {
         let calendar = Calendar.current
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
@@ -240,9 +236,8 @@ extension AppModel {
 
     // MARK: Reinstall
 
-    /// A fresh Get of the same build, signed with the active certificate, into the same slot (its installed
-    /// bundle ID, second copy and display name). The catalogue's matching build when it has one (so the feed's
-    /// hash is checked), else the saved download link. nil for an app imported from a file.
+    /// The same app again, signed with the active certificate. Uses the store's build if it still has it, otherwise the
+    /// old link. nil if it came from a file.
     func reinstallRequest(for app: InstalledApp) -> InstallRequest? {
         // Its own remembered customisation: the original's under its ID, a copy's under the copy's.
         var options = choices(for: app)
@@ -278,7 +273,7 @@ extension AppModel {
                               sourceName: app.sourceName, downloadURL: app.downloadURL, options: options, app: app.canonicalBundleID)
     }
 
-    /// Update from Library: the newer build into the same slot, so a copy updates the copy, not the original.
+    /// Updates this exact copy, not the original.
     func update(_ app: InstalledApp, to build: CatalogueBuild) {
         let ownID = app.mislisted && build.bundleID.caseInsensitiveCompare(app.installedBundleID) == .orderedSame
         guard app.secondCopy, !ownID else { return get(build) }

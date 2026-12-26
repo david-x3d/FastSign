@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The app page icon styles side by side, each drawn small with a stand-in icon in the current accent.
+/// The icon styles, drawn small in your colour.
 struct HeroStylePicker: View {
     let selection: Preferences.HeroStyle
     let choose: (Preferences.HeroStyle) -> Void

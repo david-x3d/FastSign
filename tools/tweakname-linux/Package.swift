@@ -1,6 +1,5 @@
 // swift-tools-version: 6.0
-// Linux checks for tweak display names: real TweakDisplayName from the app, compiled on its own.
-// Run tools/tweakname-linux/run.
+// Tests for the names we show for tweaks. Run it with tools/tweakname-linux/run.
 import PackageDescription
 
 let package = Package(

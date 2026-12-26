@@ -1,8 +1,6 @@
 import Foundation
 
-/// What the main action means for the build currently shown. Build identity tells Open (the installed copy) from
-/// Reinstall (a different build of the same version). No progress figure in here on purpose: rows re-render when the
-/// state changes, and only the live ring follows each tick.
+/// What the big button does. No progress in here, or every row would redraw all the time.
 enum PageAction: Equatable, Sendable {
     case get, update, open, reinstall, progress, blocked
 
@@ -25,14 +23,13 @@ enum PageAction: Equatable, Sendable {
         }
     }
 
-    /// Resolves the action from the shown build and the installed record.
+    /// Works out what the button says.
     ///
-    /// - `versionOrder`: VersionOrder.compare(selected.version, installed.version): positive when selected is newer.
-    /// - `needsReapply`: the installed copy was signed with different customisation than is remembered now.
-    /// - `isSomethingElse`: the shown build isn't another version of the installed copy (AppGroup.isSomethingElse).
+    /// `versionOrder` is positive if this build is newer. `needsReapply`: you've changed something since.
+    /// `isSomethingElse`: it's not a version of what you have.
     ///
-    /// A build that is something else is a Get, as if the app weren't there. Otherwise a newer build is always Update.
-    /// An older build keeps the existing Open fallback. For the same version, only a positively different build becomes Reinstall; an identity we cannot establish stays Open.
+    /// Something else is always Get. Newer is Update, older is Open. The same version is Reinstall, but only if we're
+    /// sure it's another build. If we're not sure, it's Open.
     static func resolve(versionOrder: Int, selected: PageBuildIdentity, installed: PageBuildIdentity,
                         needsReapply: Bool, isSomethingElse: Bool = false) -> PageAction {
         if isSomethingElse { return .get }
@@ -42,12 +39,11 @@ enum PageAction: Equatable, Sendable {
     }
 }
 
-/// The parts of a build that can be compared with an install record. Identity is judged from stable evidence only:
-/// a feed id, the file location (ignoring FastSign's rotating hosted-link token and any query), or the cleaned
-/// variant. Anything missing is uncertain and must not turn Open into Reinstall.
+/// What we can compare: the store's ID, where the file is, or the name. If one of them's missing we don't know, and
+/// then we don't offer Reinstall.
 struct PageBuildIdentity: Equatable, Sendable {
     var variant: String?
-    /// True when `variant == nil` is known to mean the plain app, not an old record that never saved a variant.
+    /// nil means the plain app here, not that nobody saved it.
     var variantKnown: Bool
     var location: String?
     var feedID: String?
@@ -76,8 +72,8 @@ struct PageBuildIdentity: Equatable, Sendable {
         return .uncertain
     }
 
-    /// Host and path enough to recognise the same file. FastSign's hosted base carries a daily token
-    /// (/d/<token>/uploads/...), so the token is dropped; query strings are ignored for the same reason.
+    /// Enough of a link to tell if it's the same file. Our own links have a token in them that changes every day, so
+    /// leave that out.
     static func location(of url: URL) -> String {
         if url.isFileURL { return "file:" + url.standardizedFileURL.path }
         let host = (url.host() ?? "").lowercased()

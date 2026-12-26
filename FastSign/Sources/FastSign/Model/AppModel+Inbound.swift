@@ -30,8 +30,8 @@ extension AppModel {
         let host = url.host()?.lowercased() ?? ""
         switch scheme {
         case "fastsign", "altstore", "sidestore", "feather":
-            // fastsign://import-certificate?p12=&mobileprovision=&password= (Feather's form; feather:// by paste only),
-            // fastsign://source?url=..., altstore://source?url=..., feather://source/<url>
+            // fastsign://import-certificate?p12=&mobileprovision=&password=, fastsign://source?url=...,
+            // altstore://source?url=..., feather://source/<url>
             if host == "import-certificate", CertificateLink.schemes.contains(scheme) {
                 openCertificateLink(url)
             } else if ["source", "add-source", "addsource", "addrepo"].contains(host) || host.hasPrefix("addrepo=") {
@@ -46,8 +46,7 @@ extension AppModel {
         }
     }
 
-    /// Open IPA, Files, Safari, AirDrop and drops: the app page goes up at once in the current tab, as its loading
-    /// skeleton, and fills in once the file is copied and read.
+    /// An app opened from somewhere else. Show its page right away and fill it in once we've read the file.
     func importIPA(_ url: URL) async {
         let key = UUID().uuidString
         imports[key] = .reading
@@ -76,8 +75,7 @@ extension AppModel {
         }
     }
 
-    /// The page pops itself on `.failed`; the alert follows once it has gone. The engine's message already says
-    /// the cause and what to do, so it stands alone.
+    /// The page closes itself, then the alert comes. The engine already explains what's wrong.
     private func failImport(_ key: String, _ error: Error) {
         warn()
         imports[key] = .failed

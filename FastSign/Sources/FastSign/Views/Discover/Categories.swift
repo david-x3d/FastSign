@@ -3,8 +3,7 @@ import Observation
 
 // MARK: - Category shelves
 
-/// One feed category: its label and its apps, ranked by how many builds the catalogue has for them.
-/// Worked out off the main actor with the groups.
+/// A category and its apps, the ones with the most builds first.
 struct CategoryShelf: Identifiable, Hashable, Sendable, Codable {
     let id: String              // feed slug ("social")
     let label: String           // "Social"
@@ -12,8 +11,7 @@ struct CategoryShelf: Identifiable, Hashable, Sendable, Codable {
     var count: Int { ranked.count }
     var countText: String { "\(count.formatted()) \(count == 1 ? "app" : "apps")" }
 
-    /// One SF Symbol per feed slug. Outline in the index, filled when selected (symbolVariant), so every
-    /// symbol here must have a .fill twin. Not the 2x2 grid for tools: that is the Discover tab's own symbol.
+    /// A symbol for each category. Every one needs a .fill version. Don't use the 2x2 grid, that's Discover's.
     var symbol: String {
         switch id {
         case "social": "person.2"
@@ -27,8 +25,8 @@ struct CategoryShelf: Identifiable, Hashable, Sendable, Codable {
         }
     }
 
-    /// At 19 pt medium the cap and the crossed tools carry more ink than the other symbols, so they're scaled down
-    /// to read as one size. The cap's board outweighs its tassel, so it sits half a point lower to look centred.
+    /// These two are heavier than the others, so make them a bit smaller. The cap also sits half a point lower, or it
+    /// looks off.
     var symbolScale: CGFloat {
         switch id {
         case "learning": 0.9
@@ -64,10 +62,8 @@ struct CategoryShelf: Identifiable, Hashable, Sendable, Codable {
 }
 
 extension CategoryShelf {
-    /// How many builds the app has. Some uploaders reuse one bundle ID for hundreds of unrelated games
-    /// (com.karbinstoree: 291 builds under 288 different names); when nearly every build has its own name, the
-    /// group isn't one app, so it ranks by its most common name alone. Tweaked builds of one app (YouTube: 175
-    /// builds, 93 names) stay well under that line.
+    /// How many builds an app has. Some uploaders use one bundle ID for hundreds of different games (com.karbinstoree
+    /// has 291). If nearly every build has another name it isn't one app, so only count the most common name.
     nonisolated static func popularity(_ group: AppGroup) -> Int {
         var names: [String: Int] = [:]
         for build in group.builds { names[(build.displayName ?? build.rawName).lowercased(), default: 0] += 1 }
@@ -86,15 +82,13 @@ extension CatalogueStore {
         return shelf.ranked[from..<end].compactMap { group(for: $0) }
     }
 
-    /// A cover's top three, or nil until the shelves are real. Shelves built from the index alone (the picks,
-    /// latest and trending apps) showed two wrong apps and "2 apps", then swapped to the real three; the last
-    /// launch's snapshot (DiscoverSnapshot) or the whole catalogue are real.
+    /// The three apps on a cover, or nil if we don't know them yet. Better to wait a second than to show the wrong
+    /// three.
     func coverApps(in shelf: CategoryShelf) -> [AppGroup]? {
         shelvesReady ? apps(in: shelf, limit: 3) : nil
     }
 
-    /// Tabs: every category when there are 7 or fewer, else the 7 biggest in feed order (the rest live in the
-    /// title menu only).
+    /// All of them if there are 7 or fewer, otherwise the 7 biggest. The rest are in the menu.
     var tabShelves: [CategoryShelf] {
         guard categories.count > 7 else { return categories }
         let keep = Set(categories.sorted { $0.count > $1.count }.prefix(7).map(\.id))
@@ -109,7 +103,7 @@ extension CatalogueStore {
         .joined(separator: "|")
     }
 
-    /// Moods only once the full catalogue is in: the top three of a partial catalogue aren't the real top three.
+    /// Only once everything's loaded, because the top three might still change.
     func updateMoods() async {
         guard fullyLoaded else { return }
         for shelf in categories {
@@ -120,8 +114,7 @@ extension CatalogueStore {
 
 // MARK: - Mood colours
 
-/// A category's mood: OKLCH hues taken from its top apps' icons. Lightness and chroma are fixed, so every cover
-/// is the same depth of dark whatever the icons are, and settles into #0a0a0a.
+/// A category's colours, from its top apps' icons. Always equally dark, whatever the icons look like.
 struct Mood: Codable, Hashable, Sendable {
     var hue: Double             // lead, degrees
     var accent: Double          // second hue for the far corner
@@ -136,17 +129,16 @@ struct Mood: Codable, Hashable, Sendable {
         var color: Color { Color(red: r, green: g, blue: b) }
     }
 
-    /// Hues that turn brown or olive at cover lightness (orange through yellow to yellow-green, OKLCH 40 to
-    /// 146; Duolingo's green, 138, comes out olive). Never used for a cover.
+    /// Dark orange is brown and dark yellow is olive. Nobody wants a brown cover.
     static func isMuddy(_ h: Double) -> Bool { (40...146).contains(h) }
 
-    /// Brick reds (22 to 40, YouTube's red is 29) read brown when darkened: lean them to crimson.
+    /// Dark brick red looks brown too, so move it towards crimson.
     static func settle(_ h: Double) -> Double? {
         if isMuddy(h) { return nil }
         return (22..<40).contains(h) ? 18 : h
     }
 
-    /// Before the icons load: a fixed hue per known slug (close to what their icons give), else one from the slug.
+    /// Until the icons are there: a fixed colour for the ones we know.
     static func fallback(_ slug: String) -> Mood {
         let table: [String: (Double, Double)] = [
             "social": (350, 18), "video-music": (18, 350), "photo-editing": (310, 280), "games": (285, 250),
@@ -161,8 +153,8 @@ struct Mood: Codable, Hashable, Sendable {
         return Mood(hue: hue, accent: (hue + 330).truncatingRemainder(dividingBy: 360))
     }
 
-    /// From the top icons' palettes, in rank order: the first saturated hue that won't go muddy leads, the next
-    /// distinct one is the accent. Grey and black icons (X, TikTok) don't vote.
+    /// The first icon with a proper colour decides. The next one that's different is the accent. Black and grey icons
+    /// don't count.
     static func from(_ palettes: [IconPalette], slug: String) -> Mood {
         let hues = palettes.compactMap { palette -> Double? in
             let lch = OKLCH.from(palette.dominant)
@@ -170,8 +162,7 @@ struct Mood: Codable, Hashable, Sendable {
             return settle(lch.h)
         }
         guard let lead = hues.first else { return fallback(slug) }
-        // Neighbouring hues only (20 to 70 degrees away): a far-apart pair (Spotify green, YouTube red) blends
-        // through brown where the two glows meet.
+        // Only colours that are close to each other. Green and red make brown in the middle.
         let accent = hues.dropFirst().first { (20...70).contains(angle(lead, $0)) } ?? {
             let up = (lead + 35).truncatingRemainder(dividingBy: 360)
             return settle(up) ?? settle((lead + 325).truncatingRemainder(dividingBy: 360)) ?? lead
@@ -216,8 +207,7 @@ enum OKLCH {
     }
 }
 
-/// Moods per category, worked out once from the top three icons and kept in Caches, so a later launch paints
-/// the real tint straight away. Recomputed only when a category's top icons change.
+/// The colours for every category. Saved, so they're right from the start next time.
 @MainActor
 @Observable
 final class MoodStore {
@@ -238,7 +228,7 @@ final class MoodStore {
         for url in icons {
             if let palette = await IconStore.shared.palette(url) { palettes.append(palette) }
         }
-        // Only remember a mood when every icon arrived: a partial set would be cached as if it were final.
+        // Only save them if we got all the icons.
         guard palettes.count == icons.count else { return }
         let mood = Mood.from(palettes, slug: slug)
         withAnimation(Theme.smooth) { saved[slug] = Saved(mood: mood, icons: key) }

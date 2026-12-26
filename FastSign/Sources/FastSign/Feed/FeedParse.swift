@@ -26,7 +26,7 @@ struct HomeFeed: Codable, Sendable {
     var trending: [Trend]
 }
 
-/// AltStore source format (repo.json, repo.lite.json, any third-party source). Lenient: every field optional.
+/// An AltStore source. Every field is optional, because people leave out anything.
 struct AltSource: Decodable, Sendable {
     struct Version: Decodable, Sendable {
         var version: String?
@@ -89,7 +89,7 @@ enum FeedParse {
         }
     }
 
-    /// A FastSign feed row. Hosted builds need the newest index's hostedBase (its link token rotates).
+    /// One of our own builds. The link has a token that changes, so it needs the newest index.
     static func build(from row: FeedRow, hostedBase: String?) -> CatalogueBuild? {
         let link: String
         if let ipa = row.ipa { link = ipa }

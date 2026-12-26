@@ -1,15 +1,14 @@
 import SwiftUI
 
-/// Configure, "the print": the stacked icon, one tinted card that says what Get installs (which build, where from,
-/// how big, which iOS), what else the build carries and what it is, and one quiet Get.
+/// The app page: the icon, a card with what you're getting, what's in it, and one Get button.
 struct ConfigurePage: View {
     let ctx: AppPageContext
     let suggestion: CertificateIDChoice?
     @Binding var selectedCertificateID: CertificateIDChoice?
     @ViewState private var tweakSheet: TweakInfo?
     @ViewState private var picking = false
-    /// Drives the card separately from `picking`: the sheet's binding only clears once it has fully gone, so the
-    /// close button and a pick bring the card back as the sheet starts to leave.
+    /// Separate from `picking`, so the card comes back while the sheet's still closing. Otherwise it only shows up at
+    /// the end.
     @ViewState private var cardAway = false
     @Environment(\.pageLayout) private var layout
     @Environment(AppModel.self) private var model
@@ -24,8 +23,7 @@ struct ConfigurePage: View {
                 ConfigurePrint(ctx: ctx, choices: choices, tint: tint, open: { cardAway = true; picking = true })
                     .padding(.horizontal, layout.margin + 4)
                     .padding(.top, 28)
-                    // Steps back while the picker is up (its edge would sit right on top of the card) and returns
-                    // as the sheet leaves.
+                    // Hides behind the picker, because its edge would be right on top of the card.
                     .opacity(cardAway ? 0 : 1)
                     .scaleEffect(cardAway ? 0.97 : 1, anchor: .top)
                     .blur(radius: cardAway ? 6 : 0)
@@ -43,11 +41,11 @@ struct ConfigurePage: View {
             .animation(Theme.smooth, value: ctx.build.id)
         }
         .scrollIndicators(.never)
-        // The bar's scroll-edge effect blurs the glow behind it into a flat band with a hard bottom edge.
+        // iOS blurs what's behind the bar, and that turned the glow into a grey stripe.
         .toolbarBackground(.hidden, for: .navigationBar)
         .modifier(NoTopEdgeEffect())
         #if DEBUG
-        // `-FSScrollEnd YES` opens the page scrolled to the bottom, for screenshots of the full page.
+        // `-FSScrollEnd YES` starts at the bottom, for screenshots.
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "FSScrollEnd") ? .bottom : nil)
         #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -115,8 +113,7 @@ struct ConfigureHeroGlow: View {
     let tint: Color
 
     var body: some View {
-        // The frame spans the whole radius both ways, so the glow has faded out before any edge: a shorter frame
-        // cut it off in a hard line just under the status bar.
+        // Big enough that the glow's gone before it ends. It used to stop in a hard line under the status bar.
         let reach: CGFloat = 230
         RadialGradient(colors: [tint.opacity(0.42), tint.opacity(0.12), .clear], center: .center,
                        startRadius: 0, endRadius: reach)
@@ -164,7 +161,7 @@ struct ConfigureGetBar<Content: View>: View {
     }
 }
 
-/// iOS 26+: no scroll-edge effect under the bar; the floating glass buttons need nothing behind them.
+/// Turn that blur off, the glass buttons are fine on their own.
 struct NoTopEdgeEffect: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
@@ -177,15 +174,15 @@ struct NoTopEdgeEffect: ViewModifier {
 
 // MARK: - The print
 
-/// One tinted card: which build (a menu when there is a choice), then where it comes from, its size and the
-/// iOS it needs. Fine outlines in the corner echo the icon's glass plates.
+/// The card: which build, where it's from, how big it is and which iOS it needs. If there's more than one build you can
+/// tap it.
 struct ConfigurePrint: View {
     let ctx: AppPageContext
     let choices: ConfigureChoices
     let tint: Color
     var open: () -> Void = {}
     @Environment(\.tintedCard) private var card
-    /// The card's text inset; the tweaks below line up with it rather than with the card's outer edge.
+    /// How far the text is from the edge. The tweaks below line up with this.
     static let inset: CGFloat = 18
     static let radius: CGFloat = 18
 
@@ -280,7 +277,7 @@ struct ConfigurePrint: View {
         NameCleaner.label(rawName: ctx.build.rawName, groupName: ctx.group.name, source: ctx.build.sourceName)?.version
     }
 
-    /// What sets this edition apart in words a person cares about; uploader names and iOS (shown below) stay out.
+    /// What's special about this one. Not who uploaded it, nobody cares.
     private var extraLine: String? {
         let raw = ctx.build.rawName.lowercased()
         var parts: [String] = []
@@ -339,15 +336,15 @@ struct ConfigureEtch: View {
 
 // MARK: - The stacked icon
 
-/// The real icon, tilted and lifted off the page with a thickness made of itself, over one or two glass plates in
-/// the icon's colour. It floats gently; a second plate slides in when the build adds more than one tweak.
+/// The real icon, tilted, with some glass under it. It floats a bit. If the build has more than one tweak, there's a
+/// second sheet of glass.
 struct IconStack: View {
     let url: URL?
     var data: Data?
     let tint: Color
     let layers: Int
     var pressed: Bool = false
-    /// The groundhog easter egg, when it is out: its body behind the icon's back edge and its claws over it.
+    /// The groundhog, when it's out.
     var peek: GroundhogPeek?
     @ViewState private var float = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -368,8 +365,7 @@ struct IconStack: View {
     }
 
     var body: some View {
-        // Pressed like a key: the lowest plate stays put and the gaps above it close, so the icon travels furthest
-        // and the plate under it about half as far.
+        // Like a key: the bottom one stays, and the ones above move down.
         let spread: CGFloat = pressed ? 0.7 : 1
         let plateBottom: CGFloat = 116
         let plateGap: CGFloat = pressed ? 13 : 19
@@ -426,8 +422,7 @@ struct IconStack: View {
 
     // MARK: Groundhog
 
-    /// Where along the icon's back (top-left) edge it climbs, 0 at the left corner to 1 at the top corner, and how
-    /// far inside that edge its paws land, past the squircle's rounding.
+    /// Where on the edge it climbs, and how far in its paws go.
     private static let groundhogAlong: CGFloat = 0.5
     private static let groundhogInset: CGFloat = 2
 
@@ -449,7 +444,7 @@ struct IconStack: View {
 
     private func groundhogPaws(_ peek: GroundhogPeek, frontY: CGFloat) -> some View {
         let edge = backEdge(frontY: frontY)
-        // Lined up with the body: the picture's edge line on the icon's edge, turned about that same point.
+        // Same edge and same angle as the body.
         return GroundhogPaws(peek: peek)
             .rotationEffect(edge.angle, anchor: GroundhogPaws.grip)
             .position(x: edge.point.x, y: edge.point.y + GroundhogPaws.height * (0.5 - GroundhogPaws.grip.y))

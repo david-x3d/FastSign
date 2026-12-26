@@ -1,12 +1,9 @@
-// A source's file, read a part at a time. Some are hundreds of MB, so the file stays on disk (mapped, which iOS doesn't
-// count as FastSign's memory): SourceScan finds the apps in it, SourceParse decodes them a few at a time, and SourceWords
-// goes back for an app's description when a page shows it.
-// Pure Foundation, no UIKit, so tools/sources-linux runs it on Linux.
+// Reads a source without loading all of it, because some are hundreds of MB. The file stays on disk. SourceScan
+// finds the apps, SourceParse reads a few at a time, and SourceWords gets the description when you look at an app.
 
 import Foundation
 
-/// The bytes of a source. They stay readable for as long as something holds this, also after its file is replaced or
-/// deleted (a new file is always moved into place, never written over the old one).
+/// The source's bytes. Still readable after the file's been replaced or deleted, as long as you hold on to this.
 final class SourceFile: @unchecked Sendable {   // immutable
     let data: Data
     /// Deleted with the last holder: a download that hasn't been kept yet.
@@ -52,8 +49,8 @@ final class SourceFile: @unchecked Sendable {   // immutable
     }
 }
 
-/// What a source says about one of its apps, left in the source's file until something shows it: the descriptions are
-/// most of a big source, and cleaning them is most of the work of reading it.
+/// Where an app's description is in the file. They're most of a source, so we only read one when someone looks at
+/// it.
 struct SourceWords: Hashable, Sendable {
     let file: SourceFile
     /// The app's object in the file.
@@ -95,14 +92,14 @@ struct SourceWords: Hashable, Sendable {
     }
 }
 
-/// An app, or nil when what's there isn't one. Never fails, so one bad app doesn't take the rest of its batch with it.
+/// nil if it isn't an app. That way one bad one doesn't lose the others.
 struct LossyApp: Decodable, Sendable {
     var app: RawApp?
     init(from decoder: Decoder) throws { app = try? RawApp(from: decoder) }
 }
 
-/// Where things are in a source: its own few fields, and each app. Only follows strings and brackets, so it goes through
-/// hundreds of MB a second; whether an app makes sense is JSONDecoder's business.
+/// Finds where each app starts and ends. It only looks at strings and brackets, so it's really fast. Whether an app
+/// makes sense is up to JSONDecoder.
 struct SourceScan {
     /// The root's fields other than `apps`, as they're written: key and value.
     var fields: [(key: String, value: Range<Int>)] = []
@@ -164,7 +161,7 @@ struct SourceScan {
                 return i > start
             }
         }
-        /// Past a comma to the next item (a comma after the last one is let off), or past the closing bracket.
+        /// Go past a comma to the next one, or past the closing bracket. An extra comma at the end is fine.
         func more(until close: UInt8) -> Bool? {
             skipSpace()
             guard i < end else { return nil }

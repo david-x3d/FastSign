@@ -3,7 +3,7 @@ import Foundation
 import Compression
 #endif
 
-/// Minimal read-only zip reader (central directory + zip64) for inspecting an IPA without unpacking it.
+/// Reads a zip's list of files, so we can look into an IPA without unpacking it.
 final class ZipReader {
     struct Entry {
         let name: String
@@ -69,7 +69,7 @@ final class ZipReader {
             guard at + 46 + nameLength + extraLength + commentLength <= cd.count else { throw ZipError.corrupt }
             let nameStart = cd.startIndex + at + 46
             let name = String(decoding: cd.subdata(in: nameStart..<(nameStart + nameLength)), as: UTF8.self)
-            // The zip64 extra field holds the real values of fields saturated at 0xFFFFFFFF, in this order.
+            // For big files the real numbers are in here, in this order.
             var field = at + 46 + nameLength
             let extraEnd = field + extraLength
             while field + 4 <= extraEnd {

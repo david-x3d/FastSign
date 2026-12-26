@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The sections under the build card: the build's extras as one summary card, its named tweaks as tinted tiles,
-/// then the about text and uploader's note in a quiet card at the bottom.
+/// Everything under the build card: what's added, the tweaks, then the text.
 struct ConfigureInfo: View {
     let info: BuildInfo
     let tint: Color
@@ -98,7 +97,7 @@ struct ConfigureInfo: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, inset)
                 .accessibilityAddTraits(.isHeader)
-            // A lone tweak fills the row; at accessibility sizes every tweak does, so names can wrap freely.
+            // One tweak gets the whole row. With really big text, all of them do.
             if shown.count == 1 || typeSize.isAccessibilitySize {
                 VStack(spacing: 10) {
                     ForEach(shown) { wideTweak($0) }
@@ -227,8 +226,7 @@ struct ConfigureInfo: View {
 
 // MARK: - Pieces
 
-/// A symbol on a soft tinted tile, drawn with the card's readable ink rather than white so it holds contrast in
-/// both appearances.
+/// A symbol on a tinted square. Not white, you couldn't read that in light mode.
 private struct InfoGlyph: View {
     let symbol: String
     var size: CGFloat = 34
@@ -245,7 +243,7 @@ private struct InfoGlyph: View {
     }
 }
 
-/// Clamped secondary text with a More that opens in place, measured unseen so More only shows when lines are cut.
+/// Long text with a More button, but only if there really is more.
 private struct ClampedInfoText: View {
     let text: String
     var lines = 4
@@ -278,7 +276,7 @@ private struct ClampedInfoText: View {
     }
 }
 
-/// The tinted-card family of the build card, reused for its sub-cards: base, a wash in the app's colour, and edge.
+/// Same look as the build card, for the smaller ones.
 struct InfoSurface<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color

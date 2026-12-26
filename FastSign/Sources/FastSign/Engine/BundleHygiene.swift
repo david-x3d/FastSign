@@ -1,17 +1,15 @@
 import Foundation
 
-/// Bundle clean-up on the unpacked app, in Swift so zsign only ever sees bundles it can sign.
-/// - .dSYM folders are debug symbols, never code to sign: removed.
-/// - A framework whose code file is missing, empty or isn't a Mach-O could never load: removed and listed. An extension whose
-///   code file is missing, empty or isn't a Mach-O is removed; a .bundle is kept as resources; in the app itself
-///   damaged code is refused.
-/// - An extension, nested app or XPC service without an Info.plist can't be installed: removed and listed. A
-///   framework holding code without an Info.plist is refused in plain English.
-/// - Nested .app and .appex bundles missing CFBundleVersion, CFBundleShortVersionString or a name get the main app's
-///   values, because installd rejects the whole app otherwise.
-/// - Leftovers of old signatures are removed: anything but CodeResources in a _CodeSignature folder, and a CodeResources
-///   or _MASReceipt at the top of a code bundle. zsign would seal them, but iOS never counts them, so it reads the seal
-///   as a deleted file and refuses the app.
+/// Cleans up the app before signing, so zsign only gets bundles it can handle.
+///
+/// - .dSYM folders go, that's only debug info.
+/// - Frameworks and extensions with missing or broken code go, they could never run anyway. A .bundle stays, as plain
+///   files. If it's the app itself that's broken, we stop.
+/// - Extensions, apps inside the app and XPC services without an Info.plist go too, iOS won't install them. A framework
+///   with code but no Info.plist is an error.
+/// - Apps and extensions without a version or a name get the main app's. iOS turns down the whole app otherwise.
+/// - Old signature files go. zsign would list them in the seal but iOS doesn't count them, so it thinks a file's
+///   missing and says no.
 enum BundleHygiene {
     struct Report {
         var log: [String] = []
@@ -36,7 +34,7 @@ enum BundleHygiene {
         return exe
     }
 
-    /// The bundle's declared executable `exe` when that file exists but is empty or isn't a Mach-O.
+    /// The executable, if it's there but empty or not code at all.
     private static func broken(_ exe: String?, in bundle: URL) -> String? {
         guard let exe else { return nil }
         let url = bundle.appendingPathComponent(exe)
@@ -68,7 +66,8 @@ enum BundleHygiene {
                                  action: "Choose another file", log: "main executable \(exe) is empty or not Mach-O")
         }
 
-        // Every bundle that gets a seal of its own. Links aren't followed, so a dangling CodeResources link is found too.
+        // Everything that gets its own seal. Doesn't follow links, so it also finds a CodeResources link that goes
+        // nowhere.
         let sealed = [""] + dirs.filter { rel in
             switch (rel as NSString).pathExtension.lowercased() {
             case "app", "appex", "framework", "xpc", "xctest": return true
@@ -124,7 +123,7 @@ enum BundleHygiene {
             }
             if ext == "framework" || ext == "bundle" {
                 if !hasInfo {
-                    // zsign skips resource-only frameworks; one that carries its binary but no Info.plist can't load.
+                    // A framework that's only files is fine. One with code but no Info.plist can't load.
                     let bin = url.appendingPathComponent((bundleName as NSString).deletingPathExtension)
                     if ext == "framework", fm.fileExists(atPath: bin.path), isCode(bin) {
                         throw InstallFailure(title: "This app is damaged",
@@ -145,8 +144,8 @@ enum BundleHygiene {
         return report
     }
 
-    /// An extension that came with a provisioning profile gets the one it is signed with now: the old one names another
-    /// team. One without a profile stays without, as the app's own covers it.
+    /// If an extension came with a profile, swap it for the new one, because the old one has another team in it. If it
+    /// didn't, the app's is enough.
     static func replaceProfiles(app: URL, remove: [String], profile: Data) throws -> [String] {
         var log: [String] = []
         let removed = { (rel: String) in remove.contains { rel == $0 || rel.hasPrefix($0 + "/") } }

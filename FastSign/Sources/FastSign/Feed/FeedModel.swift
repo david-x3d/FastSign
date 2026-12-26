@@ -1,4 +1,4 @@
-// What FastSign's own catalogue feed says about apps and builds. Pure and platform-neutral (tested in tools/feed-linux).
+// What our own store says about apps and builds.
 
 import Foundation
 
@@ -29,7 +29,7 @@ struct FeedRow: Codable, Hashable, Sendable {
     var dev: String?
     /// The build's own note, already cleaned by the server ("" when there is nothing to say).
     var desc: String?
-    /// Optional unified FastSign overview for this build, replacing About + This build on the fly.
+    /// One text about this build, instead of About and This build.
     var overview: String?
     var hosted: String?
     var ipa: String?
@@ -46,9 +46,9 @@ struct FeedRow: Codable, Hashable, Sendable {
     var arm64e: Bool?
     var slices: [Slice]?
     var tweaks: [String]?
-    /// Canonical fork identities by injected filename key (spotifyglass, eeveespotify, bhtwitter).
+    /// Which fork a file belongs to, by its name (spotifyglass, eeveespotify, bhtwitter).
     var tweakIds: [String: String]?
-    /// Whether the app page suggests installing under the profile's certificate ID. Absent: client default.
+    /// Whether to suggest the certificate's own ID. If it's not there we decide ourselves.
     var suggestCertificateID: Bool?
     var patched: Bool?
     var injected: [String]?
@@ -64,15 +64,15 @@ struct FeedRow: Codable, Hashable, Sendable {
     // Tombstones in since/ files.
     var removed: String?
 
-    /// `encrypted` for the code today's devices run. The feed's own counts every slice, and decrypting tools often
-    /// leave the 32-bit one encrypted, which no device from iOS 11 on loads.
+    /// Whether the part your iPhone actually runs is encrypted. Some tools leave the 32-bit part encrypted, but
+    /// nothing since iOS 11 runs that.
     var runsEncrypted: Bool? {
         let wide = slices?.filter { $0.arch?.hasPrefix("arm64") == true } ?? []
         return wide.isEmpty ? encrypted : wide.contains { $0.encrypted == true }
     }
 }
 
-/// The front page: picks, trending and the newest builds, with where the rest of the feed is.
+/// The front page: picks, what's popular, what's new, and where to find the rest.
 struct FeedIndex: Codable, Sendable {
     var v: Int
     var generated: String
@@ -118,7 +118,7 @@ enum FeedRules {
 struct FeedAppLine: Codable, Hashable, Sendable {
     var app: String
     var about: String?
-    /// "appstore" (the App Store description's opening), "build" (the app's own builds' text), or a custom FastSign source.
+    /// Where the text is from: "appstore", "build", or one of our sources.
     var aboutSource: String?
     /// Optional unified FastSign overview for the app, replacing About + This build on the fly.
     var overview: String?
@@ -134,7 +134,7 @@ struct AppAbout: Hashable, Sendable {
     var text: String
     /// The App Store's own words, shown with an attribution and a link to the store.
     var fromAppStore: Bool
-    /// Written by FastSign as a unified overview (suppresses raw uploader notes and App Store attribution).
+    /// We wrote this one ourselves, so the uploader's notes aren't shown.
     var isCustom: Bool = false
     var storeID: Int64?
     var genre: String?
@@ -145,8 +145,7 @@ struct AppAbout: Hashable, Sendable {
 
     var storeURL: URL? { storeID.flatMap { URL(string: "https://apps.apple.com/app/id\($0)") } }
 
-    /// The feed's line for the app first; else the text a user-added source gives the app (its newest build that
-    /// has some). `builds` newest first, as AppGroup holds them.
+    /// What our store says first, otherwise the newest text from a source.
     static func resolve(line: FeedAppLine?, builds: [CatalogueBuild]) -> AppAbout? {
         if let line, let overview = line.overview?.trimmingCharacters(in: .whitespacesAndNewlines), !overview.isEmpty {
             return AppAbout(text: overview, fromAppStore: false, isCustom: true, storeID: line.storeID,

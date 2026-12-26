@@ -1,9 +1,9 @@
-// Certificate intake: any mix of files and links in, one decision out.
-// Pure logic over bytes: no disk, no network, no Keychain, so it runs in tools/cert-linux.
+// Give it any mix of files and links and it works out which certificate you meant. Only looks at bytes, no disk or
+// network.
 
 import Foundation
 
-/// One file as the intake sees it: where it came from ("seller.zip/dist/cert.p12") and its bytes.
+/// A file and where it came from, like "certs.zip/dist/cert.p12".
 struct IntakeFile: Sendable {
     var path: String
     var data: Data
@@ -114,7 +114,7 @@ enum CertificateIntake {
                 return
             }
             if looksLikeBase64(text) && data.count >= 1024 {
-                // A .p12 pasted as base64. fs_identity_open decodes it; anything else fails as "not a certificate".
+                // Someone pasted a .p12 as base64. If it isn't one, you get "not a certificate" later.
                 if inputs.identities.count < maxIdentities { inputs.identities.append(file) }
                 return
             }
@@ -143,7 +143,7 @@ enum CertificateIntake {
         case "pem", "cer", "crt", "der", "key": return maxTextBytes
         case "txt", "text", "md", "rtf", "": return maxTextBytes
         default:
-            // Unknown extensions: read small files and sniff them (a profile saved without its extension).
+            // No idea what this is, but it's small, so have a look. Some people save profiles without the ending.
             return size <= maxProfileBytes ? maxProfileBytes : 0
         }
     }
@@ -162,8 +162,8 @@ enum CertificateIntake {
 
     // MARK: - Passwords
 
-    /// The bot's note parser: per line (first 12), the text after a label (":", "=", "："), the whole line when it
-    /// has no spaces, and the last word. Plus the first word after a label and quotes stripped.
+    /// Finds passwords in notes. Takes what's after a ":" or "=", the last word, and the whole line if it has no
+    /// spaces.
     static func passwordsFromNotes(_ notes: [String]) -> [String] {
         var found: [String] = []
         for note in notes {
@@ -245,8 +245,8 @@ enum CertificateIntake {
         var typed: String?
     }
 
-    /// Tries every password on every .p12 and pairs them with every profile by exact certificate.
-    /// `trustRootPEM` adds a root for the profile signature check (tests only).
+    /// Tries every password on every .p12, then looks for the profiles that go with them. `trustRootPEM` is only for
+    /// tests.
     static func analyse(_ inputs: Inputs, typed: String?, exportPassword: String, trustRootPEM: String? = nil) -> Analysis {
         var analysis = Analysis(inputs: inputs)
         analysis.typed = typed

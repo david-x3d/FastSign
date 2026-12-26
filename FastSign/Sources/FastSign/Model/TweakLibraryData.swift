@@ -1,7 +1,7 @@
 import Foundation
 
-// Generated from the tweak library (228 user-facing tweaks, ranked by how many live builds carry them).
-// Checked against each tweak's own page where one exists; otherwise only what the binary clearly shows, else name only.
+// What 228 tweaks do, in order of how many builds have them. Checked on each tweak's own page if there is one. If I
+// couldn't find out, it's only the name.
 
 struct TweakInfo: Identifiable, Hashable, Sendable {
     let id: String
@@ -281,8 +281,8 @@ enum TweakLibrary {
         var uploaderPopup = false
     }
 
-    /// Maps a build's tweaks, injected files and optional fork IDs to tiles and extras. Shared filenames without a
-    /// valid matching ID fall back to the injected filename with no project details.
+    /// The tweaks to show for a build. If several forks use the same file and we don't know which it is, just show the
+    /// file's name.
     static func resolve(tweaks: [String]?, injected: [String]?, tweakIds: [String: String]?) -> Resolution {
         var result = Resolution()
         var seen = Set<String>()
@@ -347,7 +347,7 @@ enum TweakLibrary {
             }
         }
 
-        // The server's tweak names leave out anonymous files, so the extras come from every injected file.
+        // The store leaves out files without a name, so look at all of them for this.
         for file in injectedNames {
             let fileKey = key((file as NSString).deletingPathExtension)
             if forkIDsByFilename[fileKey] != nil { addShared(fileKey, sourceName: file) }
@@ -360,10 +360,10 @@ enum TweakLibrary {
         return result
     }
 
-    /// Names of sideloading fixes (keychain, app groups, push and the like): counted, never listed.
+    /// Fixes that make sideloaded apps work. We only count these.
     static let fixes: Set<String> = ["altaiappgroupfix", "anticrash", "apolloopeninfix", "appleauthfix", "applefix", "bhfix", "bhplusfix", "blackscreenfix", "blatantspatch", "byiosdecryptedsideloadkeychainfix", "callesskit", "check0ver", "check0verplus", "check0verplus26", "coredatafix", "crashfix", "dependencyfix", "discordsideloadfix", "diyorde", "diyordepath", "elonmusk", "extensionfix", "extensionfixttjb", "f", "f1", "f2", "f3", "fbsideloadfix", "filepickerfix", "filesbackup", "filtrufix", "filtrufixodr", "fix", "fix1", "fix2", "fix7", "fixa", "fixapp", "fixb", "fixcrash", "fixcrash1", "fixcrash2", "fixdata", "fixdata2", "fixedapp", "fixedapp1", "fixedapp2", "fixedvip", "fixipa", "fixipa1", "fixipa2", "fixrm", "fixsideload1", "fixsideload2", "fixsideloadnew1", "fixsideloadnew2", "fixtwitterlogin", "fixytlogin", "fpfixpatch", "gprotobuf", "hhcultfix", "iamyoutube", "igcheck0ver", "igloginfix", "ignowesr1fixbundlepath", "igsideloadfix", "iosfix", "ipabyiosdecryptedsideloadkeychainfix", "iplbfixpatch", "iqappgroupbridge", "iqappgroupcapture", "iqfappgroupremap", "iqkeychainisolate", "keychainfix", "keychainfixblatabt", "libmmhbbackpush", "libmmhbbackpush62", "libmmhbbackpush70", "libmmhbbackpush80", "libmmhbbackpush81", "mastersideloadfix", "messengernamefixv2", "mochisandbox", "newfix", "newfix1", "newfix2", "nicegram", "nicegramblackscreenfix", "nopluginspatch", "osfixxx", "pathredirect", "redditcpufix", "redditsideloadfix", "regramanalyzerfix", "regramextension", "rocketfixhi", "rocketslfix", "se2cridfilepickerfix", "sidelaodfix", "sideload", "sideloadappgroups", "sideloadbypass", "sideloadbypass1", "sideloadbypass110thisismanpreetsapptestersorg", "sideloadbypass1dylib10thisismanpreetsapptestersorg", "sideloadbypass2", "sideloadbypass210thisismanpreetsapptestersorg", "sideloadbypass2dylib10thisismanpreetsapptestersorg", "sideloadbyqc1", "sideloadbyqc2", "sideloadcloudkitmute", "sideloaddetection06", "sideloadfix", "sideloadfix1", "sideloadfix2", "sideloadfixerlol", "sideloadhomeisolate", "sideloadkeychain", "sideloadkeychainfix", "sideloadkeychainfix1", "sideloadkeychainfix2", "sideloadkeychainfixblatant", "sideloadkeychainfixblatants", "sideloadnostorereview", "sideloadspoofer08", "sideloadvkmusicsub", "snapchatuuid", "snapuuid", "spksideloadfix", "sposifyfix", "spotifyglassappgroups", "spotilifefix", "swiftgramentitlementsfix", "telegramchatfixer", "telegramfix", "telegramnotificationfix", "tiktoklrdfix", "trollstorejitenablerfixedarm64", "twitchfixl", "twitchloginfix", "vipfixos", "vitrinecompatibilityfix", "whatsappfilepickerfixer", "widgysideload", "xmoneyhidefix", "youfixplaybackissues", "ytplaybackfix", "ytsideloadfix", "zafix", "zvfixzv", "zxpluginsinject"]
     /// Plumbing and one-off patches: never shown.
-    // Anonymous injected files sorted by what they do for the user (from each file's own strings).
+    // Files without a name, sorted by what they do. Found by looking inside them.
     static let premium: Set<String> = []
     static let blocksAds: Set<String> = ["adblock", "adblock1", "adblock10", "adblock10thisismanpreetsapptestersorg", "adblock2", "adblocker", "adsblocker", "noads", "noadsab"]
     static let uploaderPopup: Set<String> = []

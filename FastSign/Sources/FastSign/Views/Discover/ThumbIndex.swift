@@ -5,11 +5,8 @@ struct CategoryRoute: Hashable { var slug: String }
 
 // MARK: - The shape: tab and cover in one outline
 
-/// The selected tab and the cover below it as one continuous outline: convex 14 pt corners on the tab, concave
-/// fillets where the tab meets the cover's top edge, 26 pt corners on the cover. `position` is the tab's column
-/// (fractional while it slides), so the notch moves with the animation instead of cutting between columns.
-/// Near the block's ends the cover's top corner and the fillet shrink together, and at the first or last column
-/// the tab's outer edge runs straight down the cover.
+/// A tab and the cover below it, as one shape. `position` can be between two tabs, so it slides instead of jumping. At
+/// the first and last one there's no room for a curve, so that side goes straight down.
 struct FolderShape: InsettableShape {
     var position: CGFloat
     var tabCount: Int
@@ -35,7 +32,7 @@ struct FolderShape: InsettableShape {
         }
         let col = w / CGFloat(tabCount)
         let x0 = min(max(0, position * col), w - col), x1 = x0 + col
-        // Room beside the tab for the cover's corner plus the fillet; both scale down together as it runs out.
+        // The corner and the curve share the space next to the tab, and get smaller together.
         func radii(_ room: CGFloat) -> (corner: CGFloat, fillet: CGFloat) {
             let k = min(1, max(0, room / (cornerRadius + fillet)))
             return (cornerRadius * k, fillet * k)
@@ -73,8 +70,7 @@ enum ThumbMetrics {
 
 // MARK: - The surface: one fill, lit from the tab
 
-/// Four colours (base, lead, core, far) as one animatable vector, so a category change cross-fades the tint
-/// frame by frame in step with the sliding notch.
+/// All four colours at once, so they fade together with the tab moving.
 struct CoverColours: VectorArithmetic {
     private var components = SIMD16<Double>()
 
@@ -104,10 +100,8 @@ struct CoverColours: VectorArithmetic {
     var magnitudeSquared: Double { (components * components).sum() }
 }
 
-/// The tab and cover painted as one sheet. In dark: the mood's base, its lead hue welling up under the tab, a
-/// brighter core inside the tab, and the accent hue settling in the far bottom corner. In light: a white sheet with
-/// the lead hue washing down from the top. Redrawn every animation frame with the interpolated tab position and
-/// colours, so the light travels with the tab.
+/// The tab and the cover in one go. In dark mode the colour glows from under the tab, in light it comes down from the
+/// top. Drawn again with every frame, so the light moves with the tab.
 struct CoverSurface: View, Animatable {
     /// A cover's base: the mood's own base in dark, white in light.
     static func base(_ mood: Mood, card: TintedCardStyle) -> Color {
@@ -163,7 +157,7 @@ struct CoverSurface: View, Animatable {
         .radialGradient(glowGradient(color, strength: strength), center: center, startRadius: 0, endRadius: radius)
     }
 
-    /// A rounded cover's fill (iPad shelves, Up next): the light top wash, or the dark base and glows.
+    /// The background of a normal cover, without a tab.
     @ViewBuilder static func backdrop(_ mood: Mood, card style: TintedCardStyle,
                                       lead: UnitPoint, leadRadius: CGFloat,
                                       far: UnitPoint, farRadius: CGFloat) -> some View {
@@ -206,16 +200,14 @@ struct CoverSurface: View, Animatable {
 
 // MARK: - The thumb index
 
-/// Discover's category block: seven equal symbol tabs choose, the cover names. The selected tab is cut from the
-/// cover's own sheet. Tap a tab or swipe the cover sideways to move; the title opens a menu of every category;
-/// the count opens the category page.
+/// The categories on Discover. Tap a tab, swipe the cover, or tap the title for all of them. Tap the number for the
+/// whole page.
 struct ThumbIndex: View {
     @Environment(AppModel.self) private var model
     @Environment(\.tintedCard) private var card
     @Binding var selected: String
     @ViewState private var drag: CGFloat = 0
-    /// Lifts the menu chevron so its middle sits on the middle of the title's capitals (Title 2 bold 22: caps
-    /// about 15.6 pt, so their middle is 7.8 pt up; the bold footnote chevron's middle is about 3.9 pt up).
+    /// Moves the arrow up so it's in the middle of the capital letters.
     @ScaledMetric(relativeTo: .title2) private var chevronLift: CGFloat = 4
 
     var body: some View {
@@ -276,8 +268,7 @@ struct ThumbIndex: View {
     // MARK: Cover
 
     private func cover(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
-        // shelvesReady, not fullyLoaded: until the snapshot or the whole catalogue is grouped, the shelves are built
-        // from the few apps the feed index names (wrong counts, wrong apps).
+        // Before this, the categories only have a few apps in them, and the wrong ones.
         let loading = !model.catalogue.shelvesReady
         return VStack(alignment: .leading, spacing: 0) {
             titleRow(shelf, all: all)
@@ -297,8 +288,7 @@ struct ThumbIndex: View {
         .modifier(SideSwipe(drag: $drag) { step in move(step, in: model.catalogue.tabShelves) })
     }
 
-    /// Title, chevron and count on one baseline. Every category's title is laid out hidden underneath, so the
-    /// row (and the cover) keeps one height whichever is showing, even when a long name wraps at large sizes.
+    /// All the titles are in here, invisible, so the cover stays the same height whichever one you're on.
     private func titleRow(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
         let reserve: CGFloat = 132
         return ZStack(alignment: .topLeading) {
@@ -328,7 +318,7 @@ struct ThumbIndex: View {
             .font(.system(.footnote, weight: .bold))
             .foregroundStyle(Color.primary.opacity(card.isLight ? 0.6 : 0.5))
             .baselineOffset(chevronLift)
-        // A no-break space keeps the chevron with the last word when a long name wraps at large text sizes.
+        // A space that can't break, so the arrow stays with the last word.
         return Text("\(shelf.label)\u{00A0}\(chevron)")
             .font(.title2.bold())
             .foregroundStyle(.primary)
@@ -339,8 +329,7 @@ struct ThumbIndex: View {
     private func count(_ shelf: CategoryShelf) -> some View {
         // 3 pt plus the chevron's own sidebearing matches the word space.
         HStack(alignment: .firstTextBaseline, spacing: 3) {
-            // One SF run, not Mono digits beside SF words: Mono's wide sidebearings split the number, the word and
-            // the chevron apart. Tabular digits keep the rolling count steady.
+            // All in SF. With Plex for the number everything drifts apart.
             Text(shelf.countText)
                 .font(.body)
                 .monospacedDigit()
@@ -356,8 +345,7 @@ struct ThumbIndex: View {
         .padding(.vertical, -10)
     }
 
-    /// The title is the menu: every category by name, each with its tab symbol, so the menu is also the key
-    /// to the tabs (and the only way to reach categories beyond seven).
+    /// The title's a menu with every category. It's also how you get to the ones that don't have a tab.
     private func categoryMenu(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
         Menu {
             Picker("Category", selection: Binding(get: { shelf.id }, set: { id in
@@ -380,9 +368,9 @@ struct ThumbIndex: View {
     }
 }
 
-/// A cover's top three apps, with an empty slot for each one missing so every cover keeps one height.
+/// The top three. If there are fewer, leave the space empty so every cover is the same height.
 struct CoverRows: View {
-    /// nil while the catalogue is still being grouped: three even placeholder rows, never a partial list.
+    /// nil while it's loading. Three empty rows then, not half a list.
     let apps: [AppGroup]?
 
     var body: some View {
@@ -403,7 +391,7 @@ struct CoverRows: View {
     }
 }
 
-/// A cover row's shape with no app in it yet: same height, icon and separator, redacted text.
+/// An empty row, same height as a real one.
 private struct PlaceholderCoverRow: View {
     let last: Bool
 
@@ -461,9 +449,8 @@ private struct CoverRow: View {
     }
 }
 
-/// Sideways swipes on the cover move to the neighbouring category. On iOS 18+ a UIKit pan that only begins
-/// when the finger moves more sideways than up or down, so the page's vertical scroll is never held up and
-/// a vertical drag never changes category. iOS 17 falls back to a simultaneous SwiftUI drag.
+/// Swipe the cover for the next category. Only starts if you're really going sideways, so it doesn't get in the way of
+/// scrolling. iOS 17 can't do that, so it gets a simpler version.
 private struct SideSwipe: ViewModifier {
     @Binding var drag: CGFloat
     let step: (Int) -> Void

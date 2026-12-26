@@ -1,14 +1,11 @@
 import SwiftUI
 
-/// Search across every source, one row per app.
+/// Search. One row for each app, whichever source it's from.
 ///
-/// iOS 26+: when bottom tabs are showing (iPhone, or compact iPad), the field lives in the tab bar and RootView
-/// activates it on selection. In a regular iPad window (sidebar or top bar), SearchView keeps its navigation bar
-/// visible with a permanently shown drawer field. Before 26 the field sits in this page's navigation bar.
-/// Before typing: recent searches and the feed's categories. While typing: the catalogue's app groups, matched by
-/// name, developer, tweak and bundle ID (SearchIndex), each app once with its build lines as a quiet second line.
+/// Where the field is depends. On iOS 26 it's in the tab bar, or on the page if you're on an iPad with a big window.
+/// Before iOS 26 it's always on the page. Until you type something you see your last searches and the categories.
 struct SearchView: View {
-    /// True on iPhone and compact iPad (bottom tab bar); false on regular iPad (sidebar or top bar).
+    /// Whether the tabs are at the bottom. They aren't in a big iPad window.
     var bottomTabs = true
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -31,8 +28,7 @@ struct SearchView: View {
                     if fieldInTabBar { PageHeader(title: "Search", closesSearch: true) }
                     content
                 }
-                // A scroll view is only as wide as its content, so one short line would leave the canvas as a stripe
-                // down the middle of an iPad.
+                // Otherwise one short line makes the whole page narrow.
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 24)
             }
@@ -59,7 +55,7 @@ struct SearchView: View {
             .task(id: "\(trimmed)|\(model.catalogue.buildCount)|\(model.catalogue.groupsComplete)") {
                 let query = trimmed
                 guard !query.isEmpty else { hits = []; searched = ""; return }
-                // A short debounce: a newer keystroke cancels this task (and the scan below) before it lands.
+                // Wait a moment, in case you're still typing.
                 try? await Task.sleep(for: .milliseconds(90))
                 guard !Task.isCancelled else { return }
                 let found = await model.catalogue.search(query)
@@ -76,7 +72,7 @@ struct SearchView: View {
             BeforeTyping()
                 .padding(.top, 8)
         } else if !hits.isEmpty {
-            // The last results stay up while the next keystroke's search runs: no skeleton flash per letter.
+            // Keep showing the old results until the new ones are there.
             results
         } else if searched == trimmed, model.catalogue.groupsComplete {
             Text("No apps match \u{201C}\(trimmed)\u{201D}.")
@@ -107,9 +103,7 @@ struct SearchView: View {
     }
 }
 
-/// iOS 26+: `.searchable` stays on SearchView's NavigationStack regardless of window width so resizing on iPad never
-/// changes the stack's structural identity. Bottom tabs take automatic tab-bar placement; sidebar / top-bar windows
-/// keep a permanently visible navigation-bar drawer field.
+/// Always stays on the same view, so resizing doesn't throw everything away. Only where it shows up changes.
 private struct TabSearchField: ViewModifier {
     @Environment(AppModel.self) private var model
     let inTabBar: Bool
@@ -132,8 +126,7 @@ private struct TabSearchField: ViewModifier {
     }
 }
 
-/// Before iOS 26 the search tab has no field of its own in the tab bar: the page carries it. On iOS 26+, the nav bar
-/// stays hidden only while the bottom tab bar holds the field; on regular iPad it stays visible to host the drawer.
+/// Before iOS 26 the page has the search field. From 26 on the tab bar does, except on a big iPad window.
 private struct PageSearchField: ViewModifier {
     @Environment(AppModel.self) private var model
     let inTabBar: Bool
@@ -141,7 +134,7 @@ private struct PageSearchField: ViewModifier {
     func body(content: Content) -> some View {
         @Bindable var model = model
         if #available(iOS 26, *) {
-            // Inline for the same reason as Discover: a hidden large title breaks the bounce at the top.
+            // Same as in Discover: a hidden large title makes it jump.
             content
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(inTabBar ? .hidden : .visible, for: .navigationBar)
@@ -159,8 +152,7 @@ enum SearchPrompt {
     static let text = "Apps, tweaks and developers"
 }
 
-/// One app, whatever its sources and build lines: the build it installs (the installed copy's line, else the
-/// line the query named, else its usual pick) decides Get, Update or Open.
+/// An app you found. The button goes by the copy you have, or the tweak you searched for.
 private struct ResultRow: View {
     @Environment(AppModel.self) private var model
     let hit: SearchHit
@@ -179,7 +171,7 @@ private struct ResultRow: View {
     }
 }
 
-/// Recent searches (this phone only, clearable) and the feed's categories. No most downloaded list: Discover has that.
+/// What you searched for before, and the categories.
 private struct BeforeTyping: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -243,7 +235,7 @@ private struct BeforeTyping: View {
     }
 }
 
-/// 52 pt rows, symbol in a 28 pt column so the words line up, hairline under all but the last.
+/// Symbols in a column, so the words line up. No line under the last one.
 private struct SuggestionLabel: View {
     let symbol: String
     let title: String

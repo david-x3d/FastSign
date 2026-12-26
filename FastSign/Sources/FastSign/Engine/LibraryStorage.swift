@@ -1,20 +1,18 @@
 import Foundation
 
-/// What FastSign keeps on disk between Gets, and how it survives bad files. Foundation only, so tools/engine-linux
-/// tests it.
-/// - An imported IPA lives in Imports/<uuid>/ only while something can still use it (its app page, the Get
-///   and its retries). Launch clears the folder and every new import clears what's older than `importGrace`, except
-///   the ones still in use.
-/// - Copies into Imports run one at a time and retry the transient errors a file provider gives under load (EAGAIN,
-///   EBUSY, EINTR), so two imports at once both land.
-/// - A settings or library file that no longer decodes is moved aside, never overwritten by the next save, and a
-///   list keeps every record that still decodes. Signing never depends on either file.
+/// What we keep on disk, and what to do when a file's broken.
+///
+/// - Imported IPAs live in Imports/<uuid>/ for as long as something needs them. The rest gets deleted at launch and
+///   with every new import.
+/// - Copying happens one at a time, and tries again if iOS is busy. Two at once used to lose one of them.
+/// - If we can't read a settings or library file, we move it out of the way instead of writing over it. From a list we
+///   keep everything that still works.
 enum LibraryStorage {
     static let importGrace: TimeInterval = 10 * 60
 
     // MARK: - Imported IPAs
 
-    /// Removes Imports/<uuid> folders. `olderThan` nil removes every one not in `keeping` (launch).
+    /// Deletes import folders. Without `olderThan`, everything that isn't in `keeping` goes.
     @discardableResult
     static func pruneImports(_ dir: URL, keeping: Set<String> = [], olderThan age: TimeInterval? = nil,
                              now: Date = Date()) -> [String] {
@@ -46,8 +44,7 @@ enum LibraryStorage {
         return false
     }
 
-    /// Runs `copy` on the import queue, one at a time, with up to `attempts` tries on transient errors. A failed try
-    /// removes whatever it left at `dest` before the next.
+    /// Runs `copy` one at a time, up to `attempts` times. Cleans up `dest` before trying again.
     static func copyIn(to dest: URL, attempts: Int = 3, backoff: TimeInterval = 0.25,
                        _ copy: @escaping @Sendable (URL) throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -72,7 +69,7 @@ enum LibraryStorage {
 
     // MARK: - Settings and records
 
-    /// Every element of a JSON array that still decodes; `dropped` counts the rest. nil when it isn't an array.
+    /// Everything in a list that we can still read. `dropped` is how many we can't. nil if it isn't a list.
     static func decodeList<T: Decodable>(_ type: T.Type, from data: Data) -> (items: [T], dropped: Int)? {
         guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return nil }
         let decoder = JSONDecoder()
@@ -85,8 +82,8 @@ enum LibraryStorage {
         return (items, raw.count - items.count)
     }
 
-    /// Sets a file that no longer decodes aside as "<name>.unreadable" (replacing an older one), so the next save
-    /// can't destroy what was there. `keepOriginal` copies instead of moving (some records were still read).
+    /// Renames a file we can't read to "<name>.unreadable", so we don't save over it. `keepOriginal` makes a copy
+    /// instead, for when some of it was fine.
     @discardableResult
     static func quarantine(_ url: URL, keepOriginal: Bool = false) -> URL? {
         let fm = FileManager.default

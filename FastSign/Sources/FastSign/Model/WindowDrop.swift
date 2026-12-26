@@ -1,9 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// iPad: the whole window takes dropped files. One handler for .ipa, .zip, .p12 and
-/// .mobileprovision, routed the way opening the same files from Files is: an app goes to the import inspector,
-/// certificate files go to Add Certificate (or into it, when it's already open). iPhone: no window drop.
+/// On iPad you can drop files anywhere. Does the same as opening them from Files.
 struct WindowDrop: ViewModifier {
     @Environment(AppModel.self) private var model
 
@@ -19,8 +17,7 @@ struct WindowDrop: ViewModifier {
 }
 
 enum DroppedFiles {
-    /// .ipa conforms to .zip in our type declarations; both are listed so either identification is taken. The
-    /// rest are the other certificate files opening accepts (.pem, .cer, ESign's .esigncert).
+    /// An .ipa is also a .zip, so list both. The rest is for certificates.
     static var types: [UTType] {
         FileTypes.apps + [.zip, .pkcs12, FileTypes.mobileProvision, .x509Certificate]
             + ["pem", "esigncert"].compactMap { UTType(filenameExtension: $0) }
@@ -32,8 +29,7 @@ enum DroppedFiles {
             types.contains { provider.hasItemConformingToTypeIdentifier($0.identifier) }
         }
         guard !wanted.isEmpty else { return false }
-        // A dragged file is only readable inside its provider's callback, so each is copied there first
-        // (into Add Certificate's own staging folder, which it clears when it closes).
+        // We can only read a dropped file in here, so make a copy.
         CertStaging.stage(wanted) { files in
             Task { @MainActor in model.receiveDropped(files) }
         }
@@ -42,9 +38,8 @@ enum DroppedFiles {
 }
 
 extension AppModel {
-    /// Dropped files, routed as `handle(url:)` routes opened ones. Certificate files arrive together, so a .p12
-    /// and its profile dropped as a pair reach Add Certificate as one intake. An app goes to the import flow
-    /// (one at a time, as opening does). Anything else gets the same "Couldn't open that" as opening it would.
+    /// A .p12 and its profile usually get dropped together, so hand them over together. Apps go one at a time. If it's
+    /// anything else, say we can't open it.
     func receiveDropped(_ files: [StagedFile]) {
         let certs = files.filter { FileTypes.certificateExtensions.contains($0.ext) }
         let apps = files.filter { FileTypes.appExtensions.contains($0.ext) }

@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// A category in full colour: the mood washes down from the top, the top app's icon hangs tilted beside a big
-/// title, the top three come first with Get, then the rest as "Popular", and the page ends on the next category.
+/// A category's page, in its own colour. The top three come first, then the rest, then the next category.
 struct CategoryPageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -37,8 +36,7 @@ struct CategoryPageView: View {
     private func page(_ shelf: CategoryShelf, all: [CategoryShelf]) -> some View {
         let mood = MoodStore.shared.mood(shelf.id)
         let top = model.catalogue.apps(in: shelf, limit: 3)
-        // The page lists the top 100: enough to browse, short enough that Up next is still reachable in Games
-        // (2,400+ apps). Search covers the long tail.
+        // The first 100. Games has over 2,400, and you'd never get to the bottom. That's what Search is for.
         let rest = model.catalogue.apps(in: shelf, from: 3, limit: 97)
         return ScrollViewReader { proxy in
             ScrollView {
@@ -95,8 +93,7 @@ struct CategoryPageView: View {
         return all[(i + 1) % all.count]
     }
 
-    /// The mood fills the top of the page and settles into the canvas; it runs up under the bar so an
-    /// overscroll never shows a seam.
+    /// The colour at the top. Goes up under the bar, so you don't see an edge when you pull.
     private func wash(_ mood: Mood) -> some View {
         ZStack(alignment: .top) {
             if card.isLight {
@@ -191,7 +188,7 @@ struct CategoryPageView: View {
     }
 }
 
-/// The next category as a small cover at the end of a category page. Tapping it moves Discover on too.
+/// The next category. Tapping it changes Discover too.
 struct UpNextCard: View {
     @Environment(\.tintedCard) private var card
     let shelf: CategoryShelf

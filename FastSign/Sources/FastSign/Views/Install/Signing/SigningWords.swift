@@ -14,9 +14,8 @@ enum SigningCopy {
     }
 }
 
-/// One sentence in one size, three lines: what the app is, then what has happened to it. The lines never move. What
-/// matters now is bright and the rest steps back, so the eye is led by light instead of by movement: the app while it
-/// downloads, the proof once it's signed, the app again when it's ready.
+/// One sentence in three lines: which app, and what's happening to it. The lines don't move. Whatever matters right now
+/// is bright and the rest is grey.
 struct SigningWords: View {
     let session: InstallSession
     let saysSigning: Bool
@@ -88,7 +87,7 @@ struct SigningWords: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    // The words sit on the centre line; the chevron hangs off the end so it doesn't pull them left.
+                    // The words are centred on their own. The arrow doesn't count.
                     .overlay(alignment: .trailing) {
                         Image(systemName: "chevron.forward")
                             .font(.system(size: 13, weight: .semibold))
@@ -159,7 +158,7 @@ struct SigningWords: View {
             if received > 0 { return .pair(Fmt.size(received), "downloaded") }
             return .pair("Getting ready", "")
         case .preparing, .signing, .verifying, .openingPrompt, .waitingForApproval:
-            // The moment between the last byte and the proof: hold the full figure rather than flash a word.
+            // It's all downloaded but not signed yet. Keep the number there, don't flash something for a split second.
             if let total = session.downloadTotal, session.downloaded { return .pair(Fmt.part(total, of: total), "downloaded") }
             return .pair("Getting ready", "")
         case .queued: return .pair("Getting ready", "")
@@ -175,7 +174,7 @@ struct SigningWords: View {
         }
     }
 
-    /// The quiet last line: which build, then what iOS is doing. Nothing once it's over, when the buttons take its place.
+    /// The small line at the bottom: which build, then what iOS is doing.
     private var foot: String? {
         guard phase.isLive else {
             guard phase == .done, !session.notes.isEmpty, let signed = session.signed else { return nil }
@@ -221,8 +220,7 @@ struct SigningWords: View {
         }
     }
 
-    /// "12,456 files signed / in 0.8 seconds". The figures run up to what was measured as the wave comes home, in a frame
-    /// that already has its final width.
+    /// "12,456 files signed / in 0.8 seconds". Counts up while the wave comes back. The width never changes.
     private struct Proof: View {
         let signed: InstallSession.Signed
         let height: CGFloat
@@ -258,8 +256,7 @@ struct SigningWords: View {
             }
         }
 
-        /// `text` with `last` in it replaced by `now`, and what `now` is short of kept as unseen digits, so nothing moves
-        /// while the figure grows.
+        /// Swaps `last` for `now`, with invisible digits in front, so nothing moves while it counts.
         private func row(_ text: String, _ last: String, _ now: String) -> some View {
             var line = AttributedString(text)
             if let range = line.range(of: last) {

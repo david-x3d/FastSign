@@ -38,13 +38,12 @@ struct AppPageView: View {
     }
     private var iconPNG: Data? { imported?.inspection.iconPNG }
 
-    /// A row with its own Get action must open the very same edition, even far down Latest.
-    /// Only unpinned links follow the newest release on their line.
+    /// If the row had its own Get button, open exactly that build. Otherwise the newest one.
     private var build: CatalogueBuild? {
         guard let group else { return nil }
         if let id = selectedID ?? (route.exactEdition ? route.buildID : nil) {
             if let exact = group.builds.first(where: { $0.id == id }) { return exact }
-            // A Latest row can be replaced during a background refresh: fall back instead of stranding the page.
+            // The row might be gone after a refresh. Show something else then, not an empty page.
             if route.exactEdition { return group.rowBuild }
             return nil
         }
@@ -121,8 +120,7 @@ struct AppPageView: View {
             }
             .task(id: key) { await runChecks(key) }
         } else if route.local == nil, model.catalogue.groupsComplete {
-            // groupsComplete, not fullyLoaded: builds arrive a moment before they're grouped, and in that gap
-            // the page would say the app isn't in your sources.
+            // The builds are there a moment before the groups. If we don't wait, the page says the app's gone.
             EmptyState(title: "Not in your sources")
                 .frame(maxHeight: .infinity)
         } else {
@@ -195,8 +193,8 @@ struct AppPageView: View {
     }
 
     private func editor(_ current: CustomiseDraft, group: AppGroup, build: CatalogueBuild, palette: IconPalette?) -> some View {
-        // Not Binding($draft): that force-unwraps, and the editor still renders while it fades out after Get or Done
-        // has cleared the draft. Fall back to the last value so the fading editor reads something real.
+        // Don't use Binding($draft) here. The editor is still on screen while it fades out, but the draft's already
+        // gone, and that crashes.
         let binding = Binding(get: { draft ?? current }, set: { if draft != nil { draft = $0 } })
         return CustomiseEditor(draft: binding, build: build, iconURL: group.iconURL ?? build.iconURL, iconData: iconPNG,
                                extensions: (imported?.inspection ?? build.inspection)?.extensions ?? [],
@@ -207,8 +205,7 @@ struct AppPageView: View {
     }
 
     #if DEBUG
-    /// `-FSLens customise*` (AppModel.openCustomiseLens).
-    /// The editor scrolls itself to what the lens is about.
+    /// `-FSLens customise*`. The editor scrolls to the right place itself.
     private func customiseLens() async {
         guard let lens = model.customiseLens, draft == nil, let group, let build else { return }
         model.customiseLens = nil
@@ -237,7 +234,7 @@ struct AppPageView: View {
         return ConfigurePage(ctx: ctx, suggestion: suggestion, selectedCertificateID: $selectedCertificateID)
     }
 
-    /// The certificate Get would sign this build with: the choice being made in Customise, else the remembered one.
+    /// What Get would sign this with: the one you've just picked, or the one from before.
     private func signing(_ build: CatalogueBuild) -> Certificate? {
         model.certificate(for: draft?.options ?? model.customisation(for: build.bundleID))
     }
@@ -252,7 +249,7 @@ struct AppPageView: View {
                            targetID: suggestion == selectedCertificateID ? suggestion?.id : nil)
     }
 
-    /// What the editor says above its Get. A warning about the copy already installed isn't about a duplicate.
+    /// What the editor warns about. If you're making a copy, the installed app doesn't matter.
     private func editorAttention(_ draft: CustomiseDraft, build: CatalogueBuild) -> [PreflightCheck] {
         guard let checkedKey, checkedKey.build == build, checkedKey.certificate == signing(build) else { return [] }
         if draft.isCopy { return checks.filter { $0.level == .blocker } }
@@ -261,8 +258,8 @@ struct AppPageView: View {
 
     private func runChecks(_ key: CheckInputs) async {
         let build = key.build
-        // Feed facts (encryption, extensions, tweaks) let the checks run before anything downloads. An
-        // imported app has the real inspection already.
+        // With what the store knows we can check the app before downloading it. For imported ones we have the real
+        // thing.
         var inspection = key.localInspection ?? build.inspection
         if let target = key.targetID { inspection?.bundleID = target }
         let result = await model.engine.preflight(inspection, sizeBytes: build.size,
@@ -281,8 +278,7 @@ struct AppPageView: View {
         return palette.dominant.field(maxBrightness: 0.8).color
     }
 
-    /// About (the App Store's words, or the app's own repo text when the App Store doesn't have it) and this
-    /// build's note. DEBUG `-FSDescFixture 1` shows fixed text for layout checks.
+    /// What the app is, and the note about this build. `-FSDescFixture 1` shows the same text every time.
     private func description(group: AppGroup, build: CatalogueBuild) -> AppDescription {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "FSDescFixture") {
@@ -316,8 +312,7 @@ struct AppPageView: View {
     }
 }
 
-/// Flips `show` once the scroll offset passes `threshold`, so a page can put its title in the bar. iOS 18+;
-/// earlier systems keep the bar empty.
+/// Shows the title in the bar once you've scrolled past it. Only from iOS 18.
 struct TitleOnScroll: ViewModifier {
     @Binding var show: Bool
     var threshold: CGFloat

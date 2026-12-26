@@ -2,7 +2,7 @@ import CryptoKit
 import SwiftUI
 import UIKit
 
-/// Loads and caches app icons, and the colours we derive from them (hero glow, Best Pick fields).
+/// Loads app icons, keeps them around, and works out their colours.
 @MainActor
 final class IconStore {
     static let shared = IconStore()
@@ -18,8 +18,8 @@ final class IconStore {
         return URLSession(configuration: config)
     }()
 
-    // Icons that arrive as PNG data (library records, imported IPAs): decoded once, off the main thread. Keyed by
-    // content hash: Data's hashValue only covers the length and first bytes, which same-size PNGs can share.
+    // Icons that come as data. Goes by a real hash, because Swift's own only looks at the start, and lots of PNGs start
+    // the same.
     private let dataImages = NSCache<NSString, UIImage>()
     private var dataPalettes: [String: IconPalette] = [:]
 
@@ -93,13 +93,12 @@ final class IconStore {
     }
 }
 
-/// Colours taken from an icon: the dominant saturated hue (for glows), and whether its corners are transparent
-/// (a glyph that needs a plate behind it).
+/// An icon's main colour, and whether its corners are see-through.
 struct IconPalette: Hashable, Sendable {
     var dominant: RGB
     var hasTransparentCorners: Bool
-    /// Transparent at the middle of an edge too: a loose glyph that wants a plate. Corners alone means the icon
-    /// arrived already rounded, so it fills our squircle instead.
+    /// See-through in the middle of the edges too? Then it's just a symbol and needs something behind it. If it's only
+    /// the corners, it's already rounded.
     var hasTransparentEdges: Bool = false
     var wantsPlate: Bool { hasTransparentCorners && hasTransparentEdges }
     var isPreRounded: Bool { hasTransparentCorners && !hasTransparentEdges }
@@ -177,7 +176,7 @@ extension IconPalette {
     }
 }
 
-/// What an icon view loads from, so it reloads when either changes. Data wins when both are set.
+/// Where the icon comes from. If there's data, that wins.
 private struct IconSource: Equatable {
     let url: URL?
     let data: Data?
@@ -276,8 +275,7 @@ struct PaletteReader<Content: View>: View {
     }
 }
 
-/// The icon colour as a soft glow into the canvas: radial, no hard gradient seams, never neon.
-/// Eased stops instead of a blur: a full-screen blur re-rasterises whenever the height animates.
+/// The icon's colour as a soft glow. No blur, that gets slow when things move.
 struct IconGlow: View {
     let palette: IconPalette?
     private let height: CGFloat = 520
@@ -302,8 +300,7 @@ struct IconGlow: View {
     }
 }
 
-/// The icon colour as a soft radial glow at a point, fading to nothing: the Best Pick card's light source.
-/// Brightness is capped so saturated icons (YouTube red) glow rather than flood the card.
+/// The icon's colour as a light in one spot. Not too bright, or YouTube's red takes over everything.
 struct SoftGlow: View {
     let palette: IconPalette?
     var center: UnitPoint = .center

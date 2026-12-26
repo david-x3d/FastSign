@@ -1,14 +1,12 @@
 import Foundation
 
-/// What to do with code that is still encrypted from the App Store, and what FastSign says about it. Both preflight
-/// (LiveEngine) and the pipeline (SignPipeline) ask here.
+/// What to do with code that's still encrypted by the App Store, and what to say about it.
 ///
-/// - An extension (appex, Watch app, App Clip) is often left that way in tweaked IPAs. It can't run, so it is removed,
-///   the rest is signed, and the done screen says so in one line.
-/// - The app's own code (main executable, frameworks, loose dylibs) gets a warning and is signed all the same: a
-///   framework nothing loads does no harm, and only opening the app settles it.
+/// - Extensions, Watch apps and App Clips can't run like that, so they go. We tell you at the end.
+/// - If it's the app itself, you get a warning and we sign it anyway. Sometimes it's just some framework nobody loads,
+///   and the only way to know is to open it.
 ///
-/// The feed only knows about the main executable, so an encrypted extension shows up after the download.
+/// A store only knows about the main executable, so the rest shows up after downloading.
 enum EncryptedCode {
     /// Extensions to take out before signing, relative to the app.
     struct Removal: Equatable {
@@ -18,8 +16,8 @@ enum EncryptedCode {
         var preflight: String
     }
 
-    /// The bundle to remove for an encrypted file, or nil when the file belongs to the app itself.
-    /// "PlugIns/X.appex/X" -> "PlugIns/X.appex"; "Watch/W.app/..." -> "Watch"; "AppClips/C.app/C" -> "AppClips/C.app".
+    /// What to remove for an encrypted file, or nil if it's the app itself. "PlugIns/X.appex/X" gives
+    /// "PlugIns/X.appex", anything in Watch gives "Watch".
     static func extensionBundle(of path: String) -> String? {
         let parts = path.split(separator: "/").map(String.init)
         guard let first = parts.first else { return nil }
@@ -31,14 +29,13 @@ enum EncryptedCode {
 
     // MARK: - Names people know
 
-    /// What people call an extension: an optional word plus a noun ("share" + "extension", nil + "widget").
+    /// What people call it, like "share extension" or "widget".
     struct Label: Hashable, Sendable {
         var what: String?
         var noun: String
     }
 
-    /// From the extension point when known (the pipeline reads it from the bundle's Info.plist), else a guess from
-    /// the folder name (preflight only has paths). Every extension in the test corpus gets the same label both ways.
+    /// The Info.plist says what kind it is. Before the download we only have the folder's name, so we guess.
     static func label(of bundle: String, point: String? = nil) -> Label {
         let last = (bundle as NSString).lastPathComponent
         if last == "Watch" || last == "com.apple.WatchPlaceholder" { return Label(what: nil, noun: "Apple Watch app") }
@@ -89,8 +86,7 @@ enum EncryptedCode {
         }
     }
 
-    /// "the widget", "the screen sharing, notification and share extensions", "the Siri and notification extensions
-    /// and the iMessage app". `article` is "the" or "its".
+    /// "the widget", or "the screen sharing, notification and share extensions". `article` is "the" or "its".
     static func phrase(_ labels: [Label], article: String) -> String {
         var groups: [(noun: String, whats: [String], count: Int)] = []
         for label in labels {
@@ -128,7 +124,7 @@ enum EncryptedCode {
             + "from the App Store. The app works without \(one ? "it" : "them")."
     }
 
-    /// The extension point of each encrypted extension bundle, read from its Info.plist (missing ones are left out).
+    /// What kind each encrypted extension is, from its Info.plist.
     static func extensionPoints(app: URL, encryptedParts: [String]) -> [String: String] {
         var points: [String: String] = [:]
         for bundle in Set(encryptedParts.compactMap(extensionBundle(of:))) where bundle.hasSuffix(".appex") {
@@ -142,16 +138,15 @@ enum EncryptedCode {
         return points
     }
 
-    /// The bundles a plan that removes `remove` would still keep. Only these encrypted extensions change anything
-    /// (Watch apps and App Clips go anyway), so only these are told.
+    /// The ones that aren't going anyway. Watch apps and App Clips always go, so there's no point asking about those.
     static func keptBy(planRemoving remove: [String], _ bundles: [String]) -> [String] {
         bundles.filter { bundle in !remove.contains { bundle == $0 || bundle.hasPrefix($0 + "/") } }
     }
 
     // MARK: - What to do
 
-    /// `encryptedParts`: Mach-O files still encrypted, relative to the app (AppInspection.encryptedParts).
-    /// `points`: extension point per bundle when known, for the names in the copy. nil when no extension is encrypted.
+    /// What to remove and what to say about it, or nil if no extension is encrypted. `points` is what kind each one is,
+    /// if we know.
     static func removal(encryptedParts: [String], points: [String: String] = [:]) -> Removal? {
         let extensions = Array(Set(encryptedParts.compactMap(extensionBundle(of:)))).sorted()
         guard !extensions.isEmpty else { return nil }
@@ -162,7 +157,7 @@ enum EncryptedCode {
                            + "so FastSign removes \(them). The app works without \(them).")
     }
 
-    /// Said before Get and on the done screen when code of the app itself is encrypted. nil when it isn't.
+    /// The warning for when the app itself is encrypted.
     static func warning(encryptedParts: [String]) -> String? {
         let own = encryptedParts.filter { extensionBundle(of: $0) == nil }
         guard !own.isEmpty else { return nil }
@@ -175,8 +170,7 @@ enum EncryptedCode {
 }
 
 extension AppInspection {
-    /// EncryptedCode.warning for this app. Without the per-file detail (feed or preview data) `encrypted` is the
-    /// main executable's.
+    /// The warning for this app. Without a list of files, `encrypted` is only about the main one.
     var encryptionWarning: String? {
         encrypted ? EncryptedCode.warning(encryptedParts: encryptedParts ?? ["(app)"]) : nil
     }

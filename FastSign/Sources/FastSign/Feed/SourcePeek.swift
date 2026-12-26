@@ -1,9 +1,8 @@
 import Foundation
 
-/// What is inside an app a user's source lists, without downloading it: a zip keeps the list of its files at the end, so
-/// two or three small reads are enough (64 KB for most apps, a megabyte or two for the biggest).
+/// Looks inside an IPA without downloading it. A zip has its list of files at the end, so 64 KB is usually enough.
 enum SourcePeek {
-    /// Part of a remote file: the bytes asked for, the whole file's size, and where the file really is.
+    /// A bit of a file on the internet, how big the whole thing is, and where it really was.
     struct Part: Sendable { var data: Data, total: Int64, url: URL }
 
     enum Problem: Error {

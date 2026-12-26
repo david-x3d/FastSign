@@ -4,8 +4,7 @@ import UIKit
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// iPad in a regular window: the install shows as a centred form sheet. Chosen when it opens and held while it's
-    /// up, so a resize never re-presents it. Always false on iPhone.
+    /// Whether the install shows as a sheet. Decided when it opens, so it doesn't change if you resize.
     @ViewState private var installAsSheet = false
 
     var body: some View {
@@ -106,7 +105,7 @@ private struct LifeCycle: ViewModifier {
                 model.offerFasterSigning()
             }
             .task {
-                // "FastSign 1.3 is available", never over onboarding, the early access note, a lens or a Get.
+                // "FastSign 1.3 is available". Not on top of anything else.
                 try? await Task.sleep(for: .seconds(3))
                 await model.launchSelfUpdateCheck()
             }
@@ -123,9 +122,8 @@ private struct LifeCycle: ViewModifier {
                         model.offerFasterSigning()
                     }
                 }
-                // FastSign doesn't restore navigation, so after iOS ends it (or a crash) the next launch starts on
-                // Discover. Without this, iOS shows the last screen's snapshot while FastSign starts, which looks like
-                // FastSign reopening an app page by itself.
+                // If iOS closes us it keeps a screenshot, and shows it the next time you open FastSign. That looks like
+                // an app page opening by itself. So don't let it take one.
                 if phase == .background {
                     UIApplication.shared.ignoreSnapshotOnNextApplicationLaunch()
                     model.keeper.stop()
@@ -151,9 +149,8 @@ private struct LaunchLens: ViewModifier {
                     model.lensStarted = true
                     Task { await model.openLens(lens) }
                 }
-                // `-FSOpenURL <link>`: the link as if tapped in Safari (onOpenURL's own path), for on-device checks
-                // of fastsign:// links; pymobiledevice3 can launch an app but not open a URL.
-                // `-FSSelfUpdate <link> -FSSelfUpdateAuto YES`: the self-update starts by itself.
+                // `-FSOpenURL <link>` acts like you tapped a link, because pymobiledevice3 can't do that.
+                // `-FSSelfUpdateAuto YES` starts an update by itself.
                 if UserDefaults.standard.bool(forKey: "FSSelfUpdateAuto"), !model.lensStarted {
                     model.lensStarted = true
                     Task { await model.autoStartSelfUpdate() }
@@ -262,10 +259,8 @@ private struct RootAlerts: ViewModifier {
 
 // MARK: - Tab bar
 
-/// iOS 26: choosing the search tab brings the keyboard straight up, like Music and the App Store. The `.searchable`
-/// modifier itself lives on SearchView's NavigationStack rather than on the TabView: placing `.searchable` on the
-/// TabView attaches a search-bar scroll detent to every tab's NavigationStack, causing Discover's top bounce to snap
-/// the final 2.67 pt to rest.
+/// On iOS 26 the keyboard comes up when you tap Search. `.searchable` has to be on SearchView and not on the TabView.
+/// If it's there, Discover jumps by 2.67 pt whenever you pull. That took a while to find.
 struct TabBarSearch: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
@@ -276,11 +271,10 @@ struct TabBarSearch: ViewModifier {
     }
 }
 
-/// iOS 26: the floating glass tab bar shrinks while scrolling down. On 26.1+, a hidden install rides
-/// above it as a bottom accessory (like Music's mini player); tap to bring the install screen back.
+/// The tab bar gets smaller when you scroll. From 26.1 an install that's running sits on top of it, tap it to go back.
 struct MinimiseTabBar: ViewModifier {
     @Environment(AppModel.self) private var model
-    /// iPad with the sidebar showing: the install rides at the sidebar's foot instead (PadTabView).
+    /// With a sidebar, that goes at the bottom of the sidebar.
     var inSidebar = false
 
     private var fixedTabs: Bool {

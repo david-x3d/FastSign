@@ -12,7 +12,7 @@ enum PassStatus: Equatable {
         else { self = .fine }
     }
 
-    /// Two weeks: long enough to get a new certificate before apps stop opening (preflight warns from 7).
+    /// Two weeks, so there's time to get a new one.
     static let endingDays = 14
 
     var isProblem: Bool { self != .fine }
@@ -65,7 +65,7 @@ enum Pass {
     static let radius = Theme.cardRadius
     static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 
-    /// The guilloche's centre, just off the top-right corner. The print's ink spreads from the same point.
+    /// The middle of the pattern, just outside the top right corner. The colour spreads from here too.
     static func rosetteCentre(in size: CGSize) -> CGPoint { CGPoint(x: size.width + 8, y: -12) }
 
     static func holder(_ certificate: Certificate) -> String {
@@ -83,8 +83,7 @@ enum Pass {
 }
 
 extension View {
-    /// A pass's footprint: full width, at least `Pass.height`, clipped to its corners, and always dark (it's an
-    /// object, like a Wallet pass).
+    /// The shape of a pass. Always dark, like a real card.
     func passCard<Background: View>(@ViewBuilder background: () -> Background) -> some View {
         frame(maxWidth: .infinity, minHeight: Pass.height, alignment: .topLeading)
             .background(content: background)
@@ -93,16 +92,16 @@ extension View {
     }
 }
 
-/// The active certificate as a card you hold: holder, type, a guilloche, days left in Mono and the end date.
+/// Your certificate as a card: whose it is, what kind, and how many days are left.
 struct CertificatePass: View {
     let certificate: Certificate
     /// A second clause on the type line ("Notifications work"), for the import sheet's choice.
     var detail: String? = nil
-    /// The import sheet's print (Add Certificate): days counting up and the seal not yet stamped. nil in Library.
+    /// For the animation when you add one. nil in Library.
     var printing: PassPrinting? = nil
-    /// Library's fan: only the front card wears the seal; the cards behind show days left there instead.
+    /// Only the front card has the seal. The ones behind show their days there.
     var showsSeal = true
-    /// Library's open fan: the type line counts the card's apps ("Ad hoc, 5 apps"). Replaces the type line.
+    /// "Ad hoc, 5 apps", instead of just the type.
     var kindLine: String? = nil
     @ScaledMetric(relativeTo: .largeTitle) private var figure: CGFloat = 56
 
@@ -135,14 +134,14 @@ struct CertificatePass: View {
             }
         }
         .padding([.horizontal, .top], Theme.margin)
-        // The figure's descender space already sits under its baseline: 8 more puts the baseline about 24 up.
+        // There's already some space under the number, so only 8 more.
         .padding(.bottom, 8)
         .passCard { PassSurface(tint: status.isProblem ? status.accent : nil) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(status))
     }
 
-    /// The seal. While printing it is the blank pass's outline until it stamps on: filled, 1.5 to 1 with overshoot.
+    /// The seal. An outline until it lands, a bit too big at first.
     @ViewBuilder private func seal(_ status: PassStatus) -> some View {
         let stamped = printing?.stamped ?? true
         Image(systemName: stamped ? status.symbol : "checkmark.seal")
@@ -215,7 +214,7 @@ struct PassPrinting: Equatable {
     var stamped: Bool
 }
 
-/// #18181a, a 7 % white light from the top-left, an optional status tint, the guilloche and a hairline rim.
+/// The card's background: nearly black, a bit of light from the top left, and the pattern.
 struct PassSurface: View {
     var tint: Color?
     var body: some View {
@@ -231,8 +230,7 @@ struct PassSurface: View {
     }
 }
 
-/// Security-print rosette from the top-right corner: 18 rings, each a pair of gently waved lines half a wave
-/// apart, so they weave like a banknote instead of reading as plain contour lines. 5 % white, drawn once.
+/// The pattern in the corner, like on a banknote. 18 rings of two wavy lines each.
 struct Guilloche: View {
     var body: some View {
         Canvas(rendersAsynchronously: true) { ctx, size in
@@ -260,7 +258,7 @@ struct Guilloche: View {
     }
 }
 
-/// No certificate yet: the same footprint as a pass, so the page doesn't jump once one is added.
+/// No certificate yet. Same size as a real one, so nothing jumps.
 struct EmptyPass: View {
     let add: () -> Void
     var body: some View {

@@ -1,7 +1,6 @@
 import Foundation
 
-/// What signing does to each bundle: final bundle IDs, entitlements, App Group mapping and removals. Works for
-/// wildcard and explicit App ID profiles.
+/// What happens to each bundle: its new ID, what it's allowed to do, its App Groups, and what gets removed.
 struct SigningPlan {
     struct BundlePlan {
         var relativePath: String          // "/" = the app, else "PlugIns/X.appex"
@@ -28,9 +27,8 @@ enum EntitlementPlanner {
         "com.apple.security.application-groups",
     ]
 
-    /// Entitlements iOS has refused to install with when the profile doesn't grant them, with where we saw it.
-    /// Any key the profile lacks is dropped anyway; these are named in the log, and one the profile does grant is
-    /// kept but flagged (`riskyKept`) so a refusal can point at it. Grow this list from installd logs.
+    /// Permissions iOS has turned an app down for. We drop anything the profile doesn't have anyway, but these get a
+    /// line in the log. Add to this when you find another one.
     static let installBlocklist: [String: String] = [
         "com.apple.developer.media-device-discovery-extension": "Feather #481",
     ]
@@ -75,8 +73,8 @@ enum EntitlementPlanner {
         return found
     }
 
-    /// - fillMissing: an app whose code carries no entitlements gets what the profile grants (`unstated`). FastSign's own
-    ///   update keeps exactly what the running copy has instead.
+    /// `fillMissing`: if an app doesn't say what it needs, give it what the profile has. Not for our own update, that
+    /// keeps exactly what it had.
     static func plan(app: URL, profile: ProvisioningProfile, options: SignOptions, ledger: AppGroupLedger = AppGroupLedger(),
                      fillMissing: Bool = true) -> SigningPlan {
         let team = profile.teamID
@@ -84,8 +82,8 @@ enum EntitlementPlanner {
         let mainInfo = bundles.first?.info ?? [:]
         let originalMain = mainInfo["CFBundleIdentifier"] as? String ?? ""
 
-        // An explicit App ID profile only pins application-identifier. The app keeps its own CFBundleIdentifier, so
-        // one such certificate installs any number of apps.
+        // A profile for one App ID doesn't mean one app. The app keeps its own bundle ID, so you can install as many as
+        // you like.
         var finalMain = options.bundleID ?? originalMain
         if options.secondCopy && options.bundleID == nil { finalMain = originalMain + ".copy" }
         var plan = SigningPlan(finalBundleID: finalMain)
@@ -96,7 +94,7 @@ enum EntitlementPlanner {
             plan.log.append("The profile covers only some IDs: keeping the bundle ID \(finalMain), signed with an application-identifier it covers.")
         }
 
-        // Removals, named by path, folder name ("Share.appex"), the feed's name ("Share") or bundle ID.
+        // What to leave out. Can be a path, a folder's name, the store's name for it or a bundle ID.
         var remove = Set(options.removeExtensions.map { name in
             if name.contains("/") { return name }
             let hit = bundles.first { bundle in
@@ -114,8 +112,8 @@ enum EntitlementPlanner {
                 remove.insert(removedWhole ? top : rel)
                 continue
             }
-            // Extensions stay under explicit profiles too, signed with the profile's pinned application-identifier
-            // like the main app (as Feather's zsign does): widgets, Live Activities and share sheets keep working.
+            // Extensions stay in with these profiles too, signed with the same App ID as the app. Feather does that as
+            // well. Widgets and share sheets keep working.
             if bundle.isExtension {
                 let point = ((bundle.info["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String)
                     ?? ((bundle.info["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String) ?? ""
@@ -153,8 +151,8 @@ enum EntitlementPlanner {
             plan.groupMap = allocation.map
             plan.log += allocation.log
         }
-        // Tools that patch an app often strip its signature, and what it was allowed with it. An App Store app always
-        // states something, so nothing at all means unknown.
+        // Tools that patch an app often lose its permissions. A real App Store app always has some, so if there are
+        // none at all, something ate them.
         if fillMissing {
             for bundle in kept where originals[bundle.relativePath]?.isEmpty != false && bundle.executable != nil {
                 let main = bundle.relativePath == "/"
@@ -194,8 +192,8 @@ enum EntitlementPlanner {
         "com.apple.developer.system-extension.install",
     ]
 
-    /// What to ask for on behalf of an app that doesn't say: everything the profile grants with a value that stands on
-    /// its own. A wildcard doesn't: it says any value is allowed, not which one the app uses.
+    /// What to give an app that doesn't say. Everything in the profile, except wildcards. Those only say that any value
+    /// is fine, not which one the app wants.
     static func unstated(profile: ProvisioningProfile, bundleID: String) -> [String: Any] {
         var assumed: [String: Any] = [:]
         for (key, value) in profile.entitlements where !managed.contains(key) && !neverAssumed.contains(key) {
@@ -213,8 +211,8 @@ enum EntitlementPlanner {
         return assumed
     }
 
-    /// A string the app asked for, against a wildcard the profile grants: the app's value on the signing team, renamed
-    /// with the app. nil when the profile doesn't cover it.
+    /// The app wants a value and the profile has a wildcard. Use the app's value, with our team in front. nil if it
+    /// doesn't fit.
     private static func fitted(_ value: String, to pattern: String, team: String, renamed: (from: String, to: String)) -> String? {
         if pattern == "*" { return value }
         var value = value
@@ -228,7 +226,7 @@ enum EntitlementPlanner {
         return !value.contains("*") && Entitlements.matches(pattern: pattern, value: value) ? value : nil
     }
 
-    /// The entitlements one bundle is signed with: FastSign's own keys, then the app's, filtered by the profile.
+    /// What one bundle gets: our own keys first, then what the app wants and the profile allows.
     static func entitlements(for bundleID: String, original: [String: Any], profile: ProvisioningProfile,
                              groupMap: [String: String], log: inout [String], label: String,
                              notifications: Bool = true, renamed: (from: String, to: String) = ("", "")) -> [String: Any] {
@@ -240,7 +238,7 @@ enum EntitlementPlanner {
         result["com.apple.developer.team-identifier"] = team
         if let getTaskAllow = profileGrants["get-task-allow"] as? Bool { result["get-task-allow"] = getTaskAllow }
 
-        // Keychain: own group first, then the app's groups with the team prefix rewritten, never TEAM.*.
+        // The app's own group first, then its others with our team in front. Never TEAM.*.
         let allowedKeychain = profileGrants["keychain-access-groups"] as? [String] ?? ["\(team).*"]
         var keychain = ["\(team).\(bundleID)"]
         for group in original["keychain-access-groups"] as? [String] ?? [] {
@@ -252,7 +250,7 @@ enum EntitlementPlanner {
         var keychainAllowed = keychain.filter { group in
             allowedKeychain.contains { Entitlements.matches(pattern: $0, value: group) }
         }
-        // A profile without TEAM.*: the app's own keychain group is the application-identifier it's signed with.
+        // Without TEAM.* in the profile, the app's own group is whatever App ID it's signed with.
         if keychainAllowed.isEmpty { keychainAllowed = [appID] }
         result["keychain-access-groups"] = keychainAllowed
 
@@ -275,8 +273,8 @@ enum EntitlementPlanner {
                 continue
             }
             switch (value, granted) {
-            // A wildcard says which values are allowed. Signed as it stands it means nothing to the app, or is one
-            // iCloud store for every app on the certificate.
+            // You can't sign with the wildcard itself. The app wouldn't know what to do with it, or every app would
+            // share the same iCloud storage.
             case (let wanted as String, let pattern as String) where pattern.contains("*"):
                 if let fit = fitted(wanted, to: pattern, team: team, renamed: renamed) { result[key] = fit }
                 else { log.append("\(label): dropped \(key) (\(wanted) isn't covered by the profile's \(pattern)).") }

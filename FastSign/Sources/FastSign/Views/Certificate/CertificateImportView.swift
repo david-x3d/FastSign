@@ -2,10 +2,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Add Certificate. Empty, the blank pass sits in a sleeve saying a loose .p12 and .mobileprovision or a .zip with
-/// both inside will do, and one picker takes any mix of files and folders. Files fill the pass's Certificate and
-/// Profile fields, the four checks run along its foot, then it prints into the real CertificatePass and lands on
-/// the Library stack.
+/// Add Certificate. You start with an empty pass in a sleeve, pick your files, and it fills in while we check them. If
+/// it's all good it turns into a real one.
 struct CertificateImportView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -99,7 +97,7 @@ struct CertificateImportView: View {
         .animation(Theme.smooth, value: flow.phase)
     }
 
-    /// Medium when the content fits in about half the screen, large for the keyboard, more files or large text.
+    /// Half the screen if it fits. Otherwise all of it.
     private var detent: PresentationDetent {
         if flow.asksPassword { return .large }
         let bottom = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?
@@ -126,8 +124,7 @@ struct CertificateImportView: View {
 
     // MARK: Empty: the pass in its sleeve
 
-    /// The blank pass with the sleeve in front, its title and seal peeking out (16 inset, the title block, 8).
-    /// The whole sleeve picks files.
+    /// The empty pass with the sleeve in front. You can tap anywhere on it.
     private var sleeved: some View {
         ZStack(alignment: .top) {
             BlankPass(title: nil, subtitle: passSubtitle, onHeader: { passHeader = $0 }) { EmptyView() }
@@ -310,7 +307,7 @@ struct CertificateImportView: View {
 
     // MARK: Print
 
-    /// The blank pass with its checks finishing, then the real CertificatePass inking in from the corner.
+    /// The checks finish, then the real one spreads out from the corner.
     private func printingPass(_ cert: Certificate) -> some View {
         ZStack {
             if !mint.done {
@@ -350,19 +347,19 @@ struct CertificateImportView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { passFrame = $0 }
     }
 
-    /// The ink's circle, centred on the guilloche's rosette and grown by `mint.ink` until it covers the whole pass.
+    /// Starts in the corner and grows until it covers everything.
     private func inked(_ circle: some View, in size: CGSize) -> some View {
         let centre = Pass.rosetteCentre(in: size)
         let radius = mint.ink * (hypot(centre.x, size.height - centre.y) + 12)
         return circle.frame(width: radius * 2, height: radius * 2).position(centre)
     }
 
-    /// Checks finish 0 to 500 ms, fields drop at 620, the pass prints from 800, days count 950 to 1750, the seal
-    /// stamps at 1550 with the haptic, one sheen and the copy at 1700.
+    /// The whole animation, in ms. Checks until 500, fields drop at 620, the pass appears from 800, days count from 950
+    /// to 1750, and the seal lands at 1550 with a buzz.
     private func printPass(_ cert: Certificate) async {
         let days = Fmt.days(until: cert.expires)
         if reduceMotion {
-            // Reduce Motion: a cross-fade from the blank pass to the printed one, no ink, count or stamp.
+            // With Reduce Motion it only fades.
             mint = MintState(resolved: 4, ink: 1, reveal: 0)
             withAnimation(.easeInOut(duration: 0.35)) {
                 mint.footHidden = true
@@ -622,8 +619,7 @@ struct CertificateImportView: View {
         .buttonStyle(.plain)
     }
 
-    /// "Sent a link? Paste It": quiet, one line, a 44 pt target. Reads the clipboard only on the tap, so iOS asks
-    /// once (Allow Paste) and only then.
+    /// "Sent a link? Paste It". Only looks at the clipboard when you tap it, so iOS doesn't ask before that.
     private var pasteLine: some View {
         Button(action: paste) {
             (Text("Sent a link? ").foregroundStyle(.secondary) + Text("Paste It").fontWeight(.semibold))

@@ -1,12 +1,13 @@
-// Contract between the UI (Views/) and the engine (Engine/).
-// The engine implements `SigningEngine`; the UI only talks to it through this file's types.
+// Everything the screens and the engine know about each other. The engine implements `SigningEngine`, the screens
+// only use what's in here.
 
 import Foundation
 
 /// An imported signing identity (.p12 + .mobileprovision).
 public struct Certificate: Codable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case development, adHoc, enterprise, appStore, unknown }
-    /// SHA-256 of the leaf certificate, hex. A second profile for the same leaf adds "." and a UUID (`leafID`).
+    /// The certificate's SHA-256. If the same certificate is added with a second profile, that one gets "." and
+    /// a UUID on the end.
     public var id: String
     public var name: String              // leaf CN, e.g. "iPhone Distribution: Jane Appleseed (A1B2C3D4E5)"
     public var teamID: String
@@ -40,14 +41,14 @@ public struct AppInspection: Codable, Hashable, Sendable {
     public var injectedLibraries: [String]   // dylib / framework names added by tweaks
     public var extensions: [String]          // appex names
     public var iconPNG: Data?
-    /// Mach-O files still App Store encrypted, relative to the .app. nil when unknown (feed or preview data).
+    /// Files that are still encrypted by the App Store, relative to the .app. nil if we don't know.
     public var encryptedParts: [String]? = nil
-    /// UIDeviceFamily (1 iPhone, 2 iPad) and the UIRequiredDeviceCapabilities the app requires. nil when unknown.
+    /// UIDeviceFamily (1 is iPhone, 2 is iPad) and what the app says it needs. nil if we don't know.
     public var deviceFamily: [Int]? = nil
     public var requiredCapabilities: [String]? = nil
     /// The main executable has a 64-bit ARM slice. nil when unknown.
     public var arm64: Bool? = nil
-    /// The iOS its main executable was built for, when that is newer than `minimumOS`. iOS installs it all the same.
+    /// The iOS it was built for, if that's newer than `minimumOS`. It installs either way.
     public var builtForOS: String? = nil
 }
 
@@ -70,8 +71,8 @@ extension Array where Element == PreflightCheck {
     }
 }
 
-/// Options the user can choose per app (remembered by the installed bundle ID: the original's for Customise,
-/// the copy's own for Install a Copy). Every Info.plist edit they ask for happens in InfoPlistEditor.apply.
+/// What someone picked for one app. Remembered by the bundle ID it was installed with, so a copy keeps its own.
+/// InfoPlistEditor.apply does the actual editing.
 public struct SignOptions: Codable, Hashable, Sendable {
     public var bundleID: String?         // nil = keep original
     public var displayName: String?      // nil = keep original
@@ -81,8 +82,7 @@ public struct SignOptions: Codable, Hashable, Sendable {
     var replacingCertificateApp = false
     public var secondCopy: Bool = false  // install alongside an existing copy (changes bundle ID)
     public var removeExtensions: [String] = []
-    /// Lower-case hex SHA-256 the downloaded IPA must match (from the app feed), checked before signing.
-    /// nil = not known. Set per Get, never remembered.
+    /// The hash the download has to match, if the store gave us one. Set for each Get, never saved.
     public var expectedSHA256: String? = nil
 
     // Customise. Defaults change nothing.
@@ -93,11 +93,11 @@ public struct SignOptions: Codable, Hashable, Sendable {
     public var proMotion = false         // CADisableMinimumFrameDurationOnPhone
     public var gameMode = false          // GCSupportsGameMode
     public var liquidGlassOff = false    // UIDesignRequiresCompatibility, experimental
-    /// false removes the app's CFBundleURLTypes (offered for copies). FastSign's own check scheme is added after.
+    /// false removes the app's own URL schemes (for copies). FastSign still adds its own.
     public var keepURLSchemes = true
-    /// false strips aps-environment from every bundle. A changed bundle ID can't get notifications anyway.
+    /// false removes aps-environment everywhere. With another bundle ID they wouldn't arrive anyway.
     public var notifications = true
-    /// The certificate picked for this app, nil = whichever one Library uses (AppModel.certificate(for:)).
+    /// The certificate for this app. nil is whichever one Library uses.
     public var certificateID: String? = nil
 
     public init() {}
@@ -148,29 +148,28 @@ public enum InstallStage: Equatable, Sendable {
     case preparing                       // unzip + inspect
     case signing(fraction: Double?)
     case verifying
-    /// Signed and served on 127.0.0.1; FastSign is asking iOS to show Apple's prompt. Usually a second or less.
+    /// Signed and ready, waiting for Apple's prompt. Usually takes a second.
     case openingPrompt
     case waitingForApproval              // Apple's "would like to install" alert is up
     case installing(fraction: Double?)   // iOS is pulling the IPA / installing
-    /// iOS has asked how big the app is and nothing since, as it does while other apps are installing or updating.
-    /// Goes back to `.installing` once it starts.
+    /// iOS asked how big the app is and then went quiet. It does that when it's busy with other apps. Goes back
+    /// to `.installing` when it starts.
     case waitingForIOS
-    /// iOS has the whole update and isn't moving, as it does while the old copy of the app is open. Goes back to
-    /// `.installing` if iOS moves again.
+    /// iOS has all of it but isn't doing anything. That's what happens when the old copy is still open.
     case waitingForClose(fraction: Double?)
     /// `notes`: calm one-liners for the done screen ("Removed the widget: ..."), usually none.
     case done(seconds: Double, notes: [String] = [])
     case failed(InstallFailure)
 }
 
-/// What an install has to say about its signing besides the stages. Measured, never estimated.
+/// What there is to say while signing. All real numbers, nothing's guessed.
 public enum SigningNews: Equatable, Sendable {
     /// The app is here (downloaded, or tapped when it was imported) and signing begins.
     case began
     /// Burrow left the app to the classic signer, which takes longer.
     case classic
-    /// Every file is signed. `seconds` counts from `began`, or is what it took when that was ahead of the tap.
-    /// `files`: how many the app's seal lists.
+    /// All files are signed. `seconds` starts at `began`, or it's how long it really took if we signed ahead.
+    /// `files` is how many are in the app's seal.
     case signed(files: Int, seconds: Double)
 }
 
@@ -179,7 +178,7 @@ public struct InstallFailure: Error, Equatable, Sendable {
     public var reason: String            // one plain sentence
     public var action: String?           // "Try Again", "Delete the old copy", ...
     public var log: String               // copyable detail
-    /// The user cancelled on purpose (our Cancel or Apple's prompt): the app closes quietly, no error shown.
+    /// They pressed Cancel, so close without an error.
     public var isCancellation = false
 }
 
@@ -189,8 +188,8 @@ public protocol SigningEngine: AnyObject {
     var certificates: [Certificate] { get }
     var activeCertificate: Certificate? { get }
 
-    /// Import from any mix of files and links (see CertificateImportRequest). Never throws: every way it can go wrong
-    /// is a `.problem` with copy and one fix; several equally good certificates come back as `.choose`.
+    /// Takes any mix of files and links. Doesn't throw. If something's wrong you get a `.problem` with one way
+    /// to fix it, and if several certificates are just as good you get `.choose`.
     func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult
     func setActive(_ certificate: Certificate)
     func remove(_ certificate: Certificate)
@@ -198,29 +197,28 @@ public protocol SigningEngine: AnyObject {
 
     /// Copies a user-provided IPA (security-scoped URL) into our container and inspects it.
     func importIPA(_ url: URL) async throws -> (local: URL, inspection: AppInspection)
-    /// For Reinstall: the Imports/<folder> names Library records still point at. The first call also clears
-    /// every other leftover import (launch); later calls just update what the next import keeps.
+    /// The import folders Library still needs, so Reinstall works. The first call deletes all the others.
     func keepImports(_ folders: Set<String>)
     func inspect(_ localIPA: URL) async throws -> AppInspection
 
-    // `certificateID` below is the certificate to sign with; nil, or one that isn't here, is the active one.
+    // `certificateID` is the one to sign with. nil, or one we don't have, means the active one.
 
     /// Plain checks for this app with that certificate.
     func preflight(_ inspection: AppInspection?, sizeBytes: Int64?, minimumOS: String?, bundleID: String,
                    certificateID: String?) async -> [PreflightCheck]
 
-    /// Signs a local IPA that is on screen before the tap, with the options the tap would use. Best effort.
+    /// Signs an IPA that's on screen before anyone taps, with the same options. If it doesn't work out, no harm
+    /// done.
     func signAhead(_ ipa: URL, options: SignOptions, certificateID: String?) async
 
-    /// Download if needed, sign on device, serve on 127.0.0.1, open the itms-services URL, watch to the end.
-    /// Returns a stream of stages; the last element is .done or .failed.
+    /// The whole thing: download, sign, serve, ask iOS, wait. The last stage is always .done or .failed.
     func install(_ source: AppSource, title: String, options: SignOptions, certificateID: String?) -> AsyncStream<InstallStage>
     func cancel()
     /// Told about the signing of the install that is running.
     var onSigning: ((SigningNews) -> Void)? { get set }
-    /// The share of the app Burrow has hashed so far, which is most of its work. nil when it has none open.
+    /// How much Burrow has hashed, which is most of the work. nil if it isn't working on anything.
     var hashed: @Sendable () -> Double? { get }
-    /// Open Apple's install prompt again (it was dismissed or never noticed). No-op once iOS is fetching the app.
+    /// Shows Apple's prompt again, for when it got closed or missed. Does nothing once iOS is downloading.
     func reopenPrompt()
 
     /// Is this bundle ID installed (best effort, private API with fallbacks)?
@@ -236,10 +234,9 @@ public protocol SigningEngine: AnyObject {
     func lateLandings() -> [InstallAttempt]
 }
 
-/// The installed app as signed: its real bundle ID (the IPA's own, or the one Customise chose) and the private URL
-/// scheme the engine added to see it land (fsck00 to fsck19). The scheme answers `canOpenURL` for as long as
-/// that copy is on the phone, which is public API, so the Library can tell installed from deleted without
-/// LSApplicationWorkspace.
+/// What got installed: the real bundle ID, and the URL scheme we gave it (fsck00 to fsck19). `canOpenURL` says yes
+/// to that scheme as long as the app is on the phone, so that's how Library knows what's still there. No private
+/// API needed.
 public struct InstallReceipt: Equatable, Sendable {
     public var bundleID: String
     public var checkScheme: String?
@@ -257,20 +254,21 @@ public struct InstallReceipt: Equatable, Sendable {
 
 // MARK: - Certificate import
 
-/// What to import. Files and links can be mixed and arrive in parts: send everything picked so far each time.
+/// What to import. Send everything picked so far, every time.
 public struct CertificateImportRequest: Sendable, Equatable {
-    /// .zip (nested too), .p12/.pfx, .mobileprovision, .esigncert, .pem/.cer, .txt notes: sorted by content.
+    /// Zips (zips in zips too), .p12, .pfx, .mobileprovision, .esigncert, .pem, .cer and .txt. We look at
+    /// what's inside, not the name.
     public var files: [URL]
-    /// fastsign://import-certificate or feather://import-certificate, ?p12=&mobileprovision=&password= (base64).
-    /// The link carries the files: nothing is fetched.
+    /// fastsign:// or feather://import-certificate links. The files are in the link itself, so nothing gets
+    /// downloaded.
     public var links: [URL]
     /// What the user typed, nil before we asked.
     public var password: String?
-    /// A CertificateCandidate.id from `.choose` (or from a report's alternatives) to use that one.
+    /// The id of the one to use, after a `.choose`.
     public var choice: String?
     /// Carry on without a .p12 that is still locked (offered when `problem.canSkip`).
     public var skipLocked: Bool
-    /// Passwords known up front (a pre-loaded certificate's cert.txt), tried like a link's password.
+    /// Passwords we already know, like from a cert.txt that came with the app.
     public var passwords: [String]
 
     public init(files: [URL] = [], links: [URL] = [], password: String? = nil, choice: String? = nil,
@@ -287,8 +285,8 @@ public struct CertificateImportRequest: Sendable, Equatable {
 public enum CertificateImportResult: Sendable, Equatable {
     /// Saved (or already there) and ready to sign.
     case ready(Certificate, CertificateImportReport)
-    /// Several certificates in the files would work equally well. Best first; send one back as `choice`.
-    /// The live engine adds them all and uses the recommended one, so this comes up only if that pick still isn't one.
+    /// More than one would work just as well. Best one first, send it back as `choice`. The real engine adds
+    /// them all and uses the best, so you'll hardly ever see this.
     case choose([CertificateCandidate], CertificateImportFound)
     /// Something is missing or wrong. Nothing was saved.
     case problem(CertificateImportProblem)
@@ -315,7 +313,7 @@ public struct CertificateImportNote: Sendable, Equatable, Hashable, Identifiable
     public var id: String { kind.rawValue }
 }
 
-/// What the files held, so the UI can show what it already has and ask only for what is missing.
+/// What was in the files, so we only ask for what's missing.
 public struct CertificateImportFound: Sendable, Equatable {
     public enum PasswordSource: String, Sendable { case none, typed, file, link, common }
     public var p12: String?              // "dist/cert.p12" (last folder and the file name)
@@ -369,10 +367,9 @@ public struct CertificateImportProblem: Error, Sendable, Equatable {
     public var file: String?             // the file it is about, "dist/cert.p12"
     public var date: Date?               // expiry or revocation date when relevant
     public var found: CertificateImportFound
-    /// needsPassword only: a usable pair exists without the locked .p12 (send skipLocked to use it).
+    /// There's a pair that works without the locked .p12. Send skipLocked to use it.
     public var canSkip = false
-    /// The pair the problem is about (a blocked pair), or for needsPassword with canSkip the pair that would be
-    /// used without the locked .p12, so the blank pass can show the holder and type. nil when no pair is known.
+    /// The certificate the problem is about, so the pass can show a name. nil if we don't know.
     public var candidate: CertificateCandidate? = nil
 
     /// Keep what was picked and ask for more (true), or start again (false).
@@ -384,27 +381,24 @@ public struct CertificateImportProblem: Error, Sendable, Equatable {
     }
 }
 
-/// The only server FastSign talks to for installs: a stateless manifest echo on fastsign.dev.
-/// It only accepts IPA URLs on http://127.0.0.1, so it can't be used to install anything remote.
-/// A second host runs the same Worker code for when fastsign.dev is blocked (DNS filters, school or work
-/// Wi-Fi): the app checks the primary just before opening Apple's prompt and quietly uses the fallback if it fails.
+/// The only server an install needs. It turns an address into a manifest and forgets about it. It only takes
+/// http://127.0.0.1, so nobody can use it to install anything else. The second one runs the same code, for schools
+/// and offices that block the first.
 public enum ManifestEndpoint {
     public static let base = URL(string: "https://fastsign.dev/local/manifest.plist")!
     public static let fallback = URL(string: "https://get.kitty.delivery/local/manifest.plist")!
-    /// Static asset on the primary host for connectivity preflight without invoking the manifest Worker.
+    /// A plain file on the same host, to check that it's reachable at all.
     public static let reachabilityProbe = URL(string: "https://fastsign.dev/ios/latest.json")!
 
-    /// What probing the manifest hosts found: a working manifest, a validation rejection (HTTP 400 from
-    /// every host), or fallback to the primary's URL when the network couldn't be checked.
+    /// Either a manifest that works, or a no from every host, or we couldn't check and just use the first one.
     public enum Probe: Sendable {
         case reachable(itms: URL, host: String, base: URL)
         case unchecked(itms: URL, host: String, base: URL)
         case rejected(status: Int)
     }
 
-    /// The manifest version the Worker accepts: trimmed, at most 64 ASCII characters, starting with a letter or
-    /// digit and using only the Worker's allowed set. Anything else falls back to "1.0". This only affects the
-    /// manifest's metadata; the signed app's Info.plist version is left alone.
+    /// The Worker only takes short, plain version numbers. Anything else becomes "1.0". That's only for the
+    /// manifest, the app keeps its real version.
     public static func sanitiseManifestVersion(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 64,
@@ -414,8 +408,7 @@ public enum ManifestEndpoint {
         return trimmed
     }
 
-    /// The manifest title the Worker accepts: control and format/bidi characters removed (newlines and tabs
-    /// become spaces), trimmed, at most 64 characters, and "App" when nothing is left.
+    /// A title the Worker takes: no control characters, 64 at most, "App" if there's nothing left.
     public static func sanitiseManifestTitle(_ raw: String) -> String {
         var scalars = String.UnicodeScalarView()
         for scalar in raw.unicodeScalars {
@@ -466,8 +459,7 @@ public enum ManifestEndpoint {
         return allowed.unicodeScalars.contains(scalar)
     }
 
-    /// Probes the manifest hosts (primary, then fallback). If both answer HTTP 400 the request itself was
-    /// rejected, so the caller can fail fast instead of opening a doomed itms-services link.
+    /// Tries both hosts. If both say 400 then we sent something wrong, and opening the link would only fail.
     public static func reachableItmsURL(ipa: URL, bundleID: String, version: String, title: String,
                                         nonce: String) async -> Probe {
         var bases = [base, fallback]

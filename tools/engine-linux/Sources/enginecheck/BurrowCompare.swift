@@ -1,10 +1,12 @@
 import Foundation
 
 // enginecheck burrow-compare P12 PASSWORD PROFILE WORKDIR SAME_IPA_PY OPTIONS IPA...
-// Signs every IPA with both signers, on the same input, and compares what comes out: the refusal, or every byte of
-// the app, plus what the app is told about it. Run it with the clock frozen (tools/corpus-check/fixtime), or the
-// signing times differ. OPTIONS is a comma-separated list: a seed (a number) for random Customise options, "plain",
-// "ellekit=PATH", "ahead" (sign ahead, then again).
+//
+// Signs every IPA with Burrow and with zsign, and compares every byte. If one refuses an app, the other should too.
+// Needs the frozen clock from tools/corpus-check/fixtime, or the times in the signature are different.
+//
+// OPTIONS, with commas: a number for random Customise options, "plain", "ellekit=PATH", or "ahead" (sign ahead, then
+// again).
 
 struct Seeded: RandomNumberGenerator {
     var state: UInt64
@@ -39,7 +41,7 @@ private func randomOptions(_ seed: UInt64, ipa: URL, icons: URL) -> (SignOptions
     options.keepURLSchemes = !chance(25)
     options.notifications = !chance(25)
     if chance(50) {
-        // Real extensions of the app, by the names the app may use for them, and one that isn't there.
+        // Some extensions the app really has, by any name the app might use, and one that isn't there.
         var names = Set<String>()
         for entry in (try? ZipReader(url: ipa).entries) ?? [] {
             let parts = entry.name.split(separator: "/").map(String.init)
@@ -153,8 +155,9 @@ func runBurrowCompare(_ args: [String]) throws -> Int32 {
 }
 
 // enginecheck burrow-bench P12 PASSWORD PROFILE WORKDIR IPA...
-// The time from the tap to an app that can be served, in ms: cold (IPA never opened), open (hashed, but the options
-// have just changed), ahead (signed while on screen), then the whole classic path. TSV.
+//
+// Milliseconds from tapping Get until iOS can have the app. cold: never opened before. open: hashed already, but you've
+// just changed an option. ahead: signed while you were looking at the page. The last one is zsign.
 func runBurrowBench(_ args: [String]) throws -> Int32 {
     let p12 = URL(fileURLWithPath: args[0]), password = args[1], profileURL = URL(fileURLWithPath: args[2])
     let work = URL(fileURLWithPath: args[3])
@@ -211,7 +214,9 @@ func runBurrowBench(_ args: [String]) throws -> Int32 {
     return 0
 }
 
-// enginecheck burrow-steps PROFILE WORKDIR IPA: how long each planning step takes on the stand-in, in ms, three rounds.
+// enginecheck burrow-steps PROFILE WORKDIR IPA
+//
+// How long each planning step takes in ms, three times.
 func runBurrowSteps(_ args: [String]) throws -> Int32 {
     let profile = try ProvisioningProfile(data: Data(contentsOf: URL(fileURLWithPath: args[0])))
     let work = URL(fileURLWithPath: args[1])
@@ -241,9 +246,10 @@ func runBurrowSteps(_ args: [String]) throws -> Int32 {
     return 0
 }
 
-// enginecheck burrow-desk P12 PASSWORD PROFILE WORKDIR IPA_A IPA_B: what is kept ready between a page opening and the
-// tap, and what must not be: other options, another file at the same path, an app that changed on disk, several
-// callers at once. Needs the frozen clock and fixed hashing, like burrow-compare.
+// enginecheck burrow-desk P12 PASSWORD PROFILE WORKDIR IPA_A IPA_B
+//
+// Burrow signs while you're still on the page. This checks we never use that for something else: other options, another
+// file in the same place, a file that changed, or several asking at once. Needs the frozen clock too.
 func runBurrowDesk(_ args: [String]) throws -> Int32 {
     let work = URL(fileURLWithPath: args[3]), fm = FileManager.default
     var base = try signingInput(p12: URL(fileURLWithPath: args[0]), password: args[1], profile: URL(fileURLWithPath: args[2]), work: work)
@@ -303,7 +309,7 @@ func runBurrowDesk(_ args: [String]) throws -> Int32 {
         expect(try !sign(other).reused, "a different \(name) is signed anew")
     }
 
-    // Options changed while the ones before are still being signed: the last ones are what is ready.
+    // Change the options while it's still signing. Only the last ones count.
     var late = 0, wrong = 0
     for round in 0..<20 {
         var last = base
@@ -384,7 +390,7 @@ func runBurrowDesk(_ args: [String]) throws -> Int32 {
     expect(letGo, "an app nobody wants is let go while its check runs")
     expect(!BurrowDesk.shared.distrusted, "and that says nothing about the signer")
 
-    // The file is damaged after it was hashed. Nothing past the held part may leave, and the next tap goes the classic way.
+    // Damage the file after it's been hashed. None of it may go out, and the next tap uses zsign.
     BurrowDesk.shared.clear()
     let source = try BurrowDesk.shared.open(ipa)
     try source.waitUntilHashed()

@@ -1,7 +1,6 @@
 import Foundation
 
-/// An IPA opened from a file, as the app page shows it. The page, Get and Customise all work on catalogue builds,
-/// so the copied file stands in as a one-build group whose download is the file itself.
+/// An app from a file. Everything here works with builds, so we pretend it's one, with the file as its download.
 struct ImportedApp: Hashable {
     let local: URL
     let inspection: AppInspection
@@ -29,8 +28,8 @@ enum ImportState: Hashable {
 }
 
 extension AppRoute {
-    /// A Library record's page: an imported app opens from its kept IPA, so it never lands on "Not in your
-    /// sources". An update named by `buildID` comes from a source, so that one stays a catalogue page.
+    /// The page for something in Library. An imported app opens from its own file. If you're here for an update, that
+    /// comes from a source.
     @MainActor init(record app: InstalledApp, in catalogue: CatalogueStore, buildID: String? = nil) {
         let kept = buildID == nil && ImportedIPA.file(app.importedIPA) != nil ? app.importedIPA : nil
         let key = catalogue.group(for: app)?.id ?? (app.canonicalBundleID ?? app.originalBundleID).lowercased()
@@ -54,8 +53,8 @@ extension AppModel {
         }
     }
 
-    /// Has an imported app signed while its page is open, so Get only has to hand it over. `draft`: the choices in
-    /// the editor, once there's a pause in changing them.
+    /// Signs an imported app while you're still looking at it. `draft` is what you've picked, once you stop changing
+    /// things.
     func signAhead(_ build: CatalogueBuild, draft: SignOptions?) async {
         guard build.downloadURL.isFileURL, !isBusy else { return }
         if draft != nil {
@@ -66,7 +65,7 @@ extension AppModel {
         await engine.signAhead(build.downloadURL, options: options, certificateID: certificate(for: options)?.id)
     }
 
-    /// Get from an imported app's page: the kept file, signed in place, with the icon read from inside it.
+    /// Get for an imported app. Uses our copy of the file and the icon inside it.
     func importedRequest(_ build: CatalogueBuild, options: SignOptions?) -> InstallRequest {
         let options = options ?? rememberedOptions(for: build.bundleID)
         let icon = imports.values.lazy.compactMap { state -> Data? in

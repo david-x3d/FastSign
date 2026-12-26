@@ -96,7 +96,8 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         t.check(f?.primary?.installName == "/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib", "tweaks: install name untouched")
     }
 
-    // Rootless (/var/jb) libsubstrate maps to the bundled CydiaSubstrate framework; a root dylib gets @executable_path.
+    // A tweak made for a rootless jailbreak (/var/jb) gets our CydiaSubstrate. A dylib at the root is loaded from
+    // @executable_path.
     do {
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, id: "@rpath/Tweak.dylib",
                                loads: ["/var/jb/usr/lib/libsubstrate.dylib", "/var/jb/Library/Frameworks/Helper.dylib"])
@@ -146,8 +147,8 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
 
     // MARK: Free space: no room refuses by name; non-zero bytes in the gap don't count as room.
     do {
-        // /usr/lib/libsubstrate.dylib (56-byte command) to @rpath/CydiaSubstrate.framework/CydiaSubstrate (72) grows
-        // by 16 bytes; 16 more stay free for the signature.
+        // The new path is 16 bytes longer than /usr/lib/libsubstrate.dylib. There are 16 more after that, and the
+        // signature needs those.
         let short = "/usr/lib/libsubstrate.dylib"
         let tight = synthMachO(filetype: MachOEdit.MH_DYLIB, lcPad: 16, loads: [short])
         let a = try app("tight", ["Syn": mainExe, "Tweak.dylib": tight,
@@ -201,7 +202,7 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
         let swapped = MachOEdit.read(b.appendingPathComponent(ellekitFW))
         t.check(r2.notes.isEmpty && swapped?.primary?.installName == TweakFixer.elleKitInstallName && bytes(b, ellekitFW).count == 0x8100,
                 "tweaks: ElleKit swapped in with an @rpath install name", "\(r2.log)")
-        // uYou patches a system function as it loads: with ElleKit the app closes, with the original it opens.
+        // uYou changes a system function when it loads. With ElleKit the app closes, with the original it opens.
         let patcher = tweak + Array("\0_MSHookFunction\0".utf8)
         let d = try app("patcher", ["Syn": mainExe, "Tweak.dylib": patcher, ellekitFW: saurik])
         let r3 = try TweakFixer.run(app: d, remove: [], elleKit: elle)
@@ -246,8 +247,8 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
                     == ["CydiaSubstrate", "Info.plist"], "ElleKit: no temporary files left")
     }
     do {
-        // Every name: rootless libsubstrate, the bare /usr/lib one, an @rpath framework load and an @executable_path
-        // dylib load, from two loaders; an rpath that already reaches Frameworks is kept.
+        // Every way to load it: rootless, /usr/lib, a framework, or a dylib next to the app, from two files. If the
+        // rpath already works, leave it.
         let one = synthMachO(filetype: MachOEdit.MH_DYLIB, loads: ["/var/jb/usr/lib/libsubstrate.dylib", "/usr/lib/libobjc.A.dylib"])
         let two = synthMachO(filetype: MachOEdit.MH_DYLIB, loads: ["@rpath/CydiaSubstrate.framework/CydiaSubstrate", "@executable_path/libsubstrate.dylib",
                                                                     "/usr/lib/libsubstrate.dylib"])
@@ -261,7 +262,7 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
                 "ElleKit: an rpath already reaching Frameworks is enough", "\(r.log)")
     }
     do {
-        // Weak substrate loads get it too (a hook through a missing weak symbol crashes anyway); extensions don't.
+        // Weak loads too, the hook crashes without it anyway. Not in extensions though.
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, weak: [substrateJB])
         let a = try app("add-weak", ["Syn": mainExe, "Tweak.dylib": tweak])
         let r = try TweakFixer.run(app: a, remove: [], elleKit: elleSynth)
@@ -275,7 +276,7 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
                 "ElleKit: extension-only substrate loads add nothing", "\(r2.changed)")
     }
     do {
-        // Another jailbreak library missing next to substrate: still refused, nothing added or rewritten.
+        // If another jailbreak library's missing as well, still refuse, and don't touch anything.
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, loads: [substrateJB, "/usr/lib/librocketbootstrap.dylib"])
         let a = try app("add-other", ["Syn": synthMachO(loads: ["@executable_path/Tweak.dylib"]), "Tweak.dylib": tweak])
         let r = refusal { try TweakFixer.run(app: a, remove: [], elleKit: elleSynth) }
@@ -298,7 +299,7 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
                 "ElleKit: no room refused before anything is added", r3?.reason ?? "nil")
     }
     do {
-        // The original libsubstrate.dylib bundled next to the tweak is swapped too, named by where it sits.
+        // If the original libsubstrate.dylib came with the tweak, swap that too. It's named after where it is.
         let saurik = synthMachO(filetype: MachOEdit.MH_DYLIB, id: "/usr/lib/libsubstrate.dylib", loads: ["/usr/lib/libSystem.B.dylib"])
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, loads: ["/usr/lib/libsubstrate.dylib"])
         let a = try app("swap-lib", ["Syn": mainExe, "Tweak.dylib": tweak, "libsubstrate.dylib": saurik])
@@ -309,8 +310,8 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
                 "ElleKit: a bundled original libsubstrate.dylib swapped in place", "\(r.log)")
     }
     do {
-        // The ElleKit build FastSign ships (scripts/third-party.sh pins it): fat arm64 + arm64e, system loads only,
-        // and its header has room for the @rpath install name in both slices.
+        // The ElleKit we ship: arm64 and arm64e, only loads system things, and has enough room for the @rpath name in
+        // both.
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let real = repo.appendingPathComponent("FastSign/Sources/FastSign/ElleKit/CydiaSubstrate")

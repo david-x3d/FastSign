@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a seller put into this copy of FastSign: certificates, settings and repos, added on its first launch.
+/// What came with this copy of FastSign: certificates, settings and sources. Added the first time you open it.
 extension AppModel {
     func importBundled(_ groups: [BundledCertificates.Group], welcome: Bool) async {
         for group in groups where group.hasCertificate {
@@ -35,7 +35,7 @@ extension AppModel {
         await addBundledRepos(groups.flatMap(\.repos))
     }
 
-    /// The settings a seller chose, under the names the setup file gives them. A value FastSign doesn't know is left out.
+    /// The settings that came with it. If there's one we don't know, skip it.
     private func applyPreloadedSetup(_ patch: PreloadedSetup.Patch) -> (applied: [String], ignored: [String]) {
         var new = prefs
         var applied: [String] = [], ignored: [String] = []
@@ -56,7 +56,7 @@ extension AppModel {
         return (applied, ignored)
     }
 
-    /// Pre-loaded repos still to add, saved so one that couldn't be reached is tried on the next launches.
+    /// Sources we still have to add. Saved, so if you're offline we try again next time.
     private struct PendingRepo: Codable { var link: String; var triesLeft: Int }
     static let pendingReposKey = "sources.bundledPending"
 

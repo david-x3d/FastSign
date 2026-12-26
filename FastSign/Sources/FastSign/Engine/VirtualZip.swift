@@ -6,19 +6,18 @@ import Glibc
 import Darwin
 #endif
 
-/// Serves the signed folder as a STORE zip built on the fly instead of writing one with ZS.zip, which saves one full
-/// copy of the app on disk. Behind a runtime flag that stays off until installd is proven to accept it on device.
+/// Serves the signed folder as a zip without ever making the zip. Saves a whole copy of the app. Off for now, until I
+/// know for sure that iOS is fine with it.
 enum VirtualZip {
     static let defaultsKey = "dev.fastsign.virtualZip"
     static var enabled: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
 }
 
-/// A fast recursive listing with lstat (no symlink following), for verify()'s seal check: Foundation's URL
-/// enumerator costs about 0.3 ms a file on Linux, which made 70k files take 20 s.
+/// Lists a folder, fast. Foundation's way takes 20 s for 70,000 files.
 enum FileTree {
     enum Kind { case dir, file, link, other }
 
-    /// Every item under `root`, relative paths, folders included (and descended), symlinks not followed.
+    /// Everything in `root`, folders too. Doesn't follow links.
     static func list(_ root: String) -> [(rel: String, kind: Kind)] {
         var items: [(String, Kind)] = []
         func walk(_ dir: String, _ rel: String) {
@@ -31,7 +30,8 @@ enum FileTree {
             closedir(handle)
             for (name, type) in names {
                 let path = dir + "/" + name, itemRel = rel.isEmpty ? name : rel + "/" + name
-                // The folder says what most items are, which saves asking about each one. Planning lists the app seven times.
+                // The folder usually knows what each thing is already, so don't ask again. This runs seven times per
+                // app.
                 switch type {
                 case Int32(DT_DIR): items.append((itemRel, .dir)); walk(path, itemRel); continue
                 case Int32(DT_REG): items.append((itemRel, .file)); continue
@@ -63,8 +63,7 @@ enum FileTree {
     }
 }
 
-/// What LocalServer sends: a file, a zip laid out over a folder, or an app still being signed. Reads may block, and
-/// come from several threads when iOS asks for several ranges.
+/// Something the server can send. Reads can take a while, and there can be several at once.
 protocol ServedBody: AnyObject, Sendable {
     var size: Int64 { get }
     func read(at offset: Int64, count: Int) throws -> Data
@@ -95,8 +94,8 @@ final class FileBody: ServedBody, @unchecked Sendable {
     }
 }
 
-/// The byte ranges sent so far, merged. `covers` means every byte went out at least once, whatever order installd
-/// asks for them in, so a suffix range asked for first can't flip the UI to installing early.
+/// Which parts have been sent. iOS can ask for them in any order, and sometimes starts at the end, so only believe it's
+/// done when every byte has gone out.
 struct ByteCoverage: Equatable, Sendable {
     private(set) var ranges: [ClosedRange<Int64>] = []
 
@@ -124,11 +123,9 @@ struct ByteCoverage: Equatable, Sendable {
     }
 }
 
-/// A STORE zip of `folder` (which holds Payload/), laid out from the disk, read by range. Layout as
-/// tools/corpus-check/vzip.py: entries in byte order of their UTF-8 path, folders as "name/" entries, CRC-32 and
-/// sizes in the local headers (no data descriptors), made by Unix, Mach-Os (by magic) get 0755 like ZS.zip,
-/// symlinks stored as symlinks, the UTF-8 flag on non-ASCII names, zip64 extras and end records past 4 GiB.
-/// Every file is stat'ed again when read: a changed size or mtime fails the read instead of sending a wrong CRC.
+/// Makes up a zip from the folder as it's being read. Same as ZS.zip would make: sorted by name, nothing compressed,
+/// links stay links, code gets 0755. Handles more than 4 GB. If a file changes in the meantime the read fails, because
+/// the checksum would be wrong.
 final class VirtualZipBody: ServedBody, @unchecked Sendable {
     enum Kind { case dir, file, link }
 

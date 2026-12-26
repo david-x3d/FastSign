@@ -3,9 +3,8 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// A finished download is refused when it's shorter than the server said, before anything tries to unzip it.
-/// URLSession normally reports a dropped connection, but a server that closes early on a keep-alive or proxied
-/// connection can end a transfer "successfully" with part of the file. Foundation only, so tools/engine-linux tests it.
+/// Catches a download that's shorter than it should be, before we try to unzip it. You'd think URLSession would notice,
+/// but if the server hangs up at the wrong moment it just says it's done.
 enum DownloadCheck {
     struct Short: Error, LocalizedError, Sendable {
         var got: Int64
@@ -13,8 +12,7 @@ enum DownloadCheck {
         var errorDescription: String? { "The download ended early: \(got) of \(expected) bytes." }
     }
 
-    /// nil when the file is whole as far as the response can tell. A compressed transfer (Content-Encoding) can't be
-    /// compared: URLSession has already inflated it, so the file is bigger than the length on the wire.
+    /// nil if it looks complete. If it was compressed on the way we can't tell, because the size is from before.
     static func problem(fileSize: Int64, response: URLResponse?) -> Short? {
         guard let http = response as? HTTPURLResponse else { return nil }
         let expected = http.expectedContentLength
@@ -25,10 +23,9 @@ enum DownloadCheck {
     }
 }
 
-/// A download that finished with nobody waiting (FastSign was closed) is kept for a day and reused by the next Get
-/// of the same URL. A URL can serve a newer build under the same name ("latest.ipa"), so the copy is reused only when
-/// the server still describes the same file: same ETag, or same Last-Modified and length. With no validators to
-/// compare, it's reused only within the hour; when the server can't be asked (offline), the copy is used as is.
+/// A download that finished while FastSign was closed is kept for a day. But some links always have the newest version
+/// ("latest.ipa"), so first ask the server if it's still the same file. If it can't tell us, only use it for an hour.
+/// If you're offline, just use it.
 extension DownloadCheck {
     struct Validators: Codable, Sendable, Equatable {
         var etag: String?

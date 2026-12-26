@@ -22,9 +22,8 @@ enum Fmt {
         String(format: seconds < 10 ? "%.1f s" : "%.0f s", seconds)
     }
 
-    /// A build's age from its feed day ("2026-12-16"): "today", "yesterday", "3 days ago" for a week, then "12 Nov"
-    /// this year and "Mar 2025" before it. The day is UTC on the server and read as a plain calendar day here, so
-    /// it never shifts by a time zone. nil when the day is missing or unreadable.
+    /// How old a build is: "today", "yesterday", "3 days ago", then "12 Nov", then "Mar 2025". No time zones, a day's a
+    /// day. nil if we can't read it.
     static func age(_ day: String, now: Date = .now) -> String? {
         let prefix = String(day.prefix(10))
         guard prefix.utf8.count == 10, prefix.components(separatedBy: "-").map({ $0.count }) == [4, 2, 2] else { return nil }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// iPad, regular width: Discover's categories as shelves, without the thumb index. The sidebar names the categories, so here each one is a cover in its mood: name, count and its top three with Get. Two
-/// across when there's room, one above another when there isn't. The phone keeps the thumb index.
+/// The categories on iPad. The sidebar already has their names, so here you get covers with the top three. Two next to
+/// each other if they fit.
 struct CategoryShelves: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout

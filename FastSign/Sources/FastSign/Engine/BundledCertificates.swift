@@ -5,24 +5,23 @@ import CryptoKit
 import Crypto
 #endif
 
-/// Certificates a seller put inside this copy of FastSign before signing it for a customer, so the app opens with
-/// the customer's certificate already added. Two layouts, so existing seller tooling works unchanged:
+/// Certificates that were put inside this copy of FastSign, so it already has one when you open it. Two ways to do
+/// that:
 ///
-///     FastSign.app/signing-assets/<Name>/cert.p12, cert.mobileprovision, cert.txt (password)   Feather's
-///     FastSign.app/embedded/*.p12, *.mobileprovision, pass.txt (passwords, one per line)
+/// - FastSign.app/signing-assets/<Name>/cert.p12, cert.mobileprovision, cert.txt (the password). Same as Feather.
+/// - FastSign.app/embedded/*.p12, *.mobileprovision, pass.txt (passwords, one on each line).
 ///
-/// Each folder goes through the normal import (pairing by certificate, password ladder, revocation), so a folder
-/// holding several .p12s adds them all. A `repos.txt` beside them (one https link per line) adds the seller's repos
-/// too; a `setup.json` sets preferences, and a folder may hold only either of those. A folder is imported once: its
-/// fingerprint is remembered whatever the outcome, so removing a pre-loaded certificate, repo or setup doesn't bring
-/// it back on the next launch, while a new folder (a seller's later copy with a renewed certificate) is still picked
-/// up.
+/// They go through the normal import. A `repos.txt` next to them adds sources, one https link on each line, and a
+/// `setup.json` changes settings. A folder can also have just one of those.
+///
+/// Each folder is only added once, even if it didn't work. That way, if you remove a certificate it doesn't come back
+/// the next time you open the app. A changed folder counts as a new one.
 enum BundledCertificates {
     struct Group: Sendable, Equatable {
         var name: String
         /// The certificate files and notes, for the certificate import (repos.txt is left out).
         var files: [URL]
-        /// The password file's text as written (Feather reads cert.txt whole), tried before anything else.
+        /// What's in the password file, exactly as it is. Tried first.
         var passwords: [String]
         /// Repos from repos.txt, to add once.
         var repos: [URL] = []
@@ -37,7 +36,7 @@ enum BundledCertificates {
     static let setupFile = PreloadedSetup.fileName
     static let maxRepos = 12
 
-    /// repos.txt: one link per line. Blank lines and lines starting with # are skipped; only https links count.
+    /// One link on each line. Skips empty lines, lines with # and anything that isn't https.
     static func repoLinks(_ text: String) -> [URL] {
         var seen: Set<String> = []
         var result: [URL] = []
@@ -120,7 +119,7 @@ enum BundledCertificates {
         defaults.set(Array(seen.suffix(64)), forKey: seenKey)
     }
 
-    /// The folder's file names and contents: a changed or renewed certificate is a new folder to import.
+    /// Names and contents, so a renewed certificate counts as a new folder.
     static func fingerprint(_ files: [URL]) -> String {
         var hash = SHA256()
         for url in files {

@@ -8,9 +8,9 @@ struct DiscoverView: View {
     @ViewState private var didOpenLens = false
     @Namespace private var zoom
     #endif
-    /// The category the thumb index shows. Remembered on this phone only (a convenience, not state that matters).
+    /// The category you were on.
     @AppStorage("browse.category") private var category = "social"
-    /// Which half the title shows, remembered the same way, so someone who lives in their sources lands on them.
+    /// Which half you were on, FastSign or Sources.
     @AppStorage(DiscoverSide.storageKey) private var side = DiscoverSide.fastSign
     @ViewState private var pull = PullState()
 
@@ -25,7 +25,7 @@ struct DiscoverView: View {
                 ScrollView {
                     PageHeader(title: Self.title, side: OfficialFeed.isIncluded ? $side : nil)
                         .id("top")
-                    // Both halves in one ZStack so the slide overlaps them instead of stacking them for a moment.
+                    // On top of each other, so they can slide past.
                     ZStack(alignment: .top) {
                         if showsSources {
                             SourcesHome()
@@ -42,15 +42,15 @@ struct DiscoverView: View {
                 .onChange(of: side) { _, _ in proxy.scrollTo("top", anchor: .top) }
             }
             .sensoryFeedback(.selection, trigger: side)
-            // People arrive from a chat with a link already copied: look each time FastSign comes forward.
+            // People usually come here with a link they've just copied, so have a look every time.
             .task(id: scenePhase) {
                 if scenePhase == .active { await SourceClipboard.shared.check() }
                 if scenePhase == .background { SourceClipboard.shared.leave() }
             }
             .background(Theme.canvas)
             .navigationTitle(Self.title)
-            // Inline even though the bar is hidden: a large title makes UIKit bounce a pull back to a spot 54pt short
-            // of the top, then jump the rest of the way once the bounce ends.
+            // Has to be inline even though you can't see the bar. With a large title iOS stops 54 pt too early when you
+            // pull, and then jumps.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: AppRoute.self) { route in
@@ -102,8 +102,7 @@ struct DiscoverView: View {
                 DiscoverSkeleton()
             }
         } else {
-            // A plain VStack: the page is short and fixed, and a LazyVStack re-measures the rows above as you scroll
-            // back up, which makes the top snap into place.
+            // Not a LazyVStack. That measures everything again when you scroll up, and then the top jumps.
             VStack(alignment: .leading, spacing: 0) {
                 if SourceClipboard.shared.offersLink {
                     ClipboardCard()
@@ -113,8 +112,7 @@ struct DiscoverView: View {
                 }
                 if !catalogue.categories.isEmpty {
                     if layout.regular {
-                        // iPad, regular: the sidebar holds the categories by name, so Discover shows their shelves
-                        // without the thumb index.
+                        // The iPad's sidebar has the categories already.
                         CategoryShelves()
                             .padding(.bottom, Theme.groupGap)
                     } else {
@@ -122,7 +120,7 @@ struct DiscoverView: View {
                             .padding(.bottom, Theme.groupGap)
                     }
                 }
-                // Under the categories, a section like Most downloaded: the picks are second to browsing, not a banner.
+                // Our picks go below the categories. Not a big banner, people come here to look around.
                 if !catalogue.picks.isEmpty {
                     picks
                         .padding(.bottom, Theme.groupGap)
@@ -153,7 +151,7 @@ struct DiscoverView: View {
         }
     }
 
-    /// The five most downloaded this week, each with its count. `margin` is the page's, or 0 inside an iPad column.
+    /// The five most downloaded this week. `margin` is 0 inside a column on iPad.
     @ViewBuilder private func topThisWeek(margin: CGFloat) -> some View {
         let top = model.catalogue.trending.filter { $0.build != nil }.prefix(5)
         if !top.isEmpty {
@@ -188,8 +186,7 @@ struct DiscoverView: View {
         }
     }
 
-    /// The outgoing half drifts a third of the width towards its own word and fades; the incoming one comes
-    /// from the same side, so the content moves the way the words read.
+    /// One slides out, the other slides in from the same side, the way the words read.
     private func slide(from direction: CGFloat) -> AnyTransition {
         let width = layout.width > 0 ? layout.width : 400
         return .offset(x: direction * width / 3).combined(with: .opacity)
@@ -197,8 +194,7 @@ struct DiscoverView: View {
 
     // MARK: Most wanted
 
-    /// The hand-picked apps as equal tiles under their own heading, two to a row; an odd last one takes the width.
-    /// The grey line says why they're here: the most wanted apps, each on a build FastSign picked.
+    /// Our picks, two in a row. If there's one left over it gets the whole row.
     private var picks: some View {
         let builds = model.catalogue.picks.map { model.catalogue.current($0) }
         let rows = stride(from: 0, to: builds.count, by: 2).map { Array(builds[$0..<min($0 + 2, builds.count)]) }
@@ -226,8 +222,7 @@ struct DiscoverView: View {
 
     // MARK: Most downloaded this week
 
-    /// This week's real download count in Mono instead of a Get: Get stays on the cover rows, and the number is
-    /// the reason the app is on this list.
+    /// Shows how many downloads there were. That's why it's in this list, so no Get button.
     private func topRow(_ item: TrendingItem, build: CatalogueBuild, last: Bool) -> some View {
         BuildRow(build: build, rank: item.rank, showsSeparator: !last) {
             Text(Fmt.count(item.trend.downloads))
@@ -238,15 +233,14 @@ struct DiscoverView: View {
         }
     }
 
-    /// Latest: the build's own name and version, and a quiet chevron: the row opens the app page, where Get is.
+    /// The build's name and version. Tap it to get to the page.
     private func latestRow(_ upload: CatalogueBuild, last: Bool) -> some View {
         BuildRow(build: model.catalogue.current(upload), showsSeparator: !last) { RowChevron() }
     }
 
     #if DEBUG
-    /// DEBUG lens: `-FSLens browse-<slug>` shows that category on Discover; `browse-page-<slug>` opens its page;
-    /// `browse-end-<slug>` opens the page scrolled to Up next. `app-page -FSLensApp <bundle ID>` opens that app's page
-    /// (`-FSLensBuild <feed id>` on that build).
+    /// For screenshots: `-FSLens browse-<slug>`, `browse-page-<slug>`, `browse-end-<slug>`, and `app-page -FSLensApp
+    /// <bundle ID>` (with `-FSLensBuild <feed id>`).
     private func lens() async {
         // Discover appears again during an interactive pop. A launch route is consumed once.
         guard !didOpenLens, let lens = UserDefaults.standard.string(forKey: "FSLens") else { return }
@@ -296,20 +290,17 @@ extension View {
             .padding(.horizontal, margin)
     }
 
-    /// A list of 64 pt rows in the quiet card. Rows leave 8 pt above and below their 48 pt icons; 8 more each end
-    /// puts the first and last icons 16 pt from the card's edge, the same as from its side.
+    /// A card with rows in it. 8 pt more at the top and bottom, so it's the same all the way around.
     func rowCard(margin: CGFloat) -> some View {
         padding(.vertical, 8).quietCard(margin: margin)
     }
 }
 
-/// A Most wanted pick: icon, name and build on a tinted tile lit faintly by the icon's colour from the left.
-/// It opens the app page (Get is there). No chevron: at half width the build's name needs the room, and a lit
-/// tile already reads as something to tap.
+/// One of our picks. No arrow, there isn't enough room for it.
 struct PickTile: View {
     static let gap: CGFloat = 12
 
-    /// The build's name and version only, for half a row: "Taurus 0.60.5 (Spotify 9.0)" -> "Taurus 0.60.5".
+    /// A short name for half a row: "Taurus 0.60.5 (Spotify 9.0)" is "Taurus 0.60.5".
     static func short(_ variant: String) -> String {
         var words: [Substring] = []
         for word in variant.split(separator: " ") {
@@ -405,7 +396,7 @@ struct LatestListView: View {
     @Environment(\.pageLayout) private var layout
     @ViewState private var timeline: LatestTimeline?
     @ViewState private var visibleBuilds = LatestTimeline.initialCount
-    /// The last row seen, moved as the list scrolls, drives the bounded icon prefetch just ahead.
+    /// The last row you've seen. The icons after that get loaded early.
     @ViewState private var prefetchAnchor = 0
 
     var body: some View {
@@ -510,8 +501,8 @@ struct LatestListView: View {
         .padding(.top, 80)
     }
 
-    /// Builds the immutable snapshot off the main actor. The complete catalogue upgrades a partial index
-    /// snapshot once; after that a refresh leaves the open page exactly as it was.
+    /// Puts the list together in the background. It can grow once, when the rest comes in. After that it stays, so
+    /// nothing moves while you're reading.
     private func syncSnapshot() async {
         let stage = model.catalogue.latestTimelineStage
         guard stage > 0 else { return }

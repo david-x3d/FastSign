@@ -3,11 +3,10 @@ import Foundation
 import Observation
 import SwiftUI
 
-// Reinstall all: when a certificate is revoked, ends or is about to, or FastSign itself comes back signed
-// by a new one, Library offers one action that signs every affected app again with a healthy certificate, one after
-// another. Each still needs Apple's prompt; nothing here gets round that.
+// Reinstall all, for when a certificate gets revoked or runs out. Signs every app again with a good one, one after the
+// other. You still have to tap Install for each, there's no way around that.
 
-/// The certificate FastSign itself is signed with, read from its own embedded.mobileprovision.
+/// The certificate FastSign itself is signed with, from its own profile.
 struct SelfSigner: Codable, Equatable, Sendable {
     /// SHA-256 of each developer certificate in the profile (the same hex as Certificate.id).
     var certificateIDs: [String]
@@ -24,8 +23,7 @@ struct SelfSigner: Codable, Equatable, Sendable {
         expires = profile.expiration
     }
 
-    /// Whether this launch's signer differs from the last one seen, remembering this one. The first launch with this
-    /// check is never a change.
+    /// Whether FastSign has a new certificate since last time. The first time doesn't count.
     static func changedSinceLastLaunch(defaults: UserDefaults = .standard) -> Bool {
         guard let now = mine else { return false }
         let before = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(SelfSigner.self, from: $0) }
@@ -86,8 +84,8 @@ struct ReinstallOffer: Equatable {
 }
 
 extension AppModel {
-    /// The healthy certificate apps should move to: the active one when it's fine, else the one FastSign itself is
-    /// signed with (if it's here and fine), else the fine one that lasts longest. nil when none can sign.
+    /// The certificate to move everything to. The active one if it's fine, then FastSign's own, then whichever lasts
+    /// longest. nil if none of them work.
     func reinstallTarget() -> Certificate? {
         if let active = activeCertificate, PassStatus(active) == .fine { return active }
         let fine = certificates.filter { PassStatus($0) == .fine }
@@ -95,9 +93,8 @@ extension AppModel {
         return fine.max { $0.expires < $1.expires }
     }
 
-    /// Reinstall all, when there's something worth doing. Apps whose own certificate is revoked or ended, ends within
-    /// two weeks, or (once a newer one is active) ends before the target. Two or more apps, so it isn't just a
-    /// second Reinstall button for the one row in Needs you; any number once FastSign itself was re-signed.
+    /// Whether to offer it. Counts apps whose certificate is revoked, over, or done within two weeks. It takes two or
+    /// more, because one app already has its own button. If FastSign itself has a new certificate, one's enough.
     func reinstallOffer(now: Date = .now) -> ReinstallOffer? {
         guard let target = reinstallTarget(), !library.isEmpty else { return nil }
         enum Bucket { case dead, ending(Date), older }
@@ -106,15 +103,15 @@ extension AppModel {
         for app in library.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
             let signer = self.signer(for: app)
             guard signer.key != target.id else { continue }
-            // Its own certificate was picked for it and still works: moving it here wouldn't change who signs it.
+            // You picked this certificate for the app and it still works, so leave it.
             if let picked = pickedCertificate(choices(for: app)), picked.id != target.id { continue }
             let bucket: Bucket?
             switch signer.state(now: now) {
             case .revoked, .ended: bucket = .dead
             case .ending(let end): bucket = target.expires > end ? .ending(end) : nil
             case .fine:
-                // Unknown signer, or one that ends before the target: worth moving once nothing is broken.
-                // Another profile for the same certificate was a choice, not something older.
+                // We don't know who signed it, or its certificate ends earlier. Worth doing if we're at it. Another
+                // profile for the same certificate was on purpose, so leave those.
                 bucket = Certificate.leafID(signer.key) == target.leafID ? nil : (signer.expires.map { $0 < target.expires } ?? true) ? .older : nil
             }
             guard let bucket else { continue }
@@ -141,7 +138,7 @@ extension AppModel {
             apps = older
             if !selfResigned, reinstallDismissed.contains(target.id) { return nil }
         }
-        // Dead and ending first; the merely older ones come along once something's being done anyway.
+        // Broken ones first. The older ones come along if we're doing this anyway.
         if why != .changed { apps += older }
         guard apps.count >= (selfResigned ? 1 : 2) else { return nil }
         return ReinstallOffer(target: target, apps: apps, skipped: skipped, why: why, selfResigned: selfResigned,
@@ -170,7 +167,7 @@ extension AppModel {
         return nil
     }
 
-    /// "Not now" on an offer that only moves apps to a newer certificate: hidden for that certificate from then on.
+    /// They said not now, so don't ask again for this certificate.
     func dismissReinstallOffer(_ offer: ReinstallOffer) {
         guard offer.dismissable else { return }
         reinstallDismissed.insert(offer.target.id)
@@ -184,7 +181,7 @@ extension AppModel {
 
     // MARK: Running
 
-    /// Signs the offer's apps again, one after another. Switches to the target first if it isn't active.
+    /// Signs them all again, one after the other. Switches to the new certificate first.
     func startReinstallAll(_ offer: ReinstallOffer) {
         guard reinstallRun?.isActive != true else { return }
         if offer.switches { setActive(offer.target) }
@@ -211,7 +208,7 @@ extension AppModel {
                 run.items[i].state = .skipped
                 continue
             }
-            // Wait out an install started some other way (Get, Update) before taking the install screen.
+            // Something else is still installing, so wait for that.
             while isBusy { try? await Task.sleep(for: .milliseconds(400)); if Task.isCancelled { return } }
             run.items[i].state = .running
             start(request)
@@ -251,9 +248,8 @@ extension AppModel {
 
     // MARK: FastSign re-signed
 
-    /// At launch: FastSign itself is signed by a different certificate than last time (reinstalled from outside, often
-    /// because the old one was revoked). Library leads with that, and every certificate is checked with Apple so
-    /// revoked apps show as revoked straight away.
+    /// FastSign has a different certificate than last time, usually because the old one got revoked. Check all of them
+    /// with Apple, so you see right away what's broken.
     func noteSelfSigner() {
         #if DEBUG
         if lensFixture { return }

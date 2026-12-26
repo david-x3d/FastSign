@@ -1,8 +1,8 @@
 import Foundation
 import UIKit
 
-/// The iPhone side of install reports: where attempts are kept, this phone's tag salt and model, and the text to copy.
-/// The records and the wording are in InstallAttempt.swift and AttemptReport.swift (checked on Linux).
+/// Keeps the install reports, and makes the text for Copy Log. What's in them is up to InstallAttempt.swift and
+/// AttemptReport.swift.
 enum AttemptLog {
     /// Out of Documents, which Files can show.
     static let store = AttemptStore(folder: URL.applicationSupportDirectory.appending(path: "FastSign/Installs", directoryHint: .isDirectory))

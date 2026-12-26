@@ -1,7 +1,8 @@
 // sourcecheck FIXTURE_DIR [SAMPLE_DIR [FEATHER_DIR]]
-//   Every check against tools/sources-linux/fixtures. With SAMPLE_DIR, also parses each .json in it (real public
-//   sources fetched by `run real`) and prints only counts, never content. With FEATHER_DIR (featherref's output),
-//   compares each with what Feather lists: every app Feather offers a download for must be a FastSign build.
+//
+// Tests everything with the files in fixtures. With SAMPLE_DIR it also reads real sources (`run real` downloads them)
+// and only prints how many apps there are. With FEATHER_DIR it compares that with Feather: if Feather can download an
+// app, we should have it too.
 
 import Foundation
 
@@ -99,7 +100,7 @@ if case .success(let s) = parse(fixture("standard.json")) {
     check(s.rows.contains { $0.rawName == "Streamer" } && s.rows.contains { $0.rawName == "Streamer (Lumos 5.2)" },
           "standard: the plain app and each tweak are rows of their own")
 
-    // The catalogue rule: newest on the same line, tweaks are separate lines, updates never switch line.
+    // The newest build of the same thing. Every tweak is its own thing, and an update never changes that.
     let g = Grouping.groups(seen(s.builds))["com.example.streamer"]
     check(g?.lineNames.count == 3, "standard: three build lines (\(g?.lineNames.map(\.name) ?? []))")
     check(g?.update(from: "21.30.0", variant: "Velvet 2.0.0")?.rawName == "Streamer (Velvet 2.1.0)",
@@ -132,7 +133,7 @@ for raw in ["Stremio-2.0.7", "Stremio_1.0.1-17", "Stremio 1.3.6"] {
     check(v == nil, "variant of \(raw) in Stremio is the plain app (\(v ?? "nil"))")
 }
 do {
-    // The feed lists other repos' files under its own ids: a source's copy of the same file is the same build.
+    // The feed has other repos' files under its own IDs. If a source has the same file, it's the same build.
     let link = URL(string: "https://ipa.example/Stremio-1.3.6.ipa")!
     var feed = CatalogueBuild(rawName: "Stremio-1.3.6", bundleID: "com.stremio.ios", developer: "", version: "1.3.6", date: "2026-12-01",
                               iconURL: nil, downloadURL: link, sourceName: "FastSign", sourceURL: nil, appURL: nil, pickNote: nil)
@@ -184,7 +185,7 @@ if case .success(let s) = parse(fixture("empty.json")) {
 // MARK: Huge file
 
 do {
-    // 20 MB of a valid-looking source, then padded to one byte over the limit: refused on size before any decoding.
+    // A 20 MB source is fine. One byte more and we don't even start reading.
     var big = Data("{\"name\":\"Huge\",\"apps\":[".utf8)
     let app = Data("{\"name\":\"A\",\"bundleIdentifier\":\"a.b\",\"versions\":[{\"version\":\"1\",\"downloadURL\":\"https://x.example/a.ipa\"}]},".utf8)
     while big.count + app.count < 20 * 1024 * 1024 { big.append(app) }
@@ -211,7 +212,7 @@ do {
         check(false, "dupe fixtures failed"); exit(1)
     }
     check(b.appCount == 2, "dupe-b: plain and tweaked are two apps of one bundle ID")
-    // A FastSign catalogue build of the same app with the same download as A's: deduplicated, the catalogue's kept.
+    // The same download as A's, but from our own catalogue. Only show ours.
     var fastSign = a.builds[0]
     fastSign.sourceID = nil
     fastSign.sourceName = "FastSign uploader"
@@ -337,7 +338,7 @@ check(SourceProblem.notASource.message == "This link isn't a source." && SourceP
 
 // MARK: Real public sources against Feather (counts only)
 
-/// Apps FastSign leaves out on purpose though Feather lists them (docs/SOURCES-FORMAT.md, "Not copied").
+/// Apps Feather shows and we don't, on purpose. See docs/SOURCES-FORMAT.md, "Not copied".
 let deliberate: Set<SkippedApp.Reason> = [.noBundleID, .notHTTPS, .marketplace]
 
 if args.count >= 3 {
@@ -374,8 +375,7 @@ if args.count >= 3 {
         switch result {
         case .success(let s):
             let have = Set(s.builds.map { $0.downloadURL.absoluteString })
-            // An app Feather offers is covered when FastSign kept a build from the same listing (FastSign may pick
-            // a newer version from its versions than Feather's first one).
+            // We don't need the same version as Feather, it takes the first one and we might have a newer one.
             var missing: [SkippedApp.Reason?] = []
             if featherCount != nil, let apps = try? JSONDecoder().decode(EveryApp.self, from: data).apps.map(\.app) {
                 for (i, link) in featherLinks.enumerated() where link != "-" {
@@ -391,8 +391,8 @@ if args.count >= 3 {
             }
             let reasons = Dictionary(grouping: s.skipped, by: \.reason).map { "\($0.value.count) \($0.key.rawValue)" }.sorted().joined(separator: ", ")
             let unexplained = missing.filter { $0 == nil || !deliberate.contains($0!) }.count
-            // Builds behind another on their line (older versions, iOS-version variants): the app page's Get and
-            // updates use the line's newest. "old-iOS": hidden ones named for an older iOS than their row.
+            // Older builds that Get skips. "old-iOS" are the ones whose name says they're for an older iOS than their
+            // row does.
             let rowIDs = Set(s.rows.map(\.id))
             let hidden = s.builds.filter { !rowIDs.contains($0.id) }
             let oldIOS = hidden.filter { SourceParse.minOS(inName: $0.rawName) != nil }.count

@@ -1,7 +1,8 @@
 import Foundation
 
-// enginecheck tests WORKDIR: unit tests for the Swift engine pieces that need no certificate.
-// InfoPlistEditor, EncryptedCode, the seal check and more. Prints one line per check.
+// enginecheck tests WORKDIR
+//
+// Everything that works without a certificate.
 
 final class TestRun {
     var failures = 0
@@ -169,7 +170,7 @@ func runTests(work: URL) throws -> Int32 {
         let note = P.removalNote(bundles: mixed?.bundles ?? [])
         t.check(note == "Removed the A and B extensions and the Apple Watch app: they're still encrypted from the App Store. The app works without them.",
                 "encrypted: user note", note)
-        // The corpus apps, named from their extension points (pipeline) and from folder names alone (preflight).
+        // The same apps twice, once by looking at their extensions and once by the folder names only.
         let corpus: [(String, [String: String], String)] = [
             ("discord", ["PlugIns/BroadcastUpload.appex": "com.apple.broadcast-services-upload",
                          "PlugIns/NotificationService.appex": "com.apple.usernotifications.service",
@@ -302,7 +303,7 @@ func runTests(work: URL) throws -> Int32 {
     do {
         let mb: Int64 = 1 << 20
         var p = SpacePlan(ipa: 1000 * mb, unpacked: 2500 * mb, zipped: 2501 * mb, largestMachO: 100 * mb, keepsIPA: false, virtualZip: false)
-        // Download: unzip I+U 3500, sign U 2500, package U+Z 5001, install Z+D 5001; headroom 100+25+50.
+        // Downloading: unzip 3500, sign 2500, package 5001, install 5001, and 100+25+50 to be safe.
         t.check(p.peak == (5001 + 175) * mb, "space: download peak = U+Z + L + 1% + 50 MB", "\(p.peak / mb) MB")
         t.check(p.needFree(onDisk: p.ipa) == (4001 + 175) * mb, "space: the downloaded IPA already on disk counts", "\(p.needFree(onDisk: p.ipa) / mb)")
         t.check(p.peak > 2 * p.ipa, "space: 1 GB IPA, 2.5 GB unpacked, beats a plain 2x check")

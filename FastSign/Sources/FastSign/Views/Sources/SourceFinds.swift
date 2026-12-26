@@ -37,7 +37,7 @@ struct SourceFind: Identifiable {
     }
 }
 
-/// Several links at once: a row each, ticked when it can be added, and one button for all of them.
+/// For when you paste several links. Tick the ones you want.
 struct SourceFindsList: View {
     @Binding var finds: [SourceFind]
     let add: ([SourceCandidate]) -> Void
@@ -130,7 +130,7 @@ private struct SourceFindRow: View {
     }
 }
 
-/// Amber, ahead of the list: adding a source FastSign already gathers only repeats apps people can already get.
+/// We already have all of this, so adding it only shows things twice.
 struct AlreadyIncludedNote: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {

@@ -18,14 +18,14 @@ struct TweakGlyph: View {
 // MARK: - Tweak detail
 
 extension TweakInfo {
-    /// The name shown in tweak tiles and the detail sheet. Raw filenames stay untouched in `name` for identity.
+    /// The name to show. `name` stays as it is, because we look things up with it.
     var displayName: String { TweakDisplayName.display(name) }
 
     /// A tweak with no summary, features or link has nothing for the detail sheet to show.
     var hasDetail: Bool { !summary.isEmpty || !features.isEmpty || !link.isEmpty }
 }
 
-/// A sheet whose height fits its content, scrolling only once the content passes most of the screen.
+/// As tall as what's in it, and only scrolls if that's nearly the whole screen.
 struct TweakDetailSheet: View {
     let tweak: TweakInfo
     var tint: Color

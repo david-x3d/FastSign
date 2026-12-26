@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// What the app page knows about a build beyond the card's facts: its tweaks and extras, pre-flight warnings, and
-/// the about text. Worked out once so the sections below the build card read the same thing.
+/// What else to say about a build: its tweaks, warnings and the text.
 struct BuildInfo {
     var tweaks: BuildTweaks
     var attention: [PreflightCheck]

@@ -145,8 +145,7 @@ struct SourceAppsView: View {
 
 }
 
-/// A source's apps, a few hundred at a time: a list with tens of thousands of rows takes a moment to lay out each time it
-/// changes, and nobody scrolls that far.
+/// A few hundred apps at a time. Nobody scrolls through ten thousand, and SwiftUI really doesn't like it.
 private struct SourceAppList: View {
     @Environment(AppModel.self) private var model
     let apps: [CatalogueBuild]
@@ -166,7 +165,7 @@ private struct SourceAppList: View {
         }
     }
 
-    /// The newest build on the app's line from any source, as every list does (AppGroup.freshest(like:)).
+    /// Always the newest build of the same thing, even if it's from another source.
     private func row(_ upload: CatalogueBuild, last: Bool) -> some View {
         let catalogue = model.catalogue
         let build = catalogue.current(upload)
@@ -178,7 +177,7 @@ private struct SourceAppList: View {
     }
 }
 
-/// A source as an app page opens: its icon centred, the name, the host, and whatever line the page adds.
+/// The top of a source's page: its icon, name and address.
 struct SourceHero<Detail: View>: View {
     let name: String
     let iconURL: URL?
@@ -218,7 +217,7 @@ enum SourceText {
         return base.isEmpty ? source : base + " \u{00B7} " + source
     }
 
-    /// Copies the source's link; the clipboard card then leaves that copy alone, since the source is already added.
+    /// Copies the link, and remembers that it was us, so we don't offer to add it again.
     @MainActor
     static func copyLink(_ source: SourceRecord) {
         UIPasteboard.general.url = source.url

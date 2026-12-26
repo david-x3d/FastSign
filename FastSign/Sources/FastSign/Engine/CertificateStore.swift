@@ -1,9 +1,8 @@
 import Foundation
 import Security
 
-/// On-disk certificate storage: Application Support/FastSign/Certificates/<id>/ with the .p12, the profile, the leaf
-/// and issuer DER (for OCSP) and meta.json (the Contract `Certificate`). Password lives in the Keychain.
-/// Files use complete-until-first-unlock protection and are excluded from backups.
+/// Where certificates live: Application Support/FastSign/Certificates/<id>/. The password is in the Keychain. None of
+/// it goes in backups.
 struct CertificateStore: Sendable {
     let root: URL
 
@@ -52,7 +51,7 @@ struct CertificateStore: Sendable {
         try Keychain.set(password, account: cert.id)
     }
 
-    /// Same certificate, newer profile: swap the profile and the metadata, keep the .p12 and its password.
+    /// Same certificate, newer profile. Swap the profile, keep the .p12 and its password.
     func replaceProfile(_ cert: Certificate, profile: Data) throws {
         try profile.write(to: paths(cert.id).profile, options: Self.writeOptions)
         try saveMeta(cert)
@@ -111,10 +110,10 @@ enum Keychain {
     }
 }
 
-/// Certificate import plumbing around CertificateIntake: reading picked files and saving. Runs off the main actor.
+/// Reading the picked files, and saving what comes out. Not on the main actor.
 enum CertificateImporter {
-    /// Reads every picked file into memory inside a file coordinator straight away, since a picker URL read late can
-    /// be gone, then tidies Inbox copies. Also returns the first file that couldn't be read and the first too large.
+    /// Read everything right away, because the link iOS gives us stops working after a while. Also tells you the first
+    /// file we couldn't read, and the first one that was too big.
     static func read(_ urls: [URL]) -> (files: [IntakeFile], unreadable: String?, tooLarge: String?) {
         var files: [IntakeFile] = []
         var unreadable: String?
@@ -125,7 +124,7 @@ enum CertificateImporter {
             var data: Data?
             var coordError: NSError?
             if IntakeFolder.isFolder(url) {
-                // A folder (picked, or staged from one): its files, read like a ZIP's, inside the same scope.
+                // A folder gets read like a zip.
                 var inside: [IntakeFile] = []
                 NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { readURL in
                     inside = IntakeFolder.read(readURL, name: url.lastPathComponent)
@@ -145,7 +144,7 @@ enum CertificateImporter {
         return (files, unreadable, tooLarge)
     }
 
-    /// A random password for the re-exported .p12, kept in the Keychain. The seller's password is never stored.
+    /// We save the .p12 with a new random password. The one it came with isn't kept.
     static func newStorePassword() -> String {
         var bytes = [UInt8](repeating: 0, count: 24)
         if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
@@ -156,9 +155,8 @@ enum CertificateImporter {
 
     enum Saved { case added(Certificate), alreadyAdded(Certificate), profileUpdated(Certificate) }
 
-    /// Saves a ready pair. Same certificate and profile: already added. A newer copy of a stored profile: it's
-    /// replaced (the stored .p12, its password and the id stay). Another profile for the same certificate: its own
-    /// certificate beside the first.
+    /// If we have it already, say so. If it's a newer profile, swap it. If it's another profile for the same
+    /// certificate, keep both.
     static func save(_ pair: CertificateIntake.Pair, cert: Certificate, storePassword: String,
                      existing: [Certificate], store: CertificateStore) throws -> Saved {
         if var old = CertificateIntake.stored(cert, in: existing) {
@@ -177,16 +175,16 @@ enum CertificateImporter {
             return .profileUpdated(updated)
         }
         var added = cert
-        // Never the profile's UUID: the profile in this place can be replaced later and the old one come back.
+        // Not the profile's UUID, because that one can change later and then the old one might come back.
         if existing.contains(where: { $0.id == cert.id }) { added.id = cert.id + "." + UUID().uuidString }
         try store.save(added, p12: pair.identity.p12, profile: pair.profile.profile.raw, leaf: pair.identity.leafDER,
                        issuer: pair.identity.issuerDER, password: storePassword)
         return .added(added)
     }
 
-    /// With LSSupportsOpeningDocumentsInPlace = false, iOS copies opened files into Documents/Inbox: tidy up.
+    /// iOS copies files you open into Documents/Inbox and leaves them there. Clean that up.
     static func removeInboxCopy(_ url: URL) {
-        // Documents/Inbox: files opened in FastSign from elsewhere. tmp/<bundle ID>-Inbox: Files' copies (FilePicker).
+        // Files opened from other apps end up in Documents/Inbox, picked ones in tmp/<bundle ID>-Inbox.
         let inTmpInbox = url.deletingLastPathComponent().lastPathComponent.hasSuffix("-Inbox")
             && url.path.contains("/tmp/")
         if url.path.contains("/Documents/Inbox/") || inTmpInbox { try? FileManager.default.removeItem(at: url) }

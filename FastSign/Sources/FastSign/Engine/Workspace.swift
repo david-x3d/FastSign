@@ -1,8 +1,7 @@
 import Foundation
 import ObjectiveC
 
-/// Private LSApplicationWorkspace / LSApplicationProxy, called dynamically and guarded so a missing or renamed
-/// method can never crash FastSign. Every call returns nil / false when the API isn't there.
+/// Private APIs to see what's installed. If Apple removes or renames one we get nil, not a crash.
 enum Workspace {
     private static func workspace() -> NSObject? {
         guard let cls: AnyObject = NSClassFromString("LSApplicationWorkspace") else { return nil }
@@ -11,8 +10,7 @@ enum Workspace {
         return cls.perform(sel)?.takeUnretainedValue() as? NSObject
     }
 
-    /// The implementation of `name` on `target`, only if its Objective-C return type is one of `returnTypes`, so a
-    /// changed signature is skipped instead of called with the wrong types.
+    /// Only calls it if it still returns what we expect.
     private static func implementation(_ target: NSObject, _ name: String,
                                        returning returnTypes: Set<String>) -> (Selector, IMP)? {
         let sel = NSSelectorFromString(name)

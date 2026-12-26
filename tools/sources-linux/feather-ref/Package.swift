@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
-// Copied by tools/sources-linux/run real into .ios-cache/feather-ref with Feather's AltSourceKit sources beside
-// main.swift and Shim.swift. Swift 5 mode: Feather's code is written for it.
+// `run real` copies this to .ios-cache/feather-ref, next to Feather's own code. Swift 5 mode, because that's what
+// Feather's written for.
 import PackageDescription
 
 let package = Package(

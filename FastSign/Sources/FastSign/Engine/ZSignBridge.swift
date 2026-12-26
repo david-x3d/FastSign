@@ -1,5 +1,4 @@
-// Swift wrappers over FastSign's zsign C API (Sources/ZSign/include/zsign_api.h).
-// All calls are synchronous and potentially slow: call them off the main actor.
+// zsign for Swift, see zsign_api.h. All of this can be slow, so stay off the main actor.
 
 import Foundation
 import ZSign
@@ -60,7 +59,7 @@ enum ZS {
         var p12: URL
         var password: String
         var profile: URL
-        // No bundle ID or display name here: Info.plist edits go through InfoPlistEditor before signing.
+        // There's no bundle ID or name in here on purpose. InfoPlistEditor does that before signing.
         var defaultEntitlements: URL?
         var entitlements: [String: URL] = [:]   // bundle path relative to the app ("/" = app) -> plist
         var removeBundles: [String] = []
@@ -123,8 +122,8 @@ enum ZS {
 
     // MARK: - Zip
 
-    /// ipa: only Payload/ is extracted and symlinks are created (refused if they point outside the app).
-    /// Without it (certificate zips) symlink entries are left out.
+    /// `ipa`: only unpack Payload/, and make its links, unless they point outside the app. For other zips, links are
+    /// left out.
     static func unzip(_ zip: URL, to dest: URL, strict: Bool = true, ipa: Bool = false) throws {
         var error = zs_error()
         let flags = (strict ? Int32(ZS_UNZIP_STRICT) : 0) | (ipa ? Int32(ZS_UNZIP_IPA) : 0)
@@ -249,9 +248,8 @@ enum ZS {
         return zs_sha256_file(url.path, &out) == ok ? Data(out) : nil
     }
 
-    /// Whether the signer treats this file as code: the same bounds-checked probe zs_sign uses, so a Java class
-    /// or a broken fat header (CA FE BA BE) is a resource here too. FAT_MAGIC_64 counts as code: the signer
-    /// refuses it by name.
+    /// Whether zsign thinks it's code. Java files start with the same bytes, so just asking is safer than guessing.
+    /// 64-bit fat files count too, zsign says no to those by name.
     static func isMachO(_ url: URL) -> Bool {
         zs_macho_kind(url.path) != 0
     }

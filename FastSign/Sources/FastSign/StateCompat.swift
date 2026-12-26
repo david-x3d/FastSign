@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// Classic `SwiftUI.State` property wrapper without invoking the iOS 27.1 SDK `@State` macro.
+/// The good old `State`, without the macro from the iOS 27.1 SDK.
 ///
-/// The iOS 27.1 SDK redefines `@State` as `SwiftUIMacros.StateMacro`, which expands `@State` properties
-/// into `SwiftUICore.LazyState` (`_$s7SwiftUI9LazyStateV12wrappedValueACyxGxyXA_tcfC`). iOS 18.6's
-/// `SwiftUICore.framework` does not export that symbol, causing dyld to abort at launch on iOS 18.
-/// Using `@ViewState` resolves directly to `@propertyWrapper SwiftUI.State`, which has existed since iOS 13.
+/// With that SDK, `@State` turns into something that needs `LazyState`, which doesn't exist on iOS 18, so the app
+/// crashed before it even opened. This one's been around since iOS 13. Use `@ViewState` everywhere.
 typealias ViewState<Value> = SwiftUI.State<Value>

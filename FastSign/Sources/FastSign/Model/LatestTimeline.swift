@@ -1,10 +1,8 @@
 import Foundation
 
-/// An immutable snapshot of the FastSign catalogue for the full Latest page: newest day first, stable order
-/// inside each day, with its day headers already interleaved for a lazy list.
+/// Everything on the Latest page, newest day first.
 ///
-/// Built once off the main actor. Paging and prefetching are pure functions of the snapshot so a refresh can
-/// never insert rows above someone who is already reading.
+/// It never changes once it's made, so nothing jumps while you're reading.
 struct LatestTimeline: Sendable {
     static let initialCount = 40
     static let pageSize = 40
@@ -63,7 +61,7 @@ struct LatestTimeline: Sendable {
 
         let keys = unique.map { Self.dayKey($0.date) }
         var order = Array(unique.indices)
-        // Newest day first. The feed already orders each day newest first, so the original index breaks ties.
+        // Newest day first. Within a day it's already in the right order.
         order.sort { a, b in
             let left = keys[a], right = keys[b]
             if left.isEmpty != right.isEmpty { return !left.isEmpty }
@@ -131,8 +129,7 @@ struct LatestTimeline: Sendable {
 
     // MARK: Bounded image prefetch
 
-    /// Icons for the rows just ahead of `buildIndex`: at most maxPrefetchURLs unique URLs, scanning no more
-    /// than maxPrefetchScan rows, so a long run without icons cannot walk the whole catalogue.
+    /// Icons for the next few rows. There's a limit on how far it looks, in case a lot of them don't have one.
     func prefetchIconURLs(after buildIndex: Int, limit: Int = Self.maxPrefetchURLs,
                           icon: (CatalogueBuild) -> URL? = { $0.iconURL }) -> [URL] {
         let cap = max(0, min(limit, Self.maxPrefetchURLs))
@@ -188,7 +185,7 @@ struct LatestTimeline: Sendable {
         return prefix
     }
 
-    /// Today and Yesterday, then weekday names for the rest of the week, then a short calendar date.
+    /// Today, Yesterday, Monday, then 12 Dec.
     static func dayTitle(_ key: String, now: Date, timeZone: TimeZone) -> String {
         guard !key.isEmpty else { return "Earlier" }
         let parts = key.split(separator: "-").compactMap { Int($0) }

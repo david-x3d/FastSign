@@ -1,10 +1,10 @@
 import Foundation
 
-/// What one build carries: the tweaks people care about (most common first), and how many sideloading fixes.
+/// The tweaks in one build, the well-known ones first, and how many fixes for sideloading.
 struct BuildTweaks: Hashable {
     var shown: [TweakInfo] = []
     var fixes = 0
-    /// From the anonymous injected files' roles: no tweak name to show, but the user should know.
+    /// There's something in there without a name we can show, but you should know what it does.
     var premium = false
     var blocksAds = false
     var uploaderPopup = false

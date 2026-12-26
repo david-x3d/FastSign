@@ -143,7 +143,7 @@ func runDownloadCheckTests(_ t: TestRun) {
             "download: compressed transfer not compared")
     t.check(DownloadCheck.problem(fileSize: 900, response: nil) == nil, "download: no response, nothing to compare")
 
-    // A finished download kept from before is reused only while the server still describes the same file.
+    // Only use an old download again if the server still has the same file.
     typealias V = DownloadCheck.Validators
     let then = Date(timeIntervalSince1970: 1_800_000_000)
     let saved = V(resp(["ETag": "\"abc\"", "Last-Modified": "Mon, 14 Dec 2026 10:00:00 GMT", "Content-Length": "1000"]), savedAt: then)

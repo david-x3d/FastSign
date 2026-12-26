@@ -30,8 +30,8 @@ extension AppModel {
         }
         var apps: [InstalledApp] = []
         var day = 0
-        /// An older build the update check (same line only) offers an update for. The newest build overall is
-        /// often a one-off tweak upload with nothing older on its line, so any line will do.
+        /// An older build that has an update. The newest one is often some one-off tweak with nothing
+        /// before it, so take any that works.
         func olderOnLine(_ group: AppGroup) -> CatalogueBuild? {
             group.builds.first { group.update(from: $0.version, variant: group.variant(of: $0)) != nil }
         }
@@ -39,7 +39,7 @@ extension AppModel {
             let newest = group.newest
             let build = older ? olderOnLine(group) ?? newest : newest
             if copyOf {
-                // A second copy imported from a file: its own bundle ID and an older version, the same name.
+                // A second copy from a file: same name, older version, its own bundle ID.
                 let version = group.builds.first { VersionOrder.newer(newest.version, than: $0.version) }?.version ?? "1.0"
                 apps.append(lensApp(group, build: build, signer: signer, daysAgo: day, installedID: group.id + ".copy",
                                     originalID: build.bundleID + ".lens", version: version, secondCopy: true))

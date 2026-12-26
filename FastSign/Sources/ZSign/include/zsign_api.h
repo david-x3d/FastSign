@@ -1,6 +1,5 @@
-// FastSign's C API over upstream zsign v1.1.3 (plus small patches, see ../PATCHES.md).
-// Everything here is synchronous and must not be called concurrently (zsign keeps global state).
-// No function logs or returns the p12 password.
+// A C API for zsign 1.1.3 with our small patches (see ../PATCHES.md). Only call one of these at a time, zsign keeps
+// global state. Never logs or returns the .p12's password.
 
 #ifndef FASTSIGN_ZSIGN_API_H
 #define FASTSIGN_ZSIGN_API_H
@@ -63,11 +62,11 @@ enum {
     ZS_UNZIP_STRICT = 1,   // any skipped entry or duplicate name fails
     ZS_UNZIP_IPA = 2,      // only Payload/ is extracted; symlinks are created (refused if they leave the app)
 };
-/// Extracts a zip (zip-slip safe, restores Unix modes, names byte for byte, STORE and deflate only).
-/// flags: ZS_UNZIP_*. Without ZS_UNZIP_IPA symlink entries are left out.
+/// Unzips an app. Refuses files that try to get out of the folder, and keeps Unix modes and names as they are. STORE
+/// and deflate only. Leaves out symlinks unless you pass ZS_UNZIP_IPA.
 int zs_unzip(const char *zip_path, const char *dest_dir, int flags, zs_error *err);
-/// Zips the Payload/ folder inside `folder` (the folder holding Payload/). level 0 = STORE. Symlinks are stored
-/// as symlinks, non-ASCII names get the UTF-8 flag.
+/// Zips `folder`, which has to have Payload/ in it. Level 0 is STORE. Symlinks stay symlinks, and names that aren't
+/// ASCII get the UTF-8 flag.
 int zs_zip(const char *folder, const char *zip_path, int level, zs_error *err);
 
 /// Content of a CMS (DER) blob, e.g. the plist inside a .mobileprovision. Free with zs_free.
@@ -86,17 +85,15 @@ typedef struct zs_identity {
     unsigned char *issuer_der; size_t issuer_der_len; // WWDR intermediate (p12 chain or built in), may be NULL
 } zs_identity;
 
-/// Opens a p12. password NULL or "" tries the empty password; returns ZS_ERR_NEEDS_PASSWORD when the file needs
-/// one and none was given, ZS_ERR_WRONG_PASSWORD when the given one is wrong.
+/// Opens a .p12. ZS_ERR_NEEDS_PASSWORD if it has one and you didn't give it, ZS_ERR_WRONG_PASSWORD if it's wrong.
 int zs_p12_open(const char *p12_path, const char *password, zs_identity *out, zs_error *err);
 void zs_identity_free(zs_identity *id);
 
 /// Certificate facts from DER (used for profile DeveloperCertificates).
 int zs_cert_info(const void *der, size_t len, zs_identity *out);
 
-/// OCSP: build a DER request for leaf+issuer; parse a DER response.
-/// status: 0 good, 1 revoked, 2 unknown. revoked_at: unix seconds or 0. A response the issuer didn't sign (directly or
-/// through an OCSP-signing responder it issued), or one outside its thisUpdate..nextUpdate window, is ZS_ERR_PARSE.
+/// OCSP: makes the request, and reads the answer. status is 0 good, 1 revoked, 2 unknown. revoked_at is a unix time or
+/// 0. If the wrong people signed the answer, or it's out of date, you get ZS_ERR_PARSE.
 int zs_ocsp_request(const void *leaf, size_t leaf_len, const void *issuer, size_t issuer_len, void **out, size_t *out_len);
 int zs_ocsp_parse(const void *resp, size_t resp_len, const void *leaf, size_t leaf_len, const void *issuer, size_t issuer_len,
                   int *status, int64_t *revoked_at);
@@ -117,19 +114,18 @@ typedef struct zs_macho_info {
 
 int zs_macho_inspect(const char *path, zs_macho_info *out);
 
-/// What the signer will treat this file as, from a bounds-checked header probe (the same test zs_sign uses):
-/// 0 not a Mach-O (including CA FE BA BE files whose fat header doesn't hold up, such as Java classes),
-/// 1 a Mach-O it signs, 2 a FAT_MAGIC_64 file it refuses.
+/// What kind of file this is. 0 isn't a Mach-O (Java classes start with the same bytes), 1 is one we can sign, 2 is a
+/// FAT_MAGIC_64 file, which we refuse. zs_sign asks the same thing.
 int zs_macho_kind(const char *path);
-/// SHA-256 of a whole file into out (verify()'s seal check). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
+/// SHA-256 of a whole file. ZS_OK, or ZS_ERR_INPUT if we can't read it.
 int zs_sha256_file(const char *path, unsigned char out[32]);
-/// CRC-32 (zip) of a whole file (the virtual zip). ZS_OK, or ZS_ERR_INPUT when the file can't be read.
+/// The CRC-32 a zip wants, of a whole file. ZS_OK, or ZS_ERR_INPUT if we can't read it.
 int zs_crc32_file(const char *path, uint32_t *out);
 void zs_macho_info_free(zs_macho_info *info);
 
-/// Verifies one signed Mach-O: every slice has a CodeDirectory whose page hashes match the file, special slot
-/// hashes match the embedded entitlements blobs, the CMS blob parses. If bundle_dir is set and this is its main
-/// executable, the Info.plist and CodeResources slots are checked too. entitlements_out (optional) gets the XML.
+/// Checks a signed Mach-O: the page hashes, the entitlements, and that the CMS part can be read. With bundle_dir, and
+/// if this is its main executable, it checks Info.plist and CodeResources too. entitlements_out gets the XML if you
+/// want it.
 int zs_verify_macho(const char *path, const char *bundle_dir, char **entitlements_out, zs_error *err);
 
 #ifdef __cplusplus

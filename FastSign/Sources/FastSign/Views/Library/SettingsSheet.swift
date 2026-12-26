@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Library's gear: how FastSign looks (appearance, install screen, the app page icon, accent), updates and about.
-/// Sources live on Discover.
+/// Settings: how it looks, updates, and who made what.
 struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -44,8 +43,7 @@ struct SettingsSheet: View {
             .scrollContentBackground(.hidden)
             .background(Theme.sheet)
             .tint(.secondary)
-            // An open sheet ignores the window's preferred scheme until reopened, and Match iPhone (nil) can leave
-            // the old one behind: rebuild the list whenever appearance changes so the sheet always matches the app.
+            // A sheet that's already open doesn't notice when you switch to dark mode. So build it again.
             .id(model.prefs.appearance)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -149,8 +147,7 @@ struct SettingsSheet: View {
         }
     }
 
-    /// Closes this sheet, then runs `action` once it has gone: the install screen and Add Certificate are
-    /// presented from RootView and can't open over it.
+    /// Close this first, then do it. The next one can't open on top.
     private func afterDismissing(_ action: @escaping @MainActor () -> Void) {
         dismiss()
         Task { @MainActor in
@@ -198,7 +195,7 @@ struct AboutView: View {
     }
 }
 
-/// The last installs, each copied as text to paste in a chat. Works after FastSign was closed mid-install.
+/// The last few installs, to copy and send to someone.
 private struct InstallLogMenu: View {
     @Environment(\.scenePhase) private var scenePhase
     @ViewState private var attempts: [InstallAttempt] = []

@@ -111,8 +111,7 @@ enum AppInspector {
         (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] ?? [:]
     }
 
-    /// What signing needs to know of an unpacked app: the same answers as `inspect(app:)`, without the icon, the size
-    /// and the rest that is only for showing.
+    /// The bits of `inspect(app:)` that signing needs, without the icon and the rest.
     struct SigningFacts {
         var bundleID: String, version: String, build: String, encryptedParts: [String]
         /// TweakLine.names, before FastSign changes anything.
@@ -140,7 +139,7 @@ enum AppInspector {
                             inside: TweakLine.names(in: files))
     }
 
-    /// Thin and fat Mach-O magics in either byte order; other files are skipped before anything else is read.
+    /// The first bytes of anything that could be code, in either byte order. Skip everything else early.
     private static func isMachOMagic(_ b: [UInt8]) -> Bool {
         guard b.count == 4 else { return false }
         switch (b[0], b[1], b[2], b[3]) {
@@ -165,7 +164,7 @@ enum AppInspector {
         let name = InstallTitle.fromInfo(info)
         let total = source.files.reduce(UInt64(0)) { $0 + $1.size }
 
-        // Every Mach-O the signer will touch is checked for App Store encryption, whatever bundle it sits in.
+        // Check every file we're about to sign for encryption, whatever folder it's in.
         var dylibFiles: [String] = []
         var extensions: [String] = []
         for (path, _) in source.files {
@@ -240,7 +239,7 @@ enum AppInspector {
         return families.isEmpty ? nil : families
     }
 
-    /// UIRequiredDeviceCapabilities: an array of names, or a dictionary where true means required.
+    /// This can be a list of names, or a dictionary where true means it's needed.
     static func requiredCapabilities(_ info: [String: Any]) -> [String]? {
         let raw = info["UIRequiredDeviceCapabilities"]
         if let names = raw as? [String] { return names.sorted() }
@@ -256,12 +255,11 @@ enum AppInspector {
         var detail: String
     }
 
-    /// Capabilities an iPad never has, so iOS can refuse the app there. (armv7 is not one: 64-bit apps listed it for
-    /// years and every arm64 device satisfies it.)
+    /// Things no iPad has. Not armv7, 64-bit apps have been listing that for years and it does nothing.
     static let missingOnPad = ["telephony": "a phone line", "sms": "text messaging", "gps": "GPS", "nfc": "an NFC reader"]
 
-    /// What stops the app installing on this kind of device; nil when nothing known does. arm64e is no longer a
-    /// question: every device iOS 17 supports runs arm64 and arm64e code.
+    /// Why the app won't install on this kind of device, or nil if we don't know of a reason. Everything on iOS 17 runs
+    /// arm64e, so that's never it.
     static func deviceFit(family: [Int]?, capabilities: [String]?, arm64: Bool? = nil, isPad: Bool) -> DeviceFit? {
         let device = isPad ? "iPad" : "iPhone"
         if arm64 == false {

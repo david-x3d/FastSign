@@ -11,7 +11,7 @@ func check(_ raw: String, _ expected: String, _ what: String) {
     }
 }
 
-// Raw injected filenames keep their identity elsewhere; the UI shows only the basename and drops one known suffix.
+// Only the name we show gets cleaned up. Everything else still uses the real file name.
 check("EeveeSpotify.dylib", "EeveeSpotify", "plain dylib")
 check("Frameworks/EeveeSpotify.dylib", "EeveeSpotify", "relative path")
 check("/var/containers/Bundle/Application/X/Frameworks/libcolorpicker.dylib", "libcolorpicker", "absolute path")

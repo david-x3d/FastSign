@@ -18,7 +18,7 @@ enum AppTab: Hashable {
     case category(String)
 }
 
-/// The app's single source of truth. Wraps the engine (obtained only via EngineFactory.make()).
+/// Everything the app knows. The engine comes from EngineFactory.make().
 @MainActor
 @Observable
 final class AppModel {
@@ -27,18 +27,17 @@ final class AppModel {
     /// Keeps `catalogue` current while FastSign is on screen (RootView starts and stops it).
     @ObservationIgnored private(set) lazy var keeper = CatalogueKeeper(catalogue: catalogue) { [weak self] in self?.isBusy == true }
 
-    /// The tab Search returns to: the most recent non-search tab, Discover until another is chosen.
+    /// The tab you were on before Search.
     private(set) var lastNonSearchTab: AppTab = .browse
     var tab: AppTab = .browse {
         didSet {
             if tab != .search { lastNonSearchTab = tab }
         }
     }
-    /// The search field's text. On iOS 26 the field lives in the tab bar (RootView), so it's held here, not in the page.
+    /// What's typed in Search. In here because on iOS 26 the field is part of the tab bar.
     var searchQuery = ""
     let recentSearches = RecentSearches()
-    /// Discover's navigation, kept here so the iPad can hand a sidebar category's page to Discover when the window
-    /// narrows to compact (RootView).
+    /// Where you are in Discover. In here so that an iPad can carry on there when the window gets smaller.
     var browsePath = NavigationPath()
     /// Library's navigation, kept here so Spotlight and imports can push onto it.
     var libraryPath = NavigationPath()
@@ -49,22 +48,21 @@ final class AppModel {
     private(set) var certificates: [Certificate] = []
     private(set) var activeCertificate: Certificate?
     private(set) var library: [InstalledApp] = [] { didSet { indexLibrary(); spotlightLibrary() } }
-    /// record(for:) without a scan per row: lower-cased original bundle ID to the first primary (not second copy)
-    /// record, in library order.
+    /// Finds a record without going through all of them. Lower-case bundle ID to the first one that isn't a copy.
     private(set) var recordByBundleID: [String: InstalledApp] = [:]
     private(set) var prefs: Preferences
 
     /// The Get in flight (one at a time: the engine has a single cancel()).
     private(set) var session: InstallSession?
     var showInstallSheet = false
-    /// App pages on screen. Their own button shows the install, so the bar for a hidden install stays away.
+    /// App pages that are open. Those already show the install, so the bar can stay away.
     var openAppPages: Set<UUID> = []
     var showsInstallBar: Bool { session != nil && !showInstallSheet && openAppPages.isEmpty }
     var inbound: Inbound?
     var showCertificateSheet = false
     var showSettings = false
     var showOnboarding = false
-    /// The early access note, once, for a copy that never shows the welcome screen (EarlyAccess.swift).
+    /// The early access note, for people who don't see the welcome screen.
     var showEarlyAccess = false
     var certificateIDError: String?
     var importError: String?
@@ -72,12 +70,12 @@ final class AppModel {
     var pendingAppBundleID: String?
     /// IPAs opened from files, by AppRoute.local.
     var imports: [String: ImportState] = [:]
-    /// Set when an import opens while Search is showing; SearchView pushes it (its path is its own).
+    /// An import that opened while you're in Search. SearchView takes it from here.
     var pendingSearchRoute: AppRoute?
     var installedBundles: Set<String> = []
     /// Reinstall all in progress or just finished (ReinstallAll.swift).
     var reinstallRun: ReinstallRun?
-    /// FastSign came back signed by another certificate since the last launch, and not every app has moved yet.
+    /// FastSign has a new certificate since last time, and some apps are still on the old one.
     var selfResigned = false
     /// Certificates whose "move your apps over" offer was turned down with Not now.
     var reinstallDismissed = Set(UserDefaults.standard.stringArray(forKey: AppModel.reinstallDismissedKey) ?? [])
@@ -91,18 +89,17 @@ final class AppModel {
 
     @ObservationIgnored private var installTask: Task<Void, Never>?
 
-    /// Leave Search for the tab it was opened from. The query stays, so reopening Search keeps its results.
+    /// Back to the tab you came from. Keeps what you typed.
     func leaveSearch() {
         tab = lastNonSearchTab
     }
 
-    /// Compact iPad windows drop sidebar-only category tabs, so Search must fall back to Discover instead.
+    /// The category tabs only exist in the sidebar, so go to Discover if that's gone.
     func clearSidebarCategoryReturn() {
         if case .category = lastNonSearchTab { lastNonSearchTab = .browse }
     }
 
-    /// A Get was still running when FastSign last closed (iOS ended it in the background, or a crash).
-    /// Said once at the next launch so it never just vanishes.
+    /// FastSign got closed in the middle of an install. Say so once, instead of acting like nothing happened.
     var interruptedNotice: String?
     @ObservationIgnored private static let inFlightKey = "install.inFlight"
 
@@ -111,7 +108,7 @@ final class AppModel {
     /// What "FastSign updated" would have said, kept for the offer to say along with its own.
     @ObservationIgnored var updatedLine: String?
 
-    /// What the Settings row offers, and what the last self-update came to (said once at launch).
+    /// Updates for FastSign itself, and how the last one went.
     let selfUpdate = SelfUpdateModel()
 
     init(engine: any SigningEngine = EngineFactory.make()) {
@@ -121,7 +118,7 @@ final class AppModel {
         useLaunchLook()
         #endif
         AccentState.shared.accent = prefs.accent
-        // Discover opens on the start page each launch; switching sides still holds until the app is closed.
+        // Start on the page you picked in Settings. After that it stays wherever you go.
         UserDefaults.standard.set(prefs.startPage.rawValue, forKey: DiscoverSide.storageKey)
         library = Disk.loadList(InstalledApp.self, "library.json") ?? []
         indexLibrary()
@@ -135,9 +132,8 @@ final class AppModel {
             await self.catalogue.settled()
             return reached
         }
-        // Certificates pre-loaded into this copy by a seller: the welcome screen waits for them (it asks for
-        // exactly what they provide) and shows only if none of them could be added. Their repos follow, and a
-        // repo that couldn't be reached (offline on first launch) is tried again on later launches.
+        // This copy came with certificates, so wait for those before asking for one. If none of them worked, show the
+        // welcome screen. If a source can't be reached we try again next time.
         let bundled = BundledCertificates.pending()
         let welcome = certificates.isEmpty && !prefs.skippedCertificate
         showOnboarding = welcome && !bundled.contains(where: \.hasCertificate)
@@ -146,7 +142,7 @@ final class AppModel {
         }
         Self.dropPersistedLaunchKeys(UserDefaults.standard)
         noteLastLaunch(welcome: welcome)
-        // A "ready to install" notification tapped: bring the install screen back for Apple's prompt.
+        // They tapped "ready to install", so show the install screen again.
         Notify.opened = { [weak self] in
             guard let self, self.session != nil else { return }
             self.showInstallSheet = true
@@ -154,7 +150,7 @@ final class AppModel {
     }
 
     #if DEBUG
-    /// Screenshot switches, for this launch only (never saved): -FSAccent pink, -FSStartPage sources, -FSAppearance dark.
+    /// For screenshots, only this once: -FSAccent pink, -FSStartPage sources, -FSAppearance dark.
     private func useLaunchLook() {
         if let raw = UserDefaults.standard.string(forKey: "FSAppearance"), let look = Preferences.Appearance(rawValue: raw) {
             prefs.appearance = look
@@ -168,23 +164,23 @@ final class AppModel {
     }
     #endif
 
-    /// How the install that was running when FastSign last closed ended, and the one-time offers, in at most one alert.
+    /// How the last install ended, and things we only ask once. One alert at most.
     private func noteLastLaunch(welcome: Bool) {
         let defaults = UserDefaults.standard
         #if DEBUG
-        // `-FSForgetFasterSigning YES`: as if the setting had never been touched, for testing its offer.
+        // `-FSForgetFasterSigning YES` acts like nobody's ever touched the setting.
         if defaults.bool(forKey: "FSForgetFasterSigning") { defaults.removeObject(forKey: BurrowSigner.defaultsKey) }
         let lens = defaults.string(forKey: "FSLens") != nil
         #else
         let lens = false
         #endif
         AttemptLog.store.closeInterrupted()
-        // iOS can finish an update after FastSign has gone: Library already has it right, so say nothing.
+        // iOS finished an update after we closed. Library already knows, so there's nothing to say.
         let newest = AttemptLog.store.all().first?.id
         let landed = noteLateLandings().contains { attempt in
             attempt.id == newest && library.contains { $0.checkScheme == attempt.checkScheme }
         }
-        // A self-update ends with FastSign closing; this launch says how it went (instead of the notice below).
+        // FastSign just updated itself, or tried to. Say how it went, and skip the notice below.
         let selfUpdated = selfUpdate.readPendingAtLaunch()
         if let title = defaults.string(forKey: Self.inFlightKey) {
             defaults.removeObject(forKey: Self.inFlightKey)
@@ -192,9 +188,8 @@ final class AppModel {
                 interruptedNotice = "FastSign closed before \(title.isEmpty ? "the app" : title) finished installing. Tap Get to start again."
             }
         }
-        // The welcome cover is this launch's one presentation. Presented alongside a launch alert, the cover never
-        // shows yet stays "up", and every sheet after it (Add Certificate) does nothing until FastSign is reopened.
-        // These notices are about certificates and apps a welcome screen has none of.
+        // Only the welcome screen this time. If an alert shows up at the same time, iOS breaks: you never see the
+        // welcome screen, and no other sheet opens until you restart.
         if welcome {
             selfUpdate.notice = nil
             interruptedNotice = nil
@@ -212,9 +207,8 @@ final class AppModel {
         }
     }
 
-    /// The DEBUG launch keys (`-FSOpenURL`, `-FSLens`...) belong to one launch's arguments. If one lands in the
-    /// app's saved defaults (a tool writing the plist, an old build), every later launch would replay it, e.g.
-    /// opening an app page with no taps. Saved copies are removed; launch arguments still work.
+    /// These are only for one launch. If one ever gets saved, FastSign would open that page every single time. So
+    /// delete saved ones.
     private static func dropPersistedLaunchKeys(_ defaults: UserDefaults) {
         guard let id = Bundle.main.bundleIdentifier, var saved = defaults.persistentDomain(forName: id) else { return }
         let stale = ["FSOpenURL", "FSLens", "FSLensApp", "FSLensNotify", "FSSteps", "FSInstallStyle", "FSSelfUpdate",
@@ -239,8 +233,7 @@ final class AppModel {
         installedBundles = Set(library.filter(probeInstalled).map(\.installedBundleID))
     }
 
-    /// Installs that landed after FastSign stopped watching. Library follows the copy that is on the phone now, and an
-    /// install screen still saying it failed says it's done.
+    /// Installs that worked after we stopped waiting. Fix Library, and fix the screen that still says it failed.
     @discardableResult
     func noteLateLandings() -> [InstallAttempt] {
         guard !isBusy else { return [] }
@@ -279,8 +272,8 @@ final class AppModel {
 
     @ObservationIgnored private var landingWatch: Task<Void, Never>?
 
-    /// iOS may still finish an install FastSign has given up on. Asks for half an hour, while FastSign is open; after
-    /// that, coming back to FastSign asks.
+    /// iOS sometimes finishes after we've given up. Keep asking for half an hour while FastSign's open, and again
+    /// whenever you come back.
     private func watchForLateLanding() {
         landingWatch?.cancel()
         landingWatch = Task { [weak self] in
@@ -292,17 +285,15 @@ final class AppModel {
         }
     }
 
-    /// Whether this copy is on the phone right now. Its check scheme answering is public API and proof; records
-    /// from before the scheme was saved ask the engine (LSApplicationWorkspace: private, and not always right).
+    /// Is it on the phone right now? If it answers our scheme, yes. Older records don't have a scheme, so ask the
+    /// engine, which isn't always right.
     private func probeInstalled(_ app: InstalledApp) -> Bool {
         if let scheme = app.checkScheme { return CheckScheme.answers(scheme) }
         return engine.isInstalled(bundleID: app.installedBundleID)
     }
 
-    /// Records from before schemes were saved that the engine can't see, and exactly one check scheme that answers
-    /// with no record holding it (only FastSign adds fsck schemes, one per installed copy). The scheme goes to the
-    /// newest such record: an older one is the likelier to have been deleted. A wrong guess undoes itself once that
-    /// scheme stops answering.
+    /// An old record without a scheme, and one scheme that answers but isn't on any record. Only we use those, so they
+    /// probably belong together. Goes to the newest record. If that's wrong it sorts itself out later.
     private func adoptLegacyScheme() {
         let unseen = library.indices.filter {
             library[$0].checkScheme == nil && !engine.isInstalled(bundleID: library[$0].installedBundleID)
@@ -328,37 +319,35 @@ final class AppModel {
         Disk.save(library, "library.json")
     }
 
-    /// The import. A `.ready` certificate is saved by the engine, but Library keeps showing the old
-    /// pass until the sheet's Done lands the new one on top (`land`), so the print happens in front of the old card.
+    /// Adds a certificate. The engine saves it right away, but Library shows the old one until you tap Done, so you can
+    /// watch the new one land on top.
     func importCertificate(_ request: CertificateImportRequest) async -> CertificateImportResult {
         await engine.importCertificate(request)
     }
 
-    /// A certificate that just printed on the Add Certificate sheet. Library flies its pass up from `from`
-    /// (the sheet's pass, in global coordinates) onto the stack.
+    /// The new certificate, on its way from the sheet to Library. `from` is where it starts.
     struct Landing: Equatable {
         var id: String
         var from: CGRect?
         var stamp = UUID()
     }
     private(set) var landing: Landing?
-    /// The Add Certificate sheet is up: files shared into FastSign join it instead of opening another sheet.
+    /// Add Certificate is open, so new files go in there.
     var certificateImportOpen = false
     var incomingCertificateFiles: [URL] = []
-    /// Certificate links opened from outside (Safari, Messages), for the sheet to run like a pasted one.
+    /// Certificate links from Safari or Messages.
     var incomingCertificateLinks: [URL] = []
 
-    /// fastsign://import-certificate?p12=...: Add Certificate opens (or the open one takes it) and checks the link,
-    /// with the same checking, ready and problem steps as Paste It. The link carries the files; nothing is fetched.
-    /// On first launch the welcome screen takes it instead (WelcomeView opens its own Add Certificate).
+    /// A certificate link got tapped. Opens Add Certificate and does the same as Paste It. The files are in the link.
+    /// The welcome screen has its own way of doing this.
     func openCertificateLink(_ url: URL) {
         if !certificateImportOpen { incomingCertificateLinks = [] }
         incomingCertificateLinks.append(url)
         if !certificateImportOpen && !showOnboarding { inbound = .certificate(files: []) }
     }
 
-    /// Certificate files from outside: the open Add Certificate takes them, else it opens with them. On first launch
-    /// the welcome screen does that itself, because a sheet can't open over it.
+    /// Certificate files from another app. If Add Certificate is open it takes them, otherwise it opens. Not on top of
+    /// the welcome screen, iOS doesn't allow that.
     func openCertificateFiles(_ urls: [URL]) {
         if certificateImportOpen || showOnboarding {
             incomingCertificateFiles.append(contentsOf: urls)
@@ -423,8 +412,7 @@ final class AppModel {
     func rememberedOptions(for bundleID: String) -> SignOptions {
         var options = prefs.options[bundleID.lowercased()] ?? SignOptions()
         options.expectedSHA256 = nil      // belongs to one build, never remembered
-        // A certificate-ID install's overrides belong to that install only: never carry a stale entry's
-        // certificate app, forced bundle ID or forced notifications into an ordinary Get.
+        // The certificate's own ID was only for that one install. Don't use it for a normal Get.
         if options.certificateApp != nil {
             options.certificateApp = nil
             options.bundleID = nil
@@ -454,7 +442,7 @@ final class AppModel {
         recordByBundleID[bundleID.lowercased()]
     }
 
-    /// Installed per the last probe (launch, foreground, Library, each finished install): cheap enough for every row.
+    /// From the last time we checked, so it's fast enough for every row.
     func isInstalled(_ bundleID: String) -> Bool {
         guard let app = record(for: bundleID) else { return false }
         return installedBundles.contains(app.installedBundleID)
@@ -462,8 +450,7 @@ final class AppModel {
 
     func isInstalled(record app: InstalledApp) -> Bool { installedBundles.contains(app.installedBundleID) }
 
-    /// A newer build of an installed app from any source (by bundle ID), on the same build line
-    /// (AppGroup.update(from:variant:tweak:)). Every Get resolves with the same rule (AppGroup.freshest(like:)).
+    /// A newer build of this app from any source. Same rule as Get.
     func update(for app: InstalledApp) -> CatalogueBuild? {
         catalogue.group(for: app)?.update(from: app.version, variant: app.variant, tweak: app.tweak)
     }
@@ -474,9 +461,8 @@ final class AppModel {
         return !InstallLedger.changesAppID(app.installedBundleID, to: signer, known: ledger)
     }
 
-    /// What Library knows when the engine can't see the installed copy (iOS 27's proxy, apps installed before
-    /// the engine's ledger): FastSign put another team's copy of this app on the iPhone. Said before Install,
-    /// because iOS won't replace it and only deleting it (and its data) clears the way.
+    /// What Library knows when the engine can't see the app. If the copy on your phone is from another team, iOS won't
+    /// replace it. You have to delete it, and its data goes too. So say that before downloading.
     func withLibraryChecks(_ checks: [PreflightCheck], bundleID: String, certificate: Certificate?) -> [PreflightCheck] {
         #if DEBUG
         if let lens = installWarnLens { return lens }
@@ -526,7 +512,7 @@ final class AppModel {
         if build.downloadURL.isFileURL { return importedRequest(build, options: options) }
         let build = catalogue.enriched(build)
         var options = options ?? rememberedOptions(for: build.bundleID)
-        // The feed's IPA hash, when known: the engine checks the download against it before signing.
+        // The hash from our store, if there is one. The download has to match.
         options.expectedSHA256 = build.facts?.sha256.flatMap(Self.sha256Hex)
         let name = catalogue.displayName(for: build.groupKey, fallback: NameCleaner.base(build.rawName))
         return InstallRequest(source: .remote(build.downloadURL),
@@ -538,7 +524,7 @@ final class AppModel {
                               options: options, app: build.groupKey)
     }
 
-    /// 64 hex characters, lower-cased; anything else is ignored rather than failing every install.
+    /// 64 hex characters. Ignore anything else, or every install would fail.
     private static func sha256Hex(_ text: String) -> String? {
         let hex = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return hex.count == 64 && hex.allSatisfy(\.isHexDigit) ? hex : nil
@@ -582,8 +568,8 @@ final class AppModel {
         }
     }
 
-    /// Whether the app may still be installed under its certificate's own ID, and if so whether it replaces a copy that
-    /// is there already. nil: it may not, and the user has been told.
+    /// Can the app still use the certificate's own ID, and does that replace something? nil is a no, and they've been
+    /// told.
     private func checkCertificateID(_ request: InstallRequest, signer: Certificate?) -> Bool? {
         guard let app = request.options.certificateApp, let cert = signer, let id = request.options.bundleID,
               id == CertificateIDPolicy.target(cert.applicationIdentifier, team: cert.teamID),
@@ -597,24 +583,23 @@ final class AppModel {
             certificateIDError = "This bundle ID is already in use. Turn off Use certificate ID to install alongside the other app."
             return nil
         }
-        // Library has it on record even if it can't be seen: should it turn out to be there, it's the one to replace.
+        // Library has it on record, even if we can't see it. If it is there, that's the one to replace.
         return status == .existing || certificateRecord(id).map { recordMatchesApp($0, app: app) } == true
     }
 
     /// Hands the install to the engine, and remembers the choices made for it.
     private func stages(of request: InstallRequest, signer: Certificate?) -> AsyncStream<InstallStage> {
         if request.isSelfUpdate, let updater = engine as? SelfUpdating {
-            // Signed as the running FastSign; it closes at the end, so no in-flight notice and no record.
+            // This is FastSign itself. It closes at the end, so there's nothing to remember here.
             return updater.installSelf(request.source, sha256: request.options.expectedSHA256, returningTo: request.returningTo)
         }
         if request.options.certificateApp != nil {
-            // A certificate-ID install's bundle ID, certificate app and notification override are for that
-            // install only: keep the user's customisation under the app's own ID, never under the certificate ID.
+            // The certificate's own ID is only for this install. Save what they picked under the app's normal ID.
             var saved = rememberedOptions(for: request.bundleID)
             saved.certificateApp = nil
             saveCustomisation(saved, for: request.bundleID)
         } else {
-            // Remembered under the bundle ID it installs as: a copy's choices never leak into the original's Get.
+            // Saved under the ID it's installed as, so a copy doesn't change the original.
             saveCustomisation(request.options, for: request.options.bundleID ?? request.bundleID)
         }
         UserDefaults.standard.set(request.options.displayName ?? request.title, forKey: Self.inFlightKey)
@@ -624,7 +609,7 @@ final class AppModel {
     private func follow(_ current: InstallSession, _ stages: AsyncStream<InstallStage>) async {
         var handedOver = false
         for await stage in stages {
-            // Library first: pages look again the moment the install stops running, and must find the app there.
+            // Library first, because every page checks it as soon as the install stops.
             if case .done = stage { finished(current) }
             current.receive(stage)
             switch stage {
@@ -668,17 +653,15 @@ final class AppModel {
         }
     }
 
-    /// A cancel is on purpose, not an error: close the install screen and leave nothing in the bottom bar.
-    /// With the screen up, `endedSessionClosed()` clears the session once the cover has gone (so it never empties
-    /// mid-animation); with it hidden, it goes now.
+    /// They meant to cancel, so close it and don't leave anything behind. If the screen's open, wait until it's gone,
+    /// or it goes blank halfway.
     private func closeCancelled(_ cancelled: InstallSession) {
         guard session === cancelled else { return }
         if showInstallSheet { showInstallSheet = false } else { session = nil }
     }
 
-    /// The install screen has gone. Once its result has been seen (done, failed or cancelled) the session goes
-    /// with it, so the bottom bar only ever shows an install in the background, or one that ended while hidden
-    /// and hasn't been looked at yet.
+    /// The install screen closed. If they've seen how it ended, forget about it. The bar is only for installs that are
+    /// running or that they haven't seen yet.
     func endedSessionClosed() {
         if let session, !session.isRunning { self.session = nil }
     }
@@ -690,11 +673,10 @@ final class AppModel {
 
     #if DEBUG
     @ObservationIgnored var lensStarted = false
-    /// Set by `-FSLens library-*`: certificates and library are fake and in memory only. Nothing reads the engine,
-    /// installs, opens apps or writes to disk while it's on.
+    /// Set by `-FSLens library-*`. Everything's fake, nothing gets saved or installed.
     @ObservationIgnored private(set) var lensFixture = false
 
-    /// `-FSLens customise*`: the app page opens its editor once, in this state (Customise.swift).
+    /// `-FSLens customise*` opens the editor once.
     var customiseLens: String?
 
     /// `-FSLens cert-*`: the Add Certificate sheet's flow, handed over when the sheet appears.
@@ -716,7 +698,7 @@ final class AppModel {
     }
     /// The running background lens (`-FSLens bg-*`), shown as a panel over Discover.
     var backgroundLens: BackgroundLens?
-    /// `-FSLens install-warn-team`: the pre-flight checks every app page shows instead of the engine's.
+    /// `-FSLens install-warn-team` shows these checks instead of the real ones.
     @ObservationIgnored var installWarnLens: [PreflightCheck]?
 
     /// Lenses put their frozen install screen up here (`session` stays private(set)).
@@ -733,8 +715,7 @@ final class AppModel {
         let record = record(of: done)
         let installedID = record.installedBundleID
         library.removeAll { $0.installedBundleID.caseInsensitiveCompare(installedID) == .orderedSame }
-        // The scheme was free when this install began, so no other copy answers it any more: another record holding
-        // it is stale (its app was deleted and the scheme reused).
+        // Nobody had this scheme when we started. So if another record has it, that app's been deleted.
         if let scheme = record.checkScheme {
             for i in library.indices where library[i].checkScheme == scheme { library[i].checkScheme = nil }
         }

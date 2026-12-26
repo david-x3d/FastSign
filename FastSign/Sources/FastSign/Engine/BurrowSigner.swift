@@ -5,28 +5,27 @@ import Glibc
 import Darwin
 #endif
 
-/// The app's side of Burrow, FastSign's own signing engine (Sources/Burrow).
+/// Signs with Burrow, which doesn't unpack anything (see Sources/Burrow).
 ///
-/// Signs an IPA without unpacking it: opening one starts hashing it, before anyone taps Install, and at the tap the
-/// same steps as the classic path (SignPipeline.prepare) run on a small stand-in for the app. What is left is the
-/// signatures and the seal. Resources go out as the compressed bytes they came as.
+/// It starts hashing when you open an app, before you tap anything. When you do tap, it goes through the same steps as
+/// the normal way (SignPipeline.prepare), just on a tiny fake of the app. Then there's only the signatures left.
 ///
-/// It never says no: anything unusual, and any refusal, is left to the classic path, which signs the app or words
-/// the refusal. An app whose finished bytes fail their check never reaches iOS whole (BurrowApp).
+/// This never says no to an app. If Burrow doesn't want it, zsign gets it, and any error comes from there. If the
+/// finished app doesn't pass its check, iOS never gets all of it.
 enum BurrowSigner {
     /// Settings, Faster signing. Off until someone turns it on.
     static let defaultsKey = "dev.fastsign.fasterSigning"
     static var enabled: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
 
-    /// How long a signature may be used after it was made. Installs don't look at the time; people reading it might.
+    /// How long to keep using a signature. iOS doesn't care about the time in it, but someone might look.
     static let reuse: TimeInterval = 600
 
-    /// Tests only: leave old signature bytes behind as zsign does, so the two can be compared byte for byte.
+    /// For tests: leave the same leftovers as zsign, so you can compare every byte.
     nonisolated(unsafe) static var keepSlack = false
 
     /// zsign's remove_watch, which deletes these from the app's root.
     static let watch = ["Watch", "WatchKit", "com.apple.WatchPlaceholder"]
-    /// Folders whose bundles never get entitlements of their own, so their old ones needn't be waited for.
+    /// These never get permissions of their own, so don't wait for their old ones.
     private static let leftOut = watch + ["AppClips"]
 
     /// nil: leave it to the classic path. The log then says why.
@@ -37,7 +36,7 @@ enum BurrowSigner {
             log("Burrow is off until FastSign restarts: an app it signed didn't pass its check")
             return nil
         }
-        // Its own lines only count when it signs the app, or the classic path would say them all twice.
+        // Only keep these lines if this works out, or the log says everything twice.
         let lines = Lines()
         do {
             let output = try BurrowDesk.shared.output(for: input) { source, identity in
@@ -66,7 +65,7 @@ enum BurrowSigner {
                                  report: SignPipeline.Report, log: @escaping SignPipeline.Log) throws -> SignPipeline.Output {
         let began = Date()
         try source.refuseLookalikes()
-        // Nothing is written but the stand-in, so the only copy to make room for is the one iOS installs.
+        // Nothing gets written except the fake, so we only need room for the app iOS installs.
         let need = source.unpackedBytes + source.unpackedBytes / 100 + SpacePlan.fixedHeadroom
         guard hasRoom(need, at: input.work) else { throw BurrowUnsupported(reason: "not enough free space for \(SpacePlan.format(need))") }
 
@@ -107,7 +106,7 @@ enum BurrowSigner {
                                      signSeconds: Date().timeIntervalSince(signClock))
     }
 
-    /// The planner reads the entitlements each app and extension was signed with, which sit after its code.
+    /// Get the permissions each app and extension had before. They're at the end of the file.
     private static func fillExecutables(_ app: URL, tree: BurrowTree) throws {
         for item in EntitlementPlanner.nestedBundles(app: app) {
             if let top = item.relativePath.split(separator: "/").first, leftOut.contains(String(top)) { continue }
@@ -123,7 +122,7 @@ enum BurrowSigner {
         return String(path.dropFirst(root.count + 1))
     }
 
-    /// zsign's plist reader and Apple's have to agree on what every signed bundle is called and runs.
+    /// zsign's plist reader and Apple's have to agree about every bundle.
     private static func compareBundles(_ bundles: [BurrowApp.Bundle], app: URL) throws {
         for bundle in bundles {
             let dir = bundle.path == "/" ? app : app.appendingPathComponent(bundle.path, isDirectory: true)
@@ -151,7 +150,8 @@ enum BurrowSigner {
         }
     }
 
-    /// statvfs first, which is instant; iOS counts space it can clear as well, and takes its time over that.
+    /// statvfs is instant. iOS also counts space it could free up, but takes ages to work that out, so only ask if we
+    /// have to.
     private static func hasRoom(_ bytes: Int64, at url: URL) -> Bool {
         var info = statvfs()
         if statvfs(url.path, &info) == 0, Double(info.f_bavail) * Double(info.f_frsize) >= Double(bytes) { return true }
@@ -160,7 +160,7 @@ enum BurrowSigner {
     }
 }
 
-/// What is ready before the tap: the last app opened, being hashed, and that app signed with the options on screen.
+/// Things we do before you tap: hash the app you're looking at, and sign it with what you've picked.
 final class BurrowDesk: @unchecked Sendable {
     static let shared = BurrowDesk()
 
@@ -209,11 +209,11 @@ final class BurrowDesk: @unchecked Sendable {
     private var dropped = 0         // counts clear and close, so what was being opened meanwhile isn't kept
     private var failedCheck = false
 
-    /// A signed app failed its check since FastSign started. That is a bug, so nothing more is signed this way.
+    /// One app failed its check, so there's a bug. Don't sign anything this way until FastSign restarts.
     var distrusted: Bool { lock.lock(); defer { lock.unlock() }; return failedCheck }
     func distrust() { lock.lock(); failedCheck = true; ready = nil; lock.unlock() }
 
-    /// The share hashed so far of the app that is open, which is most of signing it. nil when none is.
+    /// How much of the open app is hashed, which is most of the work. nil if there's no app open.
     var hashed: Double? { lock.withLock { source?.source }?.hashed }
 
     /// Frees the opened app and the key, for low memory.
@@ -291,8 +291,8 @@ final class BurrowDesk: @unchecked Sendable {
         }
     }
 
-    /// Opens the IPA and signs it with these options, so a tap with the same ones has nothing left to do. Blocks.
-    /// The last call wins: an older one that hasn't started signing gives up.
+    /// Signs it with these options, so there's nothing left to do when you tap. Takes a while. Only the last call
+    /// counts, older ones give up.
     func signAhead(_ input: SignPipeline.Input) {
         guard input.burrow, !distrusted, let key = Key(input) else { return }
         lock.lock()
@@ -300,7 +300,7 @@ final class BurrowDesk: @unchecked Sendable {
         let turn = wanted
         lock.unlock()
         guard let identity = try? identity(input), let source = try? open(input.ipa, identity: identity) else { return }
-        // Every Mach-O's hashes first: planning waits for some of them anyway, and a tap in the meantime shouldn't.
+        // Hash everything first. Planning needs some of it anyway, and a tap shouldn't have to wait for this.
         guard (try? source.waitUntilHashed()) != nil else { return }
         lock.lock()
         // An older one that is being signed ends first, or this one would be dropped for it.

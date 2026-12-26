@@ -1,12 +1,12 @@
 import Foundation
 
-/// A catalogue that arrives as events: from its last saved copy first, then from its server.
+/// A store, loaded bit by bit: first the copy we saved, then whatever's new.
 ///
-/// FastSign's own store isn't part of this repository. Official builds add its client (Package.swift defines
-/// OFFICIAL_BUILD when the files are there). Any other build has no store, only the sources people add.
+/// My own store isn't in this repo. Official builds add it (see OFFICIAL_BUILD in Package.swift). Without it you
+///  only have the sources you add.
 protocol CatalogueFeed: Sendable {
     func restore(_ emit: @Sendable (FeedEvent) async -> Void) async
-    /// Asks the server for anything new. Not forced, it may decide that it asked recently enough.
+    /// Ask for anything new. Without `force` it can decide that it only just asked.
     func refresh(force: Bool, emit: @Sendable (FeedEvent) async -> Void) async throws(FeedFailure)
 }
 

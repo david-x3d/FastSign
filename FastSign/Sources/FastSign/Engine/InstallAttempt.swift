@@ -1,10 +1,10 @@
 import Foundation
 
-// One install, kept on disk while it runs, so its report survives FastSign being closed (AttemptReport turns it
-// into text). Foundation only, so tools/engine-linux can test it. Nothing here ever leaves the phone by itself.
+// One install, saved while it runs, so there's a report even if FastSign gets closed. It stays on the phone unless you
+// copy it.
 
-/// Everything worth knowing about one Get. Team, App ID, certificate and profile IDs are kept whole here so two
-/// copies can be compared; the report only ever shows short tags for them.
+/// Everything we know about one Get. The IDs are complete in here so we can compare them. The report only shows short
+/// tags.
 public struct InstallAttempt: Codable, Equatable, Sendable, Identifiable {
     /// How far it got. In order: a later stage is further.
     enum Stage: Int, Codable, Sendable, Comparable {
@@ -37,7 +37,7 @@ public struct InstallAttempt: Codable, Equatable, Sendable, Identifiable {
         case landedLate
     }
 
-    /// A copy of the app: the one that was there, or the one being installed. nil fields are not known.
+    /// A copy of the app, either the one that was there or the one we're installing. nil means we don't know.
     struct Copy: Codable, Equatable, Sendable {
         var present: Bool?
         var version: String?
@@ -106,7 +106,8 @@ public struct InstallAttempt: Codable, Equatable, Sendable, Identifiable {
     static let maxLines = 300
     static let maxLineBytes = 40_000
 
-    /// Adds one step line. Over the limit the middle goes: the start says what it was, the end what went wrong.
+    /// Adds a line. If there are too many, the ones in the middle go. The start says what it was and the end says what
+    /// went wrong.
     mutating func add(_ line: String) {
         lines.append(String(line.prefix(400)))
         while lines.count > Self.maxLines || (lines.count > 21 && lines.reduce(0) { $0 + $1.utf8.count } > Self.maxLineBytes) {
@@ -121,17 +122,17 @@ public struct InstallAttempt: Codable, Equatable, Sendable, Identifiable {
     }
     static let landingWindow: TimeInterval = 48 * 3600
 
-    /// Whether an app installed with one profile would change its App ID when signed with `cert`. iOS won't install that
-    /// over the copy that's there, whoever's it is.
+    /// Whether signing with `cert` would change the App ID. iOS won't install over the old copy then, no matter whose
+    /// it is.
     static func changesAppID(profile: String, team: String, to cert: Certificate, bundleID: String) -> Bool {
         let old = appID(profile: profile, team: team, bundleID: bundleID)
         let new = appID(profile: cert.applicationIdentifier, team: cert.teamID, bundleID: bundleID)
         return !old.isEmpty && !new.isEmpty && old != new
     }
 
-    /// The App ID an app is signed as: a wildcard profile gives TEAM.<bundle ID>, an explicit one its own ID.
-    /// A wildcard can cover only some IDs ("TEAM.com.*"), and iOS refuses an app signed as one outside it. Such an app
-    /// gets an ID inside it ("TEAM.com.app.x.y"); as with an explicit profile, its bundle ID stays its own.
+    /// The App ID to sign with. Usually TEAM.<bundle ID>. With a profile for one ID, it's that one. Some only cover
+    /// part ("TEAM.com.*"), and if the app isn't in there it gets an ID that is. The bundle ID stays the same either
+    /// way.
     static func appID(profile: String, team: String, bundleID: String) -> String {
         guard profile.hasSuffix("*") else { return profile }
         let own = "\(team).\(bundleID)", covered = String(profile.dropLast())
@@ -186,7 +187,7 @@ struct AttemptStore: Sendable {
         }
     }
 
-    /// Marks attempts whose app has turned up since, and returns them. `answers` asks iOS about a check scheme.
+    /// Finds apps that did turn up in the end. `answers` asks iOS about a scheme.
     func noteLateLandings(now: Date = Date(), answers: (String) -> Bool) -> [InstallAttempt] {
         var landed: [InstallAttempt] = []
         for var attempt in all() where attempt.mayStillLand(now: now) {
@@ -199,7 +200,7 @@ struct AttemptStore: Sendable {
         return landed
     }
 
-    /// Check schemes an unfinished install may still land with. Another app using one would look like that install.
+    /// Schemes that an unfinished install might still use. Don't give those to another app.
     func reservedSchemes(now: Date = Date()) -> Set<String> {
         Set(all().filter { $0.mayStillLand(now: now) }.compactMap(\.checkScheme))
     }
@@ -213,7 +214,7 @@ struct AttemptStore: Sendable {
 
 // MARK: - Nothing private in a log
 
-/// Takes identities out of log lines before they're kept, and out of the finished report again.
+/// Takes IDs out of log lines before we save them, and again when making the report.
 struct LogScrubber: Sendable {
     var salt: String
     /// Team IDs, App IDs, certificate and profile IDs: shown as short tags.

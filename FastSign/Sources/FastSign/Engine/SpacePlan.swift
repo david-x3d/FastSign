@@ -1,20 +1,19 @@
 import Foundation
 
-/// Storage a sign-and-install job needs, stage by stage, from the IPA's central directory (no unpacking). A flat
-/// "2x the IPA" rule lets apps pass and still run out of space.
+/// Works out how much space an install needs, just from the zip's list of files. "Twice the IPA" isn't good enough,
+/// some apps need a lot more than that.
 ///
 /// - I: the IPA.
-/// - U: unpacked Payload/ as it sits on disk (what zs_unzip writes): every file and folder rounded up to 4 KB blocks,
-///   which matters for apps with tens of thousands of small files, plus the CodeResources zsign adds.
-/// - Z: the STORE zip of the signed app (file bytes, seals and headers).
-/// - L: the largest Mach-O (zsign writes a grown binary next to the old one).
-/// - D: installd's own copy, counted as one more U.
+/// - U: the unpacked app. Every file takes up at least 4 KB, and that adds up when there are tens of thousands.
+/// - Z: the signed app as a zip.
+/// - L: the biggest executable, because zsign writes the new one next to it.
+/// - D: iOS's own copy. Same size as U.
 struct SpacePlan: Equatable, Sendable {
     var ipa: Int64
     var unpacked: Int64
     var zipped: Int64
     var largestMachO: Int64
-    /// The IPA stays on disk after unzipping (local imports); downloads are deleted once unpacked.
+    /// Imported files stay after unzipping, downloads get deleted.
     var keepsIPA: Bool
     /// The signed folder is served as a zip built on the fly, so there is no zip on disk.
     var virtualZip: Bool = VirtualZip.enabled
@@ -23,8 +22,7 @@ struct SpacePlan: Equatable, Sendable {
     static let block: Int64 = 4096
 
     var installd: Int64 { unpacked }
-    /// 1% of U plus 50 MB, and the largest Mach-O for zsign's transient copy. The 50 MB also covers ElleKit (0.8 MB),
-    /// which TweakFixer adds to tweaks that need Cydia Substrate after this plan is made.
+    /// 1% and 50 MB extra, and room for zsign's temporary copy. That covers ElleKit too.
     var headroom: Int64 { largestMachO + unpacked / 100 + Self.fixedHeadroom }
 
     /// Bytes on disk at each stage, before headroom.
@@ -40,14 +38,14 @@ struct SpacePlan: Equatable, Sendable {
     /// The most the job has on disk at once, headroom included.
     var peak: Int64 { (stages.map(\.bytes).max() ?? 0) + headroom }
 
-    /// Free space needed now when `onDisk` of the plan already exists (the downloaded IPA: pass `ipa`).
+    /// How much has to be free now, if `onDisk` of it is already there.
     func needFree(onDisk: Int64 = 0) -> Int64 { max(0, peak - onDisk) }
 
-    /// Free space needed just before packaging, with the unpacked folder on disk. Zip: Z now, and once the folder
-    /// (U) is deleted installd's D = U fits in what it frees. Virtual zip: installd's copy next to the folder.
+    /// How much has to be free before zipping. With a real zip that's its size. Once the folder's gone, iOS's copy fits
+    /// in there. Without one, it's iOS's copy next to the folder.
     var needBeforePackaging: Int64 { (virtualZip ? installd : zipped) + headroom }
 
-    /// From a local IPA's central directory. Duplicates count once, last one wins (as unzip does).
+    /// Reads it from the IPA. If a file is in there twice, the last one counts, same as when unzipping.
     static func measure(ipa url: URL, keepsIPA: Bool) throws -> SpacePlan {
         let zip = try ZipReader(url: url)
         let ipaBytes = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -56,7 +54,7 @@ struct SpacePlan: Equatable, Sendable {
         var headers: Int64 = 0
         var seal: Int64 = 0
         for entry in zip.entries where entry.name.hasPrefix("Payload/") {
-            // Every parent folder takes at least one block and gets its own zip entry, listed in the input or not.
+            // Folders take up space too, even if the zip doesn't list them.
             var parent = Substring(entry.name)
             while let slash = parent.lastIndex(of: "/") {
                 parent = parent[..<slash]
@@ -66,7 +64,7 @@ struct SpacePlan: Equatable, Sendable {
             let nameLength = Int64(entry.name.utf8.count)
             let zip64 = entry.size >= 0xFFFF_FFFF || entry.localHeaderOffset >= 0xFFFF_FFFF
             headers += 30 + 46 + 2 * nameLength + (zip64 ? 48 : 0)
-            // Its CodeResources entries (files and files2, XML): measured at 280 bytes a file on a 70,000-file app.
+            // What a file adds to the seal. Around 280 bytes each, for an app with 70,000 of them.
             seal += 2 * nameLength + 240
             sizes[entry.name] = entry
         }
@@ -75,8 +73,8 @@ struct SpacePlan: Equatable, Sendable {
         let files = sizes.values.sorted { $0.size > $1.size }
         let bytes = files.reduce(Int64(0)) { $0 + Int64(clamping: $1.size) } + seal
         let blocks = files.reduce(Int64(0)) { $0 + roundUp(Int64(clamping: $1.size)) } + Int64(dirs.count) * block + roundUp(seal)
-        // Largest Mach-O: look at the biggest entries first; after 64 non-Mach-Os, the next size bounds any Mach-O
-        // left. An entry we can't read counts as a Mach-O (on Linux ZipReader can't inflate, so L = the largest file).
+        // Finds the biggest executable by looking at the biggest files first. After 64 misses we just assume the next
+        // one is it. If we can't read a file, treat it as code.
         var largest: Int64 = 0
         for (i, entry) in files.enumerated() {
             guard i < 64, let head = try? zip.read(entry, limit: 4), !isMachOMagic(head) else {
@@ -87,8 +85,7 @@ struct SpacePlan: Equatable, Sendable {
         return SpacePlan(ipa: ipaBytes, unpacked: blocks, zipped: bytes + headers, largestMachO: largest, keepsIPA: keepsIPA)
     }
 
-    /// When only one size is known (catalogue IPA size, or an inspection's unpacked size). Unpacked is taken as
-    /// 3.2x the IPA, above the test corpus maximum of 3.13x; the IPA as the unpacked size (no compression).
+    /// For when we only know one size. The most I've seen is 3.13 times the IPA, so go with 3.2.
     static func estimate(ipaBytes: Int64?, unpackedBytes: Int64?, keepsIPA: Bool) -> SpacePlan? {
         guard let ipa = ipaBytes ?? unpackedBytes, let unpacked = unpackedBytes ?? ipaBytes.map({ $0 * 32 / 10 }),
               ipa > 0, unpacked > 0 else { return nil }

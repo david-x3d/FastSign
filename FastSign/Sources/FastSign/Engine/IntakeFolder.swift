@@ -1,8 +1,6 @@
 import Foundation
 
-/// A picked folder, read the way a ZIP is. CertificateIntake stays pure: this only turns a folder on disk into
-/// IntakeFiles ("certs/Pass 1234/cert.p12"), with the same caps and junk rules as a ZIP. Foundation only, so
-/// tools/cert-linux runs it too.
+/// Reads a folder as if it was a zip, with the same limits. Works for "certs/Pass 1234/cert.p12" too.
 enum IntakeFolder {
     /// Deeper than a seller's "name/dist/Pass 1234/cert.p12" is not a certificate folder.
     static let maxDepth = 4
@@ -15,9 +13,8 @@ enum IntakeFolder {
         var size: Int
     }
 
-    /// The files worth reading under `root`, in name order: no hidden files, no symlinks, no packages, nothing deeper
-    /// than `maxDepth`, nothing the intake would skip in a ZIP, within the ZIP total. Identity and profile files
-    /// over their cap stay in (up to the input cap) so the intake can say which one is too large.
+    /// The files worth reading, by name. No hidden files, links or packages, and not too deep. Certificates that are
+    /// too big stay in, so we can say which one it was.
     static func entries(_ root: URL) -> [Entry] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
@@ -54,7 +51,7 @@ enum IntakeFolder {
         return kept
     }
 
-    /// Every wanted file's bytes, named "<folder>/<relative path>" so folder names can carry the password.
+    /// Each file has the folder in its name, because sometimes that's where the password is.
     static func read(_ root: URL, name: String? = nil) -> [IntakeFile] {
         let folder = name ?? root.lastPathComponent
         return entries(root).compactMap { entry in

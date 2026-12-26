@@ -1,6 +1,6 @@
 import Foundation
 
-/// What ConfigureChoices reads of the app page's context, which otherwise belongs to SwiftUI.
+/// Just enough of the app page for ConfigureChoices, without SwiftUI.
 struct AppPageContext {
     let group: AppGroup
     let build: CatalogueBuild

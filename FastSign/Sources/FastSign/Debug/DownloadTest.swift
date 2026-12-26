@@ -1,9 +1,8 @@
 #if DEBUG
 import Foundation
 
-/// `-FSDownloadTest <url>`: one download through `Downloader` at launch, its progress and outcome drawn over the app
-/// (logs from the phone drop lines too often to judge a download by). Add `-FSFailHandover YES` to act out iOS failing
-/// to hand a finished background download over.
+/// `-FSDownloadTest <url>` downloads one file at launch and shows how it went on screen, because logs from the
+/// phone lose lines. `-FSFailHandover YES` pretends iOS lost a finished download.
 enum DownloadTest {
     nonisolated(unsafe) private static var current = ""
     private static let lock = NSLock()

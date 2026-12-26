@@ -1,7 +1,7 @@
 import Foundation
 
-/// An InstallAttempt as text to paste in a chat: what happened first, what it fits, then the evidence. Always one
-/// Discord message (2,000 characters). Built from named fields, then scrubbed as a second guard.
+/// Turns an install into text you can paste somewhere. Always fits in one Discord message (2,000 characters). Scrubbed
+/// once more at the end, just in case.
 enum AttemptReport {
     static let limit = 1900
 
@@ -77,7 +77,7 @@ enum AttemptReport {
         }
     }
 
-    /// The explanation the evidence fits. Fixed rules, and "Unknown" when none match: never a guess dressed as fact.
+    /// What it probably was. If nothing fits it says "Unknown", it doesn't make something up.
     static func fits(_ a: InstallAttempt) -> String {
         let proven = " (not proven)"
         switch a.outcome {

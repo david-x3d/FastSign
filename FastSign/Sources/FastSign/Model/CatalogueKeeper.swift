@@ -3,8 +3,8 @@ import Foundation
 import Network
 import UIKit
 
-/// Keeps the catalogue and the user's sources current for as long as FastSign is on screen: a check on arriving, one
-/// every few minutes after it, sooner after one that failed, and at once when the connection comes back.
+/// Keeps everything up to date while FastSign is open. Checks when you come in, then every few minutes, and right away
+/// when you're back online.
 @MainActor
 final class CatalogueKeeper {
     private let catalogue: CatalogueStore
@@ -67,15 +67,15 @@ final class CatalogueKeeper {
     }
 }
 
-/// The same check now and then while FastSign isn't open, so it opens up to date. iOS decides when, from how often
-/// FastSign is used, and never runs it with Background App Refresh off or after FastSign was swiped away.
+/// The same thing while FastSign is closed. iOS decides when, and never does it if you swiped FastSign away or turned
+/// off Background App Refresh.
 enum BackgroundRefresh {
     /// Does the check: true when everything answered. Set by AppModel.
     @MainActor static var run: (() async -> Bool)?
     nonisolated(unsafe) private static var registered: String?
 
-    /// Before FastSign finishes launching, which is the only time iOS allows it. The handler is made outside the main
-    /// actor because iOS calls it on a queue of its own.
+    /// iOS only allows this before we've finished launching. It also calls this from its own queue, so don't put it on
+    /// the main actor.
     nonisolated static func register() {
         guard let id = RefreshRules.backgroundID(in: Bundle.main.infoDictionary),
               BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil, launchHandler: { handle($0) }) else { return }
@@ -96,7 +96,7 @@ enum BackgroundRefresh {
         schedule()
         let ending = Ending(task)
         let work = Task { @MainActor in
-            // iOS keeps FastSign awake for its own launches; this does the same when it was only just left.
+            // iOS only keeps us awake if it started us. If you just left, we have to ask.
             let awake = UIApplication.shared.beginBackgroundTask(withName: "FastSign refresh")
             defer { UIApplication.shared.endBackgroundTask(awake) }
             return await run?() ?? false
@@ -121,7 +121,7 @@ enum BackgroundRefresh {
     }
 
     #if DEBUG
-    /// `-FSRefreshInBackground YES`: iOS runs the check as soon as FastSign leaves the screen, by its own debugging hook.
+    /// `-FSRefreshInBackground YES` runs it as soon as you leave FastSign.
     @MainActor static func runNowIfAsked() {
         guard UserDefaults.standard.bool(forKey: "FSRefreshInBackground"), let registered else { return }
         BGTaskScheduler.shared.perform(NSSelectorFromString("_simulateLaunchForTaskWithIdentifier:"), with: registered)

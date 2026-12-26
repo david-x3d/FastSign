@@ -1,9 +1,8 @@
 import Foundation
 
-// Repos list some builds under another app's bundle ID, so the ID alone doesn't say which app a build is. TubeVault
-// lists the YouTube Music tweak YTMACE as com.google.ios.youtube, AppTesters lists Widgy as boomer.Smart-Video
-// (Captions); the IPAs themselves say com.google.ios.youtubemusic and com.woodsign.Widgy. These rows have their IDs and
-// versions, and the feed's `app`, `ipaBundleID` and `slices` for what the server may know.
+// Some repos list an app under another app's bundle ID, so you can't trust that alone. TubeVault has YTMACE, which is
+// YouTube Music, as com.google.ios.youtube. AppTesters has Widgy as boomer.Smart-Video. What's inside the IPA is right.
+// These are the real rows.
 
 private let youtube = "com.google.ios.youtube", music = "com.google.ios.youtubemusic"
 private let captions = "boomer.Smart-Video", widgy = "com.woodsign.Widgy"
@@ -84,7 +83,7 @@ private let fork = row("sp2", "EeveeSpotify", "Spotify", listed: forkID, app: "c
     check(model.pageAction(for: widgyApp) == .open, "Widgy installed is Open: \(model.pageAction(for: widgyApp))")
     check(model.library.first.map { model.update(for: $0) == nil } ?? false, "Captions is no update for Widgy")
 
-    // Records from before the listing's ID was doubted: YouTube Music down as a copy of YouTube.
+    // Saved before we knew that. YouTube Music is in here as a copy of YouTube.
     model = AppModel([ytkace, ytmace, ytmaceOld])
     model.library = [InstalledApp(installedBundleID: music, originalBundleID: youtube, canonicalBundleID: youtube, name: "YouTube",
                                   variant: "YTMACE 0.1.4", version: "9.50.2", downloadURL: nil, secondCopy: true,
@@ -106,7 +105,7 @@ private let fork = row("sp2", "EeveeSpotify", "Spotify", listed: forkID, app: "c
     later.library = model.library
     check(later.update(for: later.library[0])?.id == "sp3", "a fork finds its update")
 
-    // A source's own listing can name an ID the IPA doesn't have: updates still come from that listing.
+    // A source can list an ID that isn't in the IPA. Updates still come from there.
     var sourced = row("src", "Thing", "Thing", listed: "com.thing.listed", inspected: false, version: "1.0", file: "thing")
     sourced.feedID = nil; sourced.sourceID = "mine"; sourced.facts = nil
     var sourcedNewer = sourced
@@ -166,7 +165,7 @@ private let fork = row("sp2", "EeveeSpotify", "Spotify", listed: forkID, app: "c
           "YouTube Music under the certificate's ID doesn't make YouTube Open")
     check(model.pageAction(for: ytmace, choice: model.certificateChoice(for: ytmace)) == .open, "and YouTube Music is Open")
 
-    // The switch starts on, and rows follow, when the certificate's ID holds this app's only copy.
+    // If your only copy of the app is on the certificate's ID, the switch starts on.
     model = AppModel([ytkace, ytmace, ytmaceOld])
     model.activeCertificate = cert
     func status(_ app: String) -> CertificateIDPolicy.Status { model.certificateStatus(id: certID, app: app, team: team) }

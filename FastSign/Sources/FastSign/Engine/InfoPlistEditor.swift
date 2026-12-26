@@ -1,11 +1,9 @@
 import Foundation
 
-/// Every Info.plist change made before signing. One step, `apply`, that takes the user's SignOptions and the signing
-/// plan; Customise adds its edits there and nowhere else.
+/// The only place that changes an Info.plist.
 ///
-/// Files are read and written with Foundation's PropertyListSerialization in their own format (binary stays binary,
-/// XML stays XML), atomically, and any failure throws with the file named. zsign's plist writer is never used: it
-/// turns emoji into CESU-8, shifts dates by 8 hours and overwrites CFBundleName.
+/// Uses Apple's own reader and writer, and keeps the format it was in. Don't use zsign's for this. It breaks emoji,
+/// moves dates by 8 hours and changes CFBundleName.
 enum InfoPlistEditor {
     struct Failure: Error, CustomStringConvertible {
         var file: String                 // relative to the app ("Info.plist", "PlugIns/X.appex/Info.plist")
@@ -13,8 +11,8 @@ enum InfoPlistEditor {
         var description: String { "\(reason) (\(file))" }
     }
 
-    /// Keys whose string value names a bundle ID of this app, rewritten by prefix when the main bundle ID changes.
-    /// They can sit anywhere in the plist (WKAppBundleIdentifier lives under NSExtension.NSExtensionAttributes).
+    /// Keys that have a bundle ID in them, so they need changing too. They can be anywhere in there,
+    /// WKAppBundleIdentifier is three levels down.
     static let bundleIDReferenceKeys: Set<String> = [
         "WKAppBundleIdentifier",          // Watch extension -> its Watch app
         "WKCompanionAppBundleIdentifier", // Watch app -> the iPhone app
@@ -23,16 +21,11 @@ enum InfoPlistEditor {
     ]
     // NSExtensionFileProviderDocumentGroup holds an App Group ID, so plan.groupMap covers it.
 
-    /// Applies everything the options and plan ask for. Returns one log line per change.
-    /// - plan.bundles: each kept .app/.appex gets its final CFBundleIdentifier (and its bundle ID references rewritten).
-    /// - plan.groupMap: App Group IDs in any string value are mapped onto the profile's groups.
-    /// - options.displayName: the main app's CFBundleDisplayName (CFBundleName is left alone).
-    /// - checkScheme: our private URL scheme on the main app, so the install can be seen landing.
-    /// - icon: a CustomIcon folder of loose PNGs, copied into the app and named by CFBundleIcons.
-    /// - selfUpdate: FastSign signing itself: SelfUpdate.rewriteInfo on the main app, after everything else.
-    /// Always, in every kept bundle: UISupportedDevices removed, AppIdentifierPrefix set to the signing team.
-    /// Customise on the main app: version, file sharing, ProMotion, Game Mode, Liquid Glass off, URL schemes, and the
-    /// display name in every localisation.
+    /// Does everything the options and the plan ask for, and returns a line for the log for each change.
+    ///
+    /// Every bundle gets its new ID, the new App Groups and the new team, and UISupportedDevices goes. The main app
+    /// also gets our URL scheme (so we can tell it landed) and whatever was picked in Customise. If we're signing
+    /// FastSign itself, SelfUpdate.rewriteInfo has the last word.
     @discardableResult
     static func apply(app: URL, options: SignOptions, plan: SigningPlan, checkScheme: String?, icon: URL? = nil,
                       selfUpdate: SelfUpdate.Target? = nil) throws -> [String] {
@@ -88,12 +81,12 @@ enum InfoPlistEditor {
                 }
                 // Decrypted IPAs often carry the dumping device's model list and refuse every other model.
                 if info.removeValue(forKey: "UISupportedDevices") != nil { log.append("\(rel): removed UISupportedDevices") }
-                // Info.plist's own copy of the team prefix ("ABCDE12345."), read by apps that build keychain groups.
+                // Some apps read their team from here to find their keychain.
                 if !plan.teamID.isEmpty, let prefix = info["AppIdentifierPrefix"] as? String, prefix != plan.teamID + "." {
                     info["AppIdentifierPrefix"] = plan.teamID + "."
                     log.append("\(rel): AppIdentifierPrefix \(prefix) -> \(plan.teamID).")
                 }
-                // An extension's version must match its app's, so it follows the main version when it matched it.
+                // An extension needs the same version as its app, so change it if it matched before.
                 if let newVersion, let old = info["CFBundleShortVersionString"] as? String, old != newVersion,
                    isMain || old == mainVersion {
                     info["CFBundleShortVersionString"] = newVersion
@@ -130,7 +123,7 @@ enum InfoPlistEditor {
             log += try LocalizedNames.rename(app: app, to: name)
         }
 
-        // ExtensionKit point definitions (Extensions/*.appexpt) carry the app's ID in EXExtensionPointIdentifier too.
+        // These little files in Extensions/ have the app's ID in them too.
         if idChanged {
             for (point, _) in FileTree.list(app.path) where (point as NSString).pathExtension == "appexpt" {
                 // A broken one in something that is left out is no reason to refuse the app.
@@ -165,8 +158,7 @@ enum InfoPlistEditor {
         }
     }
 
-    /// The picked icon as loose PNGs at the app's root, named by CFBundleIcons and CFBundleIcons~ipad. The
-    /// primary icon's CFBundleIconName goes, or iOS keeps reading the asset catalogue's icon.
+    /// Puts the picked icon in the app. CFBundleIconName has to go, or iOS keeps using the old one.
     static func setIcon(_ info: inout [String: Any], folder: URL, app: URL, rel: String, log: inout [String]) throws {
         let fm = FileManager.default
         for file in CustomIcon.files {
@@ -198,7 +190,7 @@ enum InfoPlistEditor {
         return try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] ?? [:]
     }
 
-    /// Reads one plist, lets `body` change it, and writes it back in the same format when `body` returns true.
+    /// Reads a plist, lets you change it, and saves it in the same format if you return true.
     static func edit(_ url: URL, file: String, _ body: (inout [String: Any]) throws -> Bool) throws {
         let data: Data
         do { data = try Data(contentsOf: url) } catch {

@@ -6,7 +6,7 @@ enum LensFixture {
     /// Alex Morgan's team, which signs most lens apps.
     static let team = "QX7M2K4L9A"
 
-    /// A fake certificate ending `days` from now; the extra hour keeps the day count from rounding down.
+    /// A fake certificate that ends in `days`. The extra hour stops it from rounding down.
     static func certificate(id: String, holder: String = "Alex Morgan", team: String = LensFixture.team,
                             kind: Certificate.Kind, days: Int, revoked: Bool = false,
                             checkedDaysAgo: Int = 0) -> Certificate {
@@ -29,7 +29,7 @@ extension AppGroup {
 }
 
 extension AppModel {
-    /// A fake library record for `build`, installed `daysAgo` days ago. With no `signer` it carries only the team.
+    /// A fake app, installed `daysAgo` days ago. Without a `signer` it only knows the team.
     func lensApp(_ group: AppGroup, build: CatalogueBuild, signer: Certificate?, daysAgo: Int,
                  installedID: String? = nil, originalID: String? = nil, version: String? = nil,
                  secondCopy: Bool = false) -> InstalledApp {
@@ -44,8 +44,7 @@ extension AppModel {
 }
 
 extension AppModel {
-    /// The app a lens shows: `-FSLensApp <bundle ID>`, else `fallback`. `-FSLensApp fastsign` adds FastSign itself to
-    /// the catalogue as an ordinary app first, for screenshots of it being customised and installed.
+    /// `-FSLensApp <bundle ID>`, or `fallback`. `-FSLensApp fastsign` adds FastSign itself, for screenshots.
     func lensAppID(default fallback: String) async -> String {
         let wanted = UserDefaults.standard.string(forKey: "FSLensApp") ?? fallback
         guard wanted == "fastsign" else { return wanted }

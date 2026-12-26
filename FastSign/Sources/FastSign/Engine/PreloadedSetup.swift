@@ -1,9 +1,8 @@
 import Foundation
 import CoreFoundation
 
-/// A seller's `setup.json` in a signing-assets folder. It is read once with the folder and holds only the
-/// preferences a seller chose for this copy; everything is optional, unknown keys are ignored, and bad input
-/// returns an empty patch and a reason so nothing is applied and the log says why.
+/// Reads `setup.json`, the settings that came with this copy of FastSign. Read once. Everything's optional, and if it's
+/// broken nothing changes and the log says why.
 enum PreloadedSetup {
     static let fileName = "setup.json"
     static let supportedVersion = 1

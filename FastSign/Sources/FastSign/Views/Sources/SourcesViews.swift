@@ -6,7 +6,7 @@ struct SourceRoute: Hashable {
     var id: String
 }
 
-/// Something asked to add a source: a link (fastsign://source?url=...) or a DEBUG lens. Add Source opens on it.
+/// A source link was opened, so show Add Source with it.
 struct SourceLinkRequest: Identifiable {
     let id = UUID()
     var text: String
@@ -15,8 +15,7 @@ struct SourceLinkRequest: Identifiable {
 
 // MARK: - Sources side of Discover
 
-/// Discover's second half: one shelf per source, the freshest first. Headings outside, quiet cards inside, real
-/// icons as the only colour; Get is on the app page and in each icon's long-press menu.
+/// Discover's other half: your sources, whichever has something new first.
 struct SourcesHome: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -53,8 +52,7 @@ struct SourcesHome: View {
     }
 }
 
-/// A source's heading (to its page) over its newest apps as 60 pt icons, four to a row, the last icon on the
-/// rows' action edge.
+/// A source's newest apps, four to a row.
 struct SourceShelf: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -149,8 +147,7 @@ struct SourceShelf: View {
     }
 }
 
-/// A source's icon. One without an icon shows its first four apps as a folder, which reads as "a collection of
-/// these", never a letter.
+/// A source's icon. If it doesn't have one, it's a folder with its first four apps.
 struct SourceIcon: View {
     let url: URL?
     var apps: [URL] = []

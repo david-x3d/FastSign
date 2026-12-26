@@ -23,7 +23,7 @@ import SwiftUI
 ///   `-FSSize 375,667,20,0` lays it out for another screen, `-FSPrompt YES` draws a stand-in for Apple's prompt,
 ///   `-FSWave 0.3` holds the wave there, `-FSFrames YES` prints how the last one ran
 extension AppModel {
-    /// YouTube's Best Pick (or the first pick), once the catalogue has fully loaded. `-FSLensApp` picks another app.
+    /// YouTube's Best Pick, or the first one, once everything's loaded. `-FSLensApp` picks another app.
     private func lensBuild() async -> CatalogueBuild? {
         for _ in 0..<200 where !catalogue.fullyLoaded { try? await Task.sleep(for: .milliseconds(100)) }
         let wanted = await lensAppID(default: "com.google.ios.youtube")
@@ -32,7 +32,7 @@ extension AppModel {
             ?? catalogue.picks.first
     }
 
-    /// Real-feeling timings for a 146 MB app up to the start of signing: download 4.6 s, prepare 1.3 s.
+    /// About how long a 146 MB app takes until signing starts: 4.6 s to download, 1.3 s to prepare.
     private static func lensScriptToSigning(total: Int64) -> [(Double, InstallStage)] {
         [(0, .queued)]
             + (0...10).map { (4.6 * Double($0) / 10, .downloading(received: total * Int64($0) / 10, total: total)) }
@@ -43,7 +43,7 @@ extension AppModel {
         UserDefaults.standard.object(forKey: "FSSigning") == nil ? BurrowSigner.enabled : UserDefaults.standard.bool(forKey: "FSSigning")
     }
 
-    /// The signing screen's states. Its figures are what Burrow took over the same app on an iPhone 17 Pro Max.
+    /// The numbers are real, from an iPhone 17 Pro Max.
     private func openSigningLens(_ name: String, _ request: InstallRequest, total: Int64) async {
         let defaults = UserDefaults.standard
         let first = !defaults.bool(forKey: "FSNotFirst")
@@ -121,9 +121,9 @@ extension AppModel {
 
     func openInstallLens(_ name: String) async {
         showOnboarding = false
-        // Wait for the grouped catalogue too, so the icon is the app's best artwork, as on the Best Pick card.
+        // Wait for the groups too, or you get the wrong icon.
         let build = await lensBuild()
-        // Apple's artwork replaces the repo icon a moment after the catalogue loads: wait until the icon settles.
+        // Apple's icon replaces the source's one a moment later, so wait for that.
         var icon = build.flatMap { catalogue.iconURL(for: $0) }
         var steady = 0
         for _ in 0..<60 where steady < 8 {

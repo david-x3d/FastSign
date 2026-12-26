@@ -1,5 +1,5 @@
-// FastSign certificate intake helpers (certificate path only; signing lives in zsign_api.h).
-// Pure OpenSSL + zlib, no zsign globals: safe to call from any thread. Nothing here logs or returns a password.
+// Reads certificates and profiles. Signing is in zsign_api.h. Safe to call from any thread. Never logs or returns a
+// password.
 
 #ifndef FASTSIGN_FS_CERT_H
 #define FASTSIGN_FS_CERT_H
@@ -34,8 +34,8 @@ typedef struct fs_identity {
     char spki_sha256[65];    // hex SHA-256 of the leaf's SubjectPublicKeyInfo
 } fs_identity;
 
-/// Opens a DER .p12, a PEM bundle (key + certificate, key may be encrypted) or a base64 .p12.
-/// password NULL = "". export_password protects the re-exported p12 in `out->p12`.
+/// Opens a .p12 (DER or base64) or a PEM file with the key and certificate in it. No password means "". `out->p12` gets
+/// locked with export_password.
 int fs_identity_open(const void *data, size_t len, const char *password, const char *export_password,
                      fs_identity *out, char *reason, size_t reason_len);
 void fs_identity_free(fs_identity *id);
@@ -50,15 +50,16 @@ int fs_cert_spki_sha256(const void *der, size_t len, char out[65]);
 /// Hex SHA-1 of a DER certificate (its usual fingerprint). FS_OK or FS_ERROR.
 int fs_cert_sha1(const void *der, size_t len, char out[41]);
 
-/// Verifies a .mobileprovision's CMS signature chains to Apple Root CA (built in) or `extra_root_pem` (tests).
-/// Validity dates are not checked (the profile's own ExpirationDate is). 1 verified, 0 not.
+/// Checks that Apple signed this .mobileprovision. `extra_root_pem` is for tests. Doesn't look at the dates. 1 if it's
+/// real, 0 if not.
 int fs_cms_verify(const void *der, size_t len, const char *extra_root_pem);
 
 /// Raw DEFLATE (zip method 8) into exactly out_len bytes. Returns bytes written, or -1.
 long fs_inflate_raw(const void *in, size_t in_len, void *out, size_t out_len);
 uint32_t fs_crc32(const void *data, size_t len);
 
-/// AES-128-GCM open of `iv(12) || ciphertext || tag(16)`. out must hold len - 28 bytes. Returns bytes or -1.
+/// Decrypts `iv(12) || ciphertext || tag(16)` with AES-128-GCM. out needs len - 28 bytes. Returns how many it wrote, or
+/// -1.
 long fs_aes128gcm_open(const unsigned char key[16], const void *sealed, size_t len, void *out);
 
 #ifdef __cplusplus

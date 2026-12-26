@@ -1,30 +1,28 @@
 import Foundation
 
-/// All builds of one app, grouped by bundle ID, newest upload first. Everything a row shows is worked out once
-/// here, off the main actor, when the catalogue is built (never per render).
+/// All builds of one app, newest upload first. Everything a row shows gets worked out here, once, so scrolling stays
+/// smooth.
 struct AppGroup: Identifiable, Hashable, Sendable {
     let id: String                 // lowercased bundle ID
     let name: String               // clean app name
     let builds: [CatalogueBuild]   // newest upload first
     let iconURL: URL?
-    /// The highest version in the group (then build number; the newest upload on a tie), from any source.
-    /// Upload order is not version order: a repo can post an older version after another posted a newer one.
+    /// The highest version. Not the newest upload, because sources sometimes post an old version later.
     let newest: CatalogueBuild
-    /// Cleaned label per build (pick notes aside), keyed by `variantKey`. nil value = the plain app.
+    /// A clean name for each build. nil means it's the plain app.
     private let labels: [String: NameCleaner.Label?]
-    /// Build line ("" = the plain app, else the tweak's name without its version) to its newest build.
+    /// The newest build of each tweak. "" is the plain app.
     private let newestOnLine: [String: CatalogueBuild]
     /// Variant text as rows show it (and as InstalledApp.variant records it) to its line.
     private let lineOfVariant: [String: String]
-    /// What each build is, by what's inside it (Kin). A build nobody has looked inside isn't here.
+    /// What's really inside each build. If we haven't looked, it isn't in here.
     private let kinOf: [String: Kin]
-    /// The newest build of each kind under each name, and the newest app version under each name.
+    /// The newest build and the newest app version, for each kind and name.
     private let newestOfKin: [Kin: CatalogueBuild]
     private let newestAppOfKin: [String: [String: CatalogueBuild]]
     /// See aheadOfHome.
     private let tooNew: Set<String>
-    /// Build lines as people name them, the plain app ("") first, then by how many builds each line has:
-    /// "Taurus", "Chroma". Search shows them as one row's quiet second line, never as rows of their own.
+    /// The tweaks' names, the plain app first, then whichever has the most builds. Search shows them under the app.
     let lineNames: [(line: String, name: String)]
 
     init(id: String, name: String, builds: [CatalogueBuild]) {
@@ -61,7 +59,7 @@ struct AppGroup: Identifiable, Hashable, Sendable {
             if Self.fresher(build, than: bestAny) { bestAny = build }
             let kin = tweak.map { Kin(tweak: $0, line: line) }
             if let kin { kins[build.id] = kin }
-            // Get takes the newest build this device can run: repos keep older builds for older iOS on the same line.
+            // Take the newest build that runs here. Sources keep old ones around for older iPhones.
             if Self.runsHere(build), !tooNew.contains(build.id) {
                 if let kin {
                     if runnableKin[kin].map(newerOnLine) ?? true { runnableKin[kin] = build }
@@ -104,16 +102,15 @@ struct AppGroup: Identifiable, Hashable, Sendable {
 
     // MARK: Which build a Get installs
 
-    /// Strictly newer app version (then build number). Dates never decide: a re-upload of the same version is
-    /// not newer, so a Best Pick isn't swapped for someone else's copy of the same build.
+    /// A newer version, not a newer date. Someone uploading the same version again doesn't make it newer.
     static func fresher(_ a: CatalogueBuild, than b: CatalogueBuild) -> Bool {
         VersionOrder.compare(version: a.version, build: a.facts?.build, date: "",
                              version: b.version, build: b.facts?.build, date: "") > 0
     }
 
-    /// Between two builds on one line. A tweak line goes by the tweak's own version, and a release beats any
-    /// pre-release: "Taurus 0.60.5 beta 2" on Spotify 9.2.0 is not newer than "Taurus 0.60.6" on Spotify 9.1.90.
-    /// The app's version decides only between builds of the same tweak version, or on the plain app's line.
+    /// Which of two builds of the same tweak is newer. The tweak's version decides, and a real release beats a beta.
+    /// "Taurus 0.60.5 beta 2" on Spotify 9.2.0 isn't newer than "Taurus 0.60.6" on 9.1.90. The app's version only
+    /// matters if the tweak's is the same.
     static func fresher(_ a: CatalogueBuild, _ aLabel: NameCleaner.Label?, than b: CatalogueBuild,
                         _ bLabel: NameCleaner.Label?) -> Bool {
         if let tweakA = aLabel?.version, let tweakB = bLabel?.version {
@@ -152,21 +149,20 @@ struct AppGroup: Identifiable, Hashable, Sendable {
 
     private static func line(_ label: NameCleaner.Label?) -> String { label?.name.lowercased() ?? "" }
 
-    /// The build's line: the plain app (""), or a tweak by name ("taurus"), whatever source posted it.
-    /// Different lines are different apps to people, so nothing here crosses one.
+    /// Which tweak it is, or "" for the plain app. Doesn't matter who posted it. To people, two tweaks are two
+    /// different apps.
     func line(of build: CatalogueBuild) -> String { Self.line(label(of: build)) }
 
-    /// What a build is: its main tweaks, and the name it goes under. Builds are the same thing when `what` matches.
+    /// What a build is: its main tweaks and its name. If `what` is the same, it's the same thing.
     private struct Kin: Hashable, Sendable {
         var tweak: String
         var line: String
-        /// Without a tweak inside, or with one whose file several forks share, only the name tells builds apart.
+        /// No tweak inside, or a file that several forks use. Then the name is all we have.
         var what: String { tweak.isEmpty || tweak.contains("file:") ? tweak + "\u{1F}" + line : tweak }
     }
 
-    /// The newest build that is the same thing as `kin`: the same name first, by the tweak's own version. Another
-    /// uploader's name for the same tweak only stands in when its app is newer than every build under this name, because
-    /// two names' version numbers can't be compared.
+    /// The newest build of the same thing. The same name comes first. A build with another name only counts if its app
+    /// is newer than all of ours, because you can't compare the versions of two different names.
     private func newer(_ kin: Kin, sameName: (CatalogueBuild) -> Bool, otherName: (CatalogueBuild) -> Bool) -> CatalogueBuild? {
         if let same = newestOfKin[kin], sameName(same) { return same }
         let names = newestAppOfKin[kin.what] ?? [:]
@@ -177,9 +173,9 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         return otherName(other) ? other : nil
     }
 
-    /// Builds that put a tweak into a newer app than the tweak's own source does. Other uploaders move a tweak to each new
-    /// version of the app, whether it works there or not. They can still be picked by hand; nothing here suggests them.
-    /// A source that has gone quiet stops counting, so nobody is held back for ever.
+    /// Builds with a tweak in a newer app than the tweak was made for. People do that all the time and often it doesn't
+    /// work. You can still pick them, we just don't suggest them. If the tweak's own source has gone quiet, this stops
+    /// counting.
     private static func aheadOfHome(_ builds: [CatalogueBuild], _ tweakLines: [String?]) -> Set<String> {
         var homes: [String: CatalogueBuild] = [:]
         for case (let build, let tweak?) in zip(builds, tweakLines) where !tweak.isEmpty && TweakLine.isHome(build.sourceURL, of: tweak) {
@@ -201,9 +197,8 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         return day.string(from: Date(timeIntervalSinceNow: -45 * 86_400))
     }()
 
-    /// The build a Get installs when a list, card or link points at `build`: the newest build that is the same thing,
-    /// from any source, or `build` itself when nothing newer exists. Trending, picks and Latest name a specific
-    /// upload, which can be a version behind by the time it's shown. A build nobody has looked inside goes by its name.
+    /// What Get installs when you tap `build` somewhere: the newest one of the same thing. Lists often point at an
+    /// upload that's a version behind. If we haven't looked inside, go by the name.
     func freshest(like build: CatalogueBuild) -> CatalogueBuild {
         if let kin = kinOf[build.id] {
             return newer(kin, sameName: { Self.fresher($0, label(of: $0), than: build, label(of: build)) },
@@ -215,11 +210,11 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         return top
     }
 
-    /// The build Get installs from a list row: the Best Pick's line when the group has one, else the newest.
+    /// What Get installs from a row. The Best Pick's tweak if there is one, otherwise the newest.
     var rowBuild: CatalogueBuild { builds.first(where: { $0.pickNote != nil }).map(freshest(like:)) ?? newest }
 
-    /// What an installed copy is. `tweak` is what was inside it when it was installed (TweakLine). Copies from before
-    /// that was saved are recognised by the build they came from, else by the only thing builds under their name are.
+    /// What an installed copy is. Newer records remember what was inside. For older ones, look at the build they came
+    /// from.
     private func kin(ofInstalled version: String, variant: String?, tweak: String?) -> Kin? {
         let line = line(ofVariant: variant)
         if let tweak { return Kin(tweak: tweak, line: line) }
@@ -230,11 +225,10 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         return kinds.count == 1 ? kinds.first : nil
     }
 
-    /// The update check: the newest build that is the same thing as the installed copy, when it's newer than `version`.
-    /// On a tweak line the tweak's version decides, as for Get: a newer Taurus is an update even on the same Spotify.
+    /// Is there an update? Only the newest build of the same thing counts. With a tweak it's the tweak's version that
+    /// matters, so a newer Taurus is an update even if Spotify's the same.
     ///
-    /// A build from the user's sources whose host won't show what is inside is offered by its name, and only when nothing
-    /// better is known (CatalogueBuild.isUnchecked says so on screen).
+    /// Some hosts don't let us look inside. Then we go by the name, but only if there's nothing better, and we say so.
     func update(from version: String, variant: String?, tweak: String? = nil) -> CatalogueBuild? {
         let line = line(ofVariant: variant)
         let installed = variant.flatMap { NameCleaner.label(rawName: $0, groupName: "", source: "")?.version }
@@ -258,22 +252,21 @@ struct AppGroup: Identifiable, Hashable, Sendable {
             }
     }
 
-    /// `build` isn't a newer or older version of the installed copy: it carries other tweaks, or puts its tweak into an app
-    /// the tweak isn't made for yet. Installing it would swap one thing for another, so nothing calls it an update.
+    /// This isn't another version of what you have. It has other tweaks in it, or a tweak that isn't ready for this
+    /// app. So don't call it an update.
     func isSomethingElse(_ build: CatalogueBuild, than version: String, variant: String?, tweak: String?) -> Bool {
         if tooNew.contains(build.id), VersionOrder.newer(build.version, than: version) { return true }
         guard let this = kinOf[build.id], let installed = kin(ofInstalled: version, variant: variant, tweak: tweak) else { return false }
         return this.tweak != installed.tweak
     }
 
-    /// The newest build that is the same thing as an installed copy, newer or not: what its row shows with no update.
+    /// The newest build of what's installed, even if it's not newer than what you have.
     func counterpart(of version: String, variant: String?, tweak: String?) -> CatalogueBuild? {
         kin(ofInstalled: version, variant: variant, tweak: tweak).flatMap { newestOfKin[$0] } ?? newest(onLine: line(ofVariant: variant))
     }
 
-    /// Builds from the user's sources that could be an update for an installed copy, if only it was known what is inside:
-    /// newest first. Any name counts, because the name is what can't be trusted. The ones already looked at count towards
-    /// the limit, or an app with thousands of builds would have every one of them asked about, a few at a time.
+    /// Builds that might be an update, if we only knew what's inside. The name could be wrong, so all of them count.
+    /// Ones we've looked at already count towards the limit, or an app with thousands of builds would never stop.
     func worthLookingInside(from version: String) -> [CatalogueBuild] {
         builds.filter { $0.sourceID != nil && $0.facts == nil && Self.runsHere($0) && VersionOrder.compare($0.version, version) >= 0 }
             .sorted { Self.fresher($0, than: $1) }
@@ -283,8 +276,8 @@ struct AppGroup: Identifiable, Hashable, Sendable {
 
     static let mostLookedInside = 12
 
-    /// The app's real icon, not whatever a repo pasted in: Apple's own artwork (512 px) first, then FastSign's
-    /// channel icons, then repo icons, and stock-image sites last. Within a tier, the URL most builds use.
+    /// The app's real icon. Apple's own first, then ours, then the source's, and stock images last. If there are
+    /// several, take whichever most builds have.
     static func bestIcon(_ builds: [CatalogueBuild]) -> URL? {
         var counts: [URL: Int] = [:]
         for build in builds { if let url = build.iconURL { counts[url, default: 0] += 1 } }
@@ -304,8 +297,7 @@ struct AppGroup: Identifiable, Hashable, Sendable {
         return 2
     }
 
-    /// One row per distinct build (same cleaned name and version), for "Other builds". Of each set, the one with the
-    /// newest app version (then the newest upload). Order follows the group (newest first).
+    /// One row for every different build. If there are several of the same, take the one with the newest app.
     func distinctBuilds(excluding current: CatalogueBuild?) -> [CatalogueBuild] {
         func key(_ build: CatalogueBuild) -> String { (variant(of: build) ?? "").lowercased() }
         let skip = current.map(key)
@@ -327,7 +319,7 @@ struct AppGroup: Identifiable, Hashable, Sendable {
     /// The cleaned variant depends only on the raw name and source (plus the group name).
     static func variantKey(_ build: CatalogueBuild) -> String { build.rawName + "\u{1F}" + build.sourceName }
 
-    /// Same answer as NameCleaner.variant(build, groupName: name), from the cache when the build is known.
+    /// Same as NameCleaner.variant, but remembered.
     func variant(of build: CatalogueBuild) -> String? {
         if let pick = NameCleaner.pickVariant(build) { return pick }
         if let cached = labels[Self.variantKey(build)] { return cached?.text }

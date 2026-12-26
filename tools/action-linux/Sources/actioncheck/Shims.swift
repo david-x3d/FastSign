@@ -1,7 +1,7 @@
 import Foundation
 
-// The parts of AppModel and CatalogueStore the page action reads, without SwiftUI. Everything that decides (grouping,
-// the Library index, whose app an install is, PageAction+App, CertificateIDChoice) is the app's own source.
+// Just enough of AppModel and CatalogueStore for these tests, without SwiftUI. Everything that decides something is the
+// app's own code.
 
 enum Workspace {
     static func copy(_ bundleID: String) -> (installed: Bool?, teamID: String?, version: String?) { (nil, nil, nil) }
@@ -19,7 +19,7 @@ struct InstallSession {
     var isRunning = true
 }
 
-/// Who signed an installed copy (AppModel.signer(for:) also knows certificates that have gone).
+/// Who signed the copy you have. The real one also knows certificates you've removed.
 struct AppSigner { var key: String }
 
 enum CertificateFan {
@@ -84,7 +84,7 @@ final class AppModel {
     func open(_ app: InstalledApp) { opened = app.installedBundleID }
     func open(_ bundleID: String) { opened = record(for: bundleID)?.installedBundleID ?? bundleID }
 
-    /// iOS installed what the IPA says it is, or the ID it was signed with instead (AppModel.finished).
+    /// What iOS ends up with: the ID in the IPA, or the one we signed it with.
     func land(ipaID: String) {
         guard let request = session?.request else { return }
         session = nil

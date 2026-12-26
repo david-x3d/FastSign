@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// What the app page says in its single Overview section: a unified FastSign overview when the feed provides one,
-/// otherwise the app's description and this build's cleaned note merged cleanly into one block.
+/// The Overview text. Either we wrote one, or it's the app's description with the uploader's note under it.
 struct AppDescription: Equatable {
     var overview: String? = nil
     var about: String? = nil

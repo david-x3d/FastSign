@@ -1,8 +1,7 @@
 import Foundation
 import UIKit
 
-/// Writes down how an install goes: the lines behind Copy Log, and the same story as named fields. Both are kept on
-/// disk as they grow, so they are still there after FastSign was closed.
+/// Writes down how an install went, for Copy Log. Saved as it goes, so it's still there if FastSign gets closed.
 @MainActor
 final class AttemptRecorder {
     var attempt = InstallAttempt()
@@ -29,7 +28,7 @@ final class AttemptRecorder {
         attempt.iOS = UIDevice.current.systemVersion
         attempt.fastSign = "\(SelfUpdateLive.runningVersion)"
         attempt.freeBytes = LiveEngine.freeSpace()
-        // FastSign's own update has its own record for the next launch, and always ends by closing FastSign.
+        // FastSign's own update writes its own report, because it always ends with FastSign closing.
         keeps = !selfUpdate
         if let cert {
             scrubber.ids = [cert.teamID, cert.applicationIdentifier, cert.leafID, cert.profileUUID ?? ""]
@@ -72,7 +71,7 @@ final class AttemptRecorder {
         if Date().timeIntervalSince(savedAt) >= 15 { save(now: true) }
     }
 
-    /// Stages only go forward: the report says how far it got. `sent`: iOS has every byte of the app.
+    /// Only ever goes forward, since the report says how far we got. `sent`: iOS has all of the app.
     func reach(_ stage: InstallStage, sent: Bool) {
         let reached: InstallAttempt.Stage
         switch stage {

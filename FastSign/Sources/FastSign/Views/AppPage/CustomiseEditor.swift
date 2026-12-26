@@ -2,8 +2,8 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Customise: the app page turns into the editor. The icon with Change Icon under it, a box each for the name and the
-/// bundle ID, Duplicate, then every setting in one card. Get stays pinned where the app page has it.
+/// Customise. The app page turns into this: the icon, the name, the bundle ID, Duplicate and all the settings. Get
+/// stays where it was.
 struct CustomiseEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pageLayout) private var layout
@@ -18,7 +18,7 @@ struct CustomiseEditor: View {
     let tint: Color
     /// The certificate ID the app page would offer for this build, nil when it wouldn't.
     let suggestion: CertificateIDChoice?
-    /// The app page's own selection. It waits while the draft is a duplicate, which has a bundle ID of its own.
+    /// The app page's own choice. A copy has its own bundle ID, so this waits.
     @Binding var selectedCertificateID: CertificateIDChoice?
     /// The page's checks of this app and certificate: a blocker stops Get here too.
     let attention: [PreflightCheck]
@@ -111,7 +111,7 @@ struct CustomiseEditor: View {
     }
 
     #if DEBUG
-    /// Where a lens opens the page: `customise-more` at the end, `customise-notifs-off` at the settings.
+    /// Where to start for screenshots.
     private var lensAnchor: UnitPoint? {
         switch UserDefaults.standard.string(forKey: "FSLens") {
         case "customise-more": .bottom
@@ -129,8 +129,7 @@ struct CustomiseEditor: View {
                 .id(draft.iconID ?? "original")
                 .shadow(color: tint.opacity(0.35), radius: 24, x: 0, y: 12)
                 .transition(.opacity)
-                // The icon opens the same menu. Its label is clear so the icon stays put while iOS turns the label
-                // into the menu.
+                // The icon opens the same menu. The label's invisible, or iOS moves the icon around.
                 .overlay { iconMenu { Color.clear.contentShape(Rectangle()) } }
                 .accessibilityHidden(true)
             iconMenu {
@@ -227,8 +226,7 @@ struct CustomiseEditor: View {
         .animation(Theme.smooth, value: idProblem)
     }
 
-    /// The ID the app will install as. Any edit leaves the certificate's ID for one of your own, and typing the
-    /// certificate's ID back is the same as its switch: as a plain duplicate it would skip that ID's checks.
+    /// The ID it installs as. If you type the certificate's ID, that's the same as turning on its switch.
     private var bundleID: Binding<String> {
         Binding(get: { certificateID?.id ?? draft.bundleID }, set: { typed in
             guard typed != certificateID?.id ?? draft.bundleID else { return }
@@ -262,7 +260,7 @@ struct CustomiseEditor: View {
             .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 4)
             .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 68 : 52)
             .background {
-                // The cards' near-black or white base under the fill, so typed text stays readable on any app's colour.
+                // Black or white under the colour, so you can always read what you type.
                 ZStack {
                     card.base.opacity(card.isLight ? 1 : 0.6)
                     Color.primary.opacity(card.isLight ? 0 : 0.1)
@@ -290,7 +288,7 @@ struct CustomiseEditor: View {
                 .submitLabel(.done)
                 .focused($focus, equals: field)
                 .lineLimit(1)
-                // A long bundle ID shrinks a little before its end, which tells two copies apart, is cut off.
+                // Shrink a long ID a bit before cutting off the end. The end is what tells two copies apart.
                 .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.5 : 0.8)
                 .accessibilityLabel(label)
                 .accessibilityValue(invalid ? "\(text.wrappedValue), not valid" : text.wrappedValue)
@@ -471,7 +469,7 @@ struct CustomiseEditor: View {
         draft.isCopy || suggestion != selectedCertificateID ? nil : selectedCertificateID
     }
 
-    /// The switch as this page shows it: off for a duplicate, and turning it on ends the duplicate.
+    /// Always off for a copy, and turning it on means it isn't one any more.
     private var certificateSelection: Binding<CertificateIDChoice?> {
         Binding(get: { certificateID }, set: { choice in
             if choice != nil, draft.isCopy { setCopy(false) }
@@ -552,7 +550,7 @@ struct CustomiseEditor: View {
 
     @ViewBuilder private var getButton: some View {
         if model.pageAction(for: build, choice: certificateID) == .progress {
-            // This app's own install: its progress, a tap away from the install screen, as on the app page.
+            // If this app's installing right now, show that.
             ConfigureGetButton(build: build, blocked: true, tint: tint, choice: certificateID)
         } else if model.isBusy {
             ConfigureGetFace(title: "Another install is running", symbol: nil, enabled: false) {}
@@ -579,13 +577,13 @@ private struct RowFrame: ViewModifier {
 private struct SwitchRow: ViewModifier {
     func body(content: Content) -> some View {
         content
-            // The app's tint is .primary (white in dark), which would make an on switch a white pill with a white knob.
+            // The app's tint is white in dark mode, and then so is the switch. Knob and all.
             .tint(.green)
             .modifier(RowFrame())
     }
 }
 
-/// The page fades out as it slides behind Cancel and Done, leaving the app's colour behind them untouched.
+/// Fades the page out under Cancel and Done.
 private struct FadeUnderBar: View {
     var body: some View {
         GeometryReader { geo in
@@ -600,7 +598,7 @@ private struct FadeUnderBar: View {
     }
 }
 
-/// Plain names for an app's extensions ("YouTubeWidget" -> "Widget"), with the folder name when two read alike.
+/// "YouTubeWidget" is just "Widget", unless there are two of those.
 enum ExtensionNames {
     struct Name { var title: String; var detail: String? }
 

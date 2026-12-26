@@ -2,10 +2,9 @@ import Foundation
 import Network
 import Security
 
-/// Serves one file, Burrow's IPA (BurrowApp), or a zip built on the fly over the signed folder (VirtualZipBody), on
-/// http://127.0.0.1:<random port>/<token>/<name>. Loopback only, GET/HEAD with Range and
-/// Content-Length, 404 for everything else, counts bytes. Not reachable from the network: the listener is bound to
-/// 127.0.0.1 and refuses non-loopback peers.
+/// A tiny web server for iOS to get the app from: http://127.0.0.1:<random port>/<token>/<name>. It's either Burrow's
+/// IPA, a zip we make up on the go, or a file. Nothing outside this iPhone can reach it, and everything else gets a
+/// 404.
 final class LocalServer: @unchecked Sendable {
     enum Event: Sendable {
         case request(range: String?, head: Bool)
@@ -20,7 +19,7 @@ final class LocalServer: @unchecked Sendable {
     let name: String
     private(set) var port: UInt16 = 0
     private let queue = DispatchQueue(label: "dev.fastsign.server")
-    /// A read can wait for a part that is still being signed, which mustn't hold up other requests.
+    /// A read might wait for something that's still being signed. Don't let it block the others.
     private let reads = DispatchQueue(label: "dev.fastsign.server.reads", qos: .userInitiated, attributes: .concurrent)
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]

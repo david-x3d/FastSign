@@ -1,9 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The tinted cards (app page build card, hand-picked tiles, category covers, picker rows) in both appearances.
-/// Dark: a near-black base with colour glowing through. Light: a white base, with a pale top wash on covers and
-/// pick tiles. Views ask this for their light/dark values instead of branching on the colour scheme themselves.
+/// The tinted cards, in light and dark. Dark is nearly black with some colour shining through, light is white with a
+/// bit of colour at the top. Ask this instead of checking for dark mode everywhere.
 struct TintedCardStyle {
     let scheme: ColorScheme
 
@@ -15,17 +14,17 @@ struct TintedCardStyle {
     /// The card's base: near-black in dark, white in light.
     var base: Color { isLight ? .white : Color(red: 0.075, green: 0.075, blue: 0.085) }
 
-    /// A tint or glow opacity tuned for dark, softened for a light card so the colour reads as a wash, not a stain.
+    /// Less colour in light mode, or it looks like a stain.
     func wash(_ darkOpacity: Double) -> Double { isLight ? darkOpacity * 0.6 : darkOpacity }
 
-    /// A clean pastel of this colour's hue in HSB. Mixing a dark-tuned colour with white turns it grey instead.
+    /// A light version of a colour. Mixing it with white only makes it grey.
     func pastel(_ colour: Color, saturation: CGFloat) -> Color {
         var hue: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(colour).getHue(&hue, saturation: &s, brightness: &b, alpha: &a)
         return Color(uiColor: UIColor(hue: hue, saturation: saturation, brightness: 1, alpha: 1))
     }
 
-    /// A tint used as a foreground on the card (chevrons, small symbols): lifted in dark, deepened in light.
+    /// The colour for small symbols: lighter in dark mode, darker in light.
     func ink(_ tint: Color) -> Color { isLight ? ConfigureColour.deep(tint, 0.25) : ConfigureColour.lift(tint, 0.45) }
 }
 
@@ -51,8 +50,7 @@ private struct TintedCardEdge<S: InsettableShape>: ViewModifier {
 }
 
 extension View {
-    /// A tinted card's edge: a fine top-lit hairline, plus a soft shadow in light mode so a pale card still lifts off
-    /// the grey canvas.
+    /// The edge of a card. In light mode there's a shadow too, or you can't see where it ends.
     func tintedCardEdge(_ shape: some InsettableShape) -> some View {
         modifier(TintedCardEdge(shape: shape))
     }

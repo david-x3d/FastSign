@@ -1,14 +1,12 @@
 #if DEBUG
 import Foundation
 
-/// DEBUG lens: `-FSLens cert-<state>` opens Add Certificate over a fake Library at one state, with fake
-/// certificates and a scripted engine. Nothing reads files, calls the engine or touches the real certificate store;
-/// landing a lens certificate only changes the in-memory fixture (AppModel.landLens).
+/// `-FSLens cert-<state>` shows Add Certificate with made-up certificates. Nothing in here reads files or touches the
+/// real ones.
 ///
-/// States: empty (the pass in its sleeve; Choose Files or Paste It both print the ad hoc pass), checking,
-/// checking-folder (a picked folder), checking-link (a pasted link), linkbad (Paste It found no link), choose, p12only, profileonly, password, wrongpw (type 1234 to unlock), mismatch,
-/// wrongdevice (with a fake iPhone ID), wrongdevice-noid (ID unknown), revoked, expired, appstore, notcert, nokey,
-/// zippw, minted (plays the print, then Done lands it on the stack).
+/// States: empty, checking, checking-folder, checking-link (a pasted link), linkbad (no link in there), choose, p12only,
+/// profileonly, password, wrongpw (1234 unlocks it), mismatch, wrongdevice, wrongdevice-noid (we don't know this
+/// phone's ID), revoked, expired, appstore, notcert, nokey, zippw, minted (plays the animation).
 extension AppModel {
     func openCertificateLens(_ name: String) async {
         await openLibraryLens("library-full")
@@ -129,8 +127,8 @@ enum CertLensData {
             flow.setLens(files: [], phase: .empty)
         }
 
-        // The scripted engine: a choice or the password 1234 prints the ad hoc pass; anything else answers again
-        // with the state the lens opened on. cert-checking never answers.
+        // A fake engine. Picking one, or typing 1234, prints the pass. Anything else brings you back to
+        // where you started. cert-checking never answers.
         let answer = opening
         let wait: Duration = state.hasPrefix("checking") ? .seconds(3_600) : .milliseconds(1_400)
         flow.importer = { request in

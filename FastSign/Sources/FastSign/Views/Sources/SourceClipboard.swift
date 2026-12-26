@@ -1,19 +1,17 @@
 import SwiftUI
 import UIKit
 
-/// Notices a web link on the clipboard without reading it: pattern detection never shows the paste prompt, and the
-/// system PasteButton reads the link only when tapped. The card is offered once per copy, for one visit, and not for
-/// a copy that was dismissed, pasted, or that a source was just added or copied from.
+/// Notices when you've copied a link, without reading it. iOS can tell us there's a link without asking you. We only
+/// see it once you tap Paste. Each copy gets offered once.
 @MainActor
 @Observable
 final class SourceClipboard {
     static let shared = SourceClipboard()
 
     private(set) var offersLink = false
-    /// The clipboard change last dismissed or used. Only a higher number is a new copy: iOS starts counting again now
-    /// and then, without a restart and with the same copy still there, so a lower one says nothing new.
-    /// The first launch settles whatever is already there: it predates FastSign (often the link FastSign itself was
-    /// installed from), and pattern detection can't tell an old copy from a new one.
+    /// The last copy we've dealt with. Only a higher number is a new one. iOS starts over now and then, so a lower one
+    /// doesn't mean anything. Whatever's there the first time doesn't count, it's probably the link you got FastSign
+    /// from.
     @ObservationIgnored private var settled: Int = {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: "clipboard.settled") == nil {
@@ -45,14 +43,14 @@ final class SourceClipboard {
         show(found)
     }
 
-    /// The current copy has been dealt with: dismissed, pasted, added, or is a link FastSign put there itself.
+    /// Done with this one: added, dismissed, or we copied it ourselves.
     func settle() {
         settled = UIPasteboard.general.changeCount
         UserDefaults.standard.set(settled, forKey: "clipboard.settled")
         show(false)
     }
 
-    /// FastSign went to the background: a card nobody used isn't offered again for the same copy.
+    /// You left without using it, so don't offer it again.
     func leave() {
         #if DEBUG
         if pinned { return }
@@ -73,11 +71,10 @@ final class SourceClipboard {
     }
 }
 
-/// One quiet card with the system Paste capsule: "You copied a link" when one is on the clipboard, or on the
-/// empty Sources side the way to add a first source.
+/// "You copied a link", with a Paste button. If you don't have any sources yet, it tells you how to add one.
 struct ClipboardCard: View {
     @Environment(AppModel.self) private var model
-    /// The empty Sources side: the card stays when there's no link, with the first-source line instead.
+    /// No sources yet, so show it even without a link.
     var emptyState = false
 
     var body: some View {

@@ -1,8 +1,7 @@
 import Foundation
 import UIKit
 
-/// The iPhone side of FastSign updating itself. The decisions are in SelfUpdate.swift (checked on Linux);
-/// this file reads the running copy, the configured update source and the DEBUG launch arguments.
+/// The iPhone half of FastSign updating itself. SelfUpdate.swift makes the decisions.
 enum SelfUpdateLive {
     /// Next to the certificates, out of Documents (which Files can see).
     static let store = SelfUpdate.PendingStore(
@@ -18,8 +17,7 @@ enum SelfUpdateLive {
         return Entitlements.parse(ZS.inspectMachO(exe).entitlements)
     }()
 
-    /// Who the new build has to be: the bundle ID iOS knows FastSign by, its team, application-identifier,
-    /// keychain groups and App Groups as signed.
+    /// Who the new version has to be: the same bundle ID, team, keychain and App Groups as this one.
     static func target() -> SelfUpdate.Target {
         let entitlements = signedEntitlements
         let own = ProvisioningProfile.own
@@ -39,13 +37,13 @@ enum SelfUpdateLive {
         return target
     }
 
-    /// SHA-256 of each certificate in FastSign's embedded profile: the same hex as Certificate.id.
+    /// The hash of each certificate in FastSign's own profile. Same as Certificate.id.
     static var signerIDs: [String] { SelfSigner.mine?.certificateIDs ?? [] }
 
     @MainActor static var iOSMajor: Int { Int(UIDevice.current.systemVersion.split(separator: ".").first ?? "") ?? 0 }
 
-    /// False before iOS 26, where the update has to come from the website. DEBUG `-FSSelfUpdateByBrowser YES` shows
-    /// that on any iOS.
+    /// false before iOS 26, where you have to update from the website. `-FSSelfUpdateByBrowser YES` pretends to be
+    /// that.
     @MainActor static var updatesItself: Bool {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "FSSelfUpdateByBrowser") { return false }
@@ -56,8 +54,8 @@ enum SelfUpdateLive {
     /// The page with Install from browser.
     static let websiteURL = URL(string: "https://app.fastsign.dev")!
 
-    /// The hand-off for this iOS, with DEBUG overrides (-FSSelfUpdateHandOff, -FSSelfUpdateSettle,
-    /// -FSSelfUpdateExitDelay).
+    /// How to get out of the way. Can be changed with -FSSelfUpdateHandOff, -FSSelfUpdateSettle and
+    /// -FSSelfUpdateExitDelay.
     @MainActor static func handOff() -> SelfUpdate.HandOff {
         let base = SelfUpdate.HandOff.standard(iOSMajor: iOSMajor)
         #if DEBUG
@@ -72,11 +70,10 @@ enum SelfUpdateLive {
 
     // MARK: - Where updates come from
 
-    /// Info.plist key for the feed (https JSON, see SelfUpdate.parseFeed): https://fastsign.dev/ios/latest.json.
-    /// Official builds only: a copy someone built themselves would be replaced by ours. DEBUG builds also take
-    /// `-FSSelfUpdate <link, feed, file URL or Documents/…>`.
+    /// Where to look for updates. Only in official builds, or your own build would get replaced by mine. For debugging,
+    /// `-FSSelfUpdate <link>`.
     static let feedInfoKey = "FSSelfUpdateFeedURL"
-    /// The same for Beta updates, asked only while the setting is on. DEBUG: `-FSSelfUpdateBeta <feed>`.
+    /// Same, but for betas. Only used when that's turned on. For debugging, `-FSSelfUpdateBeta <feed>`.
     static let betaFeedInfoKey = "FSSelfUpdateBetaFeedURL"
 
     static var configuredSource: SelfUpdate.Source? {
@@ -111,7 +108,7 @@ enum SelfUpdateLive {
 
     enum LookupError: Error { case unreachable, badFeed, missingFile, notAnApp }
 
-    /// The build the source offers. A bare IPA link has no version until it's downloaded and signed.
+    /// What's on offer. If it's just a link to an IPA, we don't know the version yet.
     static func offer(from source: SelfUpdate.Source) async throws -> SelfUpdate.Offer {
         var sha: String?
         #if DEBUG
@@ -157,14 +154,13 @@ enum SelfUpdateLive {
 
     // MARK: - Hand-off actions
 
-    /// To the Home Screen, as if the user swiped up. The process carries on while the keep-alive runs.
+    /// Goes to the Home Screen, as if you swiped up. FastSign keeps running.
     @MainActor static func suspendToHomeScreen() {
         UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
     }
 }
 
-/// What a self-update would sign with, and whether iOS should take it. Engines that can update FastSign conform
-/// (LiveEngine); the UI asks through this, not the Contract.
+/// What we'd sign the update with, and whether iOS would take it.
 struct SelfUpdateReadiness {
     var certificate: Certificate?
     var reason: SelfUpdate.PickReason?
@@ -175,7 +171,7 @@ struct SelfUpdateReadiness {
 @MainActor
 protocol SelfUpdating: AnyObject {
     func selfUpdateReadiness() -> SelfUpdateReadiness
-    /// Like `install`, signed with the readiness's certificate as the running FastSign, then handed off.
-    /// `returningTo`: the Stable version Return to Stable may go back to; nil refuses anything older.
+    /// Like `install`, but for FastSign itself. `returningTo` is the Stable version you're going back to. Without it,
+    /// anything older is a no.
     func installSelf(_ source: AppSource, sha256: String?, returningTo: SelfUpdate.Version?) -> AsyncStream<InstallStage>
 }

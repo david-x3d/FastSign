@@ -1,10 +1,9 @@
-// User-added sources: links, limits and a tolerant parser. Reads everything Feather reads: AltStore
-// sources and the "standard" (Feather) shape that lists one bundle ID many times (docs/SOURCES-FORMAT.md).
-// Pure Foundation, no UIKit, so tools/sources-linux runs it on Linux. Nothing here logs a feed's content.
+// Reads the sources people add. Everything Feather can read works here too, see docs/SOURCES-FORMAT.md. No UIKit, so
+// the tests run on Linux.
 
 import Foundation
 
-/// Limits for fetching a source. Most are a few KB to a couple of MB, but some list tens of thousands of apps in 300 MB.
+/// Most sources are a few KB, but there's one with tens of thousands of apps in 300 MB.
 enum SourceRules {
     /// Bigger than this and it isn't treated as a source.
     static let maxBytes = 512 * 1024 * 1024
@@ -101,8 +100,8 @@ enum SourceLink {
     /// The most links one paste may add.
     static let mostAtOnce = 50
 
-    /// Every link in pasted text, each source once, in order: a list with one per line, a chat message, or a file's
-    /// JSON array. Words around the links are ignored; a line that is only "example.com/repo.json" counts.
+    /// Every link in some pasted text, each one once. Ignores the words around them, but a line that's just
+    /// "example.com/repo.json" counts.
     static func all(in text: String) -> [Pasted] {
         let glued = "[,;|\"'<>\\[\\](){}]+(?=(?:https?|" + schemes.sorted().joined(separator: "|") + ")://)"
         let spaced = text.replacingOccurrences(of: glued, with: " ", options: [.regularExpression, .caseInsensitive])
@@ -148,7 +147,8 @@ enum SourceLink {
         return token.isEmpty ? nil : token
     }
 
-    /// The address inside another app's link: after `url=`, `addRepo=`, `source/`, or else the first http(s).
+    /// The address inside another app's link: after `url=`, `addRepo=` or `source/`, or just the first http
+    /// link.
     private static func innerAddress(_ link: String, after start: String.Index) -> String? {
         let rest = link[start...]
         var raw: Substring?
@@ -164,7 +164,7 @@ enum SourceLink {
         guard var inner = raw.map(String.init), !inner.isEmpty else { return nil }
         let lower = inner.lowercased()
         if lower.hasPrefix("http%3a") || lower.hasPrefix("https%3a") {
-            // Encoded: a raw & ends the parameter. Unencoded: the address keeps its own query, & and all.
+            // If it's encoded, a & ends it. If not, the & belongs to the address.
             if let amp = inner.firstIndex(of: "&") { inner = String(inner[..<amp]) }
             inner = inner.removingPercentEncoding ?? inner
         }
@@ -175,7 +175,7 @@ enum SourceLink {
 
 // MARK: - Parsing
 
-/// An app the source lists that FastSign left out, and why. Shown as a count on the source's page.
+/// An app we left out, and why. The source's page shows how many.
 struct SkippedApp: Error, Hashable, Sendable {
     enum Reason: String, Error, Sendable {
         case unreadable      // not an object
@@ -193,12 +193,11 @@ struct ParsedSource: Sendable {
     var name: String
     var identifier: String?
     var iconURL: URL?
-    /// Every app the source lists, one build each, in the source's order: the same bundle ID many times over
-    /// (tweaks, older versions, other names) stays many builds. They join the catalogue, which sorts them into
-    /// build lines (AppGroup).
+    /// Every app in the source, in its order. The same bundle ID can be in there lots of times, and each one is
+    /// its own build. AppGroup sorts them out later.
     var builds: [CatalogueBuild]
     var skipped: [SkippedApp]
-    /// What the source's page lists: the newest build on each of its apps' build lines (SourceParse.rows).
+    /// What the source's page shows: the newest build of each app and tweak.
     var rows: [CatalogueBuild]
     /// Those rows in order, until they have been grouped with the rest of the catalogue.
     var page: SourcePage
@@ -217,14 +216,12 @@ struct ParsedSource: Sendable {
         page = SourcePage(rows: rows, groups: groups)
     }
 
-    /// Apps FastSign offers from this source, as its page lists them: one per app and build line.
+    /// How many apps the source's page shows.
     var appCount: Int { rows.count }
 }
 
 enum SourceParse {
-    /// Parse a fetched source. A bad app is skipped and flagged, never the source. Throws only when the file
-    /// isn't an AltStore source at all (too big, not JSON, no `apps` list).
-    /// `sourceID` marks every build as this source's (CatalogueBuild.sourceID).
+    /// One broken app doesn't break the source, it's just skipped. Only throws if this isn't a source at all.
     static func parse(_ data: Data, sourceURL: URL, sourceID: String) throws(SourceProblem) -> ParsedSource {
         try parse(SourceFile(data), sourceURL: sourceURL, sourceID: sourceID)
     }
@@ -250,8 +247,8 @@ enum SourceParse {
         for result in read.joined() {
             switch result {
             case .success(let build):
-                // The same bundle ID listed again (a tweak, an older version, another name) is another build, as in
-                // Feather; the catalogue's build lines decide what a row shows and what an update moves to.
+                // The same bundle ID again (another tweak, an older version) is another build, like
+                // in Feather.
                 if links.insert(build.id).inserted { builds.append(build) } else { repeated += 1 }
             case .failure(let app): skipped.append(app)
             }
@@ -309,9 +306,8 @@ enum SourceParse {
         }
     }
 
-    /// One row per app and build line: the newest build on each line (AppGroup's rule: tweaks are lines of their
-    /// own, a line's newest version wins), in the source's order. Lines are worked out from this source alone; the
-    /// catalogue may still point a row at a newer build on the same line from elsewhere (AppGroup.freshest(like:)).
+    /// One row for each app and tweak, with its newest build, in the source's order. This only knows about this
+    /// one source. The row can still end up showing a newer build from somewhere else.
     static func rows(_ builds: [CatalogueBuild]) -> [CatalogueBuild] { rows(builds, groups: Grouping.groups(builds)) }
 
     static func rows(_ builds: [CatalogueBuild], groups: [String: AppGroup]) -> [CatalogueBuild] {
@@ -326,8 +322,7 @@ enum SourceParse {
         return builds.filter { picked.contains($0.id) && seen.insert($0.id).inserted }
     }
 
-    /// One app's newest build: the highest version (then build number, then date) among its `versions`, or the
-    /// legacy top-level fields when it has none.
+    /// The newest version of an app. Really old sources don't have `versions`, they keep it on the app itself.
     static func build(from app: RawApp, icon: URL?, words: SourceWords?, sourceName: String, sourceURL: URL,
                       sourceID: String) -> Result<CatalogueBuild, SkippedApp.Reason> {
         guard let bundleID = label(app.bundleIdentifier), !(isPlain(bundleID) ? bundleID.utf8.contains(0x20) : bundleID.contains(where: \.isWhitespace)) else { return .failure(.noBundleID) }
@@ -390,9 +385,8 @@ enum SourceParse {
                              version: label(b.version) ?? "", build: label(b.buildVersion), date: day(b.date))
     }
 
-    /// The minimum iOS a standard source writes into the name instead of minOSVersion: "YouTube Plus (iOS15+)",
-    /// "RyukGram (No Plugins, iOS 16)", "ASJTube (2.1 - iOS 16+ Support)" -> "15.0", "16.0", "16.0". The engine
-    /// checks the real one inside the IPA; this lets pre-flight say so before the download.
+    /// Some sources only put the minimum iOS in the name, like "YouTube Plus (iOS15+)" or "RyukGram (No
+    /// Plugins, iOS 16)". The IPA has the real one, but this way we can say so before downloading.
     static func minOS(inName name: String?) -> String? {
         guard let name, PlainText(name)?.contains("ios") ?? true,
               let match = name.range(of: #"(?i)(?<![a-z])ios\s?\d{2}(?:\.\d)?\s*(?:\+|(?=[),]))"#, options: .regularExpression)
@@ -402,8 +396,8 @@ enum SourceParse {
         return "\(major).\(digits.count > 1 ? String(digits[1]) : "0")"
     }
 
-    /// A date as yyyy-MM-dd, or "" when it can't be read. Sources write "2026-12-01T10:00:00Z", "2026-1-5" and
-    /// Unix seconds (Feather reads all three); anything else ("unknown") would sort above every real date.
+    /// yyyy-MM-dd, or "" if we can't read it. Sources use "2026-12-01T10:00:00Z", "2026-1-5" and Unix seconds.
+    /// Anything else would end up above every real date.
     static func day(_ text: String?) -> String {
         guard let text = label(text) else { return "" }
         if let day = plainDay(text) { return day }
@@ -467,9 +461,8 @@ enum SourceParse {
 
 // MARK: - Descriptions
 
-/// A source's own words about an app and a version, lightly cleaned: links, @ signs, emoji, invisible characters
-/// and FastSign's own repo footers go, long dashes become hyphens, and the text is cut at a sentence. Sources
-/// write for a list, so nothing more is rewritten.
+/// What a source says about an app, tidied up a bit: no links, no emoji, no footers, and cut off at the end of a
+/// sentence.
 enum SourceNotes {
     static let aboutLimit = 320
     static let noteLimit = 600
@@ -495,15 +488,14 @@ enum SourceNotes {
         return !left.isEmpty && (left == right || left.hasPrefix(right) || right.hasPrefix(left))
     }
 
-    // FastSign's own repos end every description with two footers: who runs FastSign and a link, and where to be
-    // told about updates. Matched by shape, so the names in them never need to be spelt out here.
+    // Our own sources end every description with the same two lines. Matched by shape, so there are no names in
+    // here.
     private static let footers = [
         #"(?im)^[^\S\n]*FastSign is operated by [^\n]*\n[^\S\n]*The easy way to sideload:?[^\n]*$"#,
         #"(?im)^[^\S\n]*Get pinged when any of your tweaks update\.[^\n]*(?:\n[^\S\n]*\S*discord\.gg\S*)?[^\S\n]*$"#,
     ]
     private static let replacements: [(String, String)] = [
-        // Markdown, which many repos write release notes in: links keep their text, headings and emphasis lose
-        // their marks, list items become bullets.
+        // Lots of sources use Markdown. Keep the text, lose the symbols.
         (#"\[([^\]\n]+)\]\([^)\n]*\)"#, "$1"),
         (#"(?m)^[ \t]*#{1,6}[ \t]+"#, ""),
         (#"(?m)^[ \t]*[-*+][ \t]+"#, "\u{2022} "),
@@ -538,8 +530,8 @@ enum SourceNotes {
         return withoutAppleIDAdvice(lines.joined(separator: "\n"))
     }
 
-    // Advice for Apple ID signers ("Use the No Plugins build if you use SideStore", "Does not work with
-    // AltStore") doesn't apply in FastSign, which signs with a certificate: those sentences go.
+    // "Use the No Plugins build if you use SideStore" and so on. You're signing with a certificate, so that's
+    // not for you.
     private static let appleIDAdvice = try! NSRegularExpression(
         pattern: #"(?i)side ?store|alt ?store|sideloadly|apple ?id|free (?:developer )?account"#)
 
@@ -632,7 +624,7 @@ struct RawApp: Decodable, Sendable {
     var size: Int64?
     var minOSVersion: String?
     var versions: [RawVersion?]?
-    /// AltStore PAL's App Marketplace ID: its downloads are Apple's marketplace packages, not IPAs.
+    /// AltStore PAL's marketplace ID. Those downloads aren't IPAs.
     var marketplaceID: String?
 
     enum CodingKeys: String, CodingKey {
@@ -692,7 +684,7 @@ struct RawVersion: Decodable, Sendable {
     }
 }
 
-/// Decodes anything and keeps nothing: steps an unkeyed container past an element that couldn't be read.
+/// Decodes anything and forgets it, to get past something we can't read.
 private struct SkipValue: Decodable { init(from decoder: Decoder) throws {} }
 
 extension KeyedDecodingContainer {
@@ -720,8 +712,7 @@ extension KeyedDecodingContainer {
         value.isFinite && abs(value) < 9e18 ? Int64(value) : nil
     }
 
-    /// An array whose unreadable elements come back as nil instead of failing the whole array. nil when the key
-    /// is missing or isn't an array.
+    /// Things we can't read come back as nil, so one bad one doesn't lose the lot. nil if there's no list.
     func lossyArray<T: Decodable>(_ type: T.Type, _ key: Key) -> [T?]? {
         guard var items = try? nestedUnkeyedContainer(forKey: key) else { return nil }
         var out: [T?] = []

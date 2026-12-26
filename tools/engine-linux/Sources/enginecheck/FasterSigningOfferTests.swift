@@ -1,6 +1,6 @@
 import Foundation
 
-// The one-time offer of Faster signing (Engine/FasterSigningOffer.swift), against real UserDefaults.
+// FastSign offers Faster signing once. Uses real UserDefaults.
 
 func runFasterSigningOfferTests(_ t: TestRun) {
     let suite = "fastsign.offer.tests"

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Pre-loaded certificate folders (Engine/BundledCertificates.swift): repos.txt parsing and folder reading.
+/// Builds that come with certificates: reading repos.txt and the folders.
 func bundledChecks() {
     let links = BundledCertificates.repoLinks("""
     # my repos

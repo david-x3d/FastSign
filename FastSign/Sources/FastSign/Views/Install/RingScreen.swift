@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Where everything goes. The numbers are docs/INSTALL-SPEC.md's, "Fixed landmarks" and "Vertical rhythm".
+/// Where everything goes. The numbers come from docs/INSTALL-SPEC.md.
 struct RingMetrics {
     /// Full screen size.
     let size: CGSize
@@ -24,7 +24,7 @@ struct RingMetrics {
 
     var contentTop: CGFloat { insets.top }
     var safeBottom: CGFloat { size.height - insets.bottom }
-    /// Apple centres its alert in the window's safe area (measured on iOS 27: 418 to 566 on a 440 x 956 screen).
+    /// Apple puts its alert in the middle of the safe area. I measured it, on iOS 27.
     var alertCentre: CGFloat { (windowTop + safeBottom) / 2 }
     var keepOutTop: CGFloat { alertCentre - 96 }
     var keepOutBottom: CGFloat { alertCentre + 96 }
@@ -63,7 +63,7 @@ struct RingScreen: View {
     @Binding var showSteps: Bool
     @ViewState private var nudge = InstallNudge()
 
-    /// Library > Appearance > Install screen. DEBUG builds also take `-FSInstallStyle fullColour|ring`.
+    /// Settings > Install screen. `-FSInstallStyle fullColour|ring` works too.
     private var style: Preferences.InstallStyle {
         #if DEBUG
         if let raw = UserDefaults.standard.string(forKey: "FSInstallStyle"),
@@ -74,8 +74,8 @@ struct RingScreen: View {
         return model.prefs.installStyle
     }
 
-    /// Full colour puts the app's colour behind everything, so lime never appears on it: the ring and Open turn
-    /// white. A failure drains the field to graphite, where lime is fine again.
+    /// With the app's colour everywhere, lime looks awful, so the ring and the button are white. If it fails the colour
+    /// goes away and lime's fine again.
     private var fullColour: Bool { style == .fullColour }
 
     var body: some View {
@@ -173,7 +173,7 @@ struct RingScreen: View {
                     .transition(.opacity.animation(.easeOut(duration: 0.2)))
             }
 
-            // Done and failed say it in the title: no extra line. The step list stays a tap on the hero away.
+            // The title already says it. The steps are still there if you tap the icon.
             if phase != .done && phase != .failed {
                 statusLine
                     .padding(.top, waiting ? 8 : 24)
@@ -241,11 +241,10 @@ struct RingScreen: View {
                 }
             }
             .fixedSize()
-            // A new step replaces the whole line (a blur, never two centred lines overlapping); numbers inside a
-            // step roll in place.
+            // A new step fades in as a whole. If it's only the numbers, they roll.
             .id(session.statusLabel)
             .transition(.blurReplace)
-            // The words sit on the centre line; the chevron hangs off the end so it doesn't pull them left.
+            // The words are centred on their own. The arrow doesn't count.
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 13, weight: .semibold))
@@ -311,8 +310,7 @@ struct HeroRing: View {
     }
 }
 
-/// Full colour style: the app's colour fills the screen, darker towards the bottom so white type and the glass
-/// buttons keep their contrast. Failure drains it to graphite.
+/// The app's colour on the whole screen, darker at the bottom so you can read it. Goes grey if it fails.
 private struct ColourField: View {
     let palette: IconPalette?
     let drained: Bool
@@ -329,8 +327,7 @@ private struct ColourField: View {
     }
 }
 
-/// The icon colour as a soft light behind the hero, centred on the ring. Brightness is capped hard so the lime
-/// arc always sits on near-black, never on the app's saturated colour.
+/// Some of the icon's colour behind the ring. Kept dark, so the lime stands out.
 private struct HeroGlow: View {
     let palette: IconPalette?
     let centre: CGPoint

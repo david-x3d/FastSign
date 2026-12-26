@@ -1,8 +1,7 @@
 import Foundation
 import Observation
 
-/// FastSign's public catalogue files, which stand in for the feed (Feed/CatalogueFeed.swift) while it's refusing or
-/// unreachable.
+/// The public files, for when our store isn't answering.
 enum FastSignFeeds {
     static let home = URL(string: "https://fastsign.dev/home.json")!          // picks, trending, latest (~30 KB)
     static let repoLite = URL(string: "https://fastsign.dev/repo.lite.json")! // AltStore format, newest 1,000 builds
@@ -16,8 +15,7 @@ struct TrendingItem: Identifiable, Hashable, Sendable {
     var trend: HomeFeed.Trend
     var build: CatalogueBuild?
 
-    /// The same app with `build` moved to the newest build on its line, so the row, its app page and its Get
-    /// never offer the version behind (the trending row is whichever upload got this week's downloads).
+    /// The same app with its newest build. What's popular right now is often a version behind.
     func resolved(in groups: [String: AppGroup]) -> TrendingItem {
         var item = self
         item.build = build.map { Grouping.current($0, in: groups) }
@@ -25,8 +23,7 @@ struct TrendingItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// The catalogue: FastSign's app feed (or, as a fallback, its public home feed and repo) plus every user source,
-/// grouped by bundle ID.
+/// All the apps: our store and every source, grouped by app.
 @MainActor
 @Observable
 final class CatalogueStore {
@@ -37,20 +34,18 @@ final class CatalogueStore {
     private(set) var picks: [CatalogueBuild] = []
     private(set) var latest: [CatalogueBuild] = []
     private(set) var trending: [TrendingItem] = []
-    /// The feed's categories, each with its apps ranked by how many builds they have. Empty without the feed.
+    /// The categories, the apps with the most builds first. Empty without the store.
     private(set) var categories: [CategoryShelf] = []
     private(set) var groups: [String: AppGroup] = [:]
     /// Lower-cased listed bundle ID -> lower-cased canonical group key for folded builds.
     @ObservationIgnored private var aliasGroupKey: [String: String] = [:]
     private(set) var buildCount = 0
     private(set) var fullyLoaded = false
-    /// Observed mirror of `!fastSignBuilds.isEmpty` so Latest wakes up on the first streamed chunk even if `latest` is empty.
+    /// The same as `!fastSignBuilds.isEmpty`, but one that Latest can watch.
     private(set) var hasFastSignBuilds = false
-    /// `groups` are built from the complete catalogue and every source. Grouping runs off the main actor, so this follows
-    /// `fullyLoaded` by a moment; until then groups may hold only the index's builds.
+    /// Everything's in and grouped. A moment after `fullyLoaded`, because grouping takes a bit.
     private(set) var groupsComplete = false
-    /// The category shelves and their covers are real: from the whole catalogue, or from the last launch's
-    /// snapshot while the cached catalogue is still decoding (about a second).
+    /// The categories are real, either from now or from the last time you had FastSign open.
     private(set) var shelvesReady = false
     /// User-added AltStore sources (CatalogueStore+Sources.swift), in the order they were added.
     var sources: [SourceRecord] = []
@@ -81,14 +76,13 @@ final class CatalogueStore {
     @ObservationIgnored var sourceRows: [String: [CatalogueBuild]] = [:]
     /// Those rows as its screens show them, kept up with the whole catalogue by each regroup.
     @ObservationIgnored var sourcePages: [String: SourcePage] = [:]
-    /// Bumped whenever sourcePages changes: the pages aren't observed (they're large), so screens listing a source's
-    /// apps read this to redraw when a source's last good copy finishes loading after they first drew.
+    /// Goes up when a source's page changes. The pages are too big for SwiftUI to watch.
     var sourceRowsVersion = 0
     /// Where FastSign's own catalogue gets its builds, as SourceLink.key.
     @ObservationIgnored private(set) var gatheredSources: Set<String> = []
     /// Reading the sources' last good copies, once per launch.
     @ObservationIgnored var restoring: Task<Void, Never>?
-    /// Every source's last good copy has been read, so an app that isn't in the groups isn't on its way either.
+    /// Every saved source has been read. If an app isn't here now, it isn't coming.
     @ObservationIgnored var sourcesRead = false
     /// What was found inside files the user's sources list, by peekKey (lookInside).
     @ObservationIgnored var peeked: [String: PeekedFiles] = Disk.load([String: PeekedFiles].self, "peeked.json", in: .caches) ?? [:]
@@ -133,7 +127,7 @@ final class CatalogueStore {
         group(for: bundleID)?.name ?? fallback()
     }
 
-    /// The app's best icon (AppGroup.bestIcon), so every row and card shows the same real artwork.
+    /// The app's best icon, the same one everywhere.
     func iconURL(for build: CatalogueBuild) -> URL? {
         group(for: build.groupKey)?.iconURL ?? build.iconURL
     }
@@ -144,8 +138,7 @@ final class CatalogueStore {
         return NameCleaner.variant(build, groupName: NameCleaner.base(build.rawName))
     }
 
-    /// The build a Get installs when a row or card names `build` (AppGroup.freshest(like:)): never a version
-    /// behind what the update check would offer.
+    /// What Get installs for this row. Never older than what we'd call an update.
     func current(_ build: CatalogueBuild) -> CatalogueBuild { Grouping.current(build, in: groups) }
 
     /// Fill gaps a home-feed build has (min iOS) from the full catalogue.
@@ -157,8 +150,7 @@ final class CatalogueStore {
         return filled
     }
 
-    /// Matching runs off the main actor on the prebuilt index. Cancelling the calling task (a newer keystroke)
-    /// stops the scan; the caller should drop the result when cancelled.
+    /// Searches in the background. If you type something else, the old one stops, so throw away what it gives you.
     func search(_ query: String, limit: Int = 60) async -> [SearchHit] {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let index = searchIndex
@@ -168,7 +160,7 @@ final class CatalogueStore {
 
     // MARK: Loading
 
-    /// `quietly`: trying again by itself, so what the page says stays until there's something better.
+    /// `quietly`: we're only trying again, so leave the message up until there's something better.
     func load(force: Bool = false, quietly: Bool = false) async {
         if inFlight { return }
         if phase == .ready && !force { return }
@@ -184,7 +176,7 @@ final class CatalogueStore {
                 regroup()
             }
         }
-        // The last good copy of every user source joins in as soon as it's read, without holding up the rest.
+        // Sources join in as they're read. Nothing waits for them.
         Task { await restoreSources() }
 
         guard let feed else {
@@ -217,9 +209,8 @@ final class CatalogueStore {
         case failed
     }
 
-    /// Pull to refresh. The spinner waits for the feed's index only: one small request that already says whether
-    /// anything changed and by how many builds. The catalogue download (a daily delta, rarely the whole file) and
-    /// every source carry on afterwards, and new apps stream in as they land.
+    /// Pull to refresh. The spinner only waits for the first small answer, which already says how many builds are new.
+    /// The rest comes in after.
     func pullToRefresh() async -> RefreshResult {
         let started = ContinuousClock.now
         Task { await refreshSources(force: true) }
@@ -248,8 +239,7 @@ final class CatalogueStore {
 
     private enum FirstAnswer { case index(FeedIndex), finished(failed: Bool) }
 
-    /// Runs a forced feed refresh to the end, but answers as soon as a new index arrives (or the refresh ends
-    /// without one: unchanged, or failed).
+    /// Refreshes everything, but answers as soon as it knows if there's anything new.
     private func firstAnswer(_ feed: any CatalogueFeed) async -> FirstAnswer {
         await withCheckedContinuation { (continuation: CheckedContinuation<FirstAnswer, Never>) in
             let once = Once(continuation)
@@ -282,9 +272,7 @@ final class CatalogueStore {
         }
     }
 
-    /// Brings everything up to date: the feed and every source that hasn't answered lately. Cheap when nothing changed
-    /// (If-None-Match, throttled by the feed). False when something couldn't be reached (CatalogueKeeper tries again
-    /// sooner).
+    /// Gets everything up to date. Fast if nothing's changed. false if something couldn't be reached.
     func revalidate() async -> Bool {
         while inFlight, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
         if phase != .ready {
@@ -293,7 +281,7 @@ final class CatalogueStore {
             await load(quietly: failed)
         } else {
             async let sources: Void = refreshSources()
-            // Also while the public files stand in for a feed that didn't answer: the feed takes over once it does.
+            // Also when we're on the public files, so the store can take over once it's back.
             if let feed, !inFlight {
                 inFlight = true
                 await ask(feed, force: false)
@@ -317,7 +305,7 @@ final class CatalogueStore {
         }
     }
 
-    /// Waits until everything fetched has been grouped (and the next launch's first screen is on its way to disk).
+    /// Waits until everything's grouped and saved.
     func settled() async {
         while regrouping, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
@@ -352,20 +340,20 @@ final class CatalogueStore {
         }
     }
 
-    /// What the app page says the app is: the app list's line for the group, else a user-added source's own text.
+    /// What the app is. Our store says it first, otherwise a source does.
     func about(for group: AppGroup) -> AppAbout? {
         AppAbout.resolve(line: appLines[group.id], builds: group.builds)
     }
 
-    /// What this build adds, in its uploader's words (cleaned); nil when there is nothing to say.
+    /// What's different about this build, or nil if there's nothing to say.
     func buildNote(_ build: CatalogueBuild) -> String? {
-        // A feed without the app list comes from a server that doesn't clean `desc` yet: its raw captions
-        // (@handles, promo lines) aren't shown. Notes from the user's own sources are cleaned on the phone.
+        // If there's no app list, the server is an old one that doesn't clean up the uploaders' text. So don't show it.
+        // Sources get cleaned up here.
         if build.sourceID == nil && appLines.isEmpty { return nil }
         return build.note.map(SourceNotes.withoutAppleIDAdvice).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// The public files (home.json, repo.lite.json, repo.json): the app works before the feed is deployed.
+    /// The public files, so FastSign still works without the store.
     private func loadPublic(force: Bool) async {
         // 1. Cached copies first, so Discover paints instantly on later launches.
         if !force, home == nil {
@@ -429,9 +417,8 @@ final class CatalogueStore {
     @ObservationIgnored private var regrouping = false
     @ObservationIgnored private var regroupAgain = false
 
-    /// Grouping ~20,000 builds (plus names, variants and the search index) runs off the main actor. One pass
-    /// at a time: requests that arrive meanwhile collapse into one more pass with the newest inputs. Each pass
-    /// lands on the main actor in a single update, never row by row.
+    /// Groups about 20,000 builds in the background. Only one at a time. If something changes meanwhile, it runs once
+    /// more at the end. Everything lands at once, not row by row.
     func regroup() {
         if regrouping { regroupAgain = true; return }
         regrouping = true
@@ -447,9 +434,9 @@ final class CatalogueStore {
         }
     }
 
-    /// Only the pass itself holds what it was given, so a catalogue it replaces is never let go of on the main actor.
+    /// Nothing else should hold on to the old catalogue, or the main actor has to clean it up.
     private func startPass() -> Task<Computed, Never> {
-        // Arrays are copy-on-write: capturing them here is free; concatenation happens off the main actor.
+        // Passing these along is free. Putting them together happens in the background.
         let input = RegroupInput(complete: fullyLoaded, sourcesRead: sourcesRead, picks: picks, latest: latest, fastSign: fastSignBuilds,
                                  sources: sourceBuilds, sourceRows: sourceRows, sourcePages: sourcePages,
                                  last: lastPass, lastIndex: searchIndex, peeked: peeked,
@@ -463,7 +450,7 @@ final class CatalogueStore {
 
     private func publish(_ result: Computed) {
         if result.complete { snapshot = nil }
-        // Letting go of a big catalogue takes a moment too, so that's done elsewhere, once nothing here holds it.
+        // Even throwing away a big catalogue takes a moment, so do that somewhere else.
         let old = (searchIndex, lastPass, groups)
         defer {
             Task.detached(priority: .utility) {
@@ -473,7 +460,7 @@ final class CatalogueStore {
         }
         lastPass = result.pass
         gatheredSources = result.gathered
-        // A source that changed or went while this ran keeps what it has: the next regroup is already due.
+        // If a source changed while this ran, leave it. We're about to do it again anyway.
         let pages = result.pages.filter { id, page in page.isMade(of: sourceRows[id]) && sourcePages[id] !== page }
         if !pages.isEmpty {
             sourcePages.merge(pages) { $1 }
@@ -555,14 +542,14 @@ final class CatalogueStore {
         let fromSnapshot = !input.complete && input.snapshot.map { !$0.shelves.isEmpty } == true
         let shelves = fromSnapshot ? input.snapshot!.shelves : CategoryShelf.shelves(labels: input.categoryLabels, groups: groups)
         LaunchTiming.mark("compute shelves")
-        // Trending names the upload that got the downloads, which can be a version behind (TrendingItem.resolved).
+        // Popular points at one upload, which can be a version behind.
         let trending: [TrendingItem]
         if let presetTrending = input.presetTrending {
             trending = presetTrending.map { $0.resolved(in: groups) }
         } else {
             var byName: [String: CatalogueBuild] = [:]
             for build in input.fastSign where byName[build.rawName] == nil { byName[build.rawName] = build }
-            // Trending lists only appId, name and downloads: resolve each by its exact raw name in the catalogue.
+            // Popular only has names, so look up each one.
             trending = input.trends.enumerated().map { position, trend in
                 TrendingItem(rank: position + 1, trend: trend, build: byName[trend.name]).resolved(in: groups)
             }
@@ -585,16 +572,15 @@ struct LatestTimelineSource: Sendable {
 }
 
 extension CatalogueStore {
-    /// 0: nothing yet, 1: the index's newest rows or a still-streaming feed, 2: the complete FastSign catalogue.
-    /// Once 2 is reached a refresh does not change it, so an open Latest page keeps its snapshot.
+    /// 0: nothing yet. 1: only the newest. 2: everything. It never goes back from 2, so the page doesn't change while
+    /// you're reading.
     var latestTimelineStage: Int {
         if fullyLoaded && hasFastSignBuilds { return 2 }
         if !latest.isEmpty || hasFastSignBuilds { return 1 }
         return 0
     }
 
-    /// Only FastSign's own catalogue, never user sources: the whole feed when it is loaded, else the index's
-    /// newest rows while the rest is still loading or unavailable offline.
+    /// Only our own store, no sources. The newest builds until the rest is there.
     var latestTimelineSource: LatestTimelineSource {
         if fullyLoaded && !fastSignBuilds.isEmpty {
             return LatestTimelineSource(builds: fastSignBuilds, partial: false)
@@ -605,7 +591,7 @@ extension CatalogueStore {
         return LatestTimelineSource(builds: fastSignBuilds, partial: !fullyLoaded)
     }
 
-    /// Sorts, deduplicates and groups the catalogue off the main actor, returning one immutable snapshot.
+    /// Sorts and groups everything in the background, and gives you one list that never changes.
     func makeLatestTimeline(now: Date = .now, timeZone: TimeZone = .current) async -> LatestTimeline {
         let source = latestTimelineSource
         return await Task.detached(priority: .userInitiated) {
@@ -635,7 +621,7 @@ enum Net {
     }
 }
 
-/// Codable JSON in Documents (records) or Caches (feeds). No SwiftData: its macros don't build here.
+/// JSON files in Documents and Caches. No SwiftData, it doesn't build here.
 enum Disk {
     enum Place { case documents, caches }
 
@@ -652,7 +638,7 @@ enum Disk {
         return nil
     }
 
-    /// A list keeps every record that still decodes; the original is kept aside when any were dropped.
+    /// Keeps everything it can read. If something had to go, the original is kept too.
     static func loadList<T: Decodable>(_ type: T.Type, _ name: String, in place: Place = .documents) -> [T]? {
         let file = url(name, in: place)
         guard let data = try? Data(contentsOf: file) else { return nil }

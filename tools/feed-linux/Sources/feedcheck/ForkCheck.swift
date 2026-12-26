@@ -70,7 +70,7 @@ func forkChecks(_ check: (Bool, @autoclosure () -> String) -> Void) {
               "\(fileKey) -> \(id) shows \(name), got \(r.shown.map(\.name))")
     }
 
-    // Missing, stale, invalid, mismatched and unknown IDs all fall back to the real injected filename.
+    // If the ID's missing, old, wrong or unknown, use the name of the file.
     let badIds: [String?] = [nil, "unknown", "", "Taurus", "spotifyglass"]
     for bad in badIds {
         let ids = bad.map { ["eeveespotify": $0] }

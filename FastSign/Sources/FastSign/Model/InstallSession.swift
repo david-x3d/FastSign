@@ -23,11 +23,10 @@ struct InstallRequest: Hashable, Sendable {
     var returningTo: SelfUpdate.Version?
 }
 
-/// One Get, from tap to the last stage. Drives the install sheet and the in-place Get progress.
+/// One Get, as the screens see it.
 ///
-/// Observation granularity: rows only read `isRunning` (and the session's identity), which change twice per Get.
-/// `stage` and `progress` change on every tick and are read only by the live ring or capsule and the install
-/// sheet, so a download redraws one view, not every Get button on screen.
+/// Rows should only read `isRunning`, because `stage` and `progress` change all the time. That way a download redraws
+/// one view and not every Get button.
 @MainActor
 @Observable
 final class InstallSession: Identifiable {
@@ -35,14 +34,13 @@ final class InstallSession: Identifiable {
     let request: InstallRequest
     let isFirstInstall: Bool
     let startedAt: Date
-    /// The certificate that was active when this Get started: the one that signs it, saved on the record.
+    /// The certificate it's being signed with, for the record.
     @ObservationIgnored var signer: Certificate?
 
     private(set) var stage: InstallStage = .queued
     /// Stage-weighted progress (see `computeProgress`), stored so it's worked out once per tick.
     private(set) var progress: Double = 0
-    /// The new signing screen, for installs Burrow gets to sign. Decided once, so nothing swaps under an install that is
-    /// already on screen.
+    /// Whether to show the new signing screen. Decided once, so it doesn't change halfway.
     let usesSigningScreen: Bool
     /// The app is here and signing has begun, by Burrow unless `isClassic`.
     private(set) var isSigning = false
@@ -69,23 +67,21 @@ final class InstallSession: Identifiable {
         }
     }
 
-    /// Coarse outcome: written only when it actually changes, so rows aren't invalidated per tick.
+    /// Only changes twice, so rows don't keep redrawing.
     private(set) var isRunning = true
     private(set) var isDone = false
     private(set) var failure: InstallFailure?
-    /// Until iOS starts on the app (the install screen's Cancel). iOS doesn't say when Apple's prompt was turned down,
-    /// and every other app waits for this one, so Cancel is the way out.
+    /// You can cancel until iOS starts. If you turn down Apple's prompt iOS doesn't tell us, and nothing else can
+    /// install until this one's gone.
     private(set) var canCancel = true
     private(set) var downloaded = false        // a download stage was seen (remote source)
     private(set) var downloadTotal: Int64?
     /// The engine's notes for the done screen (for example, encrypted extensions removed).
     private(set) var notes: [String] = []
-    /// The "you can leave FastSign" line under a long job. Set by the background-progress lens; otherwise the
-    /// size decides (`mayLeaveHint`).
+    /// "You can leave FastSign." Usually depends on the size, see `mayLeaveHint`.
     @ObservationIgnored var forceLeaveHint = false
 
-    /// Big jobs keep going when the user leaves (KeepAlive + background URLSession), so
-    /// say so while downloading and signing anything over 100 MB.
+    /// Big apps keep going when you leave, so say that for anything over 100 MB.
     var mayLeaveHint: Bool {
         switch stage {
         case .downloading, .preparing, .signing:
@@ -94,7 +90,7 @@ final class InstallSession: Identifiable {
         }
     }
 
-    /// The engine's report on this install (AppModel). nil for lenses, which copy the step log below.
+    /// The engine's report for Copy Log. nil in the made-up ones.
     @ObservationIgnored var report: (() -> String?)?
 
     /// Only read when the log is copied, never in a view body.
@@ -103,14 +99,13 @@ final class InstallSession: Identifiable {
     /// The last stage before done or failed (the Steps sheet shows where a download stopped).
     @ObservationIgnored private(set) var lastRunningStage: InstallStage = .queued
 
-    // Progress ticks are applied at most ~15 times a second; the latest held-back tick lands at the end of the
-    // window, so the figure never sticks on a stale value.
+    // About 15 updates a second is plenty. The last one always gets through, so it doesn't get stuck on an old number.
     static let tickInterval = Duration.milliseconds(66)
     @ObservationIgnored private var lastTick: ContinuousClock.Instant?
     @ObservationIgnored private var pendingTick: InstallStage?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
 
-    /// Start and end of each detail step (the Steps sheet). Written only when the step changes, not per tick.
+    /// When each step started and ended.
     private(set) var timings: [DetailStep: StepTiming] = [:]
     /// The detail step that was running when the install failed.
     private(set) var failedDetail: DetailStep?
@@ -124,8 +119,7 @@ final class InstallSession: Identifiable {
         self.startedAt = startedAt
     }
 
-    /// The engine's stream lands here. Stage changes and final stages apply at once (animated); repeated
-    /// progress ticks of the same stage are throttled to ~15 Hz.
+    /// Everything from the engine comes in here. New stages show right away, numbers only 15 times a second.
     func receive(_ next: InstallStage) {
         let now = ContinuousClock.now
         if let kind = next.tickKind, kind == stage.tickKind, let last = lastTick, now - last < Self.tickInterval {
@@ -244,7 +238,7 @@ final class InstallSession: Identifiable {
         }
     }
 
-    /// The Plex value in the Steps sheet: a live figure while running, the step's time once done.
+    /// The number next to a step: live while it runs, then how long it took.
     func detailValue(_ step: DetailStep) -> String {
         if detailState(step) == .active { return liveFigure ?? "" }
         guard let timing = timings[step], let end = timing.end else { return "" }
@@ -299,8 +293,7 @@ final class InstallSession: Identifiable {
 
     // MARK: Honest progress
 
-    /// Stage-weighted: each stage owns a fixed band and only moves inside it when the engine reports a real
-    /// fraction. Holds while Apple's prompt is up. Never time-based.
+    /// Every stage gets its own part of the ring, and only real progress moves it. No fake animation.
     private var computeProgress: Double {
         let pre = downloaded ? 0.30 : 0.0      // download band, only when there is one
         let signEnd = downloaded ? 0.55 : 0.45

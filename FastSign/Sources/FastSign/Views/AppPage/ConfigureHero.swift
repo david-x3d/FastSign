@@ -92,8 +92,7 @@ struct ConfigureHero: View {
 
     // MARK: Compact
 
-    /// The card sits 4 pt inside the page margin and insets its text a further `ConfigurePrint.inset`, so the
-    /// inline hero shares that inner edge and lines up with the card content at every width and text size.
+    /// Lines the icon up with the text in the card below.
     private let cardInnerInset: CGFloat = ConfigurePrint.inset + 4
 
     private var compactHero: some View {
@@ -118,7 +117,7 @@ struct ConfigureHero: View {
     }
 }
 
-/// The 3D stack as a physical button: holds the tap counting and the groundhog that peeks over the stack.
+/// The stack of glass behind the icon. You can press it, and there's something hiding behind it.
 private struct StackHero: View {
     let url: URL?
     let data: Data?
@@ -133,8 +132,7 @@ private struct StackHero: View {
     @ViewState private var look: CGFloat = 0
     @ViewState private var burrow = false
     @ViewState private var pop = 0
-    /// Holds the squish for a beat on a tap, so a quick tap still shows the whole press (inside a scroll view
-    /// the button's own pressed state can come and go before a frame draws it).
+    /// Stay pressed for a moment, or a quick tap doesn't show anything.
     @ViewState private var held = false
     @ViewState private var holdTask: Task<Void, Never>?
 
@@ -202,7 +200,7 @@ private struct StackHero: View {
     }
 }
 
-/// Feeds the button's pressed state straight into the stack so the compression starts on touch down.
+/// Moves as soon as you touch it.
 private struct StackPressStyle: ButtonStyle {
     let url: URL?
     let data: Data?
@@ -220,23 +218,22 @@ private struct StackPressStyle: ButtonStyle {
     }
 }
 
-/// Where the groundhog is in its climb: `rise` 0 (out of sight below the icon's back edge) to 1 (up), `look` -1 to 1.
+/// How far out the groundhog is. `rise` goes from 0 (hidden) to 1, `look` from -1 to 1.
 struct GroundhogPeek: Equatable {
     var rise: CGFloat
     var look: CGFloat
 }
 
-/// The groundhog's head and body, drawn behind the icon with its bottom on the icon's back edge. It climbs up out of
-/// a window that ends at that edge, looks about with a blink, then drops back. Artwork: Assets/Groundhog.
+/// The groundhog's head and body, behind the icon. Climbs up, looks around, blinks, and goes back down.
 struct GroundhogBody: View {
     let peek: GroundhogPeek
     @ViewState private var blinking = false
 
     static let width: CGFloat = 76
     static let height: CGFloat = 62
-    /// The window it climbs out of: a little wider and taller than the picture, so the look about isn't clipped.
+    /// A bit bigger than the picture, so it doesn't get cut off when it leans.
     static let window = CGSize(width: width + 12, height: height + 8)
-    /// Looking about, it leans from where its claws grip the edge; the claws lean with it, so it stays in one piece.
+    /// Leans from where its claws are, so it doesn't come apart.
     static func lean(_ peek: GroundhogPeek) -> Angle { .degrees(peek.look * 4) }
     private static let open = UIImage(named: "groundhog-body-open", in: .module, compatibleWith: nil)
     private static let closed = UIImage(named: "groundhog-body-closed", in: .module, compatibleWith: nil)
@@ -263,9 +260,8 @@ struct GroundhogBody: View {
     }
 }
 
-/// The groundhog's forearms and claws, drawn in front of the icon so they reach over its rim and hook over the edge.
-/// The picture is the body's canvas plus the claws below it, so both layers line up and lean about the same point.
-/// They take hold as it reaches the top and let go first on the way down.
+/// Its arms and claws, in front of the icon. Same size as the body, so they line up. They grab on at the top and let go
+/// first.
 struct GroundhogPaws: View {
     let peek: GroundhogPeek
 

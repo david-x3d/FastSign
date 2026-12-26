@@ -1,4 +1,4 @@
-// Reading a source a part at a time (SourceFile.swift), its page (SourcePage.swift) and grouping only what changed.
+// Huge sources: reading them bit by bit, showing them, and only grouping again what changed.
 
 import Foundation
 

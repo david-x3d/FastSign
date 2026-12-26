@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Searches you ran, newest first, kept on this phone only (UserDefaults), never sent anywhere. Clearable.
+/// What you've searched for, newest first. Stays on this phone and you can clear it.
 @MainActor
 @Observable
 final class RecentSearches {
@@ -48,10 +48,8 @@ final class RecentSearches {
 }
 
 extension AppModel {
-    /// The build a search row (or any list row naming an app) points its Get, Update or Open at.
-    /// Installed: the installed copy's own line, so Open and Update never cross onto another tweak (an update when
-    /// there is one, else the newest on that line). Not installed: the line the query named ("taurus"), else the
-    /// group's usual row build (its Best Pick's line, or the newest).
+    /// The build this row is about. If you have the app, it's the tweak you have. If not, it's the one you searched
+    /// for, or our pick.
     func rowBuild(for group: AppGroup, line: String? = nil) -> CatalogueBuild {
         if let installed = record(for: group.id), isInstalled(group.id) {
             if let update = group.update(from: installed.version, variant: installed.variant, tweak: installed.tweak) { return update }
@@ -61,9 +59,8 @@ extension AppModel {
         return group.rowBuild
     }
 
-    /// The quiet second line of a search row: the build lines the app comes in, the one the row installs first.
-    /// "Taurus 2.1, also Plain and Chroma", "21.38.2, also Taurus, Chroma and 3 more". With one line, the build's
-    /// own name or its version, as rows show it everywhere else.
+    /// The grey line in search: "Taurus 2.1, also Plain and Chroma". If there's only one kind, just its name or
+    /// version.
     func linesText(for group: AppGroup, showing build: CatalogueBuild) -> String {
         // A build from one of the user's sources says which.
         let lead = build.sourceID == nil ? group.variant(of: build) ?? build.version

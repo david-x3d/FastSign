@@ -1,7 +1,6 @@
 import Foundation
 
-// Customise and Install a Copy: every option through InfoPlistEditor.apply and the
-// planner, on synthetic apps in both plist formats.
+// Every option in Customise, and Install a Copy, on made-up apps with both kinds of plist.
 
 func customiseTests(_ t: TestRun, work: URL) throws {
     let fm = FileManager.default
@@ -58,7 +57,7 @@ func customiseTests(_ t: TestRun, work: URL) throws {
     func draft(_ remembered: SignOptions) -> CustomiseDraft {
         CustomiseDraft(originalID: "com.a.app", originalName: "App", originalVersion: "1.0", remembered: remembered)
     }
-    // Install a Copy, then Duplicate off (or Use certificate ID on): saved under the original's ID from here.
+    // Made a copy, then turned Duplicate off again. From then on it's saved as the original.
     var plainCopy = draft(SignOptions())
     plainCopy.bundleID = "com.a.app.2"; plainCopy.suggestName("App 2")
     t.check(plainCopy.isCopy && plainCopy.signOptions().displayName == "App 2", "draft: a duplicate has its own name")
@@ -75,7 +74,7 @@ func customiseTests(_ t: TestRun, work: URL) throws {
     removed.iconID = nil; removed.options.proMotion = false; removed.adopt(saved, name: "Tube"); removed.adopt(saved, name: "Tube")
     t.check(removed.iconID == nil && !removed.options.proMotion && removed.name == "Tube",
             "draft: settling twice never undoes an edit")
-    // A duplicate saved with Done but never installed comes back with its own settings, and leaves with them.
+    // A copy you've set up but never installed. It keeps its own settings, and they go when it does.
     var pending = SignOptions()
     pending.bundleID = "com.a.app.2"; pending.secondCopy = true; pending.displayName = "Second"; pending.iconID = "two"
     pending.notifications = false; pending.keepURLSchemes = false
@@ -109,7 +108,8 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         try writePlist(["CFBundleIdentifier": "com.fastsign.syn.other", "CFBundleExecutable": "O",
                         "CFBundleShortVersionString": "9.9"],
                        app.appendingPathComponent("PlugIns/O.appex/Info.plist"), format)
-        // Localised names: text UTF-16 (Xcode's old default), text UTF-8, binary, a file without the name, a loctable.
+        // Names in other languages: UTF-16 (Xcode used to write those), UTF-8, binary, a file without a name, and a
+        // loctable.
         var de = Data([0xFF, 0xFE])
         for u in "/* Name */\n\"CFBundleDisplayName\" = \"Syn DE\";\n\"NSCameraUsageDescription\" = \"Kamera \\\"x\\\"\";\n".utf16 {
             de.append(UInt8(u & 0xFF)); de.append(UInt8(u >> 8))
@@ -250,7 +250,7 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         try fm.createDirectory(at: app.appendingPathComponent("de.lproj"), withIntermediateDirectories: true)
         try Data("\"CFBundleDisplayName\" = \"YouTube\";\n".utf8).write(to: app.appendingPathComponent("de.lproj/InfoPlist.strings"))
 
-        // The editor lists extensions by the feed's name; removal matches that, the folder or the bundle ID.
+        // The editor shows the names from the feed. Removing works with that, the folder or the bundle ID.
         let wildR = try profile("*", push: true)
         for (asked, gone) in [("Share", "PlugIns/Share.appex"), ("Files.appex", "PlugIns/Files.appex"),
                               ("com.google.ios.youtube.ek", "Extensions/EK.appex"), ("PlugIns/Share.appex", "PlugIns/Share.appex")] {
@@ -404,7 +404,7 @@ func customiseTests(_ t: TestRun, work: URL) throws {
         var o = SignOptions(); o.bundleID = "com.orig.2"
         let plan = EntitlementPlanner.plan(app: app, profile: p, options: o, ledger: ledger)
         t.check(plan.teamID == "TEAM123456", "plan carries the team")
-        // No executable here, so the app has no group entitlement: the ledger passes through unchanged.
+        // There's no executable in here, so it has no app group. Nothing should change.
         t.check(plan.groupLedger == ledger && plan.groupMap.isEmpty, "app groups: no groups asked, ledger untouched")
     }
 

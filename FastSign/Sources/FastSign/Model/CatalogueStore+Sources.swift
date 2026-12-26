@@ -2,9 +2,8 @@ import CryptoKit
 import Foundation
 import os
 
-/// A user-added source, AltStore or standard (Feather) shape. Saved in Documents/sources.json; its last good file
-/// is kept in Caches/sources so it paints offline and at launch. Fields after `addedAt` are optional so records
-/// written before them decode unchanged.
+/// A source someone added. The list is in Documents/sources.json, and the last good copy of each one is in Caches, so
+/// it works offline. Keep new fields optional, or older lists can't be read.
 struct SourceRecord: Codable, Hashable, Identifiable, Sendable {
     var id: String { url.absoluteString }
     var url: URL
@@ -59,8 +58,7 @@ extension CatalogueStore {
         return sourcePages[id] ?? .empty
     }
 
-    /// The user's sources, the one with the newest build (or added most recently) first, so the shelves also
-    /// answer "what's new" and a source just added lands on top.
+    /// Whichever source has something new comes first. One you just added counts as new.
     var sourcesByFreshness: [SourceRecord] {
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
@@ -74,8 +72,7 @@ extension CatalogueStore {
             .map(\.0)
     }
 
-    /// Every app in the user's sources (or just one's), ready to search. Folding every name takes a moment, so it's done
-    /// off the main actor, once for each change.
+    /// Every app from every source (or one of them), ready to search. Takes a moment, so not on the main actor.
     func sourceSearchRows(only id: String? = nil) async -> [SourceSearch.Source] {
         let wanted = sources.filter { id == nil || $0.id == id }.map { (name: id == nil ? $0.name : "", page: page($0.id)) }
         let groups = groups
@@ -91,8 +88,7 @@ extension CatalogueStore {
 
     // MARK: Loading
 
-    /// The last good copy of every source, once per launch, read off the main actor: the small ones first, each showing as
-    /// soon as it's ready.
+    /// Reads the saved copies when you open FastSign. Small ones first, so something shows up quickly.
     func restoreSources() async {
         guard !sourcesFixture else { return }
         if restoring == nil {
@@ -116,15 +112,14 @@ extension CatalogueStore {
         await restoring?.value
     }
 
-    /// Launch and the public-file path: the cache, then a refresh of anything not fetched in the last few minutes.
+    /// What we have saved, then refresh anything that's a few minutes old.
     func loadUserSources() async {
         await restoreSources()
         await refreshSources()
     }
 
-    /// Fetches every source that hasn't answered lately (all of them with `force`), four at a time. Each source stands
-    /// alone: one that fails keeps its last good copy and says why; the others carry on.
-    /// `only`: just these sources (a source's own page).
+    /// Gets every source that's due, four at a time. If one fails, it keeps its old copy and says why. `force` gets all
+    /// of them, `only` just these.
     func refreshSources(force: Bool = false, only: Set<String>? = nil) async {
         guard !sourcesFixture else { return }
         await restoreSources()
@@ -195,9 +190,8 @@ extension CatalogueStore {
 
     // MARK: Looking inside
 
-    /// Looks inside the builds in the user's sources that could be an update for something installed, so an update is
-    /// offered for what is in a file and not for what its title says. Only those: a source can list thousands. What was
-    /// found is kept, so each file is asked about once.
+    /// Looks inside builds that might be an update, because titles lie. Only for apps you have, since a source can have
+    /// thousands. We remember what we found.
     func lookInside() {
         guard !lookingInside, !sourcesFixture, groupsComplete, !sources.isEmpty else { return }
         let installed = installedApps().compactMap { app in group(for: app).map { (group: $0, version: app.version) } }
@@ -254,9 +248,7 @@ extension CatalogueStore {
 
     // MARK: Adding and removing
 
-    /// Reads a pasted address or link, fetches and parses it: the confirmation shows the result before anything
-    /// is added.
-    /// - progress: how much of a big one has come in so far, in bytes.
+    /// Loads what someone pasted, so they can see it before adding it. `progress` is how many bytes we have so far.
     func checkSource(_ text: String, progress: (@MainActor @Sendable (Int) -> Void)? = nil) async -> Result<SourceCandidate, SourceProblem> {
         let url: URL
         switch SourceLink.parse(text) {
@@ -280,8 +272,7 @@ extension CatalogueStore {
         return sources.contains { SourceLink.key($0.url) == key }
     }
 
-    /// FastSign's own catalogue already gathers the source at `url`: one of its builds came from the same address.
-    /// Adding it only repeats apps Discover and Search already have, so the add preview and source page say so.
+    /// We already have everything from this source in our store. Adding it would only show things twice, so say that.
     func gathers(_ url: URL) -> Bool {
         _ = groups.count   // observed: worked out with the groups
         return gatheredSources.contains(SourceLink.key(url))
@@ -357,10 +348,11 @@ extension CatalogueStore {
         case cancelled
     }
 
-    /// One fetch and parse, off the main actor. Never logs the file.
-    /// - saving: a new file is on disk before its stamp is handed back. The other way round, FastSign closed in between
-    ///   would keep the old file under the new stamp, and be told "not modified" from then on.
-    /// - held: what's showing is the file on disk, so the same bytes again (many servers send no ETag) are no change.
+    /// Downloads and reads one source.
+    ///
+    /// `saving`: the file has to be on disk before we remember its date. If FastSign gets closed the other way round,
+    /// we'd be stuck with the old file forever. `held`: lots of servers can't tell us that nothing's changed, so
+    /// compare it ourselves.
     nonisolated static func fetch(_ url: URL, id: String, stamp: SourceStamp, saving: Bool = false, held: Bool = false,
                                   progress: (@MainActor @Sendable (Int) -> Void)? = nil) async -> SourceOutcome {
         let got: SourceFetch.Response
@@ -384,8 +376,7 @@ extension CatalogueStore {
     }
 }
 
-/// HTTPS GET into a file, with a size cap, timeouts and ETags. Its own ephemeral session: no cookies, no shared URL cache
-/// (the last good copy lives in SourceCache).
+/// Downloads a source to a file. No cookies and no cache, we keep our own copy.
 enum SourceFetch {
     struct Response: Sendable {
         var file: SourceFile?        // nil = not modified since `stamp`
@@ -454,8 +445,7 @@ enum SourceFetch {
 
 /// One download, written to disk as it comes in, on the session's one queue.
 private final class SourceDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    /// Whoever comes first, the one waiting or the end, leaves word for the other: a download can be cancelled before
-    /// anyone waits for it.
+    /// A download can get cancelled before anyone's waiting for it. Whoever's first leaves a note for the other.
     private let end = OSAllocatedUnfairLock(initialState: End())
     private struct End {
         var waiting: CheckedContinuation<HTTPURLResponse, Error>?
@@ -528,7 +518,7 @@ private final class SourceDownload: NSObject, URLSessionDataDelegate, @unchecked
     }
 }
 
-/// The last good file of each source, in Caches/sources (iOS may clear it; the next refresh brings it back).
+/// The last good copy of each source. iOS can delete these, then we just get them again.
 enum SourceCache {
     static var dir: URL { URL.cachesDirectory.appending(path: "sources", directoryHint: .isDirectory) }
 

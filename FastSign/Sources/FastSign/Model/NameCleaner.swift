@@ -17,7 +17,7 @@ enum NameCleaner {
         return text.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
-    /// "DontEatMyContent, MaxTubeSections": comma-separated tweak names with no version or words between them.
+    /// "DontEatMyContent, MaxTubeSections" is a list of tweaks, not a name.
     private static func isTweakList(_ text: String) -> Bool {
         let parts = text.split(separator: ",", omittingEmptySubsequences: false).map {
             $0.trimmingCharacters(in: .whitespaces)
@@ -33,11 +33,9 @@ enum NameCleaner {
 
     private static let separators: [(String, StaticString)] = [(" (", " ("), (" - ", " - "), (" + ", " + "), (" | ", " | "), (" [", " [")]
 
-    /// The app part of a raw build name: "Instagram (Sparkle 1.7.0)" -> "Instagram",
-    /// "Astral Slim 0.15.1 (Discord ...)" -> "Astral Slim".
+    /// Only the app: "Instagram (Sparkle 1.7.0)" is "Instagram", "Astral Slim 0.15.1 (Discord ...)" is "Astral Slim".
     static func base(_ raw: String) -> String {
-        // Underscores are spaces in uploaders' names ("Fall_Guys_1.2"); a version glued on with a dash goes:
-        // "Stremio-1.3.6", "Stremio_1.0.1-17", "App-v2.0" -> the app's name.
+        // Some people write "Fall_Guys_1.2", "Stremio-1.3.6" or "App-v2.0".
         var name = raw.replacingOccurrences(of: "_", with: " ")
         let plain = PlainText(name)
         if plain.map({ $0.hasVersion && $0.bytes.last.map(PlainText.isDigit) == true }) ?? true,
@@ -65,16 +63,15 @@ enum NameCleaner {
     /// How many of a group's newest builds its name is worked out from.
     private static let mostNamed = 2_000
 
-    /// The group's name. The feed's real name (decided server-side, a Best Pick's first) or a Best Pick's raw name
-    /// wins; otherwise a heuristic over bases and bracketed names, scored by how many raw names contain each, with
-    /// a bonus when a build is called exactly that.
+    /// What to call the app. If the store says so, or it's a Best Pick, that's it. Otherwise it's whichever name shows
+    /// up most.
     static func groupName(_ builds: [CatalogueBuild]) -> String {
         if let name = builds.lazy.filter({ $0.pickNote != nil }).compactMap(\.displayName).first
             ?? builds.lazy.compactMap(\.displayName).first {
             return name
         }
         if let pick = builds.first(where: { $0.pickNote != nil }) { return pick.rawName }
-        // A big source can file tens of thousands of builds under one ID; the newest are plenty to go by.
+        // The newest few are enough. A big source can have tens of thousands.
         let builds = builds.prefix(mostNamed)
         // Each name once, with how many builds have it.
         var counts: [String: Int] = [:]
@@ -103,8 +100,8 @@ enum NameCleaner {
         return best ?? builds.first?.rawName ?? ""
     }
 
-    /// What makes this build different, on one line: "Sparkle 1.7.0", "YTKACE 1.2.2", or the cleaned raw name.
-    /// Rows use the cached copy (AppGroup.variant(of:)); this is the reference.
+    /// What's different about this build: "Sparkle 1.7.0", "YTKACE 1.2.2", or its own name. Rows use
+    /// AppGroup.variant(of:), which remembers this.
     static func variant(_ build: CatalogueBuild, groupName: String) -> String? {
         pickVariant(build) ?? label(rawName: build.rawName, groupName: groupName, source: build.sourceName)?.text
     }
@@ -115,8 +112,8 @@ enum NameCleaner {
         return first
     }
 
-    /// A build's own name and version, without uploader noise: "YTKACE (1.2.2) - Bonus Tweaks (IPAVault) iOS 16+"
-    /// -> YTKACE 1.2.2. nil when the build is the plain app (its own version is then the app's version).
+    /// The build's name without all the noise. "YTKACE (1.2.2) - Bonus Tweaks (IPAVault) iOS 16+" is just YTKACE 1.2.2.
+    /// nil if it's the plain app.
     struct Label: Hashable, Sendable {
         var name: String
         var version: String?
@@ -132,8 +129,7 @@ enum NameCleaner {
             let rest = name.dropFirst(group.count).trimmingCharacters(in: .whitespaces)
             if rest.hasPrefix("("), rest.hasSuffix(")") {
                 let inner = String(rest.dropFirst().dropLast())
-                // "YouTube (DontEatMyContent, MaxTubeSections)": a plain app carrying a list of tweaks, not a
-                // build name of its own.
+                // "YouTube (DontEatMyContent, MaxTubeSections)" is YouTube with a few tweaks.
                 name = isTweakList(inner) ? group : inner          // "YouTube (YTKACE 1.2.0)"
             } else if rest.hasPrefix("- ") || name.dropFirst(group.count).hasPrefix(": ") {
                 // "YouTube - YTKACE" is a tweak; "Game - Idle RPG" is the store subtitle.
@@ -142,7 +138,7 @@ enum NameCleaner {
                 name = tweakish ? String(tail) : group
             }
         }
-        // "Twitter (NFB 7.4.1)" in the X group: an old app name in front of the tweak and its version.
+        // "Twitter (NFB 7.4.1)", but the app is called X now.
         if let open = name.firstIndex(of: "("), name.hasSuffix(")"),
            name[..<open].trimmingCharacters(in: .whitespaces).split(separator: " ").count == 1,
            name[..<open].rangeOfCharacter(from: .decimalDigits) == nil {
@@ -197,7 +193,7 @@ enum NameCleaner {
         return text.range(of: phrase, options: [.caseInsensitive, .anchored]) != nil
     }
 
-    /// No brackets, no space beside a space or a separator, and no separator at either end: `tidy` has nothing to do.
+    /// Nothing in here for `tidy` to do.
     private static func isTidy(_ text: PlainText) -> Bool {
         let space = UInt8(ascii: " ")
         func isSeparator(_ byte: UInt8) -> Bool {
@@ -213,7 +209,7 @@ enum NameCleaner {
         return true
     }
 
-    /// Separators and brackets left behind once noise is gone: "( - x" -> "(x", "x - )" -> "x)", "()" -> "".
+    /// Cleans up brackets and dashes that are left over: "( - x" is "(x", "()" is nothing.
     private static func tidy(_ text: String) -> String {
         if let plain = PlainText(text), isTidy(plain) { return text }
         var result = Rx.openSep.replace(text, with: "(")
@@ -233,7 +229,7 @@ enum NameCleaner {
     }
 }
 
-/// Precompiled patterns for NameCleaner.label (it runs once per build when the catalogue is built).
+/// Compiled once, because this runs for every single build.
 private enum Rx {
     static let dashes = make("\\s[\u{2013}\u{2014}]\\s")
     static let noise = make("(?<!\\w)(?:" + [
@@ -248,7 +244,7 @@ private enum Rx {
                                "legacy", "ipavault", "mrdrvt", "drifty", "spy_g", "hazel", "_", "cypwn"] + (0...9).map { "v\($0)" })
         .map { Array($0.utf8) }
     static let version = make("(?<![\\w.])v?(\\d+(?:\\.\\d+)+(?:\\s?-?b\\d+|b|[-. ]?(?:beta|alpha|rc)(?:[ .]?\\d+)?)?)(?![\\w.])")
-    /// A second version after the build's own is the base app's ("EeveeSpotify-5.8.8-9.0.26"): dropped.
+    /// A second version at the end is the app's ("EeveeSpotify-5.8.8-9.0.26"). Drop it.
     static let stray = make("-?(?<![\\w.])\\d+(?:\\.\\d+)+(?![\\w.])")
     /// A build number glued to the version: "1.0.1-17".
     static let buildTail = make("^-\\d+(?![\\w.])")

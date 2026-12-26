@@ -1,7 +1,7 @@
 import Foundation
 
-// Which build is an update for which installed copy (TweakLine, AppGroup), and looking inside a source's file without
-// downloading it (SourcePeek). Rows are shaped like real ones: RyukGram, Taurus and Vitrine, YouTube's many tweaks.
+// Which build updates which app, and looking into a file without downloading it. The rows look like real ones:
+// RyukGram, Taurus, Vitrine, and YouTube with all its tweaks.
 
 private struct Row {
     var id: String, title: String, version: String

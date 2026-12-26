@@ -47,7 +47,7 @@ func lateChecks() {
           "late: none wait for ever")
 }
 
-/// Two profiles for one certificate can sign an app under different App IDs, which iOS won't swap in place.
+/// The same certificate with another profile can give an app another App ID. iOS won't install that over the old one.
 func appIDChecks() {
     func cert(_ appID: String, team: String = "TEAM") -> Certificate {
         Certificate(id: "aa", name: "n", teamID: team, teamName: "", kind: .adHoc, applicationIdentifier: appID, expires: Date(),

@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Settings > Acknowledgements: the third-party code and font FastSign ships, each with its licence in full.
-/// The texts are bundled resources (ElleKit/LICENSE, Notices/, the font's OFL), so they always match what shipped.
+/// Everyone else's code in here, with their full licences.
 struct AcknowledgementsView: View {
     struct Notice: Identifiable {
         var name: String

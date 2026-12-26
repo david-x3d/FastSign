@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// What both install screens share: the state, the wording, the buttons and the list of steps.
+// What both install screens need: the words, the buttons and the steps.
 
 // MARK: - Phase
 
@@ -19,13 +19,13 @@ extension InstallSession {
         return .running
     }
 
-    /// What Copy Log puts on the clipboard: the engine's report, short enough for one chat message.
+    /// For Copy Log. Short enough for one message.
     var fullLog: String { report?() ?? logText }
 
     /// The name this install shows on the Home Screen.
     var appName: String { request.options.displayName ?? request.title }
 
-    /// What went wrong in one sentence, plus the fix when it isn't just "Try Again" (that's the button).
+    /// What went wrong, and what to do if it's more than trying again.
     var failureText: String? {
         guard let failure else { return nil }
         guard let action = failure.action, action.caseInsensitiveCompare("Try Again") != .orderedSame else { return failure.reason }
@@ -111,8 +111,7 @@ private struct FlatCapsuleStyle: ButtonStyle {
 
 // MARK: - Numbers
 
-/// Plex Mono for the digits only; words and units stay SF ("88 of 146 MB", "3.8 s"), so a unit never floats
-/// a mono space away from its number.
+/// Only the numbers are in Plex, words stay in SF. Otherwise the unit is too far away from its number.
 struct NumberText: View {
     let string: String
     let style: Font.TextStyle
@@ -132,8 +131,8 @@ struct NumberText: View {
         return Text(text)
     }
 
-    /// Splits "88 of 146 MB" into number and word runs. A dot or comma counts as part of a number only between
-    /// digits; a trailing % stays with its number.
+    /// Splits "88 of 146 MB" into numbers and words. A dot only counts if there are digits on both sides, and a % stays
+    /// with its number.
     static func runs(_ string: String) -> [(text: String, number: Bool)] {
         var runs: [(text: String, number: Bool)] = []
         let chars = Array(string)

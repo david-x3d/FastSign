@@ -3,10 +3,10 @@ import SwiftUI
 import simd
 import UIKit
 
-/// What an app's picture is made of: the icon and its glass as sprites, exactly as the app page's IconStack builds them,
-/// and the same icon as a field of points. Made once per install, away from the main thread.
+/// The pieces for the signing animation: the icon and its glass, and the icon again as lots of dots. Made once for each
+/// install.
 final class FieldArt: @unchecked Sendable {
-    /// Points along one side. A picture, not a count: nothing on the screen says how many there are.
+    /// Dots on each side. It doesn't mean anything, it just looks right.
     static let points = 72
 
     let icon, plate, plainPlate: any MTLTexture
@@ -17,7 +17,7 @@ final class FieldArt: @unchecked Sendable {
 
     struct Source: Sendable {
         var image: CGImage?
-        /// The icon needs a white plate, or came with its own rounded corners (AppIcon does the same).
+        /// Same rules as AppIcon.
         var wantsPlate = false, preRounded = false
         var tint = SIMD3<Float>(0.32, 0.32, 0.32)
         var light = false
@@ -126,7 +126,7 @@ final class FieldArt: @unchecked Sendable {
             return c
         }
 
-        /// The sheet of glass under the icon: a lit lower face and a dark upper one, each with a bright rim.
+        /// The glass under the icon: a light side at the bottom, a dark one on top, and a bright edge.
         func glass(_ tint: SIMD3<Float>, light: Bool) -> CGContext? {
             guard let c = sprite() else { return nil }
             func colour(_ v: SIMD3<Float>, _ alpha: CGFloat) -> CGColor {
@@ -164,7 +164,7 @@ final class FieldArt: @unchecked Sendable {
             return c
         }
 
-        /// The icon again as points, one colour each, in the order they turn up. `edge`: those at its left and lower side.
+        /// The icon as dots, in the order they show up. `edge` is the ones at the left and the bottom.
         func points(of face: CGImage) -> (all: [FieldCell], edge: [FieldCell])? {
             let n = FieldArt.points
             guard let small = FieldArt.context(n, n) else { return nil }
@@ -192,8 +192,7 @@ final class FieldArt: @unchecked Sendable {
         }
     }
 
-    /// A pixel's colour (premultiplied BGRA) as a point on the icon has it, and as a loose one does: dark icons get
-    /// lighter points, or they'd sink into the glass.
+    /// The dot's colour on the icon and off it. Dark ones get lighter, or you can't see them.
     private static func colours(of pixel: UnsafePointer<UInt8>) -> (top: UInt32, loose: UInt32) {
         let alpha = max(1, Double(pixel[3]))
         let parts = [2, 1, 0].map { at -> Double in
@@ -207,8 +206,7 @@ final class FieldArt: @unchecked Sendable {
 
     // MARK: The front edge
 
-    /// The glass's front edge on the screen, left to right: each point with the way out of the glass, and how far along
-    /// it is. A little is added at both ends, for the round ends.
+    /// The front edge of the glass, from left to right. A bit longer than it has to be, for the rounded ends.
     private static func rim() -> (line: [SIMD4<Float>], lengths: [Float], length: Float)? {
         let front = frontEdge(of: Squircle().path(in: CGRect(x: -0.5, y: -0.5, width: 1, height: 1)).cgPath)
         guard front.count > 8 else { return nil }
@@ -270,8 +268,7 @@ final class FieldArt: @unchecked Sendable {
 
     // MARK: Drawing
 
-    /// Pulls the face's lower edge `depth` pixels down, darker the further it goes: what is behind an edge is the edge
-    /// again, straight below it.
+    /// Makes the icon look thick by drawing it a few times, each one lower and darker.
     private static func thicken(_ c: CGContext, by depth: Int) {
         guard let data = c.data?.assumingMemoryBound(to: UInt32.self) else { return }
         let row = c.bytesPerRow / 4, height = c.height

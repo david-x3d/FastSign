@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Everything Configure needs, worked out once by AppPageView. Configure draws the whole page below the
-/// navigation bar (back and More stay system controls) and owns its scrolling and background.
+/// Everything the page needs, worked out once.
 struct AppPageContext {
     /// The app: clean name, every build (newest upload first), icon.
     let group: AppGroup
@@ -14,7 +13,7 @@ struct AppPageContext {
     let iconPNG: Data?
     /// The icon's dominant colour (nil until it has loaded).
     let palette: IconPalette?
-    /// The App Store's (or repo's) description of the app, and the uploader's note on this build.
+    /// What the app is, and what the uploader says about this build.
     let about: AppDescription
     /// Pre-flight warnings and blockers for this build (empty when all is fine).
     let attention: [PreflightCheck]
@@ -31,7 +30,7 @@ struct AppPageContext {
     func title(of build: CatalogueBuild) -> String { group.buildTitle(build) }
     /// The tweak build's own name ("YTKACE 1.2.2"), nil for the plain app.
     func variant(of build: CatalogueBuild) -> String? { imported ? nil : group.variant(of: build) }
-    /// The tweaks people care about in a build (most common first) and how many sideloading fixes it carries.
+    /// The tweaks in a build, the well-known ones first, and how many fixes.
     func tweaks(of build: CatalogueBuild) -> BuildTweaks { BuildTweaks(build) }
     func isCurrent(_ other: CatalogueBuild) -> Bool { group.isSameBuild(other, build) }
     /// "5 days ago", "12 Nov", "Mar 2025".

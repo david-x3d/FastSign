@@ -1,8 +1,7 @@
 // swift-tools-version: 6.0
-// Linux checks for the app page action: the rule itself (Open, Reinstall, Update, safe fallback for uncertain
-// identity) and which installed app a catalogue build is.
-// Run tools/action-linux/run. App source is symlinked in (Sources/actioncheck); CryptoKit is swift-crypto here
-// (CatalogueBuild.swift needs FeedModel.swift, which needs it).
+// Tests for the button on the app page: does it say Open, Reinstall or Update, and is this build the app you have? Run
+// it with tools/action-linux/run. Sources/actioncheck links to the app's own code. There's no CryptoKit on Linux, so it
+// uses swift-crypto.
 import PackageDescription
 
 let package = Package(

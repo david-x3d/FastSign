@@ -1,9 +1,9 @@
 import Foundation
 
-/// Tells people who already use FastSign that Faster signing exists, once. New ones have enough to take in.
+/// Asks people who already use FastSign whether they want Faster signing. Once. New people have enough going on.
 ///
-/// The setting is also the record of having been asked: it holds no value until somebody chooses or is asked. It is
-/// written before the alert goes up, so nothing that happens to the alert or to FastSign can bring it back.
+/// The setting has no value until someone's been asked, so that's how we know. It gets one right before the alert
+/// shows, so even if FastSign crashes there, we don't ask again.
 struct FasterSigningOffer {
     var defaults: UserDefaults = .standard
 

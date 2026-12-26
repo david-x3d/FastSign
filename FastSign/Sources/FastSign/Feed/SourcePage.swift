@@ -1,12 +1,10 @@
-// What a user-added source's screens show, worked out with the catalogue and never while drawing: a source can list tens
-// of thousands of apps.
-// Pure Foundation, no UIKit, so tools/sources-linux runs it on Linux.
+// What a source's page shows. Worked out beforehand, because there can be tens of thousands of apps.
 
 import Foundation
 
 final class SourcePage: Sendable {
-    /// The source's apps, one per app and build line, by name (then the build's own name). Two rows that the whole
-    /// catalogue puts on one line (and so would show the same build) are one row.
+    /// The source's apps by name, one for each app and tweak. If two would show the same build, there's only
+    /// one row.
     let apps: [CatalogueBuild]
     /// The newest of them first (by date, then name), for its shelf on Discover.
     let newest: [CatalogueBuild]
@@ -22,8 +20,7 @@ final class SourcePage: Sendable {
     /// The most a shelf shows.
     private static let shelf = 8
 
-    /// - rows: SourceParse.rows.
-    /// - last: the page before this one, handed back by `make` when nothing on it changed.
+    /// `rows` come from SourceParse.rows. `last` is the page from before, and you get it back if nothing's changed.
     static func make(rows: [CatalogueBuild], groups: [String: AppGroup], last: SourcePage?) -> SourcePage {
         let shown = Self.shown(rows, groups)
         if let last, last.rows == rows, last.shown.elementsEqual(shown, by: ==) { return last }

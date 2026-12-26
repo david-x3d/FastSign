@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: I just need help
+    url: https://discord.gg/nGcyEWYf3Z
+    about: Ask on Discord, it's quicker.
+  - name: It could expose someone's certificate
+    url: https://github.com/fastsign-dev/FastSign/security/advisories/new
+    about: Please tell me privately, not in an issue.

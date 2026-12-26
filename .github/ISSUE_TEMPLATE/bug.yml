@@ -1,0 +1,38 @@
+name: Something's broken
+description: An app won't sign, won't open, or FastSign did something weird
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you do just before that? Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Which app was it, and where's it from?
+      description: Skip this if it's about FastSign itself. Please don't attach the app.
+      placeholder: Spotify 9.1.90, from the store
+  - type: input
+    id: version
+    attributes:
+      label: FastSign version
+      description: Settings > Update FastSign
+      placeholder: 1.3.3 (18)
+    validations:
+      required: true
+  - type: input
+    id: ios
+    attributes:
+      label: Your iPhone or iPad, and iOS version
+      placeholder: iPhone 17, iOS 27.0
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Install log
+      description: Press Copy Log on the screen that failed, or Settings > Copy install log. It leaves out your name, your team and any links.
+      render: text

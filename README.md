@@ -40,8 +40,8 @@ sorry.
 Most signers unzip the app, sign it, zip it all back up and give it to iOS, which then unzips it again. For a big game
 that's a lot of waiting around for zips.
 
-So I wrote **Burrow**. It never unzips anything. It signs the app while it's still packed, and starts handing it to iOS
-before it's even done. If an app is too weird for it, [zsign](https://github.com/zhlynn/zsign) takes over and does it the
+So I wrote **[Burrow](https://github.com/fastsign-dev/Burrow)**. It never unzips anything. It signs the app while it's
+still packed, and starts handing it to iOS before it's even done. If an app is too weird for it, [zsign](https://github.com/zhlynn/zsign) takes over and does it the
 normal way.
 
 It's still new, so you have to turn it on yourself: **Settings > Faster signing**. If you like this kind of thing,

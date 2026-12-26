@@ -323,7 +323,7 @@ check(CertificateLink.parse(URL(string: "https://fastsign.dev/#x=1")!) == nil, "
 let huge = "fastsign://import-certificate?p12=" + String(repeating: "A", count: CertificateLink.maxLinkBytes) + "&mobileprovision=AA"
 check(CertificateLink.parse(URL(string: huge)!) == nil, "oversized link refused before decoding")
 
-// MARK: Copy rules (every problem kind has a title, message and fix with no em dash and no seller names)
+// MARK: Copy rules (every problem kind has a title, message and fix with no em dash)
 
 for kind in CertificateImportProblem.Kind.allCases {
     let problem = CertificateCopy.problem(kind, file: "x.p12", date: Date(), found: .init())

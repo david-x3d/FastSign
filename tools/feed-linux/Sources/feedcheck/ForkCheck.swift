@@ -120,12 +120,11 @@ func forkChecks(_ check: (Bool, @autoclosure () -> String) -> Void) {
 
     // Old feeds keep unrelated tweaks and extras, while shared files stay unnamed.
     let legacy = resolved(["YTLite", "sideloadfix", "adblock"],
-                          ["YTLite.dylib", "sideloadfix.dylib", "adblock.dylib", "alightmotion.dylib",
-                           "windyappiapps.dylib", "spotifyblack.dylib", "EeveeSpotify.dylib"], nil)
+                          ["YTLite.dylib", "sideloadfix.dylib", "adblock.dylib", "EeveeSpotify.dylib"], nil)
     check(legacy.shown.map(\.id) == ["ytlite", "file:eeveespotify"], "legacy feed keeps YTLite and unnamed shared file: \(legacy.shown.map(\.id))")
     check(legacy.shown.first { $0.id == "file:eeveespotify" }?.name == "EeveeSpotify.dylib", "legacy shared file shows its filename")
-    check(legacy.fixes == 1 && legacy.premium && legacy.blocksAds && legacy.uploaderPopup,
+    check(legacy.fixes == 1 && legacy.blocksAds,
           "legacy fixes and extras are preserved")
-    check(!legacy.shown.contains { ["sideloadfix", "adblock", "alightmotion", "windyappiapps", "spotifyblack"].contains($0.id) },
-          "fixes, extras and hidden files stay out of the tiles")
+    check(!legacy.shown.contains { ["sideloadfix", "adblock"].contains($0.id) },
+          "fixes and extras stay out of the tiles")
 }

@@ -1,0 +1,15 @@
+FastSign
+Copyright (C) 2026 selnea
+
+The code is under the GNU Affero General Public License, version 3 (see LICENSE).
+
+These aren't part of that, and you can't use them in your own version without asking me:
+
+- the name FastSign
+- the icon: FastSign/Resources/AppIcon.png
+- the groundhog: FastSign/Sources/FastSign/Assets/Groundhog and docs/images
+
+Building FastSign for yourself with them in it is fine.
+
+Other people's code in here has its own licence. You'll find those in FastSign/Sources/FastSign/Notices and in the app,
+under Settings > Acknowledgements.

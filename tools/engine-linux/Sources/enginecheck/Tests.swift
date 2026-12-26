@@ -35,6 +35,11 @@ func runTests(work: URL) throws -> Int32 {
     try? fm.removeItem(at: work)
     try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
+    // 22 bytes that say "look in front of me" when there's nothing in front.
+    let stub = work.appendingPathComponent("stub.ipa")
+    try Data([0x50, 0x4B, 5, 6] + [UInt8](repeating: 0xFF, count: 18)).write(to: stub)
+    t.check((try? ZipReader(url: stub)) == nil, "zip: only an end record, asking for zip64")
+
     // MARK: InfoPlistEditor fidelity: the synthetic plist_fidelity data, binary and XML.
     let date = Date(timeIntervalSince1970: 1_577_934_245) // 2020-01-02 03:04:05 UTC
     func fidelityInfo(_ id: String) -> [String: Any] {

@@ -54,13 +54,6 @@ enum BurrowSigner {
 
     static func milliseconds(since date: Date) -> String { String(format: "%.1f ms", Date().timeIntervalSince(date) * 1000) }
 
-    private final class Lines: @unchecked Sendable {
-        private let lock = NSLock()
-        private var lines: [String] = []
-        func add(_ line: String) { lock.withLock { lines.append(line) } }
-        func take() -> [String] { lock.withLock { defer { lines = [] }; return lines } }
-    }
-
     fileprivate static func make(_ input: SignPipeline.Input, source: BurrowSource, identity: BurrowIdentity,
                                  report: SignPipeline.Report, log: @escaping SignPipeline.Log) throws -> SignPipeline.Output {
         let began = Date()
@@ -122,7 +115,7 @@ enum BurrowSigner {
         return String(path.dropFirst(root.count + 1))
     }
 
-    /// zsign's plist reader and Apple's have to agree about every bundle.
+    /// Burrow's plist reader and Apple's have to agree about every bundle.
     private static func compareBundles(_ bundles: [BurrowApp.Bundle], app: URL) throws {
         for bundle in bundles {
             let dir = bundle.path == "/" ? app : app.appendingPathComponent(bundle.path, isDirectory: true)
@@ -308,7 +301,7 @@ final class BurrowDesk: @unchecked Sendable {
         guard turn == wanted, making == nil, self.source?.source === source, ready?.key != key || !(ready.map(usable) ?? false) else { lock.unlock(); return }
         making = key
         lock.unlock()
-        let lines = Collected()
+        let lines = Lines()
         let output = try? BurrowSigner.make(input, source: source, identity: identity, report: { _ in }, log: { lines.add($0) })
         lock.lock()
         making = nil
@@ -316,11 +309,12 @@ final class BurrowDesk: @unchecked Sendable {
         lock.broadcast()
         lock.unlock()
     }
+}
 
-    private final class Collected: @unchecked Sendable {
-        private let lock = NSLock()
-        private var lines: [String] = []
-        func add(_ line: String) { lock.withLock { lines.append(line) } }
-        var all: [String] { lock.withLock { lines } }
-    }
+private final class Lines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+    var all: [String] { lock.withLock { lines } }
+    func take() -> [String] { lock.withLock { defer { lines = [] }; return lines } }
 }

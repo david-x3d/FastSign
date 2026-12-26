@@ -1,9 +1,9 @@
 """gen_synthetic.py OUTDIR [--big]: builds small synthetic IPAs, one per edge case, from hand-made Mach-Os.
 
-The Mach-Os are minimal but structurally real (header, __PAGEZERO/__TEXT/__LINKEDIT, a __text section filled with a
+The Mach-Os are tiny, but have everything a real one needs (header, __PAGEZERO/__TEXT/__LINKEDIT, a __text section filled with a
 known pattern, LC_ID_DYLIB/LC_LOAD_DYLIB/LC_RPATH), unsigned, so the signer has to add LC_CODE_SIGNATURE itself.
 They are for testing the signer and the archive code, not for running on a device.
-Every case is described in CASES (name -> what it proves). --big adds a 4.1 GB entry (zip64 by size).
+Every case is described in CASES (name -> what it proves). --big adds a 4.4 GB entry (zip64 by size).
 Run with python3 -I.
 """
 import datetime
@@ -909,7 +909,7 @@ for encoding in ["binemoji","xmlemoji","utf16","bom","comment"]:
     case("rev_enc_"+encoding,encoding)(lambda p,k=encoding: review_encoding(p,k))
 
 def c_big(p):
-    """4.1 GB of zeros, deflated (the IPA is small, the unpacked file needs zip64 by size)."""
+    """4.4 GB of zeros, deflated (the IPA is small, the unpacked file needs zip64 by size)."""
     f = base_files()
     with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
         for n, d in f.items():
@@ -929,6 +929,8 @@ def c_big(p):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "CASES.tsv"), "w") as idx:

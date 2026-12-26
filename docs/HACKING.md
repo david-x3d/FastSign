@@ -34,6 +34,10 @@
     bin/test                 # everything, on Linux
     bin/test engine sources  # some of it
 
+You need Swift 6.4, a C++ compiler, make, perl, curl, the zlib headers, and Python 3 with `cryptography`. The first run
+downloads OpenSSL and builds it, so that one takes a while. The scripts also look for a `private` folder. That's where I
+keep my own setup and the store, and everything works without it.
+
 They compile the app's own files and need no iPhone and no certificate: the ones they sign with are made on the spot.
 `node server/manifest/test.mjs` tests the Worker. `tools/corpus-check` signs real apps, and small ones built to break a
 signer, and checks the result with code that shares nothing with either signer.

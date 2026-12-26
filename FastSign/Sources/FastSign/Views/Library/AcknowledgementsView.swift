@@ -16,6 +16,7 @@ struct AcknowledgementsView: View {
     }
 
     static var notices: [Notice] { [
+        Notice(name: "Burrow", use: "Signs apps with Burrow by selnea", licence: "AGPL 3.0", resource: ("Burrow", "txt", "Notices")),
         Notice(name: "ElleKit", use: "Added to tweaked apps that need Cydia Substrate", licence: "BSD 3-Clause",
                resource: ("LICENSE", nil, "ElleKit")),
         Notice(name: "zsign", use: "Signs apps on this \(Device.name)", licence: "MIT", resource: ("zsign", "txt", "Notices")),

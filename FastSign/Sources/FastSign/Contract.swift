@@ -57,7 +57,7 @@ public struct PreflightCheck: Codable, Hashable, Identifiable, Sendable {
     public enum Level: String, Codable, Sendable { case ok, info, warning, blocker }
     public var id: String                // stable key, e.g. "cert.expiry", "app.encrypted"
     public var label: String             // "Certificate"
-    public var value: String             // "84 days" (machine-ish value, shown in Plex Mono)
+    public var value: String             // "84 days" (in Plex Mono, like all numbers)
     public var level: Level
     public var detail: String?           // one sentence when level != ok
 }

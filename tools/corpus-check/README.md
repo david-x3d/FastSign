@@ -1,15 +1,13 @@
-# corpus-check: signing regression harness
+# corpus-check
 
-Checks that FastSign's signer still produces IPAs installd will accept, on real apps and on hand-built edge cases,
-without trusting zsign's own verdict. Linux only. Two signers are under test:
+Signs real apps, and small ones made to break a signer, and checks that iOS would take the result. Linux only. There are
+two ways to sign:
 
-- **fszsign**, FastSign's zsign C API built for Linux (tools/zsign-linux): unzip, sign, verify and STORE zip, the
-  same calls the app makes.
-- **enginecheck**, the app's whole Swift pipeline (`SignPipeline.run`), built by tools/engine-linux. It covers what FastSign does around zsign: bundle hygiene, tweak fixes, refusals, the
-  space plan and the virtual zip.
+- **fszsign** is only zsign, through the same calls the app makes (tools/zsign-linux).
+- **enginecheck** is everything the app does, Burrow included (tools/engine-linux).
 
-Independent checkers judge the output: `verify.py` (zip readers, Mach-O signatures, CodeResources seals,
-entitlements, profile), optionally `rcodesign verify`, and `cmp_trees.py` for byte-level comparisons.
+zsign saying it's fine isn't enough, so other code checks the result: `verify.py`, `rcodesign verify` if you have it, and
+`cmp_trees.py` to compare two of them byte for byte.
 
 ## Setup
 
@@ -28,7 +26,7 @@ The test certificate folder holds `cert.p12`, `password.txt` and `cert.mobilepro
 ## Inputs
 
     tools/corpus-check/fetch.sh                      # real IPAs from manifest.tsv into build/corpus/ipa, SHA-256 checked
-    python3 -I tools/corpus-check/gen_synthetic.py   # synthetic edge cases into build/synthetic (CASES.tsv lists them)
+    python3 -I tools/corpus-check/gen_synthetic.py build/synthetic   # edge cases (CASES.tsv lists them)
 
 manifest.tsv lists a few open-source apps; `MANIFEST=FILE` fetches a list of your own. The synthetic set is small and deterministic: names, symlinks, zip quirks, nested
 bundles, FAT and dSYM Mach-Os, plist formats, encrypted binaries and so on.

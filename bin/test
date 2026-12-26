@@ -5,6 +5,9 @@ repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
 [ $# -gt 0 ] || set -- $(ls -d tools/*-linux/run private/tests/*/run 2>/dev/null | sed -E 's|/run$||; s|-linux$||; s|.*/||')
 [ -f FastSign/Sources/Burrow/Makefile ] || git submodule update --init
 mkdir -p build/tests
+if [ ! -x private/bin/toolkit ] && ! command -v swift >/dev/null; then
+  echo "You need Swift for these: https://www.swift.org/install" >&2; exit 1
+fi
 failed=0
 for suite in "$@"; do
   run=tools/$suite-linux/run

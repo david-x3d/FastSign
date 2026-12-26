@@ -1,11 +1,10 @@
 #!/bin/sh
-# Reproducible static libcrypto (OpenSSL 3.5 LTS) for iOS arm64, built with the toolkit's clang.
+# Builds the part of OpenSSL we need, for iOS or for the tests on Linux.
 #
 #   bin/ios 'scripts/build-openssl.sh'            # iOS arm64 -> FastSign/Vendor/openssl/{include,lib}
-#   scripts/build-openssl.sh --host               # host Linux build for tools/zsign-linux (optional)
+#   scripts/build-openssl.sh --host               # for this computer, the tests need it
 #
-# The tarball is pinned by version and SHA-256 and cached in .ios-cache/dl. Output is committed so normal
-# app builds don't need to run this.
+# The iOS one is already in the repo, so you only need this to update it. bin/test makes the other one by itself.
 set -eu
 
 VERSION=3.5.10
@@ -36,12 +35,12 @@ common="no-shared no-module no-tests no-apps no-docs no-ui-console no-engine no-
 jobs=$(nproc 2>/dev/null || echo 4); [ "$jobs" -gt 4 ] && jobs=4
 
 if [ "$mode" = ios ]; then
-  # ios64-xcrun runs `xcrun -sdk iphoneos clang`; the toolkit ships a working xcrun shim.
+  # ios64-xcrun runs `xcrun -sdk iphoneos clang`; on Linux that has to be a script that finds clang and the SDK.
   export CFLAGS="-mios-version-min=$MIN_IOS -O2 -fno-common"
   # shellcheck disable=SC2086
   ./Configure ios64-xcrun $common \
     --prefix="$work/out" >/dev/null 2>&1
-  # The toolkit's ranlib (cctools) has no -c; the stock ios64-xcrun config passes it.
+  # OpenSSL calls ranlib with -c, which the one in cctools doesn't have.
   make -j"$jobs" RANLIB=ranlib build_libs >/dev/null
   dest=$root/FastSign/Vendor/openssl
   rm -rf "$dest" && mkdir -p "$dest/lib" "$dest/include"
@@ -54,7 +53,7 @@ if [ "$mode" = ios ]; then
   lipo -info "$dest/lib/libcrypto.a" || true
   ls -la "$dest/lib"
 else
-  ./Configure linux-x86_64 $common \
+  ./Configure $common \
     --prefix="$work/out" --libdir=lib >/dev/null 2>&1
   make -j"$jobs" build_libs >/dev/null
   mkdir -p "$work/out/lib" "$work/out/include"

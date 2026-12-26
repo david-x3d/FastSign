@@ -45,7 +45,9 @@ final class ZipReader {
         var cdOffset = UInt64(end.u32(16))
         if count == 0xFFFF || cdOffset == 0xFFFF_FFFF || cdSize == 0xFFFF_FFFF {
             // zip64 locator sits right before the EOCD.
-            let locPos = size - UInt64(tailLen) + UInt64(eocd.lowerBound) - 20
+            let eocdPos = size - UInt64(tailLen) + UInt64(eocd.lowerBound)
+            guard eocdPos >= 20 else { throw ZipError.corrupt }
+            let locPos = eocdPos - 20
             let loc = try read(at: locPos, count: 20)
             guard loc.u32(0) == 0x07064b50 else { throw ZipError.corrupt }
             let z64 = try read(at: loc.u64(8), count: 56)

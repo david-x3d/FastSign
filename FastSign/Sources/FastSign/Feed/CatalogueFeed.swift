@@ -3,7 +3,7 @@ import Foundation
 /// A store, loaded bit by bit: first the copy we saved, then whatever's new.
 ///
 /// My own store isn't in this repo. Official builds add it (see OFFICIAL_BUILD in Package.swift). Without it you
-///  only have the sources you add.
+/// only have the sources you add.
 protocol CatalogueFeed: Sendable {
     func restore(_ emit: @Sendable (FeedEvent) async -> Void) async
     /// Ask for anything new. Without `force` it can decide that it only just asked.

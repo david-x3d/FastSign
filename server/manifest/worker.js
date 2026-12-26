@@ -1,7 +1,6 @@
-// fastsign-local: the only thing FastSign's server does for installs.
-// Stateless echo of an itms-services manifest for an IPA the phone itself serves on 127.0.0.1.
-// It never sees the IPA or the certificate, stores nothing and logs nothing. Because the IPA URL must be
-// http://127.0.0.1, a link built here can only ever install something already being served on the same phone.
+// iOS wants a manifest from a real website before it installs anything, so this makes one from what's in the link.
+// It never sees the app or the certificate, and doesn't save or log anything. The app has to be at http://127.0.0.1, so
+// a link from here can only install something the phone already has.
 
 const IPA = /^http:\/\/127\.0\.0\.1:(\d{4,5})\/([A-Za-z0-9_-]{16,64})\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})\.ipa$/;
 const BUNDLE = /^[A-Za-z0-9][A-Za-z0-9._+\-!()]{0,154}$/;

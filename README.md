@@ -24,8 +24,7 @@ clicks, there was always another step. I just wanted something that works, no ma
 
 So here you find an app, tap Get, and that's pretty much it.
 
-I've been working on FastSign since early November, and on the app since mid-December. It lived in a private repo before
-this one.
+I've been working on FastSign since early November. The app itself started in mid-December, in a private repo.
 
 ## It's also stupidly fast
 
@@ -38,7 +37,6 @@ this one.
 | Pokémon GO | 0.3s |
 | MyFitnessPal | 0.4s |
 | Some 1.27 GB game | 1.1s |
-| YouTube Music | 1.7s |
 
 That's with Faster signing on. You still have to wait for iOS to install it after that. Can't fix that one, sorry.
 
@@ -102,6 +100,6 @@ the tests on Linux, no iPhone needed. For anything big, ask me first so you don'
 [AGPL-3.0](LICENSE). Do what you like with it, but if you share your version, or run it for other people, share your
 code too.
 
-The name, the icon and the groundhog are mine. Get your own groundhog.
+The name, the icon and the groundhog are mine, see [NOTICE](NOTICE). Get your own groundhog.
 
 And only sign apps you're allowed to, with a certificate that's actually yours.

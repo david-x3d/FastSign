@@ -29,16 +29,11 @@ I've been working on FastSign since early November. The app itself started in mi
 ## It's also stupidly fast
 
 <p align="center">
-  <img src="docs/images/signed.webp" width="270" alt="Duolingo is ready: 6,142 files signed in 0.5 seconds">
+  <img src="docs/images/speed.webp" width="830" alt="FastSign signed itself in 0.05 seconds. Pokémon GO took 0.3s, MyFitnessPal 0.4s, Duolingo with its 6,142 files 0.5s, and a huge 1.27 GB game 1.1s.">
 </p>
 
-| On my iPhone | Signed in |
-|---|---|
-| Pokémon GO | 0.3s |
-| MyFitnessPal | 0.4s |
-| Some 1.27 GB game | 1.1s |
-
-That's with Faster signing on. You still have to wait for iOS to install it after that. Can't fix that one, sorry.
+That's on my iPhone, with Faster signing on. You still have to wait for iOS to install it after that. Can't fix that one,
+sorry.
 
 ### How?
 

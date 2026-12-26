@@ -24,6 +24,9 @@ clicks, there was always another step. I just wanted something that works, no ma
 
 So here you find an app, tap Get, and that's pretty much it.
 
+I've been working on FastSign since early November, and on the app since mid-December. It lived in a private repo before
+this one.
+
 ## It's also stupidly fast
 
 <p align="center">

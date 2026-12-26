@@ -1,91 +1,104 @@
-# FastSign
+<p align="center">
+  <img src="docs/images/groundhog.webp" width="220" alt="A groundhog popping up from behind the FastSign icon">
+</p>
 
-FastSign signs and installs iOS apps on the iPhone itself. Give it an IPA and your own Apple developer certificate, and
-it signs the app and hands it to iOS. Nothing you sign is uploaded anywhere, and neither is your certificate.
+<h1 align="center">FastSign</h1>
 
-It's written in SwiftUI for iOS 17 and later, and looks its best on iOS 26.
+<p align="center">An iOS signer, done properly.</p>
 
-- **Two signers.** zsign, patched, signs anything. Burrow, our own, signs an IPA without unpacking it (Settings, Faster
-  signing) and leaves whatever is unusual to zsign.
-- **Sources.** Reads AltStore and Feather sources, hundreds of megabytes of them if need be.
-- **Tweaked apps.** Fixes the usual reasons they close on opening: load paths, missing libraries, bundles iOS refuses.
-- **Says what went wrong.** When iOS turns an app down, FastSign works out why and what to do about it.
+<p align="center">
+  <b><a href="https://app.fastsign.dev">Get the app</a></b> •
+  <b><a href="#build-it-yourself">Build it</a></b> •
+  <b><a href="docs/BURROW.md">How it's so fast</a></b>
+</p>
 
-You can get the app at [app.fastsign.dev](https://app.fastsign.dev), or build it.
+<br>
 
-## Building
+Give it an app and your certificate. It signs the app right there on your iPhone, then installs it. You don't need a
+computer, and nothing you sign gets uploaded anywhere.
 
-You need Swift 6.4 or Xcode 27, and [xtool](https://xtool.sh), which builds iOS apps on Linux and macOS.
+## Why?
 
-    bin/build                # build/FastSign.ipa, unsigned, with the debug screens
-    bin/build --release      # the optimised build
+The other signers never felt like they were made for the average person. Installing an app took way more than a few
+clicks, there was always another step. I just wanted something that works, no matter who's using it.
 
-Sign the IPA with whatever you normally use. From then on, FastSign can sign itself.
+So here you find an app, tap Get, and that's pretty much it.
 
-Some things are only in the builds we publish:
+## It's also stupidly fast
 
-- The store. Its client isn't in this repository, so your build opens on Sources, with none added. Everything else works
-  the same, with any source you add or any IPA you open.
-- Your build doesn't look for updates, since ours would replace it.
+<p align="center">
+  <img src="docs/images/signed.webp" width="270" alt="Duolingo is ready: 6,142 files signed in 0.5 seconds">
+</p>
 
-## How an install works
-
-1. **Sign.** `SignPipeline` works out the entitlements each bundle gets, applies what you asked for, repairs what would
-   stop the app from opening, signs every bundle and checks the result.
-2. **Serve.** iOS only installs over the web, so a small server on the iPhone serves the signed app at
-   `http://127.0.0.1`, on a random port and path. Only that iPhone can reach it.
-3. **Ask iOS.** iOS wants an HTTPS address for the manifest that names the app. A stateless Worker answers with one, and
-   can only ever point an iPhone at itself (`server/manifest`).
-4. **Confirm.** Every signed app gets a private URL scheme, which is how FastSign knows that it landed.
-
-`InstallRun` drives the four. [docs/BURROW.md](docs/BURROW.md) explains how Burrow signs.
-
-## Finding your way around
-
-| Path | What |
+| On my iPhone | Signed in |
 |---|---|
-| `FastSign/Sources/FastSign/Contract.swift` | The types the screens and the engine share, and the `SigningEngine` protocol |
-| `FastSign/Sources/FastSign/Engine/` | Certificates, signing, installing, working out what went wrong. No SwiftUI |
-| `FastSign/Sources/FastSign/Feed/` | The catalogue and sources |
-| `FastSign/Sources/FastSign/Model/` | The app's state: Library, catalogue, the install under way |
-| `FastSign/Sources/FastSign/Views/` | The screens. `Views/Design` has the colours, type and shared parts |
-| `FastSign/Sources/FastSign/Debug/` | Debug builds only: any screen, in any state, with made-up data |
-| `FastSign/Sources/Burrow/` | Burrow, in C++, with a C API (`include/burrow.h`) |
-| `FastSign/Sources/ZSign/` | zsign with a C API. `PATCHES.md` lists what we changed |
-| `FastSign/Vendor/openssl/` | OpenSSL's libcrypto for iOS, made by `scripts/build-openssl.sh` |
-| `server/manifest/` | The manifest Worker |
-| `tools/` | The tests |
-| `docs/` | What isn't obvious from the code |
+| Pokémon GO | 0.3s |
+| MyFitnessPal | 0.4s |
+| Some 1.27 GB game | 1.1s |
+| YouTube Music | 1.7s |
 
-## Tests
+That's with Faster signing on. You still have to wait for iOS to install it after that. Can't fix that one, sorry.
 
-    bin/test                 # everything, on Linux
-    bin/test engine sources  # some of it
+### How?
 
-They compile the app's own files and need no iPhone and no certificate: the ones they sign with are made on the spot.
-`node server/manifest/test.mjs` tests the Worker. `tools/corpus-check` signs real apps, and small ones built to break a
-signer, and checks the result with code that shares nothing with either signer.
+Most signers unzip the app, sign it, zip it all back up and give it to iOS, which then unzips it again. For a big game
+that's a lot of waiting around for zips.
 
-## On an iPhone
+So I wrote **Burrow**. It never unzips anything. It signs the app while it's still packed, and starts handing it to iOS
+before it's even done. If an app is too weird for it, [zsign](https://github.com/zhlynn/zsign) takes over and does it the
+normal way.
 
-    bin/ship                 # build, sign, install over Wi-Fi, open
-    bin/look                 # a screenshot, into build/shots
-    bin/tap X Y              # and bin/drag X1 Y1 X2 Y2
-    bin/dev ...              # any pymobiledevice3 command
+It's still new, so you have to turn it on yourself: **Settings > Faster signing**. If you like this kind of thing,
+[here's how it works](docs/BURROW.md).
 
-These need [pymobiledevice3](https://github.com/doronz88/pymobiledevice3), a paired iPhone (`FS_UDID`), zsign, and a
-folder with `cert.p12`, `cert.mobileprovision` and `password.txt` (`FASTSIGN_TEST_CERT`).
+## What else?
 
-Debug builds open on any screen in any state: `-FSLens <name>` as a launch argument, with the names listed in `Debug/`.
+- Add any AltStore or Feather source. Someone had a 300 MB one and it broke everything, so now those work too.
+- Rename apps, change the bundle ID, install the same app twice, or pick a different certificate for each one.
+- Tweaked apps often crash the second you open them. It fixes the usual reasons while it signs.
+- When something fails, it tells you why in actual words, and what to do about it.
+- There's a groundhog in there somewhere. Good luck.
+
+## Get it
+
+[app.fastsign.dev](https://app.fastsign.dev). It's free. You need iOS 17 or newer and your own certificate.
+
+## Build it yourself
+
+You need Swift 6.4 or Xcode 27, and [xtool](https://xtool.sh). It builds on Linux too. I don't even use a Mac for it.
+
+```bash
+bin/build --release      # makes build/FastSign.ipa
+```
+
+Sign that with whatever you've got. After that, FastSign can sign itself.
+
+Two things are different in your own build:
+
+- **There's no store.** That part isn't in here, so you start on an empty Sources page and add your own.
+- **It won't update itself**, because it would just replace your build with mine.
+
+## Break it, fix it
+
+If an app won't sign or won't open, press **Copy Log** and [open an issue](https://github.com/fastsign-dev/FastSign/issues).
+It leaves out your name, your team and any links. Please don't attach the actual app.
+
+If you want to change something, [docs/HACKING.md](docs/HACKING.md) shows you where everything lives. `bin/test` runs all
+the tests on Linux, no iPhone needed. For anything big, ask me first so you don't waste your time.
+
+## Thanks to
+
+- [zsign](https://github.com/zhlynn/zsign), which does the signing whenever Burrow won't
+- [ElleKit](https://github.com/tealbathingsuit/ellekit), which keeps tweaks running
+- [OpenSSL](https://github.com/openssl/openssl), for the crypto I'm not brave enough to write
+- [xtool](https://xtool.sh), for iOS apps without a Mac
+- IBM Plex Mono, for the nice numbers
 
 ## Licence
 
-FastSign is [AGPL-3.0](LICENSE): use it, change it and share it, but share your changes the same way, also
-when your version runs on a server. The name FastSign, its icon and the groundhog aren't part of that, so give your
-version its own.
+[AGPL-3.0](LICENSE). Do what you like with it, but if you share your version, or run it for other people, share your
+code too.
 
-It includes [zsign](https://github.com/zhlynn/zsign) (MIT) with minizip (zlib),
-[OpenSSL](https://github.com/openssl/openssl) (Apache 2.0), [ElleKit](https://github.com/tealbathingsuit/ellekit)
-(BSD 3-Clause) and IBM Plex Mono (SIL OFL 1.1, renamed as it asks).
+The name, the icon and the groundhog are mine. Get your own groundhog.
 
-Only sign apps you're allowed to, with a certificate that's yours to use.
+And only sign apps you're allowed to, with a certificate that's actually yours.

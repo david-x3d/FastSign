@@ -23,7 +23,9 @@ jobs:
       - if: failure()
         run: tail -n 60 build/tests/*.log
 
+  # GitHub won't give us a Mac yet, so start this one by hand. Take the if out when it does.
   app:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 60
     steps:

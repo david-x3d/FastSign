@@ -19,7 +19,7 @@ body:
     id: version
     attributes:
       label: FastSign version
-      description: Settings > Update FastSign
+      description: Settings > About FastSign
       placeholder: 1.3.3 (18)
     validations:
       required: true

@@ -495,6 +495,26 @@ enum SignPipeline {
         return done.isEmpty ? nil : done.joined(separator: "/")
     }
 
+    private final class Hashing: @unchecked Sendable {
+        private let lock = NSLock()
+        private var next = 0
+        private(set) var found: [String: Data] = [:]
+        func take(of count: Int) -> Int? { lock.withLock { defer { next += 1 }; return next < count ? next : nil } }
+        func add(_ some: [String: Data]) { lock.withLock { found.merge(some) { $1 } } }
+    }
+
+    /// Hashes files on 4 threads. Each takes the next one when it's done, so one huge file doesn't hold up the rest.
+    /// What can't be read is left out.
+    private static func hashAll(_ paths: [String]) -> [String: Data] {
+        let work = Hashing()
+        DispatchQueue.concurrentPerform(iterations: min(4, paths.count)) { _ in
+            var mine: [String: Data] = [:]
+            while let i = work.take(of: paths.count) { mine[paths[i]] = ZS.sha256(URL(fileURLWithPath: paths[i])) }
+            work.add(mine)
+        }
+        return work.found
+    }
+
     /// Compares a bundle's seal with what's on disk. `hashes` remembers what we've hashed, because files in nested
     /// bundles come up more than once. If a folder has a hash of its own in there, it needs its own seal.
     private static func checkSeal(_ bundle: CodeBundle, bundles: [CodeBundle], hashes: inout [String: Data]) throws -> Int {
@@ -529,6 +549,7 @@ enum SignPipeline {
         }
 
         var seen = Set<String>()
+        var sealed: [(rel: String, path: String, hash: Data)] = []
         let dirPath = bundle.dir.standardizedFileURL.path
         let items = FileTree.list(dirPath)
         let kinds = Dictionary(items.map { ($0.rel, $0.kind) }, uniquingKeysWith: { a, _ in a })
@@ -556,13 +577,12 @@ enum SignPipeline {
             guard kind == .file else { throw bad("Not a file or a symlink", rel) }
             if seal?["symlink"] != nil { throw bad("A file is sealed as a symlink", rel) }
             guard let expected = seal?["hash2"] as? Data else { throw bad("A file is sealed without a SHA-256", rel) }
-            let actual: Data
-            if let cached = hashes[path] { actual = cached } else {
-                guard let hash = ZS.sha256(URL(fileURLWithPath: path)) else { throw bad("A sealed file can't be read", rel) }
-                hashes[path] = hash
-                actual = hash
-            }
-            if actual != expected { throw bad("A file doesn't match its seal", rel) }
+            sealed.append((rel, path, expected))
+        }
+        hashes.merge(hashAll(sealed.map(\.path).filter { hashes[$0] == nil })) { $1 }
+        for file in sealed {
+            guard let actual = hashes[file.path] else { throw bad("A sealed file can't be read", file.rel) }
+            if actual != file.hash { throw bad("A file doesn't match its seal", file.rel) }
         }
         for (rel, value) in files2 where !seen.contains(rel) && !underNested(rel) && !omitted(rel) {
             if (value as? [String: Any])?["optional"] as? Bool == true { continue }

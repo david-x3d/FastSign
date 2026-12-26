@@ -216,7 +216,10 @@ final class CatalogueStore {
         Task { await refreshSources(force: true) }
         let result: RefreshResult
         if usingFeed, let feed {
-            for _ in 0..<50 where inFlight { try? await Task.sleep(for: .milliseconds(100)) }
+            // Two at once would get in each other's way, so let the other one finish. It gives up by itself.
+            while inFlight, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            if inFlight { return .failed }
+            inFlight = true     // now, not when the task below gets going
             let before = feedIndex?.count
             let answer = await firstAnswer(feed)
             switch answer {
@@ -239,12 +242,11 @@ final class CatalogueStore {
 
     private enum FirstAnswer { case index(FeedIndex), finished(failed: Bool) }
 
-    /// Refreshes everything, but answers as soon as it knows if there's anything new.
+    /// Refreshes everything, but answers as soon as it knows if there's anything new. The caller sets `inFlight`.
     private func firstAnswer(_ feed: any CatalogueFeed) async -> FirstAnswer {
         await withCheckedContinuation { (continuation: CheckedContinuation<FirstAnswer, Never>) in
             let once = Once(continuation)
             Task {
-                inFlight = true
                 var failed = false
                 do {
                     try await feed.refresh(force: true) { event in

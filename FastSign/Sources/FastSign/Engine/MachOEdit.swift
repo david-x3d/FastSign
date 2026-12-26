@@ -166,8 +166,8 @@ enum MachOEdit {
             if cmd == LC_SEGMENT_64 || cmd == LC_SEGMENT {
                 let wide = cmd == LC_SEGMENT_64
                 guard body.count >= (wide ? 72 : 56) else { return nil }
-                let fileoff = wide ? Int(u64(body, 40)) : Int(u32(body, 32))
-                let filesize = wide ? Int(u64(body, 48)) : Int(u32(body, 36))
+                guard let fileoff = wide ? Int(exactly: u64(body, 40)) : Int(u32(body, 32)),
+                      let filesize = wide ? Int(exactly: u64(body, 48)) : Int(u32(body, 36)) else { return nil }
                 if fileoff > 0, filesize > 0 { limit = min(limit, fileoff) }
                 let nsects = Int(u32(body, wide ? 64 : 48))
                 let firstSection = wide ? 72 : 56, sectionSize = wide ? 80 : 68

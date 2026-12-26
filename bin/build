@@ -4,5 +4,6 @@
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
 [ ! -x private/bin/prepare ] || private/bin/prepare
+[ -f FastSign/Sources/Burrow/Makefile ] || git submodule update --init
 scripts/third-party.sh
 bin/ios "scripts/build-app $*"

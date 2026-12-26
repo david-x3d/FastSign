@@ -1,0 +1,3 @@
+[submodule "FastSign/Sources/Burrow"]
+	path = FastSign/Sources/Burrow
+	url = https://github.com/fastsign-dev/Burrow.git

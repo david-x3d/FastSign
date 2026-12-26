@@ -35,15 +35,13 @@ let package = Package(
             resources: [.process("Assets"), .copy("ElleKit"), .copy("Notices")],
             swiftSettings: isOfficial ? [.define("OFFICIAL_BUILD")] : []
         ),
-        // FastSign's own signer: signs an IPA without unpacking it. It borrows zsign's certificate and plist code.
+        // Signs an IPA without unpacking it. It has its own repository: https://github.com/fastsign-dev/Burrow
         .target(
             name: "Burrow",
-            dependencies: ["ZSign"],
-            cxxSettings: [
-                .headerSearchPath("../ZSign/upstream"),
-                .headerSearchPath("../ZSign/upstream/common"),
-                .unsafeFlags(["-I", openssl + "/include", optimise]),
-            ]
+            exclude: [".github", "docs", "tests", "tools", "LICENSE", "Makefile", "NOTICE", "README.md"],
+            sources: ["src"],
+            publicHeadersPath: "include",
+            cxxSettings: [.unsafeFlags(["-I", openssl + "/include", optimise])]
         ),
         // Upstream zsign v1.1.3 (MIT) + FastSign's C API (include/zsign_api.h). Patches: Sources/ZSign/PATCHES.md.
         .target(

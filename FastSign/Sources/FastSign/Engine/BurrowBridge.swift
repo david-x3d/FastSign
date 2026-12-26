@@ -1,12 +1,11 @@
-// Swift wrappers over Burrow (Sources/Burrow/include/burrow.h). Unlike ZS these may be used from
-// several threads at once. Opening is quick; everything else can block, so call it off the main actor.
+// Burrow for Swift, see include/burrow.h in Sources/Burrow. You can use these from several threads. Everything except
+// opening can take a while, so stay off the main actor.
 
 import Burrow
 import Foundation
 import ZSign
 
-/// Burrow leaves this IPA to the classic path. Never shown: the classic path signs it, or refuses it in
-/// its own words.
+/// Burrow doesn't want this one, so zsign gets it. Nobody sees this error.
 struct BurrowUnsupported: Error, CustomStringConvertible {
     var reason: String
     var file: String = ""
@@ -19,11 +18,13 @@ private func text<T>(_ tuple: T) -> String {
     withUnsafeBytes(of: tuple) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
 }
 
-private func check(_ code: Int32, _ error: zs_error) throws {
+private func check(_ code: Int32, _ error: bw_error) throws {
     if code == ZS.ok { return }
     if code == Int32(BW_UNSUPPORTED) || code == Int32(BW_DAMAGED) {
         throw BurrowUnsupported(reason: text(error.reason), file: text(error.file), damaged: code == Int32(BW_DAMAGED))
     }
+    // The rest of the app only knows zsign's codes, and only cares about a full disk.
+    let code = code == Int32(BW_NO_SPACE) ? Int32(ZS_ERR_NOSPACE) : code
     throw ZSignFailure(code: code, reason: text(error.reason), file: text(error.file))
 }
 
@@ -34,12 +35,12 @@ private func withCStrings<R>(_ strings: [String], _ body: (UnsafePointer<UnsafeP
     return try copies.map { UnsafePointer($0) }.withUnsafeBufferPointer { try body($0.baseAddress) }
 }
 
-/// A certificate and profile ready to sign with. Its private key is in memory while this lives.
+/// A certificate and profile, ready to sign with. The private key stays in memory as long as this is around.
 final class BurrowIdentity: @unchecked Sendable {
     fileprivate let raw: OpaquePointer
 
     init(p12: URL, password: String, profile: URL) throws {
-        var error = zs_error()
+        var error = bw_error()
         var out: OpaquePointer?
         try check(bw_identity_load(p12.path, password, profile.path, &out, &error), error)
         guard let out else { throw BurrowUnsupported(reason: "no identity") }
@@ -49,13 +50,13 @@ final class BurrowIdentity: @unchecked Sendable {
     deinit { bw_identity_free(raw) }
 }
 
-/// An opened IPA. Hashing starts at once, in the background, and goes on until it's done or this is released.
+/// An opened IPA. Starts hashing straight away and keeps going until it's done, or until you let go of it.
 final class BurrowSource: @unchecked Sendable {
     fileprivate let raw: OpaquePointer
     private let opened = Date()
 
     init(ipa: URL, identity: BurrowIdentity?) throws {
-        var error = zs_error()
+        var error = bw_error()
         var out: OpaquePointer?
         try check(bw_open(ipa.path, identity?.raw, &out, &error), error)
         guard let out else { throw BurrowUnsupported(reason: "no source") }
@@ -92,7 +93,7 @@ final class BurrowSource: @unchecked Sendable {
     var unpackedBytes: Int64 { Int64(clamping: bw_unpacked(raw)) }
 
     func waitUntilHashed() throws {
-        var error = zs_error()
+        var error = bw_error()
         try check(bw_wait(raw, &error), error)
     }
 
@@ -100,7 +101,7 @@ final class BurrowSource: @unchecked Sendable {
     var oddNames: [String] {
         var length = 0
         guard let names = bw_odd_names(raw, &length) else { return [] }
-        defer { zs_free(names) }
+        defer { bw_free(names) }
         return UnsafeRawBufferPointer(start: names, count: length).split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
     }
 
@@ -108,7 +109,8 @@ final class BurrowSource: @unchecked Sendable {
     func refuseLookalikes() throws {
         var seen: [String: String] = [:]
         for name in oddNames {
-            // String equality is canonical equivalence already; the ASCII case is a Kelvin sign that means K.
+            // Swift already treats two ways to write é as equal. What's left is things like the Kelvin sign, which
+            // turns into a K.
             let plain = name.precomposedStringWithCanonicalMapping
             if plain.utf8.allSatisfy({ $0 < 0x80 }) { throw BurrowUnsupported(reason: "is an ASCII name in disguise", file: name) }
             if let other = seen.updateValue(name, forKey: plain) { throw BurrowUnsupported(reason: "is the same name as \(other)", file: name) }
@@ -120,22 +122,22 @@ final class BurrowSource: @unchecked Sendable {
 enum SignTime {
     struct Span: Sendable { var from: Date, to: Date }
 
-    /// `signing` and the hashing that went into it. Hashing starts when an app is opened, so some or all of it can be
-    /// over before signing begins; the time between the two isn't counted, and what overlaps counts once.
+    /// How long it really took. Hashing can start long before you tap, so don't count the time in between, and don't
+    /// count anything twice.
     static func seconds(hashing: Span, signing: Span) -> Double {
         let before = max(0, min(hashing.to, signing.from).timeIntervalSince(hashing.from))
         return before + max(0, signing.to.timeIntervalSince(signing.from))
     }
 }
 
-/// A small stand-in for the unpacked app, to plan on and edit like the real thing. Good for one signing.
+/// A tiny fake of the unpacked app that you can edit like the real one. Only good for signing once.
 final class BurrowTree {
     fileprivate let raw: OpaquePointer
     fileprivate let source: BurrowSource
     let folder: URL
 
     init(source: BurrowSource, folder: URL) throws {
-        var error = zs_error()
+        var error = bw_error()
         var out: OpaquePointer?
         try check(bw_tree_make(source.raw, folder.path, &out, &error), error)
         guard let out else { throw BurrowUnsupported(reason: "no tree") }
@@ -146,26 +148,26 @@ final class BurrowTree {
 
     deinit { bw_tree_free(raw) }
 
-    /// Puts the old signature, so the entitlements, of the Mach-O at `path` (relative to the folder) in place.
+    /// Puts a file's old signature in place, so we can read what it was allowed to do.
     func fill(_ path: String) throws {
-        var error = zs_error()
+        var error = bw_error()
         try check(bw_tree_fill(raw, path, &error), error)
     }
 
-    /// Whether the IPA's file at `path` (relative to the folder) has any of these names in it, holes and all.
+    /// Whether a file in the IPA has any of these names in it.
     func mentions(_ path: String, _ names: [String]) throws -> Bool {
-        var error = zs_error()
+        var error = bw_error()
         var found: Int32 = 0
         try check(withCStrings(names) { bw_tree_mentions(raw, path, $0, Int32(names.count), &found, &error) }, error)
         return found != 0
     }
 }
 
-/// A signed IPA that exists only as its parts. It can be read while it is still being signed: reads wait for the
-/// parts they need, and everything the app can't run without comes last and waits for the check of the whole IPA.
+/// A signed IPA that's never one file. You can read it while it's still signing, it just waits for the part you want.
+/// The parts the app can't run without come last, and they wait until everything's been checked.
 final class BurrowApp: ServedBody, @unchecked Sendable {
     struct Bundle { var path: String, identifier: String, executable: String }
-    /// damaged: the IPA it was made from is broken, which only shows once every file has been read.
+    /// damaged: the IPA itself is broken. You only find out once you've read all of it.
     enum Check: Sendable { case running, passed, failed(String), damaged(String) }
 
     private let raw: OpaquePointer
@@ -218,7 +220,7 @@ final class BurrowApp: ServedBody, @unchecked Sendable {
             }
             return text
         }
-        var error = zs_error()
+        var error = bw_error()
         var out: OpaquePointer?
         let code = withCStrings(paths) { paths in
             withCStrings(xml) { xml in
@@ -258,7 +260,7 @@ final class BurrowApp: ServedBody, @unchecked Sendable {
     }
 
     deinit {
-        // Nobody wants it any more: signing and the check stop. Waiting for that isn't for the main thread.
+        // Nobody wants it any more, so stop. Don't make the main thread wait for that.
         nonisolated(unsafe) let raw = raw
         state.drop()
         bw_cancel(raw)
@@ -268,7 +270,7 @@ final class BurrowApp: ServedBody, @unchecked Sendable {
         }
     }
 
-    /// Checks the whole signed IPA in the background, from its bytes. Call once, or nothing after `held` is ever sent.
+    /// Checks the finished app. Call this once, or the end of it never gets sent.
     func startCheck() {
         nonisolated(unsafe) let raw = raw
         state.begin()
@@ -280,25 +282,24 @@ final class BurrowApp: ServedBody, @unchecked Sendable {
             } catch let error as BurrowUnsupported where error.damaged {
                 _ = state.end(.damaged("\(error)"), "The IPA is damaged: \(error)")
             } catch {
-                // It failed, unless it was told to stop. Whatever the reason, no other app is signed this way.
+                // It failed and nobody told it to stop. That shouldn't happen, so don't sign anything else like this.
                 if state.end(.failed("\(error)"), "The signed app didn't pass its check: \(error)") { BurrowDesk.shared.distrust() }
             }
         }
     }
 
     private static func checkAll(_ raw: OpaquePointer, signed: () -> Void) throws -> (machs: Int32, sealed: Int32, bundles: Int32) {
-        var error = zs_error()
+        var error = bw_error()
         try check(bw_finish(raw, &error), error)
         signed()
-        // The checker reads the seals with the signer's own plist reader. iOS reads them with Apple's, so that has a
-        // go too, at the same time.
+        // Burrow already checks the seals, but with its own plist reader. iOS uses Apple's, so try that one too.
         let count = Int(bw_bundle_count(raw))
         let found = Found()
         nonisolated(unsafe) let raw = raw
         DispatchQueue.concurrentPerform(iterations: count + 1) { part in
             do {
                 if part > 0 { return try found.seal(sealedFiles(raw, Int32(part - 1))) }
-                var error = zs_error()
+                var error = bw_error()
                 var machs: Int32 = 0, sealed: Int32 = 0, bundles: Int32 = 0
                 try check(bw_check(raw, &machs, &sealed, &bundles, &error), error)
                 found.checked((machs, sealed, bundles))
@@ -340,8 +341,7 @@ final class BurrowApp: ServedBody, @unchecked Sendable {
         return files.count
     }
 
-    /// Says how long signing took once every file is signed: from `start`, or from when it was signed if that was
-    /// ahead of time. On any thread; never, if signing fails.
+    /// Tells you how long signing took once it's done. Can be on any thread, and never comes if it fails.
     func whenSigned(since start: Date, _ call: @escaping @Sendable (Double) -> Void) {
         let from = min(start, began), source = source
         state.whenSigned { at in call(SignTime.seconds(hashing: source.hashing, signing: .init(from: from, to: at))) }
@@ -366,7 +366,7 @@ final class BurrowApp: ServedBody, @unchecked Sendable {
         let length = Int(min(Int64(count), size - offset))
         if offset + Int64(length) > held { try waitForCheck() }
         var data = Data(count: length)
-        var error = zs_error()
+        var error = bw_error()
         let code = data.withUnsafeMutableBytes { bw_read(raw, UInt64(offset), $0.baseAddress, length, &error) }
         // What went wrong is the check's to say, and it is about to.
         if code != ZS.ok { state.waitUntilIdle() }
@@ -375,13 +375,13 @@ final class BurrowApp: ServedBody, @unchecked Sendable {
     }
 
     func waitUntilSigned() throws {
-        var error = zs_error()
+        var error = bw_error()
         try check(bw_finish(raw, &error), error)
     }
 
     /// Writes the signed IPA to a file, without waiting for the check.
     func write(to url: URL) throws {
-        var error = zs_error()
+        var error = bw_error()
         try check(bw_write(raw, url.path, &error), error)
     }
 }

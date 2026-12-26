@@ -9,7 +9,7 @@
 <p align="center">
   <b><a href="https://app.fastsign.dev">Get the app</a></b> •
   <b><a href="#build-it-yourself">Build it</a></b> •
-  <b><a href="docs/BURROW.md">How it's so fast</a></b>
+  <b><a href="https://github.com/fastsign-dev/Burrow">How it's so fast</a></b>
 </p>
 
 <br>
@@ -49,7 +49,7 @@ before it's even done. If an app is too weird for it, [zsign](https://github.com
 normal way.
 
 It's still new, so you have to turn it on yourself: **Settings > Faster signing**. If you like this kind of thing,
-[here's how it works](docs/BURROW.md).
+[here's how it works](https://github.com/fastsign-dev/Burrow/blob/main/docs/how-it-works.md).
 
 ## What else?
 

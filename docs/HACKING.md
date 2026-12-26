@@ -10,7 +10,7 @@
    can only ever point an iPhone at itself (`server/manifest`).
 4. **Confirm.** Every signed app gets a private URL scheme, which is how FastSign knows that it landed.
 
-`InstallRun` drives the four. [BURROW.md](BURROW.md) explains how Burrow signs.
+`InstallRun` drives the four. How Burrow signs is explained [over there](https://github.com/fastsign-dev/Burrow/blob/main/docs/how-it-works.md).
 
 ## Finding your way around
 
@@ -22,7 +22,7 @@
 | `FastSign/Sources/FastSign/Model/` | The app's state: Library, catalogue, the install under way |
 | `FastSign/Sources/FastSign/Views/` | The screens. `Views/Design` has the colours, type and shared parts |
 | `FastSign/Sources/FastSign/Debug/` | Debug builds only: any screen, in any state, with made-up data |
-| `FastSign/Sources/Burrow/` | Burrow, in C++, with a C API (`include/burrow.h`) |
+| `FastSign/Sources/Burrow/` | Burrow, a submodule of [its own repo](https://github.com/fastsign-dev/Burrow). Changes to it go there |
 | `FastSign/Sources/ZSign/` | zsign with a C API. `PATCHES.md` lists what we changed |
 | `FastSign/Vendor/openssl/` | OpenSSL's libcrypto for iOS, made by `scripts/build-openssl.sh` |
 | `server/manifest/` | The manifest Worker |

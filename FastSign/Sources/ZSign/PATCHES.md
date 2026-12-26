@@ -11,10 +11,8 @@ changes below. Each one is marked `FASTSIGN` in the source. zsign's `main.cpp` i
 | File | Change | Why |
 |---|---|---|
 | common/log | `ZLog::SetSink` sends every message to a callback, and errors and warnings always reach it | Nothing goes to stdout, and an error arrives with its file and reason |
-| common/log | `ZLog::Quiet` mutes one thread while it exists | Burrow uses a few of zsign's helpers on its own threads, and their messages mustn't reach a zsign run on another |
 | openssl | `CMSError` reports OpenSSL's error queue as warnings | It was printed to stdout |
 | openssl | `ZSignAsset` owns its key, certificate and chain, and `GenerateCMS` and `GetCMSContent` free what they make | About 125 KB leaked per signing (also zsign #418) |
-| openssl | `ZSignAsset::PrivateKey()` | Burrow signs with the key directly |
 | bundle | `m_bStrict`: an Info.plist that can't be read or written, or a Mach-O that can't be parsed, fails the signing | These errors were ignored, and the app didn't open |
 | bundle, macho, archo | Every error is "reason: path" | Failures said only "Failed!" |
 | zsign_api | `zs_sign` refuses a new bundle ID, name or version | FastSign edits Info.plist itself: zsign's plist writer broke emoji, shifted dates and overwrote CFBundleName |

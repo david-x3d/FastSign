@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
-// Linux harness: runs FastSign's real Swift signing pipeline (plan, sign, verify, zip) against host OpenSSL.
-//   scripts/build-openssl.sh --host   (once)
-//   bin/ios 'cd /work/tools/engine-linux && swift run -c release --scratch-path /work/.ios-cache/engine-linux enginecheck <args>'
+// Runs the app's real signing code on Linux.
+// scripts/build-openssl.sh --host   (once)
+// tools/engine-linux/run
 import PackageDescription
 
 let ossl = Context.packageDirectory + "/../../.ios-cache/openssl-host/out"
@@ -32,12 +32,10 @@ let package = Package(
         ),
         .target(
             name: "Burrow",
-            dependencies: ["ZSign"],
-            cxxSettings: [
-                .headerSearchPath("../ZSign/upstream"),
-                .headerSearchPath("../ZSign/upstream/common"),
-                .unsafeFlags(["-I", ossl + "/include", "-O2"]),
-            ]
+            exclude: [".github", "docs", "tests", "tools", "LICENSE", "Makefile", "NOTICE", "README.md"],
+            sources: ["src"],
+            publicHeadersPath: "include",
+            cxxSettings: [.unsafeFlags(["-I", ossl + "/include", "-O2"])]
         ),
         .executableTarget(name: "enginecheck", dependencies: ["Burrow", "ZSign"]),
     ],

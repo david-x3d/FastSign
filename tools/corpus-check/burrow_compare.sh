@@ -7,4 +7,4 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 options=$1; shift
 toolkit "${LIMIT:-3600}" \
-  "SWIFT_DETERMINISTIC_HASHING=1 LD_PRELOAD=$R/.ios-cache/fixtime.so $ENGINECHECK burrow-compare $C/cert.p12 \"\$(cat $C/password.txt)\" $C/cert.mobileprovision $R/build/corpus-check/work/compare.$$ $R/tools/burrow-linux/same_ipa.py $options $*"
+  "SWIFT_DETERMINISTIC_HASHING=1 LD_PRELOAD=$R/.ios-cache/fixtime.so $ENGINECHECK burrow-compare $C/cert.p12 \"\$(cat $C/password.txt)\" $C/cert.mobileprovision $R/build/corpus-check/work/compare.$$ $R/FastSign/Sources/Burrow/tests/same_ipa.py $options $*"

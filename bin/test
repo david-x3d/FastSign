@@ -3,6 +3,7 @@
 set -u
 repo=$(cd "$(dirname "$0")/.." && pwd); cd "$repo"
 [ $# -gt 0 ] || set -- $(ls -d tools/*-linux/run private/tests/*/run 2>/dev/null | sed -E 's|/run$||; s|-linux$||; s|.*/||')
+[ -f FastSign/Sources/Burrow/Makefile ] || git submodule update --init
 mkdir -p build/tests
 failed=0
 for suite in "$@"; do

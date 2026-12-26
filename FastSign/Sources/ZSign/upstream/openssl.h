@@ -52,10 +52,6 @@ public:
 	static string	ASN1_TIMEtoString(const void* time);
 
 public:
-	// FASTSIGN (Burrow): the loaded key, an EVP_PKEY owned by this asset.
-	void*	PrivateKey() const { return m_evpPKey; }
-
-public:
 	bool	m_bAdhoc;
 	bool	m_bSHA256Only;
 	bool	m_bSingleBinary;

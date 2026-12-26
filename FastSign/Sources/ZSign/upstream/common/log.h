@@ -34,12 +34,7 @@ public:
 	typedef void (*LogSink)(int nLevel, const char* szLog, void* pCtx);
 	static void SetSink(LogSink pSink, void* pCtx) { g_pSink = pSink; g_pSinkCtx = pCtx; }
 
-	// FASTSIGN: nothing this thread logs goes anywhere while one of these exists (Burrow, whose messages
-	// must not land in the sink of a classic signing on another thread).
-	class Quiet { public: Quiet() { t_nQuiet++; } ~Quiet() { t_nQuiet--; } };
-
 private:
-	static thread_local int t_nQuiet;
 	static void _Print(const char* szLog, int nColor = 0);
 	static int g_nLogLevel;
 	static LogSink g_pSink;

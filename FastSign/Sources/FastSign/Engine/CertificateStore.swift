@@ -37,18 +37,22 @@ struct CertificateStore: Sendable {
     func save(_ cert: Certificate, p12: Data, profile: Data, leaf: Data, issuer: Data?, password: String) throws {
         let fm = FileManager.default
         let files = paths(cert.id)
+        // All of it or nothing. Without its password it would come back at the next launch and never sign anything.
+        var saved = false
+        defer { if !saved { remove(cert.id) } }
         try fm.createDirectory(at: files.dir, withIntermediateDirectories: true,
                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         try p12.write(to: files.p12, options: Self.writeOptions)
         try profile.write(to: files.profile, options: Self.writeOptions)
         try leaf.write(to: files.leaf, options: Self.writeOptions)
         if let issuer { try issuer.write(to: files.issuer, options: Self.writeOptions) }
-        try saveMeta(cert)
         var dir = files.dir
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? dir.setResourceValues(values)
         try Keychain.set(password, account: cert.id)
+        try saveMeta(cert)      // last, since loadAll goes by this one
+        saved = true
     }
 
     /// Same certificate, newer profile. Swap the profile, keep the .p12 and its password.

@@ -29,6 +29,41 @@ func eq(_ a: Any?, _ b: Any?) -> Bool {
     return NSDictionary(dictionary: ["v": a]).isEqual(to: ["v": b])
 }
 
+/// One stored file each, with something in the list of files that isn't true.
+func runBrokenZipTests(_ t: TestRun, work: URL) throws {
+    func le(_ v: UInt64, _ width: Int) -> [UInt8] { (0..<width).map { UInt8(truncatingIfNeeded: v >> UInt64(8 * $0)) } }
+    func zip(_ name: String, size: UInt64 = 4, offset: UInt64 = 0, claims: UInt64? = nil, times: Int = 1) throws -> URL {
+        let file = Array("a.bin".utf8), body: [UInt8] = [1, 2, 3, 4]
+        let local = le(0x0403_4B50, 4) + le(20, 2) + le(0, 20) + le(5, 2) + le(0, 2) + file + body
+        let big = size >= 0xFFFF_FFFF || offset >= 0xFFFF_FFFF || claims != nil
+        let values = claims != nil ? [] : le(size, 8) + le(4, 8) + le(offset, 8)
+        let extra = big ? le(1, 2) + le(claims ?? 24, 2) + values : []
+        let mark: UInt64 = 0xFFFF_FFFF
+        var entry = le(0x0201_4B50, 4) + le(20, 2) + le(20, 2) + le(0, 12)
+        entry += le(big ? mark : 4, 4) + le(big ? mark : size, 4) + le(5, 2) + le(UInt64(extra.count), 2) + le(0, 10)
+        entry += le(big ? mark : offset, 4) + file + extra
+        let list = [[UInt8]](repeating: entry, count: times).flatMap { $0 }
+        let end = le(0x0605_4B50, 4) + le(0, 4) + le(UInt64(times), 2) + le(UInt64(times), 2) + le(UInt64(list.count), 4)
+            + le(UInt64(local.count), 4) + le(0, 2)
+        let url = work.appendingPathComponent(name + ".zip")
+        try Data(local + list + end).write(to: url)
+        return url
+    }
+    let good = try ZipReader(url: zip("good", times: 2))
+    t.check(good.entry("a.bin").flatMap { try? good.read($0) } == Data([1, 2, 3, 4]), "zip: a file by its name")
+    t.check(good.entry("b.bin") == nil, "zip: a name that isn't there")
+    let copy = work.appendingPathComponent("copy.bin")
+    try good.extract(good.entries[0], to: copy)
+    t.check(try Data(contentsOf: copy) == Data([1, 2, 3, 4]), "zip: a file straight to disk")
+    t.check(((try? ZipReader(url: zip("extra", claims: 24))) != nil), "zip: zip64 sizes that would be past the end are ignored")
+    t.check((try? ZipReader(url: zip("huge", size: .max))) == nil, "zip: a size no app has")
+    t.check((try? ZipReader(url: zip("sum", size: 1 << 49, times: 3))) == nil, "zip: sizes that add up to too much")
+    let far = try ZipReader(url: zip("far", offset: .max))
+    t.check((try? far.read(far.entries[0])) == nil, "zip: a file that starts past the end")
+    let long = try ZipReader(url: zip("long", size: 1 << 40))
+    t.check((try? long.read(long.entries[0])) == nil, "zip: a file longer than the zip")
+}
+
 func runTests(work: URL) throws -> Int32 {
     let t = TestRun()
     let fm = FileManager.default
@@ -39,6 +74,7 @@ func runTests(work: URL) throws -> Int32 {
     let stub = work.appendingPathComponent("stub.ipa")
     try Data([0x50, 0x4B, 5, 6] + [UInt8](repeating: 0xFF, count: 18)).write(to: stub)
     t.check((try? ZipReader(url: stub)) == nil, "zip: only an end record, asking for zip64")
+    try runBrokenZipTests(t, work: work)
 
     // MARK: InfoPlistEditor fidelity: the synthetic plist_fidelity data, binary and XML.
     let date = Date(timeIntervalSince1970: 1_577_934_245) // 2020-01-02 03:04:05 UTC
@@ -328,7 +364,9 @@ func runTests(work: URL) throws -> Int32 {
         t.check(!c.covers(1000), "ranges: a suffix range alone isn't the whole file")
         c.add(0, 400); c.add(600, 900)
         t.check(!c.covers(1000) && c.ranges.count == 2, "ranges: a gap keeps it unfinished", "\(c.ranges)")
+        t.check(c.total == 800, "ranges: only what went out counts", "\(c.total)")
         c.add(350, 650)
+        t.check(c.total == 1000, "ranges: sent twice counts once", "\(c.total)")
         t.check(c.covers(1000) && c.ranges == [0...999], "ranges: covered once every byte went out", "\(c.ranges)")
         t.check(VirtualZipBody.crc32(Data("123456789".utf8)) == 0xCBF4_3926, "virtual zip: CRC-32 check value")
     }

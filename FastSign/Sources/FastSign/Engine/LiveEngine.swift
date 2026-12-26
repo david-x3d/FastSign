@@ -438,20 +438,35 @@ final class LiveEngine: SigningEngine {
     enum Reach: Sendable { case ok, offline, blocked }
 
     nonisolated static func manifestReachable() async -> Reach {
-        var offline = true
-        for host in [ManifestEndpoint.reachabilityProbe, ManifestEndpoint.fallback] {
-            var request = URLRequest(url: host, timeoutInterval: 4)
-            request.httpMethod = "HEAD"
-            // Any answer at all means we can reach it. It's a plain file, so the Worker doesn't have to run.
-            do {
-                if try await URLSession.shared.data(for: request).1 is HTTPURLResponse { return .ok }
-                offline = false
-            } catch let error as URLError {
-                let noNetwork: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff]
-                if !noNetwork.contains(error.code) { offline = false }
-            } catch { offline = false }
+        // Both at once, or a blocked one makes you wait for the other.
+        await withTaskGroup(of: Reach.self) { group in
+            for host in [ManifestEndpoint.reachabilityProbe, ManifestEndpoint.fallback] {
+                group.addTask { await reach(host) }
+            }
+            var offline = true
+            for await answer in group {
+                switch answer {
+                case .ok:
+                    group.cancelAll()
+                    return .ok
+                case .blocked: offline = false
+                case .offline: break
+                }
+            }
+            return offline ? .offline : .blocked
         }
-        return offline ? .offline : .blocked
+    }
+
+    nonisolated private static func reach(_ host: URL) async -> Reach {
+        var request = URLRequest(url: host, timeoutInterval: 4)
+        request.httpMethod = "HEAD"
+        // Any answer at all means we can reach it. It's a plain file, so the Worker doesn't have to run.
+        do {
+            return try await URLSession.shared.data(for: request).1 is HTTPURLResponse ? .ok : .blocked
+        } catch let error as URLError {
+            let noNetwork: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff]
+            return noNetwork.contains(error.code) ? .offline : .blocked
+        } catch { return .blocked }
     }
 
     nonisolated static func freeSpace() -> Int64? {
@@ -559,8 +574,11 @@ final class LiveEngine: SigningEngine {
         let tmp = FileManager.default.temporaryDirectory
         let items = (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
         let prefixes = ["install-", "inspect-", "cert-import-"]
-        for item in items where prefixes.contains(where: { item.lastPathComponent.hasPrefix($0) }) {
-            try? FileManager.default.removeItem(at: item)
+        // List them now, before there's anything new. Deleting can take a while with a few GB, so don't wait for it.
+        let stale = items.filter { item in prefixes.contains { item.lastPathComponent.hasPrefix($0) } }
+        guard !stale.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            for item in stale { try? FileManager.default.removeItem(at: item) }
         }
     }
 

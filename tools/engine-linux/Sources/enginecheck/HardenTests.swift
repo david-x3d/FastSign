@@ -79,6 +79,14 @@ func runHardenTests(_ t: TestRun, work: URL) throws {
     let ellekitFW = "Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
     let mainExe = synthMachO(loads: ["@executable_path/Tweak.dylib", "/usr/lib/libSystem.B.dylib"], rpaths: ["@executable_path/Frameworks"])
 
+    // Offsets that don't fit in an Int. The first segment of a dylib is __TEXT, and its file offset is 40 bytes in.
+    for at in [40, 48] {
+        var broken = synthMachO(filetype: MachOEdit.MH_DYLIB)
+        broken.replaceSubrange((32 + at)..<(32 + at + 8), with: [UInt8](repeating: 0xFF, count: 8))
+        let a = try app("offset\(at)", ["Tweak.dylib": broken])
+        t.check(MachOEdit.read(a.appendingPathComponent("Tweak.dylib")) == nil, "macho: an impossible segment is refused, not a crash")
+    }
+
     // MARK: Path rewrite: a jailbreak path the IPA carries points at the bundled copy, nothing else moves.
     do {
         let tweak = synthMachO(filetype: MachOEdit.MH_DYLIB, id: "/Library/MobileSubstrate/DynamicLibraries/Tweak.dylib",

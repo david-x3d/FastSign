@@ -118,6 +118,9 @@ struct ByteCoverage: Equatable, Sendable {
         ranges = merged
     }
 
+    /// How many bytes that is, each one counted once.
+    var total: Int64 { ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound + 1 } }
+
     func covers(_ size: Int64) -> Bool {
         size <= 0 || (ranges.count == 1 && ranges[0].lowerBound == 0 && ranges[0].upperBound >= size - 1)
     }

@@ -8,7 +8,7 @@ import Security
 final class LocalServer: @unchecked Sendable {
     enum Event: Sendable {
         case request(range: String?, head: Bool)
-        case bytes(sent: Int64, total: Int64)       // cumulative bytes of the file sent (all requests)
+        case bytes(sent: Int64, total: Int64)       // how much of the file has been sent, asked for twice or not
         case finished                               // every byte of the file has been sent at least once
         case failed(String)                         // the body couldn't be read (a served file changed)
     }
@@ -23,7 +23,6 @@ final class LocalServer: @unchecked Sendable {
     private let reads = DispatchQueue(label: "dev.fastsign.server.reads", qos: .userInitiated, attributes: .concurrent)
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
-    private var sentTotal: Int64 = 0
     private var coverage = ByteCoverage()
     private var finished = false
     private let onEvent: @Sendable (Event) -> Void
@@ -200,9 +199,8 @@ final class LocalServer: @unchecked Sendable {
             if error != nil { connection.cancel(); return }
             let next = offset + Int64(chunk.count)
             if count {
-                self.sentTotal += Int64(chunk.count)
                 self.coverage.add(offset, next)
-                self.onEvent(.bytes(sent: min(self.sentTotal, self.fileSize), total: self.fileSize))
+                self.onEvent(.bytes(sent: min(self.coverage.total, self.fileSize), total: self.fileSize))
                 if !self.finished && self.coverage.covers(self.fileSize) {
                     self.finished = true
                     self.onEvent(.finished)

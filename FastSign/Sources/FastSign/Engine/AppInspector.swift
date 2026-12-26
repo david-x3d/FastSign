@@ -51,9 +51,8 @@ enum AppInspector {
             let head = try zip.read(entry, limit: 4)
             let fat = [Data([0xca, 0xfe, 0xba, 0xbe]), Data([0xca, 0xfe, 0xba, 0xbf]),
                        Data([0xbe, 0xba, 0xfe, 0xca]), Data([0xbf, 0xba, 0xfe, 0xca])].contains(head)
-            let data = try zip.read(entry, limit: fat ? Int.max : 4 << 20)
             let out = scratch.appendingPathComponent(UUID().uuidString)
-            try data.write(to: out)
+            try zip.extract(entry, limit: fat ? Int.max : 4 << 20, to: out)
             return (out, true)
         }
     }
